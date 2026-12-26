@@ -526,6 +526,9 @@ fn headers_get_the_same_answers() {
         }
     }
     assert_eq!((good, bad), (35, 14));
+    // The best chain is the one with the most work, which `outworks` decides.
+    let most = offers.iter().filter_map(|offer| offer.work).max();
+    assert_eq!(Some(tree.best_end().work), most);
     assert_eq!(
         only_the_body_is_bad,
         [
