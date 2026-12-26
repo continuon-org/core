@@ -8,7 +8,7 @@ The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-
 | --- | --- | --- |
 | `scheduled_supply_after` and `subsidy_at_height` in `emission.rs` | `scheduledSupplyAfter` and `subsidyAtHeight` in `EmissionSpec.lean`, for every `u64` height | `scheduled_supply_matches`, `subsidy_matches` |
 | `U256::div_rem` in `u256.rs` | Division of natural numbers. `None` only for a zero divisor | `div_rem_matches` |
-| `Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes, reads the same fields, leaves the same bytes unread | `header_read_matches` |
+| `Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes. When it accepts, it reads the same fields and leaves the same bytes unread | `header_read_matches` |
 | `domain_merkle_root` in `merkle.rs` | `root` in `DomainMerkleSpec.lean` | `merkle_root_matches` |
 | `expand` and `compress` in `asert.rs`, which the header reader uses | `expand`, `canonicalNBits` and `compress` in `CodecSpec.lean` | `expand_matches`, `compress_matches` |
 
@@ -67,7 +67,7 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 
 ## What this does not show
 
-- The kind of error is not compared. The header proof says that a bad header is refused, not which `CodecError` comes back.
+- The kind of error is not compared. The header proof says that a bad header is refused, not which `CodecError` comes back, or how much was read by then.
 - `domain_merkle_root` is proved for any hash function and any leaf type whose calls always return, and give the same answer for the same input. A Rust closure that counts its calls does not have to. It answers `None` for no leaves, and for more leaves than half the address space, where the specification still has a root. A block has at most 4,096 transactions.
 - "No panic" leaves out running out of memory. A `Vec` in the translation can hold more than a real one, which `domain_merkle_root` would reach only above 2^57 leaves.
 - Charon reads the code with the nightly compiler pinned in `install.sh`. The job compares how that compiler and the one of the released programs understood the code, but not the machine code that they make of it. The vector tests run in debug and release and cover part of that gap.
