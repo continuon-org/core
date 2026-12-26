@@ -13,6 +13,7 @@ refused payments and the chain snapshots with the app's Kotlin code (#725).
 | `4-f7ffee3` | 26 December 2026 | The last version before the timer (#706): `latest_seen`, `proven_keys` |
 | `5-ab3d09e` | 26 December 2026 | Payee scripts in the approvals, the timer, `verified` in a summary |
 | `6-sync-age` | 26 December 2026 | The age of a sync on the phone's own clock (#717): `began` in the snapshot |
+| `7-cancelled` | 26 December 2026 | The record of a cancelled payment, and one in a block that the phone never showed (#702) |
 
 | File | What it is |
 | --- | --- |
