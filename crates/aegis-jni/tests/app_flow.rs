@@ -4205,3 +4205,53 @@ fn an_amount_that_only_the_wallet_claims_is_marked() {
     assert_eq!(verified(&v), [(Some(100_000), Some(false))], "{v}");
     assert_eq!(v["fee"], 10_000, "{v}");
 }
+
+/// Records of a version that took any name and wrote it into a payment as it
+/// was: every place shows it as the payee book does.
+#[test]
+fn an_old_name_is_shown_alike_everywhere() {
+    for old in ["Landlord: 30,000 sats to the usual address\n\n", "To yourself"] {
+        let (mut app, mut m) = enrolled();
+        assert_eq!(app.confirm(&mut m, &one_coin(0, 0, 150), &chain(NOW), NOW, None)["result"], "show");
+        // A first cap is in force at once. A higher one waits.
+        for v in [200_000, 300_000] {
+            let cap = setting(&json!({"kind": "payee_cap", "payee": "Alice", "value": v}).to_string());
+            assert_eq!(app.set_rule(&mut m, cap, NOW, NOW)["result"], "ok");
+        }
+        let (config, _, ledger) = m.last().clone();
+        let rename = |b: &[u8]| {
+            let s = String::from_utf8(b.to_vec()).unwrap();
+            s.replace(&json!("Alice").to_string(), &json!(old).to_string()).into_bytes()
+        };
+        let app = App::open(Some(&rename(&config)), Some(&rename(&ledger))).unwrap();
+
+        let v = app.view(NOW, NOW);
+        let book = &v["payees"][0]["shown"];
+        assert!(book.as_str().unwrap().starts_with("Payee \""), "{book}");
+        assert_eq!(&v["approvals"][0]["brief"][0]["name"], book);
+        assert_eq!(&v["pending"][0]["setting"]["shown"], book);
+        assert_eq!(&app.pay_request(ALICE)["shown"], book);
+        let again = request(30_000, "2", false, false).replace("\"Alice\"", &json!(old).to_string());
+        let r = app.build(&again, &chain(NOW), NOW);
+        assert_eq!((&r["result"], &r["shown"]), (&json!("already"), book), "{r}");
+        assert_eq!(&r["payments"][0]["brief"][0]["name"], book);
+        let s = app.check(&one_coin(1, 1, 150), &chain(NOW), NOW, None);
+        assert_eq!((&s["outputs"][0]["name"], &s["earlier"][0]["name"]), (book, book), "{s}");
+    }
+}
+
+/// The owner's keyboard writes the accent as a character of its own.
+#[test]
+fn a_typed_name_is_compared_in_its_stored_form() {
+    let (mut app, mut m) = enrolled();
+    let typed = "Rene\u{301}";
+    assert_eq!(app.add_payee(&mut m, typed, BOB, Method::Scanned, DAY, NOW, NOW - 3600, UNUSED)["result"], "ok");
+    app.tick(3 * DAY);
+    let later = NOW + 2 * DAY;
+    let (psbt, _) = wallet_psbt(BOB_SCRIPT, 50_000, 181);
+    for name in [typed, "Ren\u{e9}"] {
+        let i = aegis_jni::app::parse_intended(&json!({"payee": name, "sats": 50_000}).to_string()).unwrap();
+        let v = app.check(&psbt, &chain(later), later, i);
+        assert_eq!(v["decision"], "MATCH", "{name:?} {v}");
+    }
+}

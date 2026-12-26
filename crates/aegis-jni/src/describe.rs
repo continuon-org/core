@@ -6,7 +6,7 @@ use aegis_chain::payment::{BuildError, MoveError};
 use aegis_check::address::{address, grouped, Network};
 use aegis_check::backup::{path_text, Difference};
 use aegis_check::bip32::Enrollment;
-use aegis_check::payee::{shown, AddressError, NameError, MAX_NAME};
+use aegis_check::payee::{shown, AddressError, NameError, PayeeName, MAX_NAME};
 use aegis_check::psbt::Malformed;
 use aegis_check::rules::{Decision, Finding, OutPoint, ScriptKind, DAY};
 use aegis_check::signed::{Earlier, SignedFinding};
@@ -347,7 +347,12 @@ pub(crate) fn name_error(e: NameError) -> String {
 
 /// A new name that could be taken for the payee `other`.
 pub(crate) fn name_like(other: &str) -> String {
-    format!("This name looks like your payee {}. Enter that name exactly to add an address to that payee, or choose a name that looks different.", shown(other))
+    // A name from before the rule cannot be entered again.
+    let same = match PayeeName::read(other).is_ok_and(|n| n.as_str() == other) {
+        true => "Enter that name exactly to add an address to that payee",
+        false => "Remove that payee first",
+    };
+    format!("This name looks like your payee {}. {same}, or choose a name that looks different.", shown(other))
 }
 
 /// `t` as "25 December 2026, 08:10 UTC". Later than the year 9999 reads as its end.
@@ -410,5 +415,27 @@ mod tests {
         ] {
             assert_eq!(utc(t), d);
         }
+    }
+
+    /// A name from before the rule for names, in each text that can hold one.
+    #[test]
+    fn no_text_holds_a_name_as_it_was_stored() {
+        use super::*;
+        let old = || "To yourself\nPaid".to_string();
+        let texts = [
+            Finding::PayeeCoolingOff(old()),
+            Finding::PayeeCapExceeded(old()),
+            Finding::PayeeDayCapExceeded(old()),
+            Finding::PayeeMonthCapExceeded(old()),
+            Finding::IntendedAmountMismatch(old()),
+            Finding::IntendedOutputCount(old()),
+            Finding::IntendedScriptMismatch(old()),
+        ]
+        .map(|f| finding(&f, Network::Mainnet));
+        for t in texts.into_iter().chain([own_payee(&old()), name_like(&old())]) {
+            assert!(t.contains("Payee \"To yourself\\u{a}Paid\""), "{t}");
+        }
+        assert!(name_like("Shop: main").contains("Remove that payee first"));
+        assert!(name_like("Shop").contains("Enter that name exactly"));
     }
 }

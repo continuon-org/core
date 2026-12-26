@@ -95,10 +95,11 @@ pub enum NameError {
 }
 
 /// The app's words for outputs and amounts that are not a payee, as [`folded`].
-const LABELS: [&str; 8] = [
+const LABELS: [&str; 9] = [
     "change",
     "fee",
     "total",
+    "totalleavlngthewallet",
     "network",
     "lnputs",
     "unknown",
@@ -170,9 +171,16 @@ impl From<PayeeName> for String {
 /// it does not reorder the amount beside it.
 pub fn shown(name: &str) -> String {
     match PayeeName::read(name) {
-        Ok(n) if n.0 != name => format!("Payee \"{}\"", n.0),
-        Ok(n) if n.0.chars().any(is_right_to_left) => format!("\u{2068}{name}\u{2069}"),
-        Ok(n) => n.0,
+        Ok(n) => {
+            let text = match n.0.chars().any(is_right_to_left) {
+                true => format!("\u{2068}{}\u{2069}", n.0),
+                false => n.0.clone(),
+            };
+            match n.0 == name {
+                true => text,
+                false => format!("Payee \"{text}\""),
+            }
+        }
         Err(_) => {
             let mut s = String::from("Payee \"");
             for c in name.chars() {
@@ -221,13 +229,15 @@ fn allowed(c: char) -> bool {
     }
 }
 
-/// The name reduced to the shapes of its letters and digits.
+/// The name reduced to the shapes of its letters, accents and digits.
 fn folded(name: &str) -> String {
-    name.nfc()
+    name.nfd()
+        // A Greek capital nu is an N, though its small letter looks like a v.
+        .map(|c| if c == '\u{39D}' { 'n' } else { c })
         .flat_map(char::to_lowercase)
-        .filter(|c| c.is_alphanumeric())
+        .filter(|c| c.is_alphanumeric() || is_accent(*c) || *c == '|')
         .map(|c| match c {
-            'i' | '1' | 'ı' | 'і' | 'ι' | 'ӏ' => 'l',
+            '|' | 'i' | '1' | 'ı' | 'і' | 'ι' | 'ӏ' => 'l',
             '0' | 'о' | 'ο' => 'o',
             'а' | 'α' | 'ɑ' => 'a',
             'в' | 'β' => 'b',
@@ -236,16 +246,17 @@ fn folded(name: &str) -> String {
             'е' | 'ε' => 'e',
             'ԍ' | 'ɡ' => 'g',
             'н' | 'һ' | 'η' => 'h',
-            'ј' => 'j',
+            'ј' | 'ϳ' => 'j',
             'к' | 'κ' => 'k',
-            'м' | 'μ' => 'm',
+            'м' | 'μ' | 'µ' => 'm',
             'р' | 'ρ' => 'p',
             'ѕ' => 's',
             'т' | 'τ' => 't',
-            'ν' => 'v',
+            'ν' | 'ѵ' => 'v',
+            'ԛ' => 'q',
             'ԝ' => 'w',
             'х' | 'χ' => 'x',
-            'у' | 'υ' => 'y',
+            'у' | 'υ' | 'ү' => 'y',
             'ζ' => 'z',
             c => c,
         })

@@ -221,6 +221,12 @@ fn names_that_look_the_same_are_found() {
         ("\u{ac00}", "\u{1100}\u{1161}"),
         ("\u{9cb}", "\u{9c7}\u{9be}"),
         ("\u{f900}", "\u{8c48}"),
+        // A Greek capital nu, a Cyrillic yo, a bar, and a Cyrillic straight U.
+        ("Nina", "\u{39d}ina"),
+        ("Zo\u{eb}", "Zo\u{451}"),
+        ("Alice", "A|ice"),
+        ("Yes", "\u{4ae}es"),
+        ("\u{3bc}", "\u{b5}"),
     ] {
         assert!(like(a, b), "{a} {b}");
     }
@@ -232,4 +238,24 @@ fn names_that_look_the_same_are_found() {
     ] {
         assert!(!like(a, b), "{a} {b}");
     }
+}
+
+#[test]
+fn a_line_of_the_summary_is_no_name() {
+    for n in [
+        "Total leaving the wallet",
+        "U\u{39d}KNOWN RECIPIENT",
+        "To yourse|f",
+    ] {
+        assert!(PayeeName::read(n).is_err(), "{n}");
+    }
+}
+
+#[test]
+fn an_old_right_to_left_name_is_isolated() {
+    // The vowel before the dagesh, as typed. The stored form has them the other way.
+    let old = "\u{5d3}\u{5bc}\u{5b8}\u{5d5}\u{5d3}";
+    let name: String = PayeeName::read(old).unwrap().into();
+    assert_ne!(name, old);
+    assert_eq!(shown(old), format!("Payee \"\u{2068}{name}\u{2069}\""));
 }

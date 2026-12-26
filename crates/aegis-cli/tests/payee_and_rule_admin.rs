@@ -328,6 +328,19 @@ fn add_payee_cooling_off_clocks_bip21_and_reject_over_hold_boundaries() {
     assert_eq!(doc["cooling_off_ends_at"], json!(base_mtp + DAY));
     assert_eq!(doc["script"], json!(hex_encode(&bob_script)));
 
+    // A name that looks like his exits 1 and saves nothing, for a new payee
+    // and for another address of his.
+    let saved = fs::read(&state_path).expect("state");
+    for command in ["add-payee", "add-payee-address"] {
+        let (code, _, err) = run_cli(&[
+            command, "--context", ctx_s, "--state", st_s, "--name", "B0b",
+            "--address", &carol_addr, "--method", "scanned", "--now", &behind_now,
+        ]);
+        assert_eq!(code, 1, "{command}: {err}");
+        assert!(err.contains("looks like the enrolled payee bob"), "{err}");
+        assert_eq!(fs::read(&state_path).expect("state"), saved);
+    }
+
     // Exact `MAX_CLOCK_AHEAD` edge (`now = base_mtp + 7_200`) succeeds for Carol.
     let ahead_exact = (base_mtp + MAX_CLOCK_AHEAD).to_string();
     let (code, out_json, err) = run_cli(&[

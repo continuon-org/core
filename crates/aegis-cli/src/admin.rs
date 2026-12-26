@@ -29,8 +29,13 @@ fn parse_payee_name(name: &str) -> Result<PayeeName, CliError> {
 }
 
 fn look_alike(other: &state::PayeeEntry) -> CliError {
+    // A name from before the rule cannot be given again.
+    let same = match PayeeName::read(&other.name).is_ok_and(|n| n.as_str() == other.name) {
+        true => "use that name exactly",
+        false => "remove that payee first",
+    };
     CliError::Config(format!(
-        "--name looks like the enrolled payee {}; use that name exactly or a different one",
+        "--name looks like the enrolled payee {}; {same} or use a different one",
         shown(&other.name)
     ))
 }

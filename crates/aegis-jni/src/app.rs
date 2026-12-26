@@ -989,6 +989,7 @@ impl App {
             v["conflicts"] = json!(self.conflicts(&p));
             v
         };
+        let intended = self.by_stored_name(intended);
         let typed = intended.clone();
         let ext = match self.external(chain, now, intended) {
             Ok(e) => e,
@@ -1369,6 +1370,18 @@ impl App {
         self.submit(sink, psbt, chain, now, intended, action)
     }
 
+    /// A typed name in the form a new name is stored in, unless a payee has it as typed.
+    fn by_stored_name(&self, intended: Option<Intended>) -> Option<Intended> {
+        intended.map(|mut i| {
+            if !self.state.payees.iter().any(|e| e.name == i.payee) {
+                if let Ok(n) = PayeeName::read(&i.payee) {
+                    i.payee = n.into();
+                }
+            }
+            i
+        })
+    }
+
     fn cancel_only(&self, txid: &Txid) -> bool {
         self.extras.iter().any(|e| e.txid == *txid && e.cancel_only)
     }
@@ -1530,6 +1543,7 @@ impl App {
         if self.cancel_only(&p.txid) {
             return hold("Instruction unavailable. Cancel the held payment.");
         }
+        let intended = self.by_stored_name(intended);
         let ext = match self.external(chain, now, intended) {
             Ok(e) => e,
             Err(e) => return hold(&e),
