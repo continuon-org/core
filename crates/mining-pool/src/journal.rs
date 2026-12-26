@@ -12,6 +12,9 @@ pub struct Journal {
     unsynced: bool,
     #[cfg(test)]
     syncs: u32,
+    /// The next sync fails, as on a damaged disk.
+    #[cfg(test)]
+    pub fail_once: bool,
 }
 
 fn damaged(line: usize, reason: impl std::fmt::Display) -> io::Error {
@@ -58,6 +61,8 @@ impl Journal {
             unsynced: true,
             #[cfg(test)]
             syncs: 0,
+            #[cfg(test)]
+            fail_once: false,
         })
     }
 
@@ -84,11 +89,19 @@ impl Journal {
             #[cfg(test)]
             {
                 self.syncs += 1;
+                if std::mem::take(&mut self.fail_once) {
+                    return Err(io::Error::other("the disk failed"));
+                }
             }
             self.file.sync_data()?;
             self.unsynced = false;
         }
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn synced(&self) -> bool {
+        !self.unsynced
     }
 
     /// Whole lines from byte `from` on, about `most` bytes at most.

@@ -243,6 +243,26 @@ struct Planned {
 }
 
 impl State {
+    fn new(ledger: Ledger, journal: Journal) -> State {
+        let first = ledger.miners().first().copied();
+        State {
+            ledger,
+            journal,
+            live: BTreeMap::new(),
+            parent: [0; 32],
+            active: Vec::new(),
+            compared: BTreeSet::new(),
+            unsent: Vec::new(),
+            own: None,
+            latest: None,
+            asked: BTreeMap::new(),
+            near: BTreeMap::new(),
+            adopted: BTreeSet::new(),
+            first,
+            broken: false,
+        }
+    }
+
     /// Whose nonces these are, in case that a block comes before its share. Anybody can ask, so there is
     /// a limit. Those beyond it are paid all the same, because the block pays what its job says.
     fn remember(&mut self, payee: &Hash32) {
@@ -251,10 +271,15 @@ impl State {
         }
     }
 
-    fn record(&mut self, entry: &Entry) -> Result<(), PoolError> {
+    fn usable(&self) -> Result<(), PoolError> {
         if self.broken {
             return Err(PoolError::Other("the pool failed and must be restarted"));
         }
+        Ok(())
+    }
+
+    fn record(&mut self, entry: &Entry) -> Result<(), PoolError> {
+        self.usable()?;
         let applied = self.ledger.apply(entry);
         applied.map_err(|_| PoolError::Other("the pool made an entry that it refuses"))?;
         let written = self.journal.append(entry);
@@ -263,6 +288,8 @@ impl State {
     }
 
     fn sync(&mut self) -> Result<(), PoolError> {
+        // After a failed sync, the next one can succeed although the lines are lost.
+        self.usable()?;
         let synced = self.journal.sync();
         self.broken |= synced.is_err();
         Ok(synced?)
@@ -364,27 +391,11 @@ impl Pool {
         std::fs::create_dir_all(directory)?;
         let journal = Journal::open(&directory.join(LOG_NAME), &mut ledger)?;
         let new = journal.length() == 0;
-        let first = ledger.miners().first().copied();
         let pool = Pool {
             node,
             network: spec.network,
             genesis_id: spec.genesis_id.0,
-            state: Mutex::new(State {
-                ledger,
-                journal,
-                live: BTreeMap::new(),
-                parent: [0; 32],
-                active: Vec::new(),
-                compared: BTreeSet::new(),
-                unsent: Vec::new(),
-                own: None,
-                latest: None,
-                asked: BTreeMap::new(),
-                near: BTreeMap::new(),
-                adopted: BTreeSet::new(),
-                first,
-                broken: false,
-            }),
+            state: Mutex::new(State::new(ledger, journal)),
             making: Mutex::new(()),
             choosing: Mutex::new(()),
         };
@@ -941,5 +952,52 @@ impl Service for Pool {
                 "there is no such method",
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Who reads the log remembers it, so every line in an answer is on the disk.
+    #[test]
+    fn readers_see_only_what_is_on_the_disk() {
+        let name = format!("mining-pool-readers-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&path);
+        let mut ledger = Ledger::new(&[7; 32], Rules::DEFAULT);
+        let journal = Journal::open(&path, &mut ledger).unwrap();
+        let pool = Pool {
+            node: ([127, 0, 0, 1], 1).into(),
+            network: String::new(),
+            genesis_id: [7; 32],
+            state: Mutex::new(State::new(ledger, journal)),
+            making: Mutex::new(()),
+            choosing: Mutex::new(()),
+        };
+        let first = Entry::Pool {
+            genesis_id: Hex([7; 32]),
+            rules: Rules::DEFAULT,
+            random: Hex([0; 16]),
+            key: None,
+        };
+        pool.state().unwrap().record(&first).unwrap();
+        assert!(!pool.state().unwrap().journal.synced());
+        assert_eq!(pool.log(0, LOG_PAGE).unwrap().text.lines().count(), 1);
+        assert!(pool.state().unwrap().journal.synced());
+
+        // A disk that failed once is not trusted again.
+        let mut state = pool.state().unwrap();
+        state.record(&Entry::Miner(Hex([1; 32]))).unwrap();
+        state.journal.fail_once = true;
+        drop(state);
+        assert!(matches!(pool.log(0, LOG_PAGE), Err(PoolError::Log(_))));
+        assert!(!pool.state().unwrap().journal.synced());
+        assert!(matches!(pool.log(0, LOG_PAGE), Err(PoolError::Other(_))));
+        let mut state = pool.state().unwrap();
+        assert!(state.record(&Entry::Miner(Hex([2; 32]))).is_err());
+        drop(state);
+        drop(pool);
+        std::fs::remove_file(&path).unwrap();
     }
 }
