@@ -11,5 +11,5 @@
     "aegis/android/jni-smoke/src/Smoke.kt"
   ],
   "coverage": "one",
-  "gap": "The rule covers numbers passed as arguments. A number that Java returns from a callback, or that arrives as jint or inside JSON, is not covered, and neither are the times and amounts that the app's Kotlin reads with getLong or multiplies (F-11)."
+  "gap": "The rule covers numbers passed as arguments. It does not see a number that Java returns from a callback, or that arrives as jint, inside JSON or inside an object or array. It trusts the names h and app to be handles, and does not see an export that reads a negative time as 0 on purpose. Not covered either are the times and amounts that the app's Kotlin reads with getLong or multiplies (F-11)."
 }

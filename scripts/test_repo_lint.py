@@ -1907,8 +1907,18 @@ mod tests { fn t() { let _ = -1i64 as u64; } }
         self.assertEqual(self.lint("fn f(x: i64) { let _ = x as u64; }\n", "crates/core-types/src/lib.rs", kotlin=False), [])
 
     def test_refuses_another_meaning_of_an_allowed_type(self):
-        for line in ("type JavaTime = jlong;", "pub struct JavaTime(pub i64);", "type jint = i64;", "use jni::sys::jlong as JavaTime;"):
-            self.assertEqual(len(self.lint(self.GOOD + line)), 1, line)
+        for line in ("type JavaTime = jlong;", "pub struct JavaTime(pub i64);", "type jint = i64;", "use jni::sys::jlong as JavaTime;", "pub use jni::{sys::{jboolean, jlong as\n jint}};"):
+            self.assertTrue(self.lint(self.GOOD + line), line)
+            # Another file, without exports, can hand the wrong type to the exports.
+            self.assertEqual(len(self.lint(line, "crates/aegis-jni/src/types.rs", kotlin=False)), 1, line)
+        self.assertEqual(self.lint("use a::b as c; fn f(x: i64) -> jint { x as jint }", "crates/aegis-jni/src/types.rs", kotlin=False), [])
+
+    def test_refuses_an_unchecked_cast_where_the_time_is_read(self):
+        text = (REPO_ROOT / repo_lint.JAVA_TIME).read_text(encoding="utf-8")
+        self.assertEqual(self.lint(text, repo_lint.JAVA_TIME, kotlin=False), [])
+        for unchecked in ("Some(self.0 as u64)", "Some(self.0.cast_unsigned())"):
+            bad = text.replace("u64::try_from(self.0).ok()", unchecked)
+            self.assertEqual(len(self.lint(bad, repo_lint.JAVA_TIME, kotlin=False)), 1, unchecked)
 
     def test_fails_when_it_cannot_see_the_exports(self):
         self.assertEqual(len(self.lint("fn f() {}\n")), 1)

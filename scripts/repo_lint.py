@@ -121,7 +121,7 @@ JNI_ARG_TYPE_RE = re.compile(r"&?(?:mut\s+)?(?:JNIEnv|JClass|JObject|JString|JBy
 JNI_HANDLE_NAMES = frozenset({"h", "app"})
 JNI_EXPORT_RE = re.compile(r"\bextern\b\s*fn\s+([^\s(<]+)")
 JNI_CAST_RE = re.compile(r"\b(?:as\b(?!\s*(?:\*\s*(?:mut|const)\b|jlong\b))\s*\S+|cast_unsigned\b)")
-JNI_REDEFINED_RE = re.compile(r"\b(?:type|struct|enum|union)\s+(JavaTime|jint|jboolean)\b")
+JNI_REDEFINED_RE = re.compile(r"\b(?:type|struct|enum|union|use\b[^;]*\bas)\s+(JavaTime|jint|jboolean)\b")
 JAVA_TIME = "crates/aegis-jni/src/java_time.rs"
 KOTLIN_NATIVE = "aegis/android/app/src/main/java/org/continuon/aegis/Native.kt"
 
@@ -2367,14 +2367,14 @@ def _jni_findings(rel: str, text: str) -> tuple[int, list[LintFinding]]:
             findings.append(
                 LintFinding("L012", rel, _line_number_at(prod, m.start()), f"'{m.group(1)}' may not be defined again outside {JAVA_TIME}.")
             )
-    if exports:
+    if exports or rel == JAVA_TIME:
         for m in JNI_CAST_RE.finditer(prod):
             findings.append(
                 LintFinding(
                     "L012",
                     rel,
                     _line_number_at(prod, m.start()),
-                    f"Cast '{' '.join(m.group(0).split())}' next to Java exports: a negative Java number would turn into a huge one. "
+                    f"Cast '{' '.join(m.group(0).split())}' next to numbers from Java: a negative Java number would turn into a huge one. "
                     "Use try_from. Only handles may be cast, to a pointer or jlong.",
                 )
             )
