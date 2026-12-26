@@ -113,6 +113,9 @@ const PHRASES: [&str; 4] = [
     "unknownreclplent",
     "recelveaddress",
 ];
+/// How no name may begin, as [`folded`]: "Change address 5" is a line of the
+/// app, and "Exchange address" is not.
+const CHANGE_ADDRESS: &str = "changeaddress";
 
 impl PayeeName {
     /// Spaces around the name are dropped. An accented letter can be written
@@ -144,7 +147,10 @@ impl PayeeName {
         }
         // An accent does not make the app's words another name.
         let bare: String = f.chars().filter(|c| !is_accent(*c)).collect();
-        if LABELS.contains(&bare.as_str()) || PHRASES.iter().any(|p| bare.contains(p)) {
+        if LABELS.contains(&bare.as_str())
+            || PHRASES.iter().any(|p| bare.contains(p))
+            || bare.starts_with(CHANGE_ADDRESS)
+        {
             return Err(NameError::Label);
         }
         Ok(Self(name))
@@ -171,7 +177,8 @@ impl From<PayeeName> for String {
 /// A stored name as text to show. One that [`PayeeName::read`] would refuse,
 /// from before that rule, is quoted with its hidden characters written out, so
 /// it cannot pass for the app's own words. A right-to-left name is isolated, so
-/// it does not reorder the amount beside it.
+/// it does not reorder the amount beside it. A long one is cut, so it cannot
+/// push the amount out of sight.
 pub fn shown(name: &str) -> String {
     match PayeeName::read(name) {
         Ok(n) => {
@@ -187,6 +194,10 @@ pub fn shown(name: &str) -> String {
         Err(_) => {
             let mut s = String::from("Payee \"");
             for c in name.chars() {
+                if s.chars().count() > 2 * MAX_NAME {
+                    s.push('…');
+                    break;
+                }
                 match allowed(c) && !is_right_to_left(c) || matches!(c, ':' | '|') {
                     true => s.push(c),
                     false => s.extend(c.escape_unicode()),
@@ -215,6 +226,8 @@ fn allowed(c: char) -> bool {
         '’' | '‘' | '–' | '—' | '·' | '・' => true,
         // Fillers that are letters by class and draw nothing.
         '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{17B4}' | '\u{17B5}' | '\u{034F}' => false,
+        // Letters that draw a bar or a colon, and phonetic small capitals.
+        '\u{01C0}'..='\u{01C3}' | '\u{02D0}' | '\u{1D00}'..='\u{1DBF}' => false,
         // Accents, and the vowel and tone marks of Hebrew, Arabic, the scripts
         // of India, Thai, Lao, Burmese, Khmer and Japanese.
         '\u{0300}'..='\u{036F}'
