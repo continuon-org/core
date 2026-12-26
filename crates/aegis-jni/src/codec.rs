@@ -656,6 +656,10 @@ fn approval_parse(v: &Value, extra: &mut Extra, version: u64) -> R<ApprovalRecor
         Status::Mined => verified_exposure()?,
     }
     a.restore_scripts(paid_outputs(&a, &extra.brief, &p));
+    // Written before names were stored as they are shown (§4.2).
+    for b in extra.brief.iter_mut().filter(|b| a.paid.iter().any(|q| q.payee == b.name)) {
+        b.name = aegis_check::payee::shown(&b.name);
+    }
     // Only an authenticated explicit null means no instruction. An unreadable
     // or stale binding must not prevent cancelling a demonstrably held record.
     match stored_intent(o) {

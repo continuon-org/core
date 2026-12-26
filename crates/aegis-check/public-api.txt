@@ -152,6 +152,65 @@ pub fn aegis_check::bip32::p2tr_script(&[u8; 33]) -> core::result::Result<alloc:
 pub fn aegis_check::bip32::p2wpkh_script(&[u8; 33]) -> alloc::vec::Vec<u8>
 pub mod aegis_check::intake
 pub fn aegis_check::intake::without_account_xpub<'a>(&aegis_check::bip32::Enrollment, &'a [u8]) -> alloc::borrow::Cow<'a, [u8]>
+pub mod aegis_check::payee
+pub enum aegis_check::payee::AddressError
+pub aegis_check::payee::AddressError::Invalid
+pub aegis_check::payee::AddressError::MixedCase
+impl core::clone::Clone for aegis_check::payee::AddressError
+pub fn aegis_check::payee::AddressError::clone(&self) -> Self
+impl core::cmp::Eq for aegis_check::payee::AddressError
+impl core::cmp::PartialEq for aegis_check::payee::AddressError
+pub fn aegis_check::payee::AddressError::eq(&self, &Self) -> bool
+impl core::fmt::Debug for aegis_check::payee::AddressError
+pub fn aegis_check::payee::AddressError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for aegis_check::payee::AddressError
+impl core::marker::StructuralPartialEq for aegis_check::payee::AddressError
+pub enum aegis_check::payee::NameError
+pub aegis_check::payee::NameError::Character(char)
+pub aegis_check::payee::NameError::Empty
+pub aegis_check::payee::NameError::Label
+pub aegis_check::payee::NameError::TooLong
+impl core::clone::Clone for aegis_check::payee::NameError
+pub fn aegis_check::payee::NameError::clone(&self) -> Self
+impl core::cmp::Eq for aegis_check::payee::NameError
+impl core::cmp::PartialEq for aegis_check::payee::NameError
+pub fn aegis_check::payee::NameError::eq(&self, &Self) -> bool
+impl core::fmt::Debug for aegis_check::payee::NameError
+pub fn aegis_check::payee::NameError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for aegis_check::payee::NameError
+impl core::marker::StructuralPartialEq for aegis_check::payee::NameError
+pub struct aegis_check::payee::Destination
+impl aegis_check::payee::Destination
+pub fn aegis_check::payee::Destination::address(&self) -> &str
+pub fn aegis_check::payee::Destination::ends(&self) -> (&str, &str)
+pub fn aegis_check::payee::Destination::grouped(&self) -> alloc::string::String
+pub fn aegis_check::payee::Destination::read(aegis_check::address::Network, &str) -> core::result::Result<Self, aegis_check::payee::AddressError>
+pub fn aegis_check::payee::Destination::script(&self) -> &[u8]
+impl core::clone::Clone for aegis_check::payee::Destination
+pub fn aegis_check::payee::Destination::clone(&self) -> Self
+impl core::cmp::Eq for aegis_check::payee::Destination
+impl core::cmp::PartialEq for aegis_check::payee::Destination
+pub fn aegis_check::payee::Destination::eq(&self, &Self) -> bool
+impl core::fmt::Debug for aegis_check::payee::Destination
+pub fn aegis_check::payee::Destination::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for aegis_check::payee::Destination
+pub struct aegis_check::payee::PayeeName(_)
+impl aegis_check::payee::PayeeName
+pub fn aegis_check::payee::PayeeName::as_str(&self) -> &str
+pub fn aegis_check::payee::PayeeName::looks_like(&self, &str) -> bool
+pub fn aegis_check::payee::PayeeName::read(&str) -> core::result::Result<Self, aegis_check::payee::NameError>
+impl core::clone::Clone for aegis_check::payee::PayeeName
+pub fn aegis_check::payee::PayeeName::clone(&self) -> Self
+impl core::cmp::Eq for aegis_check::payee::PayeeName
+impl core::cmp::PartialEq for aegis_check::payee::PayeeName
+pub fn aegis_check::payee::PayeeName::eq(&self, &Self) -> bool
+impl core::convert::From<aegis_check::payee::PayeeName> for alloc::string::String
+pub fn alloc::string::String::from(aegis_check::payee::PayeeName) -> alloc::string::String
+impl core::fmt::Debug for aegis_check::payee::PayeeName
+pub fn aegis_check::payee::PayeeName::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for aegis_check::payee::PayeeName
+pub const aegis_check::payee::MAX_NAME: usize
+pub fn aegis_check::payee::shown(&str) -> alloc::string::String
 pub mod aegis_check::psbt
 pub enum aegis_check::psbt::DecodeResult
 pub aegis_check::psbt::DecodeResult::Malformed(aegis_check::psbt::Malformed)
@@ -1136,7 +1195,7 @@ pub aegis_check::state::State::timer: core::option::Option<aegis_check::timer::T
 pub aegis_check::state::State::window: aegis_check::rules::PerChain<u32>
 impl aegis_check::state::State
 pub fn aegis_check::state::State::add_address<S: aegis_check::state::Store>(&mut self, &mut S, &aegis_check::rules::Account, &str, aegis_check::rules::Bytes, aegis_check::state::Method, aegis_check::time::Clocks) -> core::result::Result<(), aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
-pub fn aegis_check::state::State::add_payee<S: aegis_check::state::Store>(&mut self, &mut S, &aegis_check::rules::Account, alloc::string::String, aegis_check::rules::Bytes, aegis_check::state::Method, u64, aegis_check::time::Clocks) -> core::result::Result<(), aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
+pub fn aegis_check::state::State::add_payee<S: aegis_check::state::Store>(&mut self, &mut S, &aegis_check::rules::Account, aegis_check::payee::PayeeName, aegis_check::rules::Bytes, aegis_check::state::Method, u64, aegis_check::time::Clocks) -> core::result::Result<(), aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
 pub fn aegis_check::state::State::already_on_chain(&self, &[(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)], &aegis_check::rules::Txid, core::option::Option<&aegis_check::rules::Intended>) -> core::option::Option<&'static str>
 pub fn aegis_check::state::State::approval(&self, &aegis_check::rules::Txid) -> core::option::Option<&aegis_check::state::ApprovalRecord>
 pub fn aegis_check::state::State::cancel<S: aegis_check::state::Store>(&mut self, &mut S, &aegis_check::rules::Txid) -> core::result::Result<(), aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
@@ -1148,6 +1207,7 @@ pub fn aegis_check::state::State::hold_timer(&self, &aegis_check::rules::Psbt) -
 pub fn aegis_check::state::State::new(aegis_check::rules::Rules) -> aegis_check::state::State
 pub fn aegis_check::state::State::observe_spends<S: aegis_check::state::Store>(&mut self, &mut S, &[(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)], aegis_check::time::Clocks) -> core::result::Result<(), aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
 pub fn aegis_check::state::State::own_payee(&self, &aegis_check::rules::Account) -> core::option::Option<&str>
+pub fn aegis_check::state::State::payee_named(&self, &aegis_check::payee::PayeeName) -> core::result::Result<core::option::Option<&aegis_check::state::PayeeEntry>, &aegis_check::state::PayeeEntry>
 pub fn aegis_check::state::State::pending_from(&self, aegis_check::time::Clocks) -> alloc::vec::Vec<(u64, &aegis_check::state::Setting)>
 pub fn aegis_check::state::State::release<S: aegis_check::state::Store>(&mut self, &mut S, aegis_check::state::External, &aegis_check::rules::Psbt) -> core::result::Result<aegis_check::state::ShowQr, aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
 pub fn aegis_check::state::State::remove_payee<S: aegis_check::state::Store>(&mut self, &mut S, &str) -> core::result::Result<alloc::vec::Vec<aegis_check::rules::Txid>, aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>

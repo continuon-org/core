@@ -766,13 +766,34 @@ fn bip21_intended_payment_enforces_enrolled_address_exact_amount_and_stateful_pa
     );
     assert_eq!(chg_code, 4, "changing BIP 21 amount at release must REJECT");
 
-    // A state file from before scripts were kept has `[name, sats]`, and its hold
-    // still releases.
-    let mut old: Value =
-        serde_json::from_str(&fs::read_to_string(&state_path).expect("state")).expect("json");
-    assert_eq!(old["approvals"][0]["paid"][0][2], json!(50_000));
-    old["approvals"][0]["paid"] = json!([["payee", 50_000]]);
-    fs::write(&state_path, old.to_string()).expect("write");
+    // A state file from before scripts were kept has `[name, sats]`. Confirming
+    // again completes and saves it, and the hold still releases without that.
+    let stored = || -> Value {
+        serde_json::from_str(&fs::read_to_string(&state_path).expect("state")).expect("json")
+    };
+    let paid = stored()["approvals"][0]["paid"].clone();
+    assert_eq!(paid[0][2], json!(50_000));
+    let make_old = || {
+        let mut old = stored();
+        old["approvals"][0]["paid"] = json!([["payee", 50_000]]);
+        fs::write(&state_path, old.to_string()).expect("write");
+    };
+    make_old();
+    let (again, _, err) = run_bin(
+        &[
+            "confirm",
+            "--context",
+            later_ctx_path.to_str().unwrap(),
+            "--state",
+            state_path.to_str().unwrap(),
+            "--psbt",
+            psbt_50k.to_str().unwrap(),
+        ],
+        None,
+    );
+    assert!(matches!(again, 0 | 2), "confirm again: {again} {err}");
+    assert_eq!(stored()["approvals"][0]["paid"], paid);
+    make_old();
 
     // Releasing with the matching BIP 21 URI from `later_empty_ctx.json` resolves `"payee"`
     // from `state.json` and emits the canonical Relay PSBT (`0`)!

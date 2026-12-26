@@ -671,7 +671,8 @@ fn run_check(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput, C
 }
 
 /// Complete this payment's record if its file is from before scripts were kept.
-fn restore_scripts(st: &mut state::State, p: &rules::Psbt) {
+/// Returns whether that changed it.
+fn restore_scripts(st: &mut state::State, p: &rules::Psbt) -> bool {
     let paid = p.outputs.iter().filter_map(|o| {
         let pays = |e: &&state::PayeeEntry| e.addresses.iter().any(|a| a.script == o.txout.script);
         Some(rules::Paid {
@@ -681,9 +682,12 @@ fn restore_scripts(st: &mut state::State, p: &rules::Psbt) {
         })
     });
     let paid = paid.collect();
-    if let Some(a) = st.approvals.iter_mut().find(|a| a.txid == p.txid) {
-        a.restore_scripts(paid);
-    }
+    let Some(a) = st.approvals.iter_mut().find(|a| a.txid == p.txid) else {
+        return false;
+    };
+    let before = a.paid.clone();
+    a.restore_scripts(paid);
+    a.paid != before
 }
 
 fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput, CliError> {
@@ -910,8 +914,13 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
         None => None,
     };
 
-    restore_scripts(&mut st, &psbt);
-    match st.confirm(&mut store, ext, &psbt) {
+    let restored = restore_scripts(&mut st, &psbt);
+    let confirmed = st.confirm(&mut store, ext, &psbt);
+    // Confirming an approval again writes nothing itself.
+    if restored && confirmed.is_ok() {
+        state::Store::commit(&mut store, &st)?;
+    }
+    match confirmed {
         Ok(Confirmed::Show(_show_qr)) => {
             let stdout = match pre_output {
                 Some(out) => out,

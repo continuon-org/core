@@ -9,6 +9,7 @@
 
 mod support;
 
+use aegis_check::payee::PayeeName;
 use aegis_check::rules::*;
 use aegis_check::state::*;
 use aegis_check::time::Clocks;
@@ -510,7 +511,7 @@ fn a_new_payee_waits_out_its_cooling_off() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::TypedAndConfirmed,
             86_400,
@@ -589,7 +590,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             own,
             Method::Scanned,
             86_400,
@@ -601,7 +602,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             taken,
             Method::Scanned,
             86_400,
@@ -613,7 +614,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "payee".into(),
+            PayeeName::read("payee").unwrap(),
             bob.clone(),
             Method::Scanned,
             86_400,
@@ -625,7 +626,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             bob.clone(),
             Method::Scanned,
             86_399,
@@ -677,7 +678,7 @@ fn a_payee_added_again_keeps_what_was_approved_to_its_address() {
                 .add_payee(
                     &mut s,
                     &account,
-                    name.into(),
+                    PayeeName::read(name).unwrap(),
                     bytes,
                     Method::Scanned,
                     DAY,
@@ -719,7 +720,7 @@ fn a_payee_added_again_at_another_address_keeps_its_total() {
             .add_payee(
                 &mut s,
                 &account,
-                name.into(),
+                PayeeName::read(name).unwrap(),
                 support::hex(BOB),
                 Method::Scanned,
                 DAY,
@@ -885,7 +886,7 @@ fn enrolling_does_not_bring_a_pending_loosening_forward() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             86_400,
@@ -930,7 +931,7 @@ fn owner_scripts_are_refused_within_the_state_window() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             k22,
             Method::Scanned,
             86_400,
@@ -1028,7 +1029,7 @@ fn every_transition_writes_before_it_changes_or_releases() {
     let r = st.add_payee(
         &mut Broken,
         &account,
-        "bob".into(),
+        PayeeName::read("bob").unwrap(),
         bob.clone(),
         Method::Scanned,
         86_400,
@@ -1114,7 +1115,7 @@ fn a_cooling_off_loosened_during_the_hold_applies_once_in_effect() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             month,
@@ -1291,7 +1292,7 @@ fn a_phone_clock_set_back_cannot_backdate_a_new_payee() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::TypedAndConfirmed,
             86_400,
@@ -1536,7 +1537,7 @@ fn a_phone_clock_far_ahead_of_the_chain_dates_nothing() {
         b.state.add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             86_400,
@@ -1560,7 +1561,7 @@ fn a_phone_clock_far_ahead_of_the_chain_dates_nothing() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             86_400,
@@ -1584,7 +1585,7 @@ fn a_phone_clock_far_ahead_of_the_chain_dates_nothing() {
         b.state.add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             carol.clone(),
             Method::Scanned,
             86_400,
