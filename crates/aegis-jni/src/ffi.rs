@@ -282,6 +282,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appOpen<'l>(
     config: JByteArray<'l>,
     ledger: JByteArray<'l>,
     uptime: JavaTime,
+    boot: JString<'l>,
 ) -> jlong {
     // A document that cannot be read is not a fresh install: fail closed.
     let (c, l) = match (jbytes(&mut env, &config), jbytes(&mut env, &ledger)) {
@@ -297,7 +298,8 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appOpen<'l>(
         *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = "The phone's running time is not known.".into();
         return 0;
     };
-    guard(0, || match App::open_at(c.as_deref(), l.as_deref(), uptime) {
+    let boot = jstr(&mut env, &boot).unwrap_or_default();
+    guard(0, || match App::open_at(c.as_deref(), l.as_deref(), uptime, &boot) {
         Ok(app) => Box::into_raw(Box::new(Mutex::new(app))) as jlong,
         Err(e) => {
             *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = e;
