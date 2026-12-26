@@ -16,7 +16,11 @@ import java.io.File
 /** Aegis runs in [dir] already. */
 fun savedSmoke(dir: File) {
     val sets = File(System.getProperty("aegis.saved")).listFiles { f -> f.isDirectory }!!.sortedBy { it.name }
-    check(sets.size >= 5, "the files of ${sets.size} versions")
+    check(sets.size >= 6, "the files of ${sets.size} versions")
+    // The phone has been on since the story of the files began, 30 days.
+    val (boot, uptime) = Aegis.boot to Aegis.uptime
+    Aegis.boot = { "boot" }
+    Aegis.uptime = { 100 + 30 * 86_400L }
     val phone = object : ContextWrapper(null) {
         override fun getFilesDir(): File = dir
     }
@@ -52,11 +56,16 @@ fun savedSmoke(dir: File) {
             override fun getFilesDir(): File = store
         }, vault)
         check(c.get() == chain && c.head()?.tip == 200L, "${set.name}: the chain snapshot opens")
-        check(c.age(1_800_000_000) == 3600L && c.summary(1_800_000_000) == "Tip 200, synced 60 min ago", "${set.name}: and has its age")
+        // Before #717 it did not hold how long the phone had been on, so it may be over a day old.
+        val aged = c.head()?.boot != null
+        check(aged == (i >= 5) && c.age(1_800_000_000) == (if (aged) 3600L else Long.MAX_VALUE), "${set.name}: and has its age")
+        check(c.summary(1_800_000_000) == (if (aged) "Tip 200, synced 60 min ago" else "Chain data out of date. Sync again."), "${set.name}: and says it")
         // What the app adds when it stores a sync is in the newest set too.
         if (set == sets.last()) {
             check(c.put(JSONObject(chain).put("synced_at", 1_700_000_000)) == null, "${set.name}: the snapshot can be stored again")
             check(JSONObject(c.get()!!).keySet() == JSONObject(chain).keySet(), "${set.name}: the app stores the same fields. If not, add a set")
         }
     }
+    Aegis.boot = boot
+    Aegis.uptime = uptime
 }

@@ -12,6 +12,7 @@ refused payments and the chain snapshots with the app's Kotlin code (#725).
 | `3-d755b24` | 25 December 2026 | The first test APK that passed the release gate: nonces, reports, the wallet's history |
 | `4-f7ffee3` | 26 December 2026 | The last version before the timer (#706): `latest_seen`, `proven_keys` |
 | `5-ab3d09e` | 26 December 2026 | Payee scripts in the approvals, the timer, `verified` in a summary |
+| `6-sync-age` | 26 December 2026 | The age of a sync on the phone's own clock (#717): `began` in the snapshot |
 
 | File | What it is |
 | --- | --- |
@@ -43,7 +44,7 @@ meant:
 2. Write a new set, named with the next number and a word for the change:
 
    ```bash
-   AEGIS_NEW_SET=6-payee-notes cargo test -p aegis-jni --test saved_records newest
+   AEGIS_NEW_SET=7-payee-notes cargo test -p aegis-jni --test saved_records newest
    ```
 
 3. Add it to `SETS` in the test and to the table above.

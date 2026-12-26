@@ -124,7 +124,7 @@ fn chain(now: u64, spends: &[(u8, String)]) -> ChainInput {
 
 /// The life of one phone, in the order of its dates. Every set of files holds this.
 fn live() -> Saved {
-    let mut app = App::open_at(None, None, 100).unwrap();
+    let mut app = App::open_at(None, None, 100, "boot").unwrap();
     let on = |app: &mut App, t: u64| app.tick(100 + t - (NOW - 30 * DAY));
     let mut m = Mem::default();
     let id = |n, script, sats| txid_display(&payment(n, script, sats).1.txid());
@@ -192,11 +192,15 @@ fn snapshot(app: &App) -> String {
         txs: vec![WalletTx { txid: f.txid(), raw: f.serialize(), tx: f, height: Some(190), proof: None }],
     };
     let origin = ChainOrigin { account: account_tag(app.enroll.as_ref().unwrap()), window };
-    chain_encode(&s, &s.chain_state(window, Vec::new()), &s.spends(), &origin, NOW - HOUR, 1 << 20).unwrap()
+    let s = chain_encode(&s, &s.chain_state(window, Vec::new()), &s.spends(), &origin, NOW - HOUR, 1 << 20).unwrap();
+    // As ChainStore.put adds it, for a sync an hour ago.
+    let mut v: Value = serde_json::from_str(&s).unwrap();
+    v["began"] = json!({"boot": "boot", "uptime": 100 + 30 * DAY - HOUR});
+    v.to_string()
 }
 
 /// The sets of files, oldest first (data/saved/README.md).
-const SETS: [&str; 5] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e"];
+const SETS: [&str; 6] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e", "6-sync-age"];
 
 fn dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/saved")
@@ -256,7 +260,7 @@ fn the_newest_set_is_what_this_version_saves() {
 /// the timer (#706) that is weeks, so that counting them as waited would show.
 fn open(s: &Saved) -> (App, Mem, u64) {
     let up = if serde_json::from_slice::<Value>(&s.ledger).unwrap().get("timer").is_some() { 0 } else { 40 * DAY };
-    let app = App::open_at(Some(&s.config), Some(&s.ledger), up).unwrap();
+    let app = App::open_at(Some(&s.config), Some(&s.ledger), up, "boot").unwrap();
     (app, Mem(s.config.clone(), s.ledger.clone()), up)
 }
 
@@ -337,7 +341,7 @@ fn every_older_versions_records_open_and_every_action_works_on_them() {
         assert!(app.sync_plan().is_ok(), "{name}");
 
         // All of it was saved, and opens again.
-        let again = App::open_at(Some(&m.0), Some(&m.1), up + DAY).unwrap();
+        let again = App::open_at(Some(&m.0), Some(&m.1), up + DAY, "boot").unwrap();
         assert_eq!(again.view(t, t), app.view(t, t), "{name}");
     }
 }
@@ -348,10 +352,20 @@ fn every_older_versions_snapshot_opens() {
     for name in SETS {
         let s = set(name);
         let (mut app, mut m, up) = open(&s);
-        app.tick(up + DAY); // the payees' own wait is not what this is about
+        // Since #717 the age of a sync counts only while the phone stays on.
+        // Without that, it may be over a day old: only a new sync helps.
+        let aged = serde_json::from_str::<Value>(&s.chain).unwrap().get("began").is_some();
+        if aged {
+            app = App::open_at(Some(&s.config), Some(&s.ledger), 100 + 30 * DAY, "boot").unwrap();
+        } else {
+            app.tick(up + DAY); // the payees' own wait is not what this is about
+        }
         let c = app.chain(&s.chain, NOW).unwrap();
         ok(name, &app.observe_chain(&mut m, &c, NOW), "ok");
-        assert_eq!(app.check(&payment(8, ALICE.1, 15_000).0, &c, NOW, None)["decision"], "MATCH", "{name}");
+        let r = app.check(&payment(8, ALICE.1, 15_000).0, &c, NOW, None);
+        let old = json!(["Chain data is older than 24 hours. Sync and scan again."]);
+        let want = if aged { (json!("MATCH"), json!([])) } else { (json!("HOLD"), old) };
+        assert_eq!((&r["decision"], &r["findings"]), (&want.0, &want.1), "{name}");
         ok(name, &app.receive(&mut m, app.receive_chain(&s.chain, NOW).unwrap().as_ref(), NOW), "ok");
         // The history came with the third version. Without it nothing is built, and the reason is said.
         let b = json!({"payee": "Alice", "script": ALICE.1, "sats": 20_000, "fee_rate": "2", "use_committed": false, "again": true}).to_string();
