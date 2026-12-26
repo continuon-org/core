@@ -5,13 +5,16 @@
 # unproved  needs a proof before the candidate freeze, of its own or as part of its callers. This list may only get
 #           shorter. A new entry needs a reason after "  # ".
 
+proved    chain_work                      core_types::asert::asert_next_target
 proved    chain_work                      core_types::asert::compress
 proved    chain_work                      core_types::asert::expand
+proved    chain_work                      core_types::chainwork::block_work
+proved    chain_work                      core_types::chainwork::{ChainWork}::checked_add
+proved    outworks                        core_types::chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp
 proved    link,chain_work,connect         core_types::codec::{impl Wire for BlockHeader}::read
 proved    connect                         core_types::emission::subsidy_at_height
 proved    link                            core_types::merkle::domain_merkle_root
-proved    chain_work                      core_types::u256::{U256}::div_rem
-unproved  chain_work                      core_types::asert::asert_next_target
+proved    chain_work                      core_types::timestamps::timestamp_valid
 unproved  connect                         core_types::block::body_weight_valid
 unproved  chain_work                      core_types::block::check_header
 unproved  chain_work                      core_types::block::check_unmined_header
@@ -28,10 +31,6 @@ unproved  chain_work                      core_types::chain_rules::header_contex
 unproved  link                            core_types::chain_rules::link
 unproved  outworks                        core_types::chain_rules::outworks
 unproved  chain_work                      core_types::chain_rules::parent_and_times
-unproved  chain_work                      core_types::chainwork::block_work
-unproved  chain_work                      core_types::chainwork::{ChainWork}::checked_add
-unproved  outworks                        core_types::chainwork::{impl Ord for ChainWork}::cmp
-unproved  outworks                        core_types::chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp
 unproved  link,chain_work,connect         core_types::codec::Wire::decode
 unproved  link,chain_work,connect         core_types::codec::Wire::encode
 unproved  link,chain_work                 core_types::codec::block_id
@@ -125,16 +124,8 @@ unproved  connect                         core_types::spend::name_inputs
 unproved  connect                         core_types::spend::take_inputs
 unproved  connect                         core_types::spend::total_in
 unproved  connect                         core_types::spend::total_out
-unproved  chain_work                      core_types::timestamps::mtp11
-unproved  chain_work                      core_types::timestamps::timestamp_valid
-unproved  chain_work                      core_types::u256::checked_add_limbs
-unproved  chain_work,outworks             core_types::u256::cmp_limbs
-unproved  chain_work                      core_types::u256::{U256}::checked_add
-unproved  chain_work                      core_types::u256::{U256}::checked_sub
+unproved  chain_work                      core_types::u256::cmp_limbs
 unproved  chain_work                      core_types::u256::{U256}::from_be_bytes
-unproved  chain_work                      core_types::u256::{U256}::mul_wide
-unproved  chain_work                      core_types::u256::{U256}::shl
-unproved  chain_work                      core_types::u256::{U256}::shr
 unproved  chain_work                      core_types::u256::{impl Ord for U256}::cmp
 unproved  chain_work                      core_types::u256::{impl PartialOrd<U256> for U256}::partial_cmp
 unproved  connect                         core_types::weight::block_weight

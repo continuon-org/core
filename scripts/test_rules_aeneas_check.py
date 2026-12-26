@@ -660,14 +660,14 @@ class RuleFunctions(unittest.TestCase):
         # A proved function that the list still calls unproved, and one that it leaves out.
         listed = tmp / "verification/rule-functions.txt"
         text = rule_functions.LIST.read_text(encoding="utf-8")
-        [proved] = [line for line in text.splitlines() if line.startswith("proved") and "div_rem" in line]
+        [proved] = [line for line in text.splitlines() if line.startswith("proved") and line.endswith("::timestamp_valid")]
         [gone] = [line for line in text.splitlines() if line.endswith("::outworks")]
         listed.write_text(text.replace(proved, proved.replace("proved  ", "unproved", 1)).replace(gone + "\n", ""),
                           encoding="utf-8")
         self.assertEqual(rule_functions.problems(tmp), [
             "core_types::chain_rules::outworks is a rule function that is not in rule-functions.txt",
             "core_types::chain_rules::planted is a rule function that is not in rule-functions.txt",
-            "core_types::u256::{U256}::div_rem is proved and reached by chain_work, not as rule-functions.txt says"])
+            "core_types::timestamps::timestamp_valid is proved and reached by chain_work, not as rule-functions.txt says"])
         # Methods that the compiler normally writes. Without the refusal, they would be missing from the list.
         rules.write_text(source, encoding="utf-8")
         codec = tmp / CRATE / "src/codec.rs"

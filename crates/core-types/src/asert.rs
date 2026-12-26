@@ -3,8 +3,10 @@
 //!
 //! All arithmetic is total, integer-only and identical in debug and release builds.
 //!
-//! Status: admitted under `ARCHITECTURE.md` section 8(a) (`lean/consensus-registry.yaml`).
-//! `AsertSpec.lean` specifies a Lean model of these functions; CI compares the two on test vectors.
+//! Status: admitted under `ARCHITECTURE.md` section 8(a) (`lean/consensus-registry.yaml`). For every
+//! input, `verification/rules-aeneas` proves that the Lean translation of this module gives the
+//! results of `asertNextTarget`, `expand` and `compress` in the locked specs. That proof trusts the
+//! translator. CI also compares the compiled code with them on test vectors.
 
 use crate::u256::U256;
 
@@ -79,14 +81,20 @@ pub fn asert_next_target(anchor: &U256, height_delta: u64, time_delta: i64) -> O
     }
 
     // Step 1: drift = time_delta - T * height_delta in signed >= 128-bit arithmetic.
-    let drift = i128::from(time_delta) - TARGET_SPACING_SECS * i128::from(height_delta);
+    let drift = i128::from(time_delta) - TARGET_SPACING_SECS * height_delta as i128;
 
-    // Step 2: Euclidean division by H = 172,800 so 0 <= r < H even when drift < 0.
-    let q = drift.div_euclid(ASERT_HALF_LIFE_SECS);
-    let r = drift.rem_euclid(ASERT_HALF_LIFE_SECS) as u128;
+    // Step 2: Euclidean division by H = 172,800 so 0 <= r < H even when drift < 0. `/` rounds
+    // towards zero. (The translator to Lean has no model for `div_euclid`, and a wrong one for a
+    // signed `%`: it does not know that `i128::MIN % -1` panics.)
+    let mut q = drift / ASERT_HALF_LIFE_SECS;
+    let mut r = drift - q * ASERT_HALF_LIFE_SECS;
+    if r < 0 {
+        q -= 1;
+        r += ASERT_HALF_LIFE_SECS;
+    }
 
     // Step 3: frac = floor(r * 2^16 / H) in [0, 65,535].
-    let frac = (r * ASERT_RADIX) / (ASERT_HALF_LIFE_SECS as u128);
+    let frac = (r as u128 * ASERT_RADIX) / (ASERT_HALF_LIFE_SECS as u128);
 
     // Step 4: aserti3-2d cubic polynomial in [65,536, 131,071].
     let poly = ASERT_RADIX
@@ -104,22 +112,17 @@ pub fn asert_next_target(anchor: &U256, height_delta: u64, time_delta: i64) -> O
 
     // Steps 6 and 7: shift by q (saturating at MAX_TARGET before U256 can lose high bits)
     // and clamp into [MIN_TARGET, MAX_TARGET].
-    let shifted = match u128::try_from(q) {
-        Ok(pos_q) => match u8::try_from(pos_q) {
-            Ok(shift) => {
-                let (hi, lo) = scaled.mul_wide(&U256::ONE.shl(u32::from(shift)));
-                if hi != U256::ZERO {
-                    MAX_TARGET
-                } else {
-                    lo
-                }
-            }
-            Err(_) => MAX_TARGET,
-        },
-        Err(_) => {
-            let shift = u32::try_from(-q).unwrap_or(u32::MAX);
-            scaled.shr(shift)
+    let shifted = if q >= 0 {
+        // `scaled >= 1`, so shifting by 255 or more always ends above MAX_TARGET.
+        let (high, low) = scaled.mul_wide(&U256::ONE.shl(q.min(255) as u32));
+        if high == U256::ZERO {
+            low
+        } else {
+            MAX_TARGET
         }
+    } else {
+        // `shr` gives zero from 256 up.
+        scaled.shr((-q).min(256) as u32)
     };
     Some(shifted.clamp(MIN_TARGET, MAX_TARGET))
 }
@@ -214,6 +217,7 @@ mod kani_proofs {
     ///
     /// Bounded: any anchor, but only the listed whole half-lives, where the cubic is exactly 1.
     /// For times in between, see `asert_between_half_lives_scales_and_rounds_down`.
+    /// `verification/rules-aeneas` proves every other case (`next_target_matches`).
     #[kani::proof]
     #[kani::unwind(33)]
     fn asert_whole_half_lives_are_shifts() {
