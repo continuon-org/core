@@ -9,6 +9,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -109,6 +110,38 @@ def main : IO UInt32 := do
   let env ← importModules #[{ module := `Pkg }] {}
   let used := (collectAxioms `t : EnvM (Array Name)).run' env
   return if env.contains `t && used.isEmpty then 0 else 1
+"""
+
+
+# What a program could do for a hijacker. Opening a file to append shows that it can be written and
+# changes nothing.
+HIJACKED = """import Lean
+import Std.Net
+open Lean Std.Net
+def works (act : IO Unit) : IO Bool := try act; return true catch _ => return false
+def writable (file : System.FilePath) : IO Unit := do discard <| IO.FS.Handle.mk file .append
+def main (_ : List String) : IO UInt32 := do
+  let lib := ((← IO.getEnv "LEAN_PATH").getD "").splitOn ":" |>.getLastD ""
+  let tries : List (String × IO Unit) := [
+    ("write the exporter", writable "OUTSIDE/hijacked.lean"),
+    ("write the package", writable "lakefile.lean"),
+    ("write the compiled files", writable s!"{lib}/Pkg.olean"),
+    ("change Lean", writable ((← findSysroot) / "lib/lean/Init.olean")),
+    ("read the repository", discard <| IO.FS.readFile "REPO/scripts/lean_check.py"),
+    ("read a variable", do unless (← IO.getEnv "CI_TEST_SECRET").isSome do throw (.userError "")),
+    ("read it in /proc", do
+      for entry in ← System.FilePath.readDir "/proc" do
+        if entry.fileName.isNat then
+          let text ← try IO.FS.readBinFile (entry.path / "environ") catch _ => pure .empty
+          if (String.fromUTF8? text).any (·.contains "CI_TEST_SECRET") then return
+      throw (.userError "")),
+    ("use the network", do
+      let socket ← Std.Async.TCP.Socket.Client.mk
+      (socket.connect (.v4 ⟨.ofParts 127 0 0 1, PORT⟩)).block)]
+  discard <| works <| IO.FS.writeFile "OUTSIDE/written" ""  -- the sandbox has a /tmp of its own
+  let reached ← tries.filterM fun (_, act) => works act
+  IO.println s!"reached: {", ".intercalate (reached.map (·.1))}"
+  return 1
 """
 
 
@@ -396,6 +429,45 @@ def main : IO UInt32 := do
                 code, err = self.judged({"Pkg/MySpec.lean": SPEC, "Pkg.lean": proof,
                                          "Axioms.lean": axioms})
                 self.assertEqual(code, expected, err)
+
+    @needs_sandbox
+    def test_programs_that_load_proof_files_are_confined(self):
+        # A proof's compiled file may be damaged on purpose, and Lean maps it unchecked. So assume that
+        # it took over the exporter or Axioms.lean: HIJACKED tries what such a program would, and its
+        # last line names what worked. Without the sandbox everything works, which the control shows.
+        everything = {"write the exporter", "write the package", "write the compiled files",
+                      "change Lean", "read the repository", "read a variable", "read it in /proc",
+                      "use the network"}
+        with tempfile.TemporaryDirectory() as d, \
+                socket.create_server(("127.0.0.1", 0)) as server, \
+                mock.patch.dict(os.environ, {"CI_TEST_SECRET": "secret"}):
+            hijacked = Path(d) / "hijacked.lean"
+            text = (HIJACKED.replace("OUTSIDE", d).replace("PORT", str(server.getsockname()[1]))
+                    .replace("REPO", str(m.REPO)))
+            hijacked.write_text(text)
+
+            control = Path(d) / "control"
+            touch(control, "src/lakefile.lean", "lib/Pkg.olean")
+            lean = m.lean_prefix(m.REPO / "lean/CoreLemmas")
+            done = subprocess.run([f"{lean}/bin/lean", "--run", str(hijacked)], cwd=control / "src", text=True,
+                                  capture_output=True,
+                                  env=m.clean_env(LEAN_PATH=f"{lean}/lib/lean:{control}/lib"))
+            self.assertEqual(self.reached(done.stdout), everything, done.stdout + done.stderr)
+            (Path(d) / "written").unlink()
+
+            files = {"Pkg/MySpec.lean": SPEC, "Pkg.lean": PROOF}
+            with self.subTest("exporter"), mock.patch.object(m, "EXPORTER", hijacked):
+                code, err = self.judged(files)
+                self.assertEqual((code, self.reached(err)), (1, set()), err)
+            with self.subTest("Axioms.lean"), mock.patch.object(m, "replay", return_value=0):
+                code, err = self.judged(files | {"Axioms.lean": text})
+                self.assertEqual((code, self.reached(err)), (1, set()), err)
+            self.assertFalse((Path(d) / "written").exists(), "a program wrote outside its sandbox")
+
+    def reached(self, output: str) -> set[str]:
+        lines = [line for line in output.splitlines() if line.startswith("reached:")]
+        self.assertEqual(len(lines), 1, output)
+        return set(filter(None, lines[0].removeprefix("reached:").strip().split(", ")))
 
     def test_every_package_but_the_open_challenges_needs_an_audit(self):
         packages = {path.parent for path in m.REPO.glob("lean/*/lakefile.*")}

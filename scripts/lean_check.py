@@ -33,7 +33,11 @@ python3 -I scripts/test_lean_check.py
 So a proof file can still forge its own .olean, but not one in which a theorem that
 Axioms.lean lists is missing, unproved or about another statement. That assumes a well-formed
 file: Lean maps an .olean without checking its layout. The damaged ones tried so far crashed the
-exporter, which fails the check.
+exporter, which fails the check. If one took over the program that loads it, that program could
+still print a false export or exit 0 for a false audit, so this check is not proof against such a
+file. But it could not reach the runner or the later steps: the exporter and Axioms.lean run in a
+sandbox that can only read the files checked here, sees neither the repository nor the caller's
+environment, and has no network (run_on_tree).
 Library modules are replayed in one export. Each lean_exe root is replayed in
 an export of its own, restricted to its proofs (theorems, axioms, and Prop-typed
 definitions; skipped if it has none), because every root defines `main`. So declaring a module as an
@@ -52,7 +56,7 @@ coverage assumes the default layout. lean_export.lean refuses unsafe,
 @[extern] and @[implemented_by] constants, which the checkers never see,
 except the shape of Lean's generated `I.ctorIdx` / `I.ctorIdx._impl` pair.
 Prints one Markdown table row: package, coverage, result, wall time and peak
-RSS of the largest child process.
+RSS of the largest child process outside the sandboxes.
 """
 import argparse
 import difflib
@@ -351,12 +355,12 @@ def lean_prefix(cwd: Path) -> str:
                           stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
-def clean_tree(pkg: Path, mods: list[Path], root: Path) -> tuple[Path, dict[str, str]]:
+def clean_tree(pkg: Path, mods: list[Path], root: Path) -> Path:
     """Copy the package's sources below root and gather its compiled modules there.
 
-    Returns the copied package and an environment in which Lean finds the toolchain's modules
-    first, then the locked modules as compiled here from source, then the others as pkg/.lake
-    has them.
+    Returns the copied package. root/lib holds the locked modules as compiled here from source,
+    and the others as pkg/.lake has them. run_on_tree starts Lean with the toolchain's modules
+    first and these after them.
     """
     pkgs = [pkg.resolve(), *dependencies(pkg)]
     clean, lib = root / "src", root / "lib"
@@ -385,8 +389,32 @@ def clean_tree(pkg: Path, mods: list[Path], root: Path) -> tuple[Path, dict[str,
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(file, dest)
 
-    lean = lean_prefix(clean / pkgs[0].name)
-    return clean / pkgs[0].name, clean_env(LEAN_PATH=f"{lean}/lib/lean{os.pathsep}{lib}")
+    return clean / pkgs[0].name
+
+
+def run_sandboxed(command: list[str], lean: str, cwd: Path, binds: list[str],
+                  env: dict[str, str] | None = None, **options) -> subprocess.CompletedProcess:
+    """subprocess.run in a bwrap sandbox that sees only system programs, the toolchain and `binds`.
+
+    The command gets none of the caller's variables. Neither does bwrap, because the command can read
+    those of bwrap in /proc/1/environ.
+    """
+    box = ["bwrap", "--unshare-all", "--cap-drop", "ALL", "--die-with-parent", "--new-session",
+           "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", "/usr", "/usr",
+           "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+           "--ro-bind", lean, lean, *binds, "--chdir", str(cwd)]
+    env = {"PATH": f"{lean}/bin:/usr/bin", "HOME": "/tmp", "LAKE_NO_CACHE": "true",
+           "LAKE_ARTIFACT_CACHE": "false"} | (env or {})
+    return subprocess.run([*box, *command], env=env, stdin=subprocess.DEVNULL, **options)
+
+
+def run_on_tree(root: Path, cwd: Path, *args: str, binds: tuple[str, ...] = (),
+                **options) -> subprocess.CompletedProcess:
+    """`lean --run` in the sandbox, on the clean tree below root, which it can only read."""
+    lean = os.path.realpath(lean_prefix(cwd))
+    path = f"{lean}/lib/lean{os.pathsep}{root / 'lib'}"
+    return run_sandboxed([f"{lean}/bin/lean", "--run", *args], lean, cwd,
+                         ["--ro-bind", str(root), str(root), *binds], {"LEAN_PATH": path}, **options)
 
 
 def needs_audit(pkg: Path) -> bool:
@@ -398,18 +426,19 @@ def needs_audit(pkg: Path) -> bool:
 def judge(pkg: Path, libs: list[Path], exes: list[Path], paranoid: bool) -> int:
     """Replay the package and run its Axioms.lean, both on a clean tree."""
     with tempfile.TemporaryDirectory() as d:
-        clean, env = clean_tree(pkg, libs + exes, Path(d).resolve())
-        code = replay(clean, env, libs, exes, paranoid)
+        root = Path(d).resolve()
+        clean = clean_tree(pkg, libs + exes, root)
+        code = replay(clean, root, libs, exes, paranoid)
         if not (clean / "Axioms.lean").is_file():
             if needs_audit(pkg):
                 raise ValueError("no Axioms.lean in the package's own folder, so nothing checks its axioms")
         elif code == 0:
-            axioms = subprocess.run(["lean", "--run", "Axioms.lean"], cwd=clean, env=env, text=True,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            axioms = run_on_tree(root, clean, "Axioms.lean", text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             code = axioms.returncode
             if code:
                 print(axioms.stdout[-4000:], file=sys.stderr)
-        return code or compare_vectors(pkg, Path(d).resolve() / "vectors")
+        return code or compare_vectors(pkg, root / "vectors")
 
 
 def compare_vectors(pkg: Path, root: Path) -> int:
@@ -442,12 +471,8 @@ def compare_vectors(pkg: Path, root: Path) -> int:
                    "test values: a proof could change what it prints")
         cwd = tree / pkgs[0].name
         lean = os.path.realpath(lean_prefix(cwd))
-        sandbox = ["bwrap", "--unshare-all", "--die-with-parent", "--dev", "/dev", "--proc", "/proc",
-                   "--tmpfs", "/tmp", "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
-                   "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-                   "--ro-bind", lean, lean, "--bind", str(tree), str(tree), "--chdir", str(cwd)]
-        done = subprocess.run([*sandbox, f"{lean}/bin/lake", "exe", name], stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, env=clean_env(PATH=f"{lean}/bin:/usr/bin"))
+        done = run_sandboxed([f"{lean}/bin/lake", "exe", name], lean, cwd, ["--bind", str(tree), str(tree)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         committed = (REPO / "vectors" / file).read_bytes()
         if done.returncode:
             print(f"{name} failed:", done.stderr.decode(errors="replace")[-4000:], file=sys.stderr)
@@ -462,7 +487,7 @@ def compare_vectors(pkg: Path, root: Path) -> int:
     return code
 
 
-def replay(pkg: Path, env: dict[str, str], libs: list[Path], exes: list[Path],
+def replay(pkg: Path, root: Path, libs: list[Path], exes: list[Path],
            paranoid: bool) -> int:
     """Replay the library modules together, then the theorems of each executable root.
 
@@ -474,18 +499,18 @@ def replay(pkg: Path, env: dict[str, str], libs: list[Path], exes: list[Path],
     groups = ([([module_name(rel) for rel in libs], False)] if libs else []) + \
         [([module_name(rel)], True) for rel in exes]
     for names, thms_only in groups:
-        code = replay_group(pkg, env, ["/".join(name) for name in names], thms_only, paranoid)
+        code = replay_group(pkg, root, ["/".join(name) for name in names], thms_only, paranoid)
         if code:
             return code
     return 0
 
 
-def replay_group(pkg: Path, env: dict[str, str], names: list[str], thms_only: bool,
+def replay_group(pkg: Path, root: Path, names: list[str], thms_only: bool,
                  paranoid: bool) -> int:
     flag = ["--theorems-only"] if thms_only else []
     with tempfile.NamedTemporaryFile(suffix=".ndjson") as export:
-        code = subprocess.run(["lean", "--run", str(EXPORTER), *flag, "--", *names],
-                              cwd=pkg, env=env, stdout=export).returncode
+        code = run_on_tree(root, pkg, str(EXPORTER), *flag, "--", *names, stdout=export,
+                           binds=("--ro-bind", str(EXPORTER), str(EXPORTER))).returncode
         if code:  # `lean --run` reports errors on stdout
             print(Path(export.name).read_text()[:4000], file=sys.stderr)
             return code
