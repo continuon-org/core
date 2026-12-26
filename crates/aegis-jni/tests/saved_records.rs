@@ -124,7 +124,8 @@ fn chain(now: u64, spends: &[(u8, String)]) -> ChainInput {
 
 /// The life of one phone, in the order of its dates. Every set of files holds this.
 fn live() -> Saved {
-    let mut app = App::open(None, None).unwrap();
+    let mut app = App::open_at(None, None, 100).unwrap();
+    let on = |app: &mut App, t: u64| app.tick(100 + t - (NOW - 30 * DAY));
     let mut m = Mem::default();
     let id = |n, script, sats| txid_display(&payment(n, script, sats).1.txid());
     let t = NOW - 30 * DAY;
@@ -138,12 +139,14 @@ fn live() -> Saved {
         let r = app.confirm(m, &payment(n, to.1, sats).0, &chain(t, &[]), t, intended);
         assert_eq!(r["result"], want, "{r}");
     };
+    on(&mut app, NOW - 3 * DAY);
     // Three days ago: 1 is confirmed on chain since, and 2 was replaced there.
     pay(&mut app, &mut m, 1, ALICE, 50_000, NOW - 3 * DAY, "show");
     pay(&mut app, &mut m, 2, ALICE, 30_000, NOW - 3 * DAY, "show");
     let spent = [(1, id(1, ALICE.1, 50_000)), (2, "ab".repeat(32))];
     let r = app.observe_chain(&mut m, &chain(NOW - 2 * DAY, &spent), NOW - 2 * DAY);
     assert_eq!(r["result"], "ok", "{r}");
+    on(&mut app, NOW - 5 * HOUR);
     // Today: 3 is shown to the signer, 4 also comes back signed.
     pay(&mut app, &mut m, 3, ALICE, 20_000, NOW - 5 * HOUR, "show");
     pay(&mut app, &mut m, 4, ALICE, 15_000, NOW - 5 * HOUR, "show");
@@ -151,6 +154,7 @@ fn live() -> Saved {
     assert_eq!(r["decision"], "MATCH", "{r}");
     // A new payee, whose payments wait: 5 on hold, 6 cancelled.
     let t = NOW - 2 * HOUR;
+    on(&mut app, t);
     assert_eq!(app.add_payee(&mut m, "Bob", BOB.0, Method::TypedAndConfirmed, DAY, t, t - HOUR, UNUSED)["result"], "ok");
     pay(&mut app, &mut m, 5, BOB, 10_000, t, "held");
     pay(&mut app, &mut m, 6, BOB, 12_000, t, "held");

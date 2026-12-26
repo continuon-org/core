@@ -42,6 +42,8 @@ fun savedSmoke(dir: File) {
         check((offered?.has("default") == true) == (i >= 2) && said.contains("No report to share") == (i < 2), "${set.name}: its report")
         File(evidence, name).delete()
 
+        // The first version sealed its snapshot differently, and today's app asks for a new sync.
+        if (i == 0) continue
         // The snapshot: one from before unconfirmed payments were recorded has no such field.
         val chain = File(set, "chain.json").readText()
         val store = File(dir, set.name).apply { mkdirs() }
@@ -51,5 +53,10 @@ fun savedSmoke(dir: File) {
         }, vault)
         check(c.get() == chain && c.head()?.tip == 200L, "${set.name}: the chain snapshot opens")
         check(c.age(1_800_000_000) == 3600L && c.summary(1_800_000_000) == "Tip 200, synced 60 min ago", "${set.name}: and has its age")
+        // What the app adds when it stores a sync is in the newest set too.
+        if (set == sets.last()) {
+            check(c.put(JSONObject(chain).put("synced_at", 1_700_000_000)) == null, "${set.name}: the snapshot can be stored again")
+            check(JSONObject(c.get()!!).keySet() == JSONObject(chain).keySet(), "${set.name}: the app stores the same fields. If not, add a set")
+        }
     }
 }

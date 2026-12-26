@@ -26,9 +26,13 @@ and the backup check in the first, and the check of the signed payment in the
 first two. The wrapper of `refused.json` (`time`, `why`, `psbt`, `summary`) is
 by hand, as `MainActivity.saveEvidence` writes it in all of them.
 
-Everything uses published test keys. The settings of the chain source and the
-container of the sealed files have not changed since they exist, so they have
-no set of their own.
+Everything uses published test keys, on a mainnet account. From the second set
+on, the app itself takes only test networks.
+
+The settings of the chain source and the container of the sealed files have not
+changed since they exist, so they have no set of their own. The one exception
+is `chain.sealed` of the first app: today's app does not open it, and asks for
+a new sync.
 
 ## When the phone saves something new
 
@@ -43,6 +47,10 @@ meant:
    ```
 
 3. Add it to `SETS` in the test and to the table above.
+
+A field that the app's Kotlin code adds is not in what Rust writes. For the
+chain snapshot, the desktop smoke test notices one (`ChainStore.put`). Add it by
+hand to `snapshot` in `saved_records.rs`, then write the new set.
 
 Never change or delete an older set. If a test fails on one, the new code
 misreads the records of phones that are in use.
