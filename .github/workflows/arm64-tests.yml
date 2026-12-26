@@ -9,15 +9,22 @@ on:
       - main
     paths-ignore:
       - "**.md"
+  # The merge queue's bot starts the runs above, so GitHub mails nobody when one fails. It does
+  # mail a failed scheduled run, to the person who last changed the cron line.
+  schedule:
+    - cron: "53 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One run at a time. While one runs, only the newest commit waits, so a busy day on main can't
-# fill the organization's runners.
+# This job needs no cache, and what it saved there could reach G3's builds.
+cache-mode: none
+
+# One run at a time for each trigger. While one runs, only the newest commit waits, so a busy day
+# on main can't fill the organization's runners, and no push replaces the daily run.
 concurrency:
-  group: arm64-tests-${{ github.ref }}
+  group: arm64-tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
