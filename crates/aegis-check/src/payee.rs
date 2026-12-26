@@ -4,7 +4,9 @@
 //! text they were given.
 
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
+
+use unicode_normalization::UnicodeNormalization;
 
 use crate::address::{address, decode_address, grouped, Network};
 use crate::rules::Bytes;
@@ -112,28 +114,37 @@ const PHRASES: [&str; 4] = [
 ];
 
 impl PayeeName {
-    /// Spaces around the name are dropped.
+    /// Spaces around the name are dropped. An accented letter can be written
+    /// ready-made or as a letter and its accent: both give the same name (NFC).
     pub fn read(text: &str) -> Result<Self, NameError> {
-        let name = text.trim_matches(' ');
+        let text = text.trim_matches(' ');
+        // No letter is written with more than four characters.
+        if text.chars().count() > 4 * MAX_NAME {
+            return Err(NameError::TooLong);
+        }
+        if let Some(c) = text.chars().find(|c| !allowed(*c)) {
+            return Err(NameError::Character(c));
+        }
+        let name: String = text.nfc().collect();
         if name.chars().count() > MAX_NAME {
             return Err(NameError::TooLong);
         }
         let mut marks = 0;
-        for (i, c) in name.chars().enumerate() {
+        for (i, c) in name.nfd().enumerate() {
             // One letter may carry two accents, and an accent needs a letter.
             marks = if is_accent(c) { marks + 1 } else { 0 };
-            if !allowed(c) || marks > 2 || (i == 0 && is_accent(c)) {
+            if marks > 2 || (i == 0 && is_accent(c)) {
                 return Err(NameError::Character(c));
             }
         }
-        let f = folded(name);
+        let f = folded(&name);
         if f.is_empty() {
             return Err(NameError::Empty);
         }
         if LABELS.contains(&f.as_str()) || PHRASES.iter().any(|p| f.contains(p)) {
             return Err(NameError::Label);
         }
-        Ok(Self(name.to_string()))
+        Ok(Self(name))
     }
 
     pub fn as_str(&self) -> &str {
@@ -212,7 +223,7 @@ fn allowed(c: char) -> bool {
 
 /// The name reduced to the shapes of its letters and digits.
 fn folded(name: &str) -> String {
-    name.chars()
+    name.nfc()
         .flat_map(char::to_lowercase)
         .filter(|c| c.is_alphanumeric())
         .map(|c| match c {

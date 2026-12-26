@@ -45,7 +45,7 @@ fn ordinary_names_are_taken_as_they_are() {
         "Alice",
         "O'Neill & Sons, Ltd.",
         "René’s café – Zürich",
-        "Rene\u{301}",
+        "Nguyễn Thị Huế",
         "Changelly",
         "Coffee",
         "bitcoin",
@@ -61,10 +61,28 @@ fn ordinary_names_are_taken_as_they_are() {
     ] {
         assert_eq!(PayeeName::read(name).unwrap().as_str(), name);
     }
+    // The two ways to write an accented letter give one name.
+    assert_eq!(
+        PayeeName::read("Rene\u{301}").unwrap().as_str(),
+        "Ren\u{e9}"
+    );
     assert_eq!(PayeeName::read("  Alice ").unwrap().as_str(), "Alice");
     assert_eq!(shown("Alice"), "Alice");
     // Right-to-left names keep to themselves, so the amount beside them stays put.
     assert_eq!(shown("דוד"), "\u{2068}דוד\u{2069}");
+}
+
+/// What is stored is a name the rule takes, unchanged, and shows without quotes.
+#[test]
+fn a_name_read_again_stays_the_same() {
+    for c in '\0'..=char::MAX {
+        for text in [format!("Al{c}"), format!("Al{c}{c}")] {
+            if let Ok(n) = PayeeName::read(&text) {
+                assert_eq!(PayeeName::read(n.as_str()).as_ref(), Ok(&n), "{c:?}");
+                assert!(!shown(n.as_str()).starts_with("Payee"), "{c:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -144,6 +162,12 @@ fn a_name_holds_nothing_hidden_and_no_line_break() {
     }
     assert!(PayeeName::read(&"é".repeat(MAX_NAME)).is_ok());
     assert_eq!(
+        PayeeName::read(&"e\u{301}".repeat(MAX_NAME))
+            .unwrap()
+            .as_str(),
+        "\u{e9}".repeat(MAX_NAME)
+    );
+    assert_eq!(
         PayeeName::read(&"é".repeat(MAX_NAME + 1)),
         Err(NameError::TooLong)
     );
@@ -191,6 +215,12 @@ fn names_that_look_the_same_are_found() {
         ("Bob 10", "Bob lO"),
         ("Bob Ltd", "Bob Ltd."),
         ("ABC", "\u{410}\u{412}\u{421}"),
+        // One spelling with a ready-made letter, one with its parts.
+        ("Ren\u{e9}", "Rene\u{301}"),
+        ("Rene\u{301}", "Ren\u{e9}"),
+        ("\u{ac00}", "\u{1100}\u{1161}"),
+        ("\u{9cb}", "\u{9c7}\u{9be}"),
+        ("\u{f900}", "\u{8c48}"),
     ] {
         assert!(like(a, b), "{a} {b}");
     }
