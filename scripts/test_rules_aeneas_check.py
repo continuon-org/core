@@ -20,7 +20,8 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO_ROOT / "scripts"))
+sys.path[:0] = [str(REPO_ROOT / "scripts"), str(REPO_ROOT / "verification")]
+import rule_functions  # noqa: E402
 from check_review_passes import G1_GLOBS, matches  # noqa: E402
 
 PACKAGE = "verification/rules-aeneas"
@@ -595,6 +596,58 @@ class Audit(unittest.TestCase):
                                 cwd=REPO_ROOT / PACKAGE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.assertEqual(result.returncode, status, result.stdout)
         return result.stdout
+
+
+@unittest.skipUnless(shutil.which("charon") or os.environ.get("GITHUB_JOB") == "prove", "needs Charon")
+class RuleFunctions(unittest.TestCase):
+    """verification/rule-functions.txt has every function that the rules reach and that has no proof (#735).
+    docs/rust-rule-coverage.md rests on it. test_rust_rule_coverage.py checks that page without these tools."""
+
+    def test_the_list_is_what_charon_finds(self) -> None:
+        self.assertEqual(rule_functions.problems(REPO_ROOT), [])
+
+    def test_a_wrong_list_is_refused(self) -> None:
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        for folder in (CRATE, PACKAGE):
+            shutil.copytree(REPO_ROOT / folder, tmp / folder, ignore=shutil.ignore_patterns(".lake", "target"))
+        # The workspace with one member, so that Cargo does not ask for the other crates.
+        workspace = (REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+        workspace = re.sub(r"(?s)\bmembers = \[.*?\]", f'members = ["{CRATE}"]', workspace)
+        (tmp / "Cargo.toml").write_text(workspace, encoding="utf-8")
+        (tmp / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "core-types"\nversion = "0.1.0"\n',
+                                        encoding="utf-8")
+        # A new function in the rule code.
+        rules = tmp / CRATE / "src/chain_rules.rs"
+        source = rules.read_text(encoding="utf-8")
+        call = "        parent: header.prev_hash,\n"
+        self.assertEqual(source.count(call), 1)
+        rules.write_text(source.replace(call, "        parent: planted(header.prev_hash),\n")
+                         + "\nfn planted(id: Hash32) -> Hash32 {\n    id\n}\n", encoding="utf-8")
+        # A proved function that the list still calls unproved, and one that it leaves out.
+        listed = tmp / "verification/rule-functions.txt"
+        text = rule_functions.LIST.read_text(encoding="utf-8")
+        [proved] = [line for line in text.splitlines() if line.startswith("proved") and "div_rem" in line]
+        [gone] = [line for line in text.splitlines() if line.endswith("::outworks")]
+        listed.write_text(text.replace(proved, proved.replace("proved  ", "unproved", 1)).replace(gone + "\n", ""),
+                          encoding="utf-8")
+        self.assertEqual(rule_functions.problems(tmp), [
+            "core_types::chain_rules::outworks is a rule function that is not in rule-functions.txt",
+            "core_types::chain_rules::planted is a rule function that is not in rule-functions.txt",
+            "core_types::u256::{U256}::div_rem is proved and reached by chain_work, not as rule-functions.txt says"])
+        # Methods that the compiler normally writes. Without the refusal, they would be missing from the list.
+        rules.write_text(source, encoding="utf-8")
+        codec = tmp / CRATE / "src/codec.rs"
+        source = codec.read_text(encoding="utf-8")
+        eq = "impl PartialEq for OutPoint {\n    fn eq(&self, other: &Self) -> bool {\n        self.txid == other.txid\n    }\n}\n"
+        struct = re.search(r"#\[derive\(([^)]*)\)\]\npub struct OutPoint \{", source)
+        traits = ", ".join(t for t in struct[1].split(", ") if t != "PartialEq")
+        by_hand = source.replace(struct[0], struct[0].replace(struct[1], traits)) + "\n"
+        for planted, message in ((eq, "written by hand.*eq"), ("#[automatically_derived]\n" + eq, "automatically_derived")):
+            with self.subTest(message=message):
+                codec.write_text(by_hand + planted, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    rule_functions.problems(tmp)
 
 
 if __name__ == "__main__":
