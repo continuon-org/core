@@ -1,0 +1,156 @@
+# Which rule code is proved
+
+A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function.
+
+**No method is proved as a whole yet.** 6 of the 138 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
+
+This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-coverage.md) lists the Lean definition of each rule. Vectors, random blocks and Kani also test this code, but they do not try every input, so they are not counted here.
+
+## The four methods
+
+| Method | Function | Proved by | Assumptions |
+| --- | --- | --- | --- |
+| `link` | `chain_rules::link` | — | A1 to A6, A8 |
+| `chain_work` | `chain_rules::chain_work` | — | A1 to A8 |
+| `connect` | `chain_rules::connect` | — | A1 to A8 |
+| `outworks` | `chain_rules::outworks` | — | A1 to A5, A8 |
+
+The assumptions are those that the proof of the method will need. When all four have a proof, every function that they call is covered too.
+
+## Statements
+
+Each statement is in [`RustSpec.lean`](../verification/rules-aeneas/RulesAeneas/RustSpec.lean), which is locked, and says that the function always returns and gives the result of the Lean definition.
+
+| Theorem | Function | Lean definition | File | Conditions on the input | Assumptions | CI job |
+| --- | --- | --- | --- | --- | --- | --- |
+| `scheduled_supply_matches` | `emission::scheduled_supply_after` | `scheduledSupplyAfter` | EmissionSpec | None | A1 to A5 | Rule Code Proofs |
+| `subsidy_matches` | `emission::subsidy_at_height` | `subsidyAtHeight` | EmissionSpec | None | A1 to A5 | Rule Code Proofs |
+| `div_rem_matches` | `u256::{U256}::div_rem` | Division of natural numbers | RustSpec | None | A1 to A5 | Rule Code Proofs |
+| `compress_matches` | `asert::compress` | `compress` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
+| `expand_matches` | `asert::expand` | `expand`, `canonicalNBits` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
+| `header_read_matches` | `codec::{impl Wire for BlockHeader}::read` | `headerCodec` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
+| `merkle_root_matches` | `merkle::domain_merkle_root` | `root` | DomainMerkleSpec | The hash and the leaf encoding always return, and give the same answer for the same input | A1 to A6 | Rule Code Proofs |
+
+Two results are narrower than they may sound. `header_read_matches` does not say which error a bad header gives, and compares the unread bytes only for a header that is accepted. `domain_merkle_root` refuses more leaves than half the address space, where the definition still has a root. A block has at most 4,096 transactions.
+
+## Assumptions
+
+- **A1. The translator.** Charon and Aeneas translate the Rust to Lean without changing its meaning.
+- **A2. The library models.** Aeneas's hand-written Lean versions of the parts of the Rust standard library that the code uses do the same as the real ones. The list is `models` in [`Axioms.lean`](../verification/rules-aeneas/Axioms.lean).
+- **A3. The compilers.** The compiler of the released programs gives the code the meaning that Charon's compiler gave it, and makes correct machine code. CI compares how both understood the code, but not the machine code.
+- **A4. Lean.** Its kernel, the checkers that read the proofs again and its three standard axioms are sound.
+- **A5. Memory.** The node does not run out of memory.
+- **A6. The hash and signature functions.** SHA3-256, BLAKE3 and the SLH-DSA check are arguments of the rule code. They always return, give the same answer for the same input, and are the published functions (§8(b), tested in `crates/crypto-diff`).
+- **A7. The stored data.** The block store gives the rules the right coins, heights, earlier headers and work, and saves the changes that they make.
+- **A8. The node.** It uses this version of `crates/core-types` and passes the right arguments to it (see [below](#between-the-node-and-the-rule-code)), and no other code in the program overwrites its memory.
+
+## Rules by method
+
+Each row is a rule of [wave 2](../rfcs/specs/wave2-tier1-consensus.md), in the words of [`valid-block-coverage.md`](./valid-block-coverage.md), with the functions that decide it. "Proved by" has one entry for each function, in the same order. A dash means that there is no proof yet. A small function that only helps another one has no place here, but it is in `rule-functions.txt` until a proof covers it.
+
+### `link`
+
+Reads the bytes of a block. `connect` reads them again with the same functions, so the rules about formats hold there too.
+
+| Section | Rule | Function | Proved by |
+| --- | --- | --- | --- |
+| 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
+| 2.1 | Both header roots match the body, with its transaction count | `block::read_block`, `codec::tx_merkle_root`, `codec::witness_commitment_root`, `codec::counted_root` | —, —, —, — |
+| 2.1 | The Merkle tree over 1 or more IDs | `merkle::domain_merkle_root` | `merkle_root_matches` |
+| 2.2 | `block_id` | `codec::block_id` | — |
+| 2.3 | The tag and contents of every hashed byte string | `codec::txid`, `codec::wtxid`, `codec::witness_hash`, `codec::counted_root` | —, —, —, — |
+| 2.4 | The scheme byte is `0x01` or `0x02` | `codec::{impl Wire for SchemeId}::read` | — |
+| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one, both roots match | `block::read_block` | — |
+| 3.1 | A height-0 coinbase has no outputs and no witness | `codec::{Coinbase}::new`, `codec::{Transaction}::new` | —, — |
+| 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
+| 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
+| 4.1 | Output formats and amounts, no zero-value coin | `codec::{impl Wire for TxOut}::read`, `codec::{Amount}::new`, `codec::{BurnAmount}::new` | —, —, — |
+| 4.2 | Transaction, witness and block formats, with every count limit | `codec::{impl Wire for Block}::read`, `codec::{impl Wire for Transaction}::read`, `codec::{impl Wire for BaseTx}::read`, `codec::{impl Wire for InputWitness}::read`, `codec::{impl Wire for BoundedVec<T, LO, HI>}::read`, `codec::{impl Wire for CompactSize}::read` | —, —, —, —, —, — |
+| 4.2 | A coinbase has only `Spendable` outputs | `codec::{Coinbase}::new` | — |
+| 4.2 | No witness for a coinbase, one for each input of a spend | `codec::{Transaction}::new` | — |
+| 4.2 | Nothing follows the block | `codec::Wire::decode`, `codec::{Reader<'a>}::finish` | —, — |
+| 4.4 | Only `SingleSig`, and zero branch and form bytes | `codec::{impl Wire for InputWitness}::read` | — |
+
+### `chain_work`
+
+Checks the header against the chain that it extends, and adds up the work.
+
+| Section | Rule | Function | Proved by |
+| --- | --- | --- | --- |
+| 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work`, `block::check_header`, `chainwork::block_work`, `u256::{U256}::div_rem`, `chainwork::{ChainWork}::checked_add` | —, —, —, `div_rem_matches`, — |
+| 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
+| 2.2 | `pow_hash`, from both hash functions | `block::pow_hash`, `codec::pow_context`, `codec::pow_outer` | —, —, — |
+| 2.3 | The tag and contents of every hashed byte string | `codec::block_id`, `codec::pow_context`, `codec::pow_outer` | —, —, — |
+| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one, both roots match | `block::genesis_header_valid` | — |
+| 3.1 | Genesis needs no proof of work | `chain_rules::chain_work` | — |
+| 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work`, `block::genesis_header_valid` | —, — |
+| 3.1 | Each header names its parent | `chain_rules::parent_and_times`, `block::check_unmined_header` | —, — |
+| 3.2 | Not before the parent, after the median of the last 11 | `timestamps::timestamp_valid`, `timestamps::mtp11` | —, — |
+| 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
+| 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
+| 3.3 | `n_bits` is the difficulty that the parent sets | `block::expected_n_bits`, `asert::expand`, `asert::asert_next_target`, `asert::compress` | —, `expand_matches`, —, `compress_matches` |
+| 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `asert::asert_next_target`, `u256::{U256}::mul_wide`, `u256::{U256}::shl`, `u256::{U256}::shr` | —, —, —, — |
+| 3.3 | `pow_hash` is at most the target | `block::pow_valid`, `asert::expand`, `u256::{U256}::from_be_bytes`, `u256::{impl Ord for U256}::cmp` | —, `expand_matches`, —, — |
+
+### `connect`
+
+Checks the transactions and moves the coins.
+
+| Section | Rule | Function | Proved by |
+| --- | --- | --- | --- |
+| 2.3 | The tag and contents of every hashed byte string | `codec::txid`, `codec::single_sig_locking_digest`, `codec::{SpendDigests}::compute`, `codec::{SighashPreimage}::message` | —, —, —, — |
+| 3.1 | Genesis holds one coinbase, of height 0 | `block::genesis_body_valid` | — |
+| 4.1 | A burn never becomes a coin | `spend::create` | — |
+| 4.2 | The first transaction, and no other, is a coinbase, of the height after the tip | `spend::connect_block`, `spend::check_inputs_differ` | —, — |
+| 4.2 | Spends run in order, each on the coins that the ones before left | `spend::apply_spends`, `spend::apply_spend`, `spend::take_inputs`, `spend::create` | —, —, —, — |
+| 4.2 | No coin is spent twice, in one transaction or in the block | `spend::check_inputs_differ`, `spend::name_inputs`, `spend::is_named`, `spend::take_inputs` | —, —, —, — |
+| 4.2 | At most one `BurnData` output in a spend | `spend::apply_spend`, `spend::burn_count` | —, — |
+| 4.2 | An output is named by its position among all outputs | `spend::create` | — |
+| 4.2 | No created output replaces an unspent one | `spend::create` | — |
+| 4.3 | Input and output totals within the supply cap, and no output from nothing | `spend::amounts`, `spend::total_in`, `spend::total_out` | —, —, — |
+| 4.3 | The coinbase claims at most the subsidy and the fees | `spend::connect_block`, `spend::total_out`, `emission::subsidy_at_height` | —, —, `subsidy_matches` |
+| 4.3 | `min_spend_height` | `spend::apply_spend` | — |
+| 4.3 | Relative locks, and 720 blocks for a coinbase output | `spend::check_age` | — |
+| 4.4 | The key and scheme match the coin | `spend::check_witness`, `codec::single_sig_locking_digest` | —, — |
+| 4.4 | The signature verifies on the 228-byte message for this network | `spend::check_witnesses`, `spend::check_witness`, `codec::{SighashPreimage}::message`, `codec::{impl Wire for SighashPreimage}::write` | —, —, —, — |
+| 4.4 | Only `SingleSig`, and zero branch and form bytes | `codec::{impl Wire for SighashPreimage}::write` | — |
+| 4.4.1 | The five digests inside the message | `codec::{SpendDigests}::compute`, `codec::counted` | —, — |
+| 4.5 | Block weight at most 2,097,152, coinbase included | `block::body_weight_valid`, `weight::block_weight_valid`, `weight::block_weight`, `weight::tx_weight`, `weight::framing_bytes` | —, —, —, —, — |
+| 4.5 | The weight is of the encoded bytes and of the actual schemes | `block::measure` | — |
+| 5 | Subsidy and scheduled supply | `emission::subsidy_at_height` | `subsidy_matches` |
+
+### `outworks`
+
+Compares the work of two chains.
+
+| Section | Rule | Function | Proved by |
+| --- | --- | --- | --- |
+| 1 | The valid chain with the most work wins | `chain_rules::outworks`, `chainwork::{impl Ord for ChainWork}::cmp`, `u256::cmp_limbs` | —, —, — |
+
+## Between the node and the rule code
+
+The proofs are about `crates/core-types`. These functions in `crates/node` pass the block, the real hash and signature functions, the earlier headers and the coins to it. No proof covers them, only the tests named here. §8 lists storage and the hash and signature functions as outside the proof, but not this code. So before the freeze it needs a proof, or an exception that the maintainer records in §8.
+
+| File | Functions | Tests |
+| --- | --- | --- |
+| `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs` |
+| `rules.rs` | `sha3`, `blake3` | `hashes_are_the_published_functions` in `rules.rs` |
+| `rules.rs` | `signature_valid`, `verify` | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
+| `spending.rs` | `connect`, `env` | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
+| `spending.rs` | `take`, `add`, `key` | `the_blocks_of_the_specification` in `spend_vectors.rs` |
+| `spending.rs` | `encode_coin`, `decode_coin` | `only_the_bytes_of_a_coin_are_read_as_one`, `a_damaged_coin_is_a_local_failure` in `spend_vectors.rs` |
+
+The other functions in these two files are for a miner, for waiting payments or for tests: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`.
+
+## What keeps this page true
+
+- [`rule_functions.py`](../verification/rule_functions.py) lets Charon follow every call from the four methods and compares the result with `rule-functions.txt`. The `Rule Code Proofs` job runs it when the rule code or a proof changes. It fails if a rule function has no proof and is not in the file, or if the file still calls a proved one unproved.
+- [`test_rust_rule_coverage.py`](../scripts/test_rust_rule_coverage.py) runs on every pull request. It fails if a row names a function, definition, statement, test or job that does not exist, if a statement of `Axioms.lean` has no row, if a row calls a function proved that is not, or if a rule of `valid-block-coverage.md` is missing.
+- The unproved functions may only get fewer. A pull request that adds one must give a reason after its name in `rule-functions.txt`, or the same test fails.
+
+None of these files is locked. The statements are, with the list of what the job must prove, so a change here cannot make the job accept less.
+
+### After a new proof or a change to the rule code
+
+1. With the tools from [`install.sh`](../verification/rules-aeneas/install.sh), run `python3 verification/rule_functions.py --bless`. It takes a few seconds.
+2. Add the new statement above, and put its theorem in place of the dashes. The test names each cell that is wrong.
