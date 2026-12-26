@@ -297,6 +297,8 @@ class Check(unittest.TestCase):
         # The compilers leave out code that never runs, and it can still decide a type.
         for code, message in [("pub fn f() -> u8 { return 1; f() }\n", "unreachable expression"),
                               ("pub fn f(x: u8) -> u8 { match x { _ => 7, 5 => f(1) } }\n", "unreachable pattern"),
+                              ("pub fn f(x: u8) -> u8 { if let y = x { y } else { f(1) } }\n", "irrefutable `if let` pattern"),
+                              ("pub fn f(x: u8) -> u8 { let y = x else { return f(1) }; y }\n", "unreachable `else` clause"),
                               ("pub fn f<u64>(x: u64) -> u64 { x }\n", "`u64` should have an upper camel case name"),
                               ("fn _1() {}\n", "may not use '_1' like this")]:
             self.refused(f"{CRATE}/src/emission.rs", code, message, append=True)

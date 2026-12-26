@@ -38,7 +38,7 @@ Read [`RulesAeneas/RustSpec.lean`](./RulesAeneas/RustSpec.lean) for exactly what
 
 ### What it promises, and what it leaves to people
 
-If a pull request changes one of the functions in the table so that it gives another result than the rules in the released programs, the job must fail by itself. The same goes for a change to anything that these functions use, to the build settings or to a proof. So where it can, the job names what is allowed and refuses the rest. Two lists name what is forbidden instead: the words that Rust knows without a path, and four warnings of the compiler that the comparison of the two compilers needs.
+If a pull request changes one of the functions in the table so that it gives another result than the rules in the released programs, the job must fail by itself. The same goes for a change to anything that these functions use, to the build settings or to a proof. So where it can, the job names what is allowed and refuses the rest. Two lists name what is forbidden instead: the words that Rust knows without a path, and five warnings of the compiler that the comparison of the two compilers needs.
 
 It cannot promise more than its tools. Four things are left to people:
 
