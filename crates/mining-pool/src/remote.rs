@@ -181,6 +181,66 @@ struct Latest {
     transactions: BTreeMap<u32, Arc<[Vec<u8>]>>,
 }
 
+/// What is sent to all together who have no counted share. The addresses take turns, whatever the number
+/// of their connections, so nobody waits longer than one turn of each other address.
+struct Strangers {
+    bucket: Bucket,
+    next: u64,
+    queue: BTreeMap<u64, Payer>,
+    /// The place in the queue, and the connections that wait.
+    waiting: BTreeMap<Payer, (u64, usize)>,
+}
+
+impl Strangers {
+    fn new(limits: &Limits) -> Self {
+        let (burst, per_10_s) = (limits.strangers_burst, limits.strangers_per_10_s);
+        Strangers {
+            bucket: Bucket::new(burst, per_10_s, Duration::ZERO),
+            next: 0,
+            queue: BTreeMap::new(),
+            waiting: BTreeMap::new(),
+        }
+    }
+
+    fn join(&mut self, from: Payer) {
+        if let Some((_, count)) = self.waiting.get_mut(&from) {
+            *count += 1;
+            return;
+        }
+        self.queue.insert(self.next, from);
+        self.waiting.insert(from, (self.next, 1));
+        self.next += 1;
+    }
+
+    /// One connection waits no more. If others from its address do, they are the last in the queue now.
+    fn leave(&mut self, from: Payer) {
+        let Some((place, count)) = self.waiting.remove(&from) else {
+            return;
+        };
+        self.queue.remove(&place);
+        if count > 1 {
+            self.queue.insert(self.next, from);
+            self.waiting.insert(from, (self.next, count - 1));
+            self.next += 1;
+        }
+    }
+
+    /// Takes a turn. If it is not time for that, returns how long to wait, or nothing if another address
+    /// is first.
+    fn take(&mut self, from: Payer, units: u64, now: Duration) -> Result<(), Option<Duration>> {
+        let open = self.bucket.open_at(now);
+        if open > now {
+            return Err(Some(open - now));
+        }
+        if self.queue.first_key_value().map(|(_, first)| *first) != Some(from) {
+            return Err(None);
+        }
+        self.bucket.charge(units, now);
+        self.leave(from);
+        Ok(())
+    }
+}
+
 /// The block before the current jobs, so that the node is asked for it only once.
 #[derive(Default)]
 struct Parent {
@@ -199,8 +259,8 @@ pub struct Remote {
     latest: Mutex<Latest>,
     parent: Mutex<Parent>,
     changed: Condvar,
-    /// For all connections without a counted share.
-    strangers: Mutex<Bucket>,
+    strangers: Mutex<Strangers>,
+    turn: Condvar,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -231,11 +291,8 @@ impl Remote {
             latest: Mutex::default(),
             parent: Mutex::default(),
             changed: Condvar::new(),
-            strangers: Mutex::new(Bucket::new(
-                limits.strangers_burst,
-                limits.strangers_per_10_s,
-                Duration::ZERO,
-            )),
+            strangers: Mutex::new(Strangers::new(&limits)),
+            turn: Condvar::new(),
         }))
     }
 
@@ -447,7 +504,7 @@ impl Seat {
                     let whole = lock(&remote.latest).transactions.get(&job).cloned();
                     let whole = whole.as_ref().and_then(|txs| txs.get(index as usize));
                     let part = whole.and_then(|whole| Part::cut(whole, from));
-                    self.wait_for_turn(part.as_ref());
+                    self.wait_for_turn(part.as_ref().map_or(0, Part::length));
                     Answer::Transaction {
                         job,
                         index,
@@ -457,14 +514,16 @@ impl Seat {
                 }
                 Ask::Parent { job, from } => {
                     let part = remote.parent(job, from).map_err(other)?;
-                    self.wait_for_turn(part.as_ref());
+                    self.wait_for_turn(part.as_ref().map_or(0, Part::length));
                     Answer::Parent { job, from, part }
                 }
                 Ask::Log { from } => {
-                    // Not after the text: the log can grow, and it would look as if it ended there.
-                    let length = remote.pool.info().map_err(other)?.log_length;
-                    let text = self.log(from)?;
-                    Answer::Log { from, text, length }
+                    let page = remote.pool.log(from, 2 * PART as u64).map_err(other)?;
+                    self.wait_for_turn(page.text.len());
+                    Answer::Log {
+                        from,
+                        text: page.text,
+                    }
                 }
                 Ask::Ping { id } => Answer::Pong {
                     id,
@@ -491,35 +550,27 @@ impl Seat {
     }
 
     /// Strangers cannot use up the pool's line, not even with many connections.
-    fn wait_for_turn(&self, part: Option<&Part>) {
-        let Some(part) = part.filter(|_| !self.works()) else {
+    fn wait_for_turn(&self, bytes: usize) {
+        if bytes == 0 || self.works() {
             return;
-        };
-        while self.has_place() {
-            let now = self.remote.now();
-            let mut strangers = lock(&self.remote.strangers);
-            let open = strangers.open_at(now);
-            if open == now {
-                // Two digits for each byte.
-                strangers.charge(units(2 * part.bytes.0.len()), now);
-                return;
+        }
+        let from = Payer::of(self.ip);
+        let mut strangers = lock(&self.remote.strangers);
+        strangers.join(from);
+        loop {
+            let wait = match strangers.take(from, units(bytes), self.remote.now()) {
+                Ok(()) => break,
+                Err(wait) => wait.unwrap_or(LOOK).min(LOOK),
+            };
+            let waited = self.remote.turn.wait_timeout(strangers, wait);
+            strangers = waited.unwrap_or_else(PoisonError::into_inner).0;
+            if !self.has_place() {
+                strangers.leave(from);
+                break;
             }
-            drop(strangers);
-            std::thread::sleep((open - now).min(LOOK));
         }
-    }
-
-    fn log(&self, from: u64) -> io::Result<String> {
-        let (now, works) = (self.remote.now(), self.works());
-        // It does not wait, because a first share may come next.
-        if !works && !lock(&self.remote.strangers).is_open(now) {
-            return Ok(String::new());
-        }
-        let page = self.remote.pool.log(from, 2 * PART as u64).map_err(other)?;
-        if !works {
-            lock(&self.remote.strangers).charge(units(page.text.len()), now);
-        }
-        Ok(page.text)
+        drop(strangers);
+        self.remote.turn.notify_all();
     }
 }
 
@@ -696,5 +747,53 @@ mod tests {
         assert_eq!(places.worked.len(), MOST_WORKED);
         let first = Payer::of("10.0.0.1".parse().unwrap());
         assert!(!places.worked.contains_key(&first));
+    }
+
+    /// Whoever has the most connections and asks for the most gets no more than its turn.
+    #[test]
+    fn strangers_take_turns() {
+        let limits = Limits {
+            strangers_burst: 1,
+            strangers_per_10_s: 1_000,
+            ..LIMITS
+        };
+        let [greedy, two, new] =
+            ["203.0.113.1", "203.0.113.2", "192.0.2.1"].map(|ip| Payer::of(ip.parse().unwrap()));
+        let mut strangers = Strangers::new(&limits);
+        for _ in 0..12 {
+            strangers.join(greedy);
+        }
+        strangers.join(two);
+        // Each turn is worth a second.
+        let mut turns = Vec::new();
+        for second in 0..30 {
+            if second == 6 {
+                strangers.join(new);
+            }
+            let now = at(second);
+            let mut who = Vec::new();
+            for from in [greedy, two, new] {
+                if strangers.take(from, 100, now).is_ok() {
+                    // It asks for more at once.
+                    strangers.join(from);
+                    who.push(from);
+                }
+            }
+            assert!(who.len() <= 1);
+            turns.extend(who);
+        }
+        assert!(turns.len() >= 28);
+        let first = turns.iter().position(|from| *from == new).unwrap();
+        assert!(first <= 9);
+        for three in turns[first..].chunks_exact(3) {
+            assert_eq!(BTreeSet::from_iter(three.iter().copied()).len(), 3);
+        }
+        // Whoever has gone does not hold the others up.
+        for _ in 0..12 {
+            strangers.leave(greedy);
+        }
+        strangers.leave(two);
+        assert_eq!(strangers.take(new, 1, at(60)), Ok(()));
+        assert!(strangers.queue.is_empty() && strangers.waiting.is_empty());
     }
 }

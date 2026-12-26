@@ -71,13 +71,8 @@ pub enum Answer {
         from: u32,
         part: Option<Part>,
     },
-    /// Whole lines, and the length of the whole log. Without any line, the log ends there, or the pool
-    /// has too much to send now.
-    Log {
-        from: u64,
-        text: String,
-        length: u64,
-    },
+    /// Whole lines. Without any, the log ends there.
+    Log { from: u64, text: String },
     /// The latest job, which may not be signed yet.
     Pong { id: u64, latest: Option<u32> },
 }
@@ -91,6 +86,11 @@ pub struct Part {
 }
 
 impl Part {
+    /// Characters in a message.
+    pub fn length(&self) -> usize {
+        2 * self.bytes.0.len()
+    }
+
     pub fn cut(whole: &[u8], from: u32) -> Option<Part> {
         let rest = whole.get(from as usize..)?;
         Some(Part {
@@ -108,6 +108,12 @@ pub struct SignedJob {
     /// not have. Not signed: the header fixes the transactions.
     pub transactions: Vec<Hex<Hash32>>,
     pub signature: Hex<Vec<u8>>,
+}
+
+/// What can be shown of a text that somebody else wrote. It could contain commands for a terminal.
+pub fn clean(text: &str, most: usize) -> String {
+    let safe = text.chars().filter(|c| (' '..='~').contains(c));
+    safe.take(most).collect()
 }
 
 /// A message with its length. It is shared, because a new job goes to all miners.

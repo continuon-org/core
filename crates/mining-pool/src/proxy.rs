@@ -9,7 +9,7 @@
 
 use crate::job::{Checked, Work};
 use crate::journal::parse;
-use crate::ledger::{line_head, Entry, HeaderRest, Ledger, LIVE_JOBS};
+use crate::ledger::{line_head, Entry, Fault, HeaderRest, Ledger, LIVE_JOBS};
 use crate::pool::{
     Accepted, JobParams, LogPage, LogParams, NoParams, ParentBlock, PayeeParams, PoolInfo,
     ShareParams, LOG_PAGE, NOT_READY, SHARE_REFUSED,
@@ -17,7 +17,9 @@ use crate::pool::{
 use crate::remote::{digest, Limits};
 use crate::share::nonce;
 use crate::sign::Identity;
-use crate::wire::{encode, receive, send, Answer, Ask, Part, SignedJob, MOST_ANSWERED, VERSION};
+use crate::wire::{
+    clean, encode, receive, send, Answer, Ask, Part, SignedJob, MOST_ANSWERED, VERSION,
+};
 use core_types::codec::{
     block_id, pow_context, tx_merkle_root, txid, witness_commitment_root, wtxid, BaseTx, Block,
     BlockHeader, BoundedVec, Transaction, Wire,
@@ -70,6 +72,9 @@ const CONTRADICTIONS: usize = 3;
 /// After so many more jobs, a share that the pool has counted must be in the log. It is much less, but
 /// some jobs can be made while the answer is on its way.
 const JOBS_LATER: u32 = 4;
+
+/// Places of jobs in lines that nobody has confirmed. A job is signed soon after it is in the log.
+const PLACES: usize = 64;
 
 /// Characters of a text from the pool that nobody has signed.
 const MOST_TEXT: usize = 200;
@@ -159,11 +164,13 @@ struct Copy {
     text: String,
     ledger: Ledger,
     by: Option<u32>,
-    /// What came after that and may be anybody's. The digest after all of it, and those before each job
-    /// in it, with their places.
+    /// What came after that and may be anybody's. The digest after all of it, and those before the last
+    /// jobs in it, with their places.
     rest: String,
     head: Hash32,
-    ends: HashMap<Hash32, usize>,
+    places: VecDeque<(Hash32, usize)>,
+    /// The places of signed jobs.
+    ends: BTreeMap<u32, usize>,
     /// The headers of the latest signed jobs, and the digests that they commit to.
     signed: BTreeMap<u32, (HeaderRest, Hash32)>,
     /// The newest job that is known to be real.
@@ -198,7 +205,8 @@ impl Copy {
             by: None,
             rest: String::new(),
             head,
-            ends: HashMap::new(),
+            places: VecDeque::new(),
+            ends: BTreeMap::new(),
             signed: BTreeMap::new(),
             newest: u32::try_from(ledger.jobs().len())
                 .ok()
@@ -216,7 +224,15 @@ impl Copy {
         for line in text.split_inclusive('\n') {
             let bytes = line.strip_suffix('\n').ok_or("a line has no end")?;
             if bytes.starts_with("{\"job\"") {
-                self.ends.insert(self.head, self.rest.len());
+                let place = self.rest.len();
+                let signed = self.signed.iter().find(|(_, job)| job.1 == self.head);
+                if let Some((job, _)) = signed {
+                    self.ends.insert(*job, place);
+                }
+                self.places.push_back((self.head, place));
+                if self.places.len() > PLACES {
+                    self.places.pop_front();
+                }
             }
             self.head = line_head(&self.head, bytes.as_bytes());
             self.rest.push_str(line);
@@ -224,9 +240,21 @@ impl Copy {
         Ok(())
     }
 
+    /// Takes a job whose signature is right.
+    fn sign(&mut self, job: u32, header: HeaderRest, head: Hash32) {
+        self.newest = Some(job);
+        self.signed.insert(job, (header, head));
+        while self.signed.len() > LIVE_JOBS {
+            self.signed.pop_first();
+        }
+        let place = self.places.iter().find(|(before, _)| *before == head);
+        self.ends.extend(place.map(|(_, place)| (job, *place)));
+    }
+
     /// Forgets what no signed job confirms.
     fn forget_rest(&mut self) {
         self.rest.clear();
+        self.places.clear();
         self.ends.clear();
         self.head = self.ledger.heads().last().copied().unwrap_or([0; 32]);
     }
@@ -234,14 +262,12 @@ impl Copy {
     /// Reads the lines up to the newest signed job. Returns their number of bytes and the shares in them.
     /// An error is the pool's own, because it has signed these lines.
     fn confirm(&mut self) -> Result<(usize, Vec<Sent>), String> {
-        let later = self.signed.iter().rev();
-        let later = later.take_while(|(job, _)| self.by.is_none_or(|by| **job > by));
-        let mut found = later.filter_map(|(job, (_, head))| Some((*job, *self.ends.get(head)?)));
-        let Some((by, end)) = found.next() else {
-            // The lines before the job have not come yet.
+        let later = self.ends.last_key_value();
+        let later = later.filter(|(job, _)| self.by.is_none_or(|by| **job > by));
+        let Some((by, end)) = later.map(|(job, end)| (*job, *end)) else {
+            // The lines before the newest job have not come yet.
             return Ok((0, Vec::new()));
         };
-        drop(found);
         let mut shares = Vec::new();
         for line in self.rest[..end].lines() {
             let entry = parse(line).map_err(|e| e.to_string())?;
@@ -262,8 +288,9 @@ impl Copy {
         }
         self.text.push_str(&self.rest[..end]);
         self.rest.drain(..end);
-        self.ends.retain(|_, at| *at >= end);
-        self.ends.values_mut().for_each(|at| *at -= end);
+        self.ends.clear();
+        self.places.retain(|(_, place)| *place >= end);
+        self.places.iter_mut().for_each(|(_, place)| *place -= end);
         self.by = Some(by);
         Ok((end, shares))
     }
@@ -278,12 +305,6 @@ impl Copy {
     fn reaches(&self, job: u32) -> bool {
         self.by.is_some_and(|by| by >= job)
     }
-}
-
-/// What can be shown of a text that somebody may have changed. It could contain commands for a terminal.
-fn clean(text: &str, most: usize) -> String {
-    let safe = text.chars().filter(|c| (' '..='~').contains(c));
-    safe.take(most).collect()
 }
 
 fn wrong(reason: impl Into<String>) -> io::Error {
@@ -396,7 +417,8 @@ impl Proxy {
                     eprintln!("No connection to the pool: {problem}");
                     shown = problem;
                 }
-                if start.elapsed() > NO_JOB {
+                // As soon as the pool works, a short break is no reason to wait long.
+                if proxy.state().fresh.is_some_and(|fresh| fresh > start) {
                     wait = RETRY.0;
                 }
                 // All miners lose their connections at once when a pool restarts.
@@ -564,6 +586,7 @@ impl Proxy {
         state.ends.insert(id, None);
         let known = state.known.as_ref();
         let signed = known.and_then(|known| Some(*known.copy.signed.last_key_value()?.0));
+        let before = known.map_or(0, |known| known.copy.length());
         let line = state.line.clone();
         drop(state);
         self.ask(line, &[Ask::Ping { id }]);
@@ -590,13 +613,24 @@ impl Proxy {
         let info = self.wait(self.state(), ready);
         let mut state = self.state();
         state.ends.remove(&id);
+        if let Some(info) = info {
+            return info;
+        }
         let open = state.shares.range(..id);
-        let late = if open.into_iter().any(|(_, share)| share.counted.is_some()) {
-            UNCOUNTED
-        } else {
-            "the pool does not show its log up to a new job"
-        };
-        info.unwrap_or(Err(not_ready(late)))
+        if open.into_iter().any(|(_, share)| share.counted.is_some()) {
+            return Err(not_ready(UNCOUNTED));
+        }
+        let copy = state.known.as_ref().map(|known| &known.copy);
+        if let Some(copy) = copy.filter(|copy| copy.is_behind() && copy.length() > before) {
+            let reason = format!(
+                "the pool's log is still on its way, {} MB so far. Try again in a minute",
+                copy.length() / 1_000_000
+            );
+            return Err(RpcError::new(NOT_READY, reason));
+        }
+        Err(not_ready(
+            "the pool, or somebody on the way, does not show its log up to a new job",
+        ))
     }
 
     fn work(&self, payee: Hash32) -> Result<Work, RpcError> {
@@ -617,7 +651,9 @@ impl Proxy {
             Some(work.clone())
         };
         let work = self.wait(state, ready);
-        work.ok_or_else(|| not_ready("there is no job from the pool"))
+        work.ok_or_else(|| {
+            not_ready("no job comes from the pool, or somebody on the way holds it back")
+        })
     }
 
     fn share(&self, job: u32, payee: Hash32, nonce: Hash32) -> Result<Accepted, RpcError> {
@@ -650,8 +686,14 @@ impl Proxy {
         }
         match done {
             Some(Ok(accepted)) => Ok(accepted),
-            Some(Err(reason)) => Err(RpcError::new(SHARE_REFUSED, reason)),
-            None => Err(not_ready("the pool does not answer")),
+            Some(Err(reason)) if reason == Fault::Stale.to_string() => {
+                Err(RpcError::new(SHARE_REFUSED, reason))
+            }
+            Some(Err(reason)) => {
+                let reason = format!("the pool, or somebody on the way, refuses a share: {reason}");
+                Err(RpcError::new(SHARE_REFUSED, reason))
+            }
+            None => Err(not_ready(SILENT)),
         }
     }
 
@@ -684,7 +726,7 @@ impl Proxy {
             })
         };
         let parent = self.wait(state, ready);
-        parent.ok_or_else(|| not_ready("the pool does not answer"))
+        parent.ok_or_else(|| not_ready(SILENT))
     }
 
     fn page(&self, from: u64) -> Result<LogPage, RpcError> {
@@ -706,6 +748,8 @@ impl Proxy {
         })
     }
 }
+
+const SILENT: &str = "no answer comes from the pool, or somebody on the way holds it back";
 
 const UNCOUNTED: &str =
     "an accepted share is not in the pool's log, by the pool or by somebody on the way";
@@ -803,7 +847,7 @@ impl State {
             } => self.take_transaction((job, index, from), part),
             Answer::Share { id, result } => Ok(self.take_result(id, result)),
             Answer::Parent { job, from, part } => self.take_parent(job, from, part),
-            Answer::Log { from, text, length } => self.take_log(from, &text, length),
+            Answer::Log { from, text } => self.take_log(from, &text),
         }
     }
 
@@ -826,11 +870,17 @@ impl State {
                 if first {
                     share.result = Some(Ok(accepted));
                 }
+                // The log may have it already, from this computer or another one.
+                return self.settle(&[]);
             }
             // The program was told that it counts.
             Err(_) if share.counted.is_some() => {
-                self.shares.remove(&id);
                 self.lost += 1;
+                share.counted = None;
+                // It may not have taken that answer yet, and removes the share when it does.
+                if share.result.is_none() {
+                    self.shares.remove(&id);
+                }
             }
             Err(reason) => {
                 let reason = clean(&reason, MOST_TEXT);
@@ -855,7 +905,8 @@ impl State {
         let new: BTreeSet<_> = new.iter().collect();
         let mut asks = Vec::new();
         self.shares.retain(|id, share| {
-            if new.contains(&share.ask) {
+            let (job, _, nonce) = share.ask;
+            if new.contains(&share.ask) || copy.ledger.has_share(job, &nonce) {
                 let waits = share.counted.is_none() || share.result.is_some();
                 share.counted = None;
                 let block = None;
@@ -912,6 +963,10 @@ impl State {
             return Err(wrong("somebody has changed a job"));
         }
         let copy = &mut known.copy;
+        let same = copy.signed.get(&job);
+        if same.is_some_and(|(before, _)| *before != header) {
+            return Err(self.blame(&format!("it signed two jobs with the number {job}")));
+        }
         // After a new connection, the pool sends its latest job again. An older one can only come from
         // somebody on the way.
         if copy.newest.is_some_and(|newest| job < newest) {
@@ -925,11 +980,7 @@ impl State {
         if copy.newest != Some(job) || self.fresh.is_none() {
             self.fresh = Some(Instant::now());
         }
-        copy.newest = Some(job);
-        copy.signed.insert(job, (header, checked.mark.head));
-        while copy.signed.len() > LIVE_JOBS {
-            copy.signed.pop_first();
-        }
+        copy.sign(job, header, checked.mark.head);
         let mut asks = Vec::new();
         if !self.jobs.contains_key(&job) {
             self.building = Some((signed, checked));
@@ -1030,16 +1081,15 @@ impl State {
         self.build()
     }
 
-    fn take_log(&mut self, from: u64, text: &str, length: u64) -> io::Result<Vec<Ask>> {
+    fn take_log(&mut self, from: u64, text: &str) -> io::Result<Vec<Ask>> {
         let known = self.known.as_mut();
         let copy = &mut known.ok_or_else(|| wrong("a log before the name"))?.copy;
         if from != copy.length() as u64 {
             return Ok(Vec::new());
         }
         if text.is_empty() {
-            // The pool may only have too much to do. But if its log ends here, the lines before a signed
-            // job must have been there.
-            if length <= from && copy.is_behind() {
+            // The log ends here, so the lines before a signed job must have been there.
+            if copy.is_behind() {
                 copy.forget_rest();
                 self.contradictions += 1;
             }
@@ -1055,17 +1105,24 @@ impl State {
         Ok(asks)
     }
 
+    /// Keeps what the pool has done wrong according to its own signatures.
+    fn blame(&mut self, reason: &str) -> io::Error {
+        let fault = format!("the pool signed a log that breaks its own rules: {reason}");
+        let fault = clean(&fault, MOST_TEXT);
+        self.fault = Some(fault.clone());
+        wrong(fault)
+    }
+
     /// Reads what a signed job confirms. Returns questions about shares that should be there.
     fn confirm(&mut self) -> io::Result<Vec<Ask>> {
         let Some(known) = &mut self.known else {
             return Ok(Vec::new());
         };
         let before = known.copy.by;
-        let (bytes, shares) = known.copy.confirm().map_err(|e| {
-            let fault = format!("the pool signed a log that breaks its own rules: {e}");
-            self.fault = Some(fault.clone());
-            wrong(fault)
-        })?;
+        let (bytes, shares) = match known.copy.confirm() {
+            Ok(confirmed) => confirmed,
+            Err(e) => return Err(self.blame(&e)),
+        };
         if known.copy.by == before {
             return Ok(Vec::new());
         }
@@ -1133,6 +1190,7 @@ impl Service for Proxy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::book::Rules;
 
     #[test]
     fn a_connection_without_jobs_ends() {
@@ -1151,5 +1209,28 @@ mod tests {
         assert!(!state.is_idle(later(90)));
         assert!(state.is_idle(later(91)));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Lines that look like jobs cost no memory of their own, however many come.
+    #[test]
+    fn made_up_jobs_take_no_memory() {
+        let mut copy = Copy {
+            text: String::new(),
+            ledger: Ledger::new(&[0; 32], Rules::DEFAULT),
+            by: None,
+            rest: String::new(),
+            head: [0; 32],
+            places: VecDeque::new(),
+            ends: BTreeMap::new(),
+            signed: BTreeMap::new(),
+            newest: None,
+        };
+        copy.add(&"{\"job\"\n".repeat(10_000)).unwrap();
+        assert_eq!(copy.places.len(), 64);
+        // The latest ones are kept, because a signature comes soon after its job.
+        let (head, place) = copy.places[0];
+        copy.sign(7, [0; 112], head);
+        assert_eq!(copy.ends.get(&7), Some(&place));
+        assert_eq!(place, 7 * (10_000 - 64));
     }
 }
