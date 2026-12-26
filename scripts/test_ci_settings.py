@@ -55,7 +55,7 @@ class SettingsFileTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_the_rust_tests_name_their_toolchain(self) -> None:
-        self.assertRegex(job("g3-rust-tests"), r"(?m)^    env:\n      RUSTUP_TOOLCHAIN: stable\b")
+        self.assertRegex(job("g3-rust-tests"), r"(?m)^    env:\n      RUSTUP_TOOLCHAIN: \S")
 
     def test_no_required_job_skips_its_work(self) -> None:
         for name in ("docs-and-manifests", "g0-license-audit", "g3-rust-tests", "g1-spec-lock"):

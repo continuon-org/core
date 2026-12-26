@@ -327,7 +327,7 @@ mapfile -t names < "$tmp/names"
 bwrap --unshare-all --cap-drop ALL --die-with-parent --new-session \
   --clearenv --setenv PATH "$lean/bin:/usr/bin" --setenv HOME /tmp --setenv CI true \
   --setenv MATHLIB_NO_CACHE_ON_UPDATE 1 --setenv LEAN_ABORT_ON_PANIC 1 \
-  --dev /dev --proc /proc --tmpfs /tmp \
+  --dev /dev --proc /proc --remount-ro /proc --tmpfs /tmp \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
   --ro-bind "$lean" "$lean" --ro-bind "$here" "$here" --ro-bind "$root/lean" "$root/lean" \
   "${box[@]}" --ro-bind "$here/.lake/packages" "$here/.lake/packages" --chdir "$here" \
