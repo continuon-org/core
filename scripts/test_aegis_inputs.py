@@ -206,10 +206,15 @@ class AegisInputs(Repo):
         for name in CALLERS:
             text = (WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8")
             paths = re.findall(r"(?m)^      - '([^']+)'$", text.split("\njobs:", 1)[0])
-            self.assertIn("Cargo.lock", paths)
-            self.assertIn(".github/workflows/aegis-inputs.yml", paths)
+            # The script can say run=true only if a workflow starts.
+            self.assertLessEqual(aegis_inputs.MANIFESTS | {".cargo", ".cargo/**", "**/.gitattributes", "rust-toolchain.toml",
+                                                           ".github/workflows/aegis-inputs.yml"}, set(paths), name)
             for path in set(paths) - aegis_inputs.MANIFESTS:
                 self.assertIsNotNone(aegis_inputs.AEGIS.match(path), f"{name}: {path}")
+
+    def test_a_nearer_workspace_starts_the_emulators(self) -> None:
+        text = (WORKFLOWS / "aegis-trezor-emulator.yml").read_text(encoding="utf-8")
+        self.assertIn("      - 'crates/Cargo.toml'\n", text.split("\njobs:", 1)[0])
 
     def test_every_job_waits_for_the_answer(self) -> None:
         # A job that needs no other job must need `inputs`. The rest follow one of these.
@@ -250,8 +255,8 @@ class LeanReplay(Repo):
         self.assertEqual(self.packages({"crates/node/src/lib.rs": "// x", "docs/x.md": "x"}), self.ONE)
 
     def test_a_lean_input_replays_every_package(self) -> None:
-        for path in ("lean/A/P.lean", "scripts/lean_check.py", ".github/workflows/ci-gates.yml", ".gitattributes",
-                     "x/.gitattributes"):
+        for path in ("lean/A/P.lean", "vectors/x.json", "scripts/lean_check.py", ".github/workflows/ci-gates.yml",
+                     ".gitattributes", "x/.gitattributes"):
             with self.subTest(path):
                 self.assertEqual(self.packages({path: "x"}), self.ALL)
 

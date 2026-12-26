@@ -184,7 +184,11 @@ fn chain(now: u64) -> aegis_jni::codec::ChainInput {
 
 /// `utxos`, `txs` and `spends` are JSON arrays as the chain file carries them.
 fn chain_with(now: u64, utxos: &str, txs: &str, spends: &str) -> aegis_jni::codec::ChainInput {
-    aegis_jni::codec::chain_parse(&format!(
+    aegis_jni::codec::chain_parse(&chain_json(now, utxos, txs, spends)).unwrap()
+}
+
+fn chain_json(now: u64, utxos: &str, txs: &str, spends: &str) -> String {
+    format!(
         r#"{{"tip": 200, "mtp": {mtp}, "synced_at": {now},
             "highest_used": {{"external": 1, "internal": null}},
             "used": ["{r0}", "{r1}"], "utxos": {utxos}, "confirmations": [], "txs": {txs},
@@ -192,8 +196,7 @@ fn chain_with(now: u64, utxos: &str, txs: &str, spends: &str) -> aegis_jni::code
         mtp = now - 3600,
         r0 = R0.1,
         r1 = R1.1,
-    ))
-    .unwrap()
+    )
 }
 
 fn enrolled() -> (App, Mem) {
@@ -3755,6 +3758,10 @@ fn a_payment_whose_change_address_another_approved_payment_used_blames_no_comput
         let altered = unhex(&format!("{}{wrong}{}", &h[..at], &h[at + right.len()..])).unwrap();
         let s = app.check(&altered, &c, t, None);
         assert_eq!((&s["decision"], s["findings"].to_string().contains("does not match your account")), (&json!("REJECT"), shared), "{s}");
+        // The shared address does not explain wrong key data (#686, F-09).
+        assert_eq!(s["tampering"], true, "{s}");
+        let report: Value = serde_json::from_str(s["report"]["default"].as_str().unwrap()).unwrap();
+        assert!(report["findings"].as_array().unwrap().iter().any(|f| f["tampering"] == true), "{report}");
         // A cap between the two is not reported as exceeded, one below both is.
         // The second payment, 31,500 with its fee, counts for the day and the month.
         for (kind, text, between, below) in [
@@ -3834,7 +3841,7 @@ fn phone() -> (App, Mem) {
 /// The app starts again, `uptime` seconds after the phone did.
 fn started(m: &Mem, uptime: u64) -> App {
     let (c, _, l) = m.last();
-    App::open_at(Some(c), Some(l), uptime).unwrap()
+    App::open_at(Some(c), Some(l), uptime, "one").unwrap()
 }
 
 fn setting(s: &str) -> aegis_check::state::Setting {
@@ -3942,6 +3949,61 @@ fn a_settled_payment_is_neither_forgotten_nor_left_out_early() {
     let t = NOW + 2 * DAY;
     observe(&mut app, &mut m, &coin, id, t);
     assert_eq!(app.check(&next, &chain(t), t, None)["decision"], "WAIT");
+}
+
+/// The age of a sync runs on the timer too (§5.5). A clock set back, one that
+/// was ahead at the sync, or a restart cannot make an old one look new.
+#[test]
+fn an_old_sync_never_passes_for_a_new_one() {
+    let (mut app, mut m) = phone();
+    let r = app.confirm(&mut m, &wallet_psbt(ALICE_SCRIPT, 50_000, 0).0, &chain(NOW), NOW, None);
+    assert_eq!(r["result"], "show", "{r}");
+    let id = r["txid"].as_str().unwrap();
+    let began = 40 * DAY;
+    let from = |boot: &str, date: u64, began: Option<u64>| {
+        let mut v: Value = serde_json::from_str(&chain_json(date, "[]", "[]", "[]")).unwrap();
+        if let Some(b) = began {
+            v["began"] = json!({"boot": boot, "uptime": b});
+        }
+        v.to_string()
+    };
+    let raw = |date, began| from("one", date, began);
+    let shows = |app: &mut App, m: &mut Mem, raw: &str, now: u64| {
+        let c = app.chain(raw, now).unwrap();
+        app.redisplay(m, id, &c, now)["result"] == "show"
+    };
+    // An honest clock: 24 hours are allowed.
+    app.tick(began + DAY);
+    assert!(shows(&mut app, &mut m, &raw(NOW, Some(began)), NOW + DAY));
+    app.tick(began + DAY + 1);
+    // Set back to the sync, and ahead by three hours at the sync.
+    assert!(!shows(&mut app, &mut m, &raw(NOW, Some(began)), NOW));
+    assert!(!shows(&mut app, &mut m, &raw(NOW + 3 * 3600, Some(began)), NOW + DAY + 1));
+    // The phone clock still counts, and a snapshot must say when it began.
+    let new = Some(began + DAY + 1);
+    assert!(shows(&mut app, &mut m, &raw(NOW, new), NOW + DAY));
+    assert!(!shows(&mut app, &mut m, &raw(NOW, new), NOW + DAY + 1));
+    assert!(!shows(&mut app, &mut m, &raw(NOW, None), NOW));
+    assert!(!shows(&mut app, &mut m, &raw(NOW, Some(began + DAY + 2)), NOW));
+    // The process alone starts again, then the phone: for how long it was off is not known.
+    let (c, _, l) = m.last();
+    let (c, l) = (c.clone(), l.clone());
+    let again = |boot: &str| App::open_at(Some(&c), Some(&l), began + DAY + 1, boot).unwrap();
+    assert!(shows(&mut again("one"), &mut m, &raw(NOW, new), NOW));
+    let mut app = again("two");
+    assert!(!shows(&mut app, &mut m, &raw(NOW, new), NOW));
+    // Two starts that are not known are not the same one.
+    assert!(!shows(&mut again(""), &mut m, &from("", NOW, new), NOW));
+    // Data that no check may use gets no date from its age.
+    let mut v: Value = serde_json::from_str(&raw(NOW, new)).unwrap();
+    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
+    v["origin"] = json!({"account": account, "window": {"external": 0, "internal": 0}});
+    v["unconfirmed"] = json!([]);
+    assert_eq!(again("one").chain(&v.to_string(), NOW).unwrap().chain.synced_at, 0);
+    // Its history still serves, and the Receive screen warns without a date.
+    let c = app.receive_chain(&raw(NOW, new), NOW).unwrap();
+    let r = app.receive(&mut m, c.as_ref(), NOW);
+    assert_eq!((&r["synced_at"], &r["sync_note"]), (&Value::Null, &json!(aegis_jni::describe::DAY_OLD_SYNC)), "{r}");
 }
 
 /// The timer alone ends no wait either.
@@ -4112,6 +4174,37 @@ fn the_timer_is_stored_whole_and_read_strictly() {
         let mut v: Value = serde_json::from_slice(ledger).unwrap();
         v["timer"][key] = value;
         assert!(ledger_timer(v.to_string().as_bytes()).is_err(), "{key}");
-        assert!(App::open_at(Some(&m.last().0), Some(v.to_string().as_bytes()), 1).is_err(), "{key}");
+        assert!(App::open_at(Some(&m.last().0), Some(v.to_string().as_bytes()), 1, "one").is_err(), "{key}");
     }
+}
+
+/// F-15 of #686: an amount that only the wallet claims (a Taproot input with
+/// nothing but `WITNESS_UTXO`) is marked, so that the screen can say so.
+#[test]
+fn an_amount_that_only_the_wallet_claims_is_marked() {
+    let verified = |v: &Value| v["inputs"].as_array().unwrap().iter().map(|i| (i["sats"].as_u64(), i["verified"].as_bool())).collect::<Vec<_>>();
+    let (app, _) = enrolled();
+    let v = app.check(&wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).0, &chain(NOW), NOW, None);
+    assert_eq!(verified(&v), [(Some(60_000), Some(true)), (Some(40_000), Some(true))], "{v}");
+
+    let mut app = App::open(None, None).unwrap();
+    assert_eq!(app.enroll(&mut Mem::authed(), TR_DESCRIPTOR, Network::Mainnet, NOW)["result"], "ok");
+    let unsigned = Tx {
+        version: 2,
+        inputs: vec![TxIn { prevout: OutPoint { txid: [7; 32], vout: 0 }, script_sig: vec![], sequence: 0xffff_fffd, witness: vec![] }],
+        outputs: vec![TxOut { value: 90_000, script: unhex(ALICE_SCRIPT).unwrap() }],
+        locktime: 0,
+    };
+    let mut wu = Vec::new();
+    tx::write_txout(&mut wu, &TxOut { value: 100_000, script: address_script(Network::Mainnet, TR_RECEIVE0).unwrap() });
+    let mut psbt = b"psbt\xff".to_vec();
+    for (k, v) in [([0x00], unsigned.serialize_no_witness()), ([0x01], wu)] {
+        tx::write_var_bytes(&mut psbt, &k);
+        tx::write_var_bytes(&mut psbt, &v);
+        psbt.push(0);
+    }
+    psbt.push(0);
+    let v = app.check(&psbt, &chain(NOW), NOW, None);
+    assert_eq!(verified(&v), [(Some(100_000), Some(false))], "{v}");
+    assert_eq!(v["fee"], 10_000, "{v}");
 }
