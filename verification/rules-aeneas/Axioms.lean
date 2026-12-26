@@ -130,174 +130,88 @@ def checkClaim (env : Environment) (started : Array String) (c : Claim) : IO (Li
   let refuted := mkApp2 (.const ``Exists [u]) function (.lam `f function (mkNot (.app (.const p []) (.bvar 0))) .default)
   return (errors, [(c.thm, .const c.stmt []), (c.refutation, refuted)])
 
-/-- The namespaces that `Generated.lean` opens, and the empty one. -/
-def opened : List Name := [.anonymous, `Aeneas, `Aeneas.Std, `Aeneas.Std.Result,
-  `Aeneas.Std.ControlFlow, `Aeneas.Std.Error]
+/-- The name that Aeneas gave to each item of the Rust, from the list that it writes next to a translation.
+The keys do not depend on the names. -/
+def namesIn (folder : System.FilePath) : IO (Std.HashMap String Name) := do
+  let json ← IO.ofExcept (Json.parse (← IO.FS.readFile (folder / "translation.json")))
+  let mut names := {}
+  for kind in ["types", "functions", "globals", "trait_decls", "trait_impls"] do
+    for item in ← IO.ofExcept (json.getObjValAs? (Array Json) kind) do
+      let id ← IO.ofExcept (item.getObjVal? "def_id")
+      let loop := (item.getObjVal? "loop").toOption.getD .null
+      let name ← IO.ofExcept (item.getObjValAs? String "lean_name")
+      names := names.insert s!"{kind} {id.compress} {loop.compress}" name.toName
+  return names
 
-/-- Names from the libraries that the Rust may use too, because Aeneas never writes them alone. The
-second line has the names that Lean gives to every type. -/
-def harmless : List Name := [`cmp, `get, `hash, `id, `max, `measure, `min, `read, `target,
-  `rec, `casesOn, `noConfusion, `noConfusionType, `_sizeOf_1, `_sizeOf_inst]
-
-/-- The names of all variables in `e`, with the constant that starts the type. -/
-def variables (e : Expr) : Array (Name × Option Name) := Id.run do
-  let mut todo := #[e]
-  let mut seen : ExprSet := {}
-  let mut found := #[]
-  while h : todo.size > 0 do
-    let e := todo.back
-    todo := todo.pop
-    if e.isAtomic || seen.contains e then continue
-    seen := seen.insert e
-    match e with
-    | .lam n t b _ | .forallE n t b _ | .letE n t _ b _ =>
-      found := found.push (n.eraseMacroScopes, t.getAppFn.constName?)
-      todo := todo ++ #[t, b]
-      if let .letE _ _ v _ _ := e then todo := todo.push v
-    | .app f a => todo := todo ++ #[f, a]
-    | .mdata _ e | .proj _ _ e => todo := todo.push e
-    | _ => pure ()
-  return found
-
-/-- The modules that `module` imports, directly or not. -/
-def importsOf (env : Environment) (module : Name) : NameSet := Id.run do
-  let mut todo := [module]
-  let mut found : NameSet := {}
-  while true do
-    let m :: rest := todo | break
-    todo := rest
-    let some i := env.getModuleIdx? m | continue
-    for i in env.header.moduleData[i.toNat]!.imports do
-      unless found.contains i.module do
-        found := found.insert i.module
-        todo := i.module :: todo
-  return found
-
-/-- `type` without the names that only stand for another type, such as a Rust struct `S(T)` for `T`. -/
-def unfolded (env : Environment) (type : Expr) : Expr := Id.run do
-  let mut type := type
-  while true do
-    let some (.defnInfo d) := type.getAppFn.constName?.bind env.find? | break
-    type := d.value.beta type.getAppArgs
-  return type
-
-/-- If `n` is a constant that is a struct, the names of its fields, as Aeneas writes them. A trait
-implementation is one too. Aeneas gives its method and the field one name, so leave those out. -/
-def fieldsOf (env : Environment) (n : Name) : Array Name := Id.run do
-  let some (.defnInfo d) := env.find? n | return #[]
-  let some type := (unfolded env d.type.getForallBody).getAppFn.constName? | return #[]
-  let some info := getStructureInfo? env type | return #[]
-  let some (.inductInfo t) := env.find? type | return #[]
-  let value := d.value.getLambdaBody
-  let args := if t.ctors == value.getAppFn.constName?.toList then value.getAppArgs else #[]
-  let mut found := #[]
-  for h : i in [0:info.fieldNames.size] do
-    let field := n ++ info.fieldNames[i]
-    unless args[t.numParams + i]?.bind (·.getAppFn.constName?) == some field do found := found.push field
-  return found
-
-/-- Lean compiles a `match` to a constant that has the patterns in its type. If `n` is one, the variants
-without fields that stand inside a larger pattern, such as `E.a` in `(E.a, x)`. -/
-def innerVariants (env : Environment) (n : Name) : Array Name := Id.run do
-  let some info := env.find? n | return #[]
-  let mut found := #[]
-  let mut type := info.type
-  while let .forallE _ t b _ := type do
-    type := b
-    let branch := t.getForallBody
-    unless branch.getAppFn.isBVar do continue
-    for pattern in branch.getAppArgs do
-      for c in pattern.getAppArgs.flatMap (·.getUsedConstants) do
-        if let some (.ctorInfo c) := env.find? c then if c.numFields == 0 then found := found.push c.name
-  return found
+/-- What a declaration says: its kind and numbers, the declarations that belong to it, and its expressions.
+The proof of a theorem is not needed, because any other proof is as good. -/
+def contents : ConstantInfo → List Nat × List Name × List Expr
+  | .defnInfo i => ([0], [], [i.type, i.value])
+  | .thmInfo i => ([1], [], [i.type])
+  | .opaqueInfo i => ([2], [], [i.type, i.value])
+  | .axiomInfo i => ([3], [], [i.type])
+  | .inductInfo i => ([4, i.numParams, i.numIndices], i.ctors, [i.type])
+  | .ctorInfo i => ([5, i.cidx, i.numParams, i.numFields], [i.induct], [i.type])
+  | .recInfo i => ([6, i.numParams, i.numIndices, i.numMotives, i.numMinors], i.all, [i.type])
+  | .quotInfo i => ([7], [], [i.type])
 
 /-- Checks that Lean reads every name in `Generated.lean` as Aeneas means it.
 
-Aeneas writes the names of the Rust as they are. Lean looks for a name first among the variables, then
-in the namespace of the definition, and only then in the libraries. So with a Rust function
-`emission::ok`, every `ok` in `emission.rs` would be that function, and with a parameter `alloc`,
-`alloc.vec.Vec.push` would be a field of it. No name of the Rust may therefore be, or end in, a name
-that means something without it. Lean takes the last part of a name for a field only if it does not know
-the whole name. So with a struct `P` that is a constant, `P.f` must not be a name in a module `P`.
+Aeneas writes the names of the Rust as they are. So with a Rust function `emission::ok`, Lean takes every
+`ok` in `emission.rs` for that function, and with a parameter `alloc`, `alloc.vec.Vec.push` is a field of
+it. There are many more ways, so this does not look for them. `check.sh` also translates the Rust with
+all its names replaced by ones that mean nothing to Lean, such as `item7x`. Lean must read both
+translations as the same declarations, apart from the names.
 
-In a pattern, Lean looks for a variant first. So in a method of an enum with a variant `a`, the variable
-`a` in `(a, x)` would be that variant, and no variable is left to check. Aeneas has no need for a variant
-of the Rust without fields inside a pattern, so none may be there. -/
-def checkNames (env : Environment) : List String := Id.run do
-  let imports := importsOf env `RulesAeneas.Generated
-  let mut rust : NameSet := {}
-  let mut others : Array Name := #[]
-  for m in env.header.moduleNames, data in env.header.moduleData do
-    if m == `RulesAeneas.Generated then rust := data.constNames.foldl .insert rust
-    else if imports.contains m then others := others ++ data.constNames
-  -- For example `none`, which Lean exports from `Option`.
-  for m in imports do
-    if let some i := env.getModuleIdx? m then
-      others := others ++ (aliasExtension.getModuleEntries env i).map (·.1)
-  let mut meant : NameSet := {}
-  for n in others do
-    for o in opened do
-      let short := n.replacePrefix o .anonymous
-      if o.isPrefixOf n && (o.isAnonymous || !short.isAtomic || !isProtected env n) then
-        meant := meant.insert short
-  let mut fields : NameSet := {}
-  for n in others ++ rust.toArray do
-    for f in fieldsOf env n do
-      for o in `core_types :: opened do
-        if o.isPrefixOf f then fields := fields.insert (f.replacePrefix o .anonymous)
-  -- The last parts of all names that Lean could find as a field or a method of some type.
-  let lasts : NameSet := (others ++ rust.toArray.filter (rust.contains ·.getPrefix)).foldl (init := {})
-    fun s n => s.insert (n.replacePrefix n.getPrefix .anonymous)
-  let first (n : Name) : Name := n.components.headD .anonymous
-  -- In Lean, any name can start with `_root_`. A Rust module `_root_` with a module `core_types` in it makes
-  -- such names inside `core_types`, and a variable `_root_` would come first there.
-  let firsts : NameSet := meant.foldl (init := .insert {} `_root_) fun s n => s.insert (first n)
-  let short (n : Name) : Name := n.replacePrefix `core_types .anonymous
+`ours` and `theirs` find a declaration of each translation. `pairs` has both names of every item. -/
+def compareReadings (ours theirs : Name → Option ConstantInfo) (pairs : List (Name × Name)) :
+    List String := Id.run do
+  let items := pairs.foldl (fun m (n, n') => m.insert n' n) ({} : NameMap Name)
   let mut errors : List String := []
-  -- If one of these is missing, this function does not see what Lean sees.
-  for n in [`ok, `none, `read_discriminant, `Array.index_usize, `alloc.vec.Vec.push] do
-    unless meant.contains n do errors := s!"{n} is missing from the names of the libraries" :: errors
-  for n in rust.toList do
-    -- Lean keeps one module for each name, the first that has it, and asks only that one about the name.
-    -- Names that the compiler makes count too, such as `f._redArg` for a function `f`.
-    if let some m := moduleOf? env n then
-      if m != `RulesAeneas.Generated then errors := s!"{m} hides {n}" :: errors
-    -- With a Rust module `_root_`, a name would leave `core_types`. Under RulesAeneas.WireCodec it would
-    -- come before the rule `WireCodec.x` in `RustSpec.lean`. Lean itself names the instances like this.
-    unless (`core_types).isPrefixOf n || n.toString.startsWith "instDiscriminant" do
-      errors := s!"{n} is outside core_types" :: errors
-    if isProtected env n then continue
-    -- Aeneas gives every Rust enum this function.
-    if let .str t "read_discriminant" := n then
-      if let some (.inductInfo t) := env.find? t then if t.numCtors > 1 then continue
-    let mut rest := (short n).components
-    while !rest.isEmpty do
-      let e := rest.foldl (· ++ ·) .anonymous
-      if meant.contains e && !harmless.contains e || e != short n && rust.contains (`core_types ++ e) then
-        errors := s!"{n} hides {e}" :: errors
-      let mut part := e
-      while !part.isAnonymous do
-        if fields.contains part then errors := s!"{n} hides the field {part}" :: errors
-        part := part.getPrefix
-      rest := rest.tail
-    for v in innerVariants env n do
-      if rust.contains v then errors := s!"a pattern in {n} has the variant {short v}" :: errors
-    if isNoConfusion env n then continue
-    let some info := env.find? n | continue
-    if info matches .thmInfo _ then continue
-    for (x, type) in variables info.type ++ (info.value?.map variables).getD #[] do
-      if firsts.contains x && !harmless.contains x then
-        errors := s!"the variable {x} of {n} hides {x}" :: errors
-      -- With a variable `spend : codec.Spend`, `spend.f` could be `codec.Spend.f`. With a variable
-      -- `spend : Std.U64`, it could be `UScalar.f`. So if the type is not a struct or enum of the Rust, no
-      -- `f` may be the last part of a library name or of a name that belongs to a type of the Rust. A
-      -- struct `S(T)` is such a type, because Aeneas makes `S` another name for `T`.
-      let known := type.filter fun t => rust.contains t && env.find? t matches some (.inductInfo _)
-      for f in rust.toList do
-        if (`core_types ++ x).isPrefixOf f && f != `core_types ++ x then
-          let field := first (f.replacePrefix (`core_types ++ x) .anonymous)
-          if (known.map fun t => rust.toList.any (t ++ field).isPrefixOf).getD (lasts.contains field) then
-            errors := s!"the variable {x} of {n} hides {short f}" :: errors
+  let mut todo := pairs
+  let mut done : Std.HashSet (Name × Name) := {}
+  while true do
+    let (n, n') :: rest := todo | break
+    todo := rest
+    if done.contains (n, n') then continue
+    done := done.insert (n, n')
+    let (some info, some info') := (ours n, theirs n')
+      | errors := s!"{n} is not in Generated.lean under that name, or {n'} is not in Renamed.lean" :: errors
+        continue
+    let (numbers, names, exprs) := contents info
+    let (numbers', names', exprs') := contents info'
+    let mut detail := ""
+    let mut same := numbers == numbers' && names.length == names'.length &&
+      info.levelParams == info'.levelParams
+    let mut parts := (names.map mkConst ++ exprs).zip (names'.map mkConst ++ exprs')
+    let mut seen : Std.HashSet (Expr × Expr) := {}
+    while same do
+      let (e, e') :: rest := parts | break
+      parts := rest
+      if seen.contains (e, e') then continue
+      seen := seen.insert (e, e')
+      match e, e' with
+      | .mdata _ e, e' | e, .mdata _ e' => parts := (e, e') :: parts
+      | .app f a, .app f' a' => parts := (f, f') :: (a, a') :: parts
+      | .lam _ t b _, .lam _ t' b' _ | .forallE _ t b _, .forallE _ t' b' _ =>
+        parts := (t, t') :: (b, b') :: parts
+      | .letE _ t v b _, .letE _ t' v' b' _ => parts := (t, t') :: (v, v') :: (b, b') :: parts
+      | .proj s i e, .proj s' i' e' =>
+        same := i == i'
+        parts := (mkConst s, mkConst s') :: (e, e') :: parts
+      | .const c us, .const c' us' =>
+        -- The name in Generated.lean of what the Rust means. A part of an item, such as a field, is not in
+        -- `pairs`, so its declaration is compared too.
+        let new := (theirs c').isSome
+        let meant := (items.find? c').getD (if new then c else c')
+        same := c == meant && us == us' && (ours c).isSome == new
+        if same && new then todo := (c, c') :: todo
+      | e, e' => same := e == e'
+      if !same then
+        let name (n : Name) := ((items.find? n).getD n)
+        let head (e : Expr) := (e.getAppFn.constName?.map (toString ∘ name)).getD "a variable"
+        detail := s!": it takes {head e'} for {head e}"
+    if !same then errors := s!"Lean misreads {n}{detail}" :: errors
   return errors
 
 /-- Lean's kernel has its own code for these and does not look at their definitions. So `lake comparator` wants them
@@ -310,11 +224,12 @@ def builtin : List Name := [``Quot, ``Quot.mk, ``Quot.lift, ``Quot.ind, ``Nat, `
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 def main (args : List String) : IO UInt32 := do
-  let [started, folder] := args | throw (IO.userError "usage: Axioms.lean STARTED FOLDER, as in check.sh")
-  let started ← IO.FS.lines started
+  let [folder] := args | throw (IO.userError "usage: Axioms.lean FOLDER, with the translations that check.sh makes")
+  let folder : System.FilePath := folder
+  let started ← IO.FS.lines (folder / "started")
   initSearchPath (← findSysroot)
   let mut env ← importModules #[{ module := `RulesAeneas.RustSpec }] {} 0
-  let mut errors := checkNames env ++ checkModels env
+  let mut errors := checkModels env
   for (n, _) in env.constants.map₁.toList do
     if moduleOf? env n == some `RulesAeneas.RustSpec && n.toString.endsWith "Stmt" &&
         !claims.any (·.stmt == n) then
@@ -324,9 +239,16 @@ def main (args : List String) : IO UInt32 := do
     let (wrong, found) ← checkClaim env started c
     errors := errors ++ wrong
     theorems := theorems ++ found
-  unless errors.isEmpty do
-    for e in errors do IO.eprintln s!"error: {e}"
-    return 1
+  for e in errors do IO.eprintln s!"error: {e}"
+  let load (module : Name) : IO (Name → Option ConstantInfo) := do
+    let env ← importModules #[{ module }] {} 0
+    return fun n => if moduleOf? env n == some module then env.find? n else none
+  searchPathRef.modify ((folder / "renamed") :: ·)
+  let renamed ← namesIn (folder / "renamed")
+  let pairs := (← namesIn (folder / "release" / "out")).toList.map fun (item, n) => (n, renamed.getD item .anonymous)
+  let misread := compareReadings (← load `RulesAeneas.Generated) (← load `Renamed) pairs
+  for e in misread do IO.eprintln s!"error: {e}"
+  unless errors.isEmpty && misread.isEmpty do return 1
   for (name, type) in theorems do
     -- Nothing reads the value, because the challenge has no proofs.
     match env.addDeclCore 0 0 (.thmDecl { name, type, levelParams := [], value := type }) none (doCheck := false) with

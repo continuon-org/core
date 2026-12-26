@@ -285,8 +285,7 @@ Path(sys.argv[3]).write_text("".join(
     if f["def_id"] in started and "loop" not in f), encoding="utf-8")
 PY
 # Aeneas does not escape a double quote, so a string in the Rust could end early and go on as Lean code.
-# The rules need no strings. Names from the Rust can mislead Lean too, but they cannot run code, so
-# Axioms.lean checks them after the build.
+# The rules need no strings.
 if grep '"' "$tmp/release/out/Generated.lean" | grep -vxE '@\[reducible, rust_trait_impl "[][A-Za-z0-9_:<>@, ]+"\]'; then
   echo "error: the translated Rust may not use a string" >&2
   exit 1
@@ -299,6 +298,66 @@ elif ! diff -u "$here/RulesAeneas/Generated.lean" "$tmp/release/out/Generated.le
   exit 1
 fi
 
+echo "=== Translating core-types with other names ==="
+# Aeneas writes the names of the Rust as they are, and Lean may take one for something else. So replace
+# every name in what Charon read by one without a meaning, and translate that too. Axioms.lean then
+# checks that Lean reads both translations the same.
+python3 -I - "$tmp/release/generated.llbc" "$tmp/renamed.llbc" <<'PY'
+import json, sys
+from itertools import count
+
+source, target = sys.argv[1:]
+with open(source, encoding="utf-8") as file:
+    llbc = json.load(file)
+crate = llbc["translated"]
+number = count()
+items = {}
+
+def is_ours(path):
+    return isinstance(path[0], dict) and path[0].get("Ident", [""])[0] == "core_types"
+
+def renamed(value):
+    """A copy with new names for the items of core-types, and for every variable, field and so on."""
+    if isinstance(value, dict):
+        if value.get("rename"):
+            sys.exit("error: core-types may not choose names for its translation")
+        new = {key: renamed(inner) for key, inner in value.items()}
+        if isinstance(value.get("name"), str):
+            # A method of a trait is an item too, and its new name must be the same everywhere.
+            method = "item_meta" in value
+            new["name"] = new["item_meta"]["name"][-1]["Ident"][0] if method else f"name{next(number)}x"
+        return new
+    if not isinstance(value, list):
+        return value
+    if not value or not is_ours(value):
+        return [renamed(inner) for inner in value]
+    # The path of an item, such as core_types::u256::U256. Equal parts of two paths can be two items, so
+    # the new name of a part depends on the parts before it.
+    new, place = value[:1], ""
+    for part in value[1:]:
+        if "Ident" in part:
+            name, copy = part["Ident"]
+            place += f"::{name}#{copy}"
+            new.append({"Ident": [items.setdefault(place, f"item{len(items)}x"), copy]})
+        else:
+            new.append(renamed(part))
+    return new
+
+for trait in crate["trait_decls"]:
+    if trait and is_ours(path := trait["item_meta"]["name"]):
+        for names in crate["assoc_item_names"][trait["def_id"]].values():
+            names[:] = [renamed([*path, {"Ident": [name, 0]}])[-1]["Ident"][0] for name in names]
+for item in crate["item_names"]:
+    if is_ours(item["value"]):
+        item["value"] = renamed(item["value"])
+for table in "type_decls", "fun_decls", "global_decls", "trait_decls", "trait_impls":
+    crate[table] = [renamed(item) if item and is_ours(item["item_meta"]["name"]) else item
+                    for item in crate[table]]
+with open(target, "w", encoding="utf-8") as file:
+    json.dump(llbc, file)
+PY
+aeneas -emit-json -backend lean "$tmp/renamed.llbc" -dest "$tmp/renamed"
+
 cd "$here"
 # --no-cache and the variable: compile Mathlib and Aeneas here instead of downloading built files.
 export MATHLIB_NO_CACHE_ON_UPDATE=1
@@ -309,7 +368,8 @@ export LEAN_ABORT_ON_PANIC=1
 
 echo "=== Building the statements ==="
 lake build --no-cache +RulesAeneas.RustSpec
-lake env lean --run Axioms.lean "$tmp/started" "$tmp" > "$tmp/challenge"
+lake env lean -R "$tmp/renamed" -o "$tmp/renamed/Renamed.olean" "$tmp/renamed/Renamed.lean"
+lake env lean --run Axioms.lean "$tmp" > "$tmp/challenge"
 
 echo "=== Building the proofs in a sandbox ==="
 # A Lean file can run any code while it is built, and that code can change compiled files or add a theorem without a
