@@ -37,9 +37,10 @@ test network, whose coins have no value. Pre-launch: no coin exists yet.
   run <directory> <port> <node port> <address:port>
       The same, and miners on other computers can connect at the last address. It prints the pool's
       name, which they need.
-  connect <directory> <name>@<host:port> [port]
+  connect <directory> <name>@<host:port> [port] [node port]
       Connects to a pool on another computer, checks what it sends, and looks like a pool on this
       one. The directory keeps a copy of the pool's log. Then use mine and audit with this port.
+      It takes transactions from a node on this computer, if there is one.
   mine <address> <count> [port] [node port]
       Finds up to 10,000 shares for the address (rpqr1...). Then it looks for them in the pool's
       log, and audits the same copy of it.
@@ -71,8 +72,11 @@ fn main() -> ExitCode {
         ["run", dir, port, node, open] => {
             number(port).and_then(|p| run(dir, p, number(node)?, Some(open)))
         }
-        ["connect", dir, pool] => connect(dir, pool, POOL_PORT),
-        ["connect", dir, pool, port] => number(port).and_then(|p| connect(dir, pool, p)),
+        ["connect", dir, pool] => connect(dir, pool, POOL_PORT, NODE_PORT),
+        ["connect", dir, pool, port] => number(port).and_then(|p| connect(dir, pool, p, NODE_PORT)),
+        ["connect", dir, pool, port, node] => {
+            number(port).and_then(|p| connect(dir, pool, p, number(node)?))
+        }
         ["mine", to, count] => {
             number(count).and_then(|n| fair(POOL_PORT, mine(to, n, POOL_PORT, NODE_PORT)))
         }
@@ -136,13 +140,14 @@ fn run(dir: &str, port: u16, node: u16, open: Option<&str>) -> Result<()> {
     server.serve(pool)
 }
 
-fn connect(dir: &str, pool: &str, port: u16) -> Result<()> {
+fn connect(dir: &str, pool: &str, port: u16, node: u16) -> Result<()> {
     let name = pool.split_once('@');
     let name = name.and_then(|(name, at)| Some((node_rpc::hex::decode(name)?, at)));
     let name = name.and_then(|(name, at)| Some((<[u8; 32]>::try_from(name).ok()?, at)));
     let (log, at) = name.ok_or("a pool is its name of 64 digits, @, its host, : and its port")?;
     let proxy = Proxy::open(Path::new(dir), at.to_owned(), log)?;
     let server = Server::bind(local(port))?;
+    proxy.use_node(local(node));
     proxy.start()?;
     println!(
         "Test network only: these coins have no value.\nThe pool at {at} is on {} now.",

@@ -219,12 +219,78 @@ impl Line {
     }
 }
 
-/// What is sent to all together who have no counted share. The turns go round by site, and those of a site
-/// by address (IPv6: /64), whatever the number of connections. So nobody can get more by having more of
-/// what one customer gets for nothing.
+/// Units of the largest answer, a page of the log.
+const LARGEST: u64 = 2 * PART as u64 / 1_024 * FINE;
+
+/// What the sites had is counted in such parts of a unit.
+const FINE: u64 = 1_024;
+
+/// The sites that wait. The one that has had the least goes next, counted in units and not in turns,
+/// because an answer can have one unit or 128. Whoever comes starts where the queue is now, so that
+/// nobody can save up, and whoever has had more than that lately starts later.
+///
+/// A connection asks its next question only after an answer, so its site is out of the queue in between.
+/// It must not lose anything by that, so it goes on from what it had, if that is not long ago.
+#[derive(Default)]
+struct Sites {
+    next: u64,
+    /// What a site has had that waited all the time. It rises with every turn, so sites that are always
+    /// new cannot stay ahead of the others.
+    now: u64,
+    /// By the units so far, and between equals by who came first.
+    order: BTreeMap<(u64, u64), Payer>,
+    places: BTreeMap<Payer, (u64, u64)>,
+    /// The units of sites that had a turn lately.
+    had: BTreeMap<Payer, u64>,
+}
+
+impl Sites {
+    fn join(&mut self, site: Payer) {
+        if let Entry::Vacant(place) = self.places.entry(site) {
+            let had = self.had.get(&site).copied();
+            let key = (had.unwrap_or(self.now), self.next);
+            self.next += 1;
+            place.insert(key);
+            self.order.insert(key, site);
+        }
+    }
+
+    fn leave(&mut self, site: Payer) {
+        if let Some(place) = self.places.remove(&site) {
+            self.order.remove(&place);
+        }
+    }
+
+    /// The first one takes its turn, and leaves the queue.
+    fn take(&mut self, units: u64) {
+        let Some(((start, _), site)) = self.order.pop_first() else {
+            return;
+        };
+        self.places.remove(&site);
+        let units = units.saturating_mul(FINE);
+        let sites = self.order.len() as u64 + 1;
+        self.now = self.now.max(start).saturating_add(units / sites);
+        // Sites between two questions are not counted, so this must not run away from those that wait.
+        if let Some(((first, _), _)) = self.order.first_key_value() {
+            self.now = self.now.min(first.saturating_add(LARGEST));
+        }
+        self.had.insert(site, start.saturating_add(units));
+        // One of the largest answers is what others can get in between.
+        let long_ago = self.now.saturating_sub(LARGEST);
+        self.had.retain(|_, had| *had >= long_ago);
+    }
+
+    fn first(&self) -> Option<Payer> {
+        self.order.first_key_value().map(|(_, first)| *first)
+    }
+}
+
+/// What is sent to all together who have no counted share. Each site gets as much as the others, and its
+/// addresses (IPv6: /64) take turns, whatever the number of connections. So nobody can get more by having
+/// more of what one customer gets for nothing.
 struct Strangers {
     bucket: Bucket,
-    sites: Line,
+    sites: Sites,
     /// The addresses of each site in the line, and how many connections of each wait.
     addresses: BTreeMap<Payer, Line>,
     waiting: BTreeMap<Payer, usize>,
@@ -235,7 +301,7 @@ impl Strangers {
         let (burst, per_10_s) = (limits.strangers_burst, limits.strangers_per_10_s);
         Strangers {
             bucket: Bucket::new(burst, per_10_s, Duration::ZERO),
-            sites: Line::default(),
+            sites: Sites::default(),
             addresses: BTreeMap::new(),
             waiting: BTreeMap::new(),
         }
@@ -281,10 +347,10 @@ impl Strangers {
             return Err(None);
         }
         self.bucket.charge(units, now);
+        self.sites.take(units);
         self.leave(from);
-        // If others from there wait, they are the last now.
+        // Others from there may wait.
         if let Some(line) = self.addresses.get_mut(&site(from)) {
-            self.sites.leave(site(from));
             self.sites.join(site(from));
             if self.waiting.contains_key(&from) {
                 line.leave(from);
@@ -803,13 +869,90 @@ mod tests {
         assert!(!places.worked.contains_key(&first));
     }
 
+    /// Somebody with networks without an end takes a new one for each question.
+    #[test]
+    fn new_networks_do_not_stay_ahead() {
+        let of = |n: u64| Payer::of(format!("10.{}.{}.1", n / 256, n % 256).parse().unwrap());
+        for units in [1, 128] {
+            let mut strangers = Strangers::new(&LIMITS);
+            let small = of(0);
+            strangers.join(small);
+            let (mut its, mut last) = (0, 0);
+            for turn in 1..=20_000 {
+                // Ten of them wait at any time.
+                strangers.join(of(turn));
+                if turn <= 10 {
+                    continue;
+                }
+                let first = strangers.first().unwrap();
+                let units = if first == small { 17 } else { units };
+                assert_eq!(strangers.take(first, units, at(1_000 * turn)), Ok(()));
+                if first == small {
+                    its += 1;
+                    last = turn;
+                    strangers.join(small);
+                    // Its turn is one that the others do not have.
+                    let gone = strangers.first().unwrap();
+                    strangers.leave(gone);
+                }
+            }
+            // An eleventh of what is sent is 118 turns of 17 units, or 8,900. Allow a tenth less.
+            assert!(its >= if units == 1 { 106 } else { 8_000 }, "{its}");
+            assert!(last > 19_000);
+            assert!(strangers.sites.had.len() < 2_000);
+        }
+    }
+
+    /// A new miner asks for small payments, and the others for full pages of the log. All of them ask
+    /// again only after an answer, so they leave the queue in between.
+    #[test]
+    fn turns_count_what_is_sent() {
+        let of = |n: u64| Payer::of(format!("10.{}.{}.1", n / 256, n % 256).parse().unwrap());
+        for networks in [1, 15, 100] {
+            let limits = Limits {
+                strangers_burst: 1,
+                strangers_per_10_s: 40_960,
+                ..LIMITS
+            };
+            let mut strangers = Strangers::new(&limits);
+            let small = of(0);
+            (1..=networks).for_each(|n| strangers.join(of(n)));
+            let (mut now, mut all, mut its) = (at(1), 0, 0);
+            let mut waits = Vec::new();
+            for turn in 0..20_000 {
+                if turn == 1_000 {
+                    (all, its) = (0, 0);
+                    strangers.join(small);
+                }
+                let first = strangers.first().unwrap();
+                let units = if first == small { 17 } else { 128 };
+                while let Err(wait) = strangers.take(first, units, now) {
+                    now += wait.unwrap();
+                }
+                all += units;
+                its += if first == small { 17 } else { 0 };
+                // The others wait already when it asks again.
+                waits.push(first);
+                if waits.len() > 1 || networks == 1 {
+                    strangers.join(waits.remove(0));
+                }
+            }
+            let part = all / (networks + 1);
+            assert!(
+                its > part * 9 / 10 && its < part * 11 / 10,
+                "{its} of {all}"
+            );
+            assert!(strangers.sites.had.len() as u64 <= networks + 1);
+        }
+    }
+
     /// Whoever has the most connections and addresses and asks for the most gets no more than its turn.
     #[test]
     fn strangers_take_turns() {
         let of = |ip: &str| Payer::of(ip.parse().unwrap());
         // One customer with many addresses, and two others. Twelve connections from the first address.
         let v4: Vec<_> = (1..=200).map(|n| of(&format!("203.0.113.{n}"))).collect();
-        let v6 = (1..=200).map(|n| of(&format!("2001:db8:1:{n:x}::1")));
+        let v6 = (1..=200).map(|n| of(&format!("2001:db8:1:{:x}::1", 77 * n)));
         let v6: Vec<_> = v6.collect();
         for greedy in [v4, v6] {
             let limits = Limits {
