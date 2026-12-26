@@ -99,16 +99,17 @@ MAINTAINER_PASS_GLOBS = [
 
 # Model family is decided by the model, never by the harness: Antigravity, OpenCode
 # and Cursor can all run models from several vendors.
+# No \b after a name: a version may be glued to it ("Gemini3 Pro", "GeminiPro").
 FAMILY_PATTERNS = [
-    ("anthropic", r"\b(claude|opus|sonnet|haiku|fable)\b"),
-    ("openai", r"\b(gpt[-\w.]*|chatgpt|codex|o[1-9](-mini|-pro)?)\b"),
-    ("google", r"\b(gemini|gemma)\b"),
-    ("xai", r"\bgrok\b"),
-    ("deepseek", r"\bdeepseek\b"),
-    ("moonshot", r"\bkimi\b"),
-    ("alibaba", r"\bqwen\b"),
-    ("meta", r"\b(llama|muse)\b"),
-    ("mistral", r"\b(mistral|devstral|codestral)\b"),
+    ("anthropic", r"\b(claude|opus|sonnet|haiku|fable)"),
+    ("openai", r"\b(gpt|chatgpt|codex|o[1-9])"),
+    ("google", r"\b(gemini|gemma)"),
+    ("xai", r"\bgrok"),
+    ("deepseek", r"\bdeepseek"),
+    ("moonshot", r"\bkimi"),
+    ("alibaba", r"\bqwen"),
+    ("meta", r"\b(llama|muse)"),
+    ("mistral", r"\b(mistral|devstral|codestral)"),
 ]
 
 # One counted pass must come from one of these families: Codex, or Gemini in any
@@ -117,12 +118,13 @@ FAMILY_PATTERNS = [
 REQUIRED_FAMILIES = {"openai", "google"}
 # FAMILY_PATTERNS match broadly, which is safe for disclosures but not here: Gemma, GPT-OSS
 # (which Antigravity also offers), GPT-NeoX or "GLM-5 in Codex CLI" are neither Codex nor Gemini.
-# The name must come first, but vendor or API prefixes and a non-breaking hyphen are fine.
-# A harness before another model ("Codex CLI running GLM-5", "Gemini API: Gemma 3") does not count.
+# The name must come first, but vendor or API prefixes are fine. A harness in the model field
+# ("Codex CLI running Falcon 3", "Gemini API: Phi-4") hides which model ran, so it does not count.
 REQUIRED_MODEL = re.compile(
-    r"(?i)(?!.*(?:\bgemma|\bgpt[- ]?oss|\bglm|\bminimax))"
+    r"(?i)(?!.*(?:\bgemma|(?:\b|gpt)oss(?![a-z])|\bglm|\bminimax))"
+    r"(?!.*\b(?:cli|api|app|sdk|plugin|harness|running)\b(?<!codex github app))"
     r"(?:(?:openai|google|models|vertex ai|google-vertex|azure|github-copilot|openrouter)[/: ]+)*"
-    r"(?:gemini\b|codex\b|chatgpt\b|gpt(?:[-\u2011 ]?\d+(?:\.\d+)*o?(?!\.?\w)|(?=,|$)))")
+    r"(?:(?:gemini(?:pro|flash)?|codex|chatgpt)(?![a-z])|gpt(?:[- ]?\d+(?:\.\d+)*o?(?!\.?\w)|(?=,|$)))")
 
 AI_LINE = re.compile(
     r"^Reviewer:\s*@(?P<handle>[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)\s+via\s+(?P<harness>.+?)\s+"
@@ -132,18 +134,24 @@ HUMAN_LINE = re.compile(
     r"^Reviewer:\s*@(?P<handle>[A-Za-z0-9][A-Za-z0-9-]*)\s+\(human\)\s+[—–-]+\s+(?P<tail>.+)$"
 )
 SHA_LINE = re.compile(r"(?im)^Commit Reviewed:\s*`?([0-9a-f]{40})`?\s*$")
-VERDICT_LINE = re.compile(r"(?im)^Verdict:\s*\**\s*(APPROVE|COMMENT|REQUEST CHANGES)")
+# Markdown marks around the label or the verdict are fine. One class for blanks and marks
+# after the colon: "\s*\**\s*" took a minute on a comment of 65,000 line feeds.
+VERDICT_LINE = re.compile(r"(?im)^[ \t>#*_`-]*Verdict[*_`]*:[\s*_`]*(APPROVE|COMMENT|REQUEST CHANGES)")
 # Disclosure lines match anywhere on a line, in any Markdown form (list, heading,
 # quote, table). Over-matching prose only excludes more families, which is the
 # safe direction; anchoring kept missing valid forms.
-DISCLOSURE = re.compile(r"(?im)(assisted-by|co-authored-by)[^:\n]*:\**\s*(.+)$")
+# The label's hyphens may be non-breaking ones, spaces or underscores.
+HYPHEN = r"[-\u2010\u2011 _]"
+LABEL = rf"(assisted{HYPHEN}by|co{HYPHEN}authored{HYPHEN}by)"
+DISCLOSURE = re.compile(rf"(?im){LABEL}[^:\n]*:\**\s*(.+)$")
+LIST_ITEM = re.compile(r"([ \t>]*)(?:[-*+]|\d+[.)])[ \t]+(.+)")
 NO_DISCLOSURE = re.compile(r"(?i)^[`*\s]*(none|n/a|null)\b")
 # A harness-only line blocks AI passes only where it is the line's own field (after
 # list, quote, heading, table or emphasis markup; never inside backticks), so prose
 # that quotes one, such as "`Assisted-by: Antigravity` hides the family", does not
 # block a PR.
-DISCLOSURE_FIELD = re.compile(r"(?i)^[\s>*#+\-|_\[\]xX\d.)]*(assisted-by|co-authored-by)")
-CO_AUTHOR = re.compile(r"(?im)^\s*co-authored-by:\s*(.+)$")
+DISCLOSURE_FIELD = re.compile(rf"(?i)^[\s>*#+\-|_\[\]xX\d.)]*{LABEL}")
+CO_AUTHOR = re.compile(rf"(?im)^[ \t]*co{HYPHEN}authored{HYPHEN}by:\s*(.+)$")
 NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*)@users\.noreply\.github\.com>")
 # GitHub App reviewers whose identity GitHub itself vouches for ("[bot]" logins
 # cannot be taken by user accounts). Their passes need no Reviewer: header.
@@ -153,8 +161,9 @@ NON_AUTHOR_ACCOUNTS = {"web-flow", "github-actions[bot]"}
 
 
 def plain(text: str) -> str:
-    """text without Markdown marks. "_" is a word character, so "_Gemini_" would hide a family from \\b."""
-    return re.sub(r"\s+(?=[\s,]|$)", "", re.sub(r"[`*_]", " ", text)).strip()
+    """text without Markdown marks ("_" is a word character, so "_Gemini_" would hide a family from \\b),
+    with plain hyphens."""
+    return " ".join(re.sub(r"[`*_]", " ", re.sub(r"[\u2010\u2011]", "-", text)).split()).replace(" ,", ",")
 
 
 def families_in(text: str) -> set[str]:
@@ -207,19 +216,34 @@ class GitHub:
             page += 1
 
 
+def list_below(text: str, m: re.Match) -> list[str]:
+    """The further items when a DISCLOSURE match has an empty label with a list below it."""
+    label, first = (LIST_ITEM.match(text, text.rfind("\n", 0, at) + 1) for at in (m.start(), m.start(2)))
+    # An item level with the label is the next field of the PR template, not a disclosure.
+    if not first or label and len(first[1]) <= len(label[1]):
+        return []
+    items, end = [], m.end()
+    while True:
+        blank = re.compile(r"\s*\n").match(text, end)
+        item = blank and LIST_ITEM.match(text, blank.end())
+        if not item or len(item[1]) < len(first[1]):
+            return items
+        items.append(item[2])
+        end = item.end()
+
+
 def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
     """Return the model families disclosed in text, and its harness-only Assisted-by lines."""
     families: set[str] = set()
     ambiguous: list[str] = []
     for m in DISCLOSURE.finditer(text):
-        fams = families_in(m.group(2))
-        families |= fams
+        values = [m.group(2), *list_below(text, m)]
+        families |= set().union(*map(families_in, values))
         # An Assisted-by line that names only a harness (Antigravity, Cursor, ...)
         # hides which family wrote the change: no AI pass can be checked against it.
         line = text[text.rfind("\n", 0, m.start()) + 1:m.end()]
-        if (m.group(1).lower() == "assisted-by" and not fams
-                and DISCLOSURE_FIELD.match(line) and not NO_DISCLOSURE.match(m.group(2))):
-            ambiguous.append(m.group(2).strip())
+        if m.group(1).lower().startswith("assisted") and DISCLOSURE_FIELD.match(line):
+            ambiguous += [v.strip() for v in values if not families_in(v) and not NO_DISCLOSURE.match(v)]
     return families, ambiguous
 
 
@@ -227,10 +251,11 @@ def parse_pass(body: str, url: str, poster: str, at: str) -> Pass | None:
     lines = [ln.strip() for ln in (body or "").splitlines() if ln.strip()]
     if not lines or not lines[0].startswith("Reviewer:"):
         return None
-    first = lines[0]
+    first = " ".join(lines[0].split())  # a long run of blanks would keep AI_LINE busy
     m = AI_LINE.match(first)
     if m:
-        p = Pass(url, poster, at, "ai", m["handle"], model=plain(m["model"]), session=m["session"])
+        session = re.search(r"[^\W_](?:.*[^\W_])?", m["session"])  # without Markdown marks or a comma around it
+        p = Pass(url, poster, at, "ai", m["handle"], model=plain(m["model"]), session=session[0] if session else "")
         fams = families_in(p.model)
         if len(fams) == 1:
             p.family = fams.pop()
@@ -446,8 +471,6 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
     for p in passes:
         if p.sha != head:
             p.problems.append("Commit Reviewed is not the current head" if p.sha else "no Commit Reviewed SHA")
-        if not p.verdict:
-            p.problems.append("no Verdict line")
         if p.kind == "human" and (p.handle.lower() in authors or any(
                 re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln) for ln in co_author_lines)):
             p.problems.append("a PR author cannot give a human pass on their own change")
@@ -457,7 +480,7 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                                   "name the model so AI passes can be checked")
             if p.family and p.family in authoring_families:
                 p.problems.append(f"{p.family} models helped write this change (Assisted-by / Co-Authored-By)")
-            if p.session and p.session in authoring_text:
+            if p.session and p.session.lower() in authoring_text.lower():
                 p.problems.append("session id appears in the PR body or commits, so it is an authoring session")
             if p.poster.lower() in authors and not is_maintainer(p.poster):
                 p.problems.append("only maintainers may post AI passes on their own PRs")
@@ -472,15 +495,19 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
 
     # Every standing blocking verdict holds, whichever family or account gave it.
     # A dismissed GitHub review still blocks; it never counts as a positive pass.
-    blocking = [p for p in standing if p.verdict == "REQUEST CHANGES"]
+    # A pass whose verdict cannot be read blocks too: it may be an objection.
+    blocking = [p for p in standing if p.verdict in ("REQUEST CHANGES", "")]
+    unreadable = [p for p in standing if not p.verdict]
+    for p in unreadable:
+        p.problems.append("no readable Verdict line, so it blocks until its account corrects it or posts a new pass")
     if (head in codex_security_blocks and "openai" not in authoring_families
             and not any(p.poster == CODEX_BOT for p in blocking)):
         blocking.append(Pass("", CODEX_BOT, "", "ai", CODEX_BOT, model="Codex security review",
                              family="openai", sha=head, verdict="REQUEST CHANGES"))
     for p in standing:
-        if p.dismissed and p.verdict != "REQUEST CHANGES":
+        if p.dismissed and p.verdict in ("APPROVE", "COMMENT"):
             p.problems.append("GitHub review was dismissed")
-    standing = [p for p in standing if not p.dismissed]
+    standing = [p for p in standing if p.verdict and not p.dismissed]
 
     def names_required_model(p: Pass) -> bool:
         # The name found must be of the family that the authoring check used (GPT review of #684).
@@ -497,7 +524,7 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                                                  not names_required_model(p), p.at)):
             if p.kind != "ai" or p.family in {c.family for c in chosen}:
                 continue
-            if p.session in {c.session for c in chosen}:
+            if p.session.lower() in {c.session.lower() for c in chosen}:
                 same_session.append(p)
                 continue
             chosen.append(p)
@@ -522,6 +549,8 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         state, desc = "success", "Not a §1.7 multi-pass PR"
     elif blocking:
         state, desc = "failure", f"{len(blocking)} pass(es) on head request changes"
+        if unreadable:
+            desc += f" or have no readable Verdict line ({len(unreadable)})"
     elif len(counted) < 2:
         state, desc = "failure", f"{len(counted)}/2 independent passes on head {head[:7]}"
     elif needs_maintainer and not maintainers:

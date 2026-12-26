@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -211,7 +212,8 @@ class RequiredFamilyTests(unittest.TestCase):
     ACCOUNTS = {"gemini-operator": "gemini"}
 
     def count(self, assisted_by, reviewers, files=("AGENTS.md",), codex_app=False, sha=HEAD_SHA, verdict="APPROVE"):
-        """sha and verdict are those of the last reviewer."""
+        """sha and verdict (or its whole line) are those of the last reviewer."""
+        last_line = verdict if "Verdict" in verdict or not verdict else f"Verdict: {verdict}"
         models = self.MODELS
         account = {name: "r-" + self.ACCOUNTS.get(name, name) for name in reviewers}
 
@@ -233,7 +235,7 @@ class RequiredFamilyTests(unittest.TestCase):
                             "created_at": "2026-12-25T00:00:00Z",
                             "body": (f"Reviewer: @{account[name]} {models[name]} — non-author\n"
                                      f"Commit Reviewed: {sha if name == reviewers[-1] else HEAD_SHA}\n"
-                                     f"Verdict: {verdict if name == reviewers[-1] else 'APPROVE'}")}
+                                     f"{last_line if name == reviewers[-1] else 'Verdict: APPROVE'}")}
                            for name in reviewers]
                     if codex_app:
                         state = ('{"code_review":{"commit_sha":"%s","status":"completed",'
@@ -312,6 +314,72 @@ class RequiredFamilyTests(unittest.TestCase):
                 self.assertEqual(self.count(self.GEMINI, ("deepseek", "mixed"))["state"], "failure")
         # The same marks in a disclosure do not hide who helped write the change.
         self.assertEqual(self.count("Assisted-by: Codex CLI (_Gemini 3 Pro_)", ("deepseek", "gemini"))["state"], "failure")
+
+    def named(self, model, session="review-8c9d0e1f"):
+        self.MODELS = {**self.MODELS, "named": f"via Some CLI ({model}), session {session}"}
+        return "named"
+
+    def test_a_version_glued_to_the_name_does_not_hide_the_family(self) -> None:
+        """Opus on #684: "Gemini3 Pro" named no family."""
+        for author, name in ((self.GEMINI, "Codex, Gemini3 Pro"), (self.GEMINI, "Gemini3 Pro"),
+                             (self.GEMINI, "Codex, GeminiPro 3"), (self.GPT, "Gemini, ChatGPT6"),
+                             (self.GPT, "Gemini, Codex6"), (self.GPT, "Gemini, o3pro")):
+            with self.subTest(name=name):
+                self.assertEqual(self.count(author, ("deepseek", self.named(name)))["state"], "failure")
+        for name in ("Gemini3 Pro", "GeminiPro 3", "GPT6", "Codex6", "ChatGPT6"):
+            with self.subTest(name=name):
+                self.assertEqual(self.count(self.CLAUDE, ("deepseek", self.named(name)))["state"], "success")
+        for line, family in (("Antigravity (Gemini3.1 Pro)", "google"), ("Codex (GPT6)", "openai"),
+                             ("Claude5", "anthropic"), ("Qwen4", "alibaba"), ("Grok5", "xai"), ("Kimi3", "moonshot"),
+                             ("DeepSeek5", "deepseek"), ("Llama4", "meta"), ("Mistral4", "mistral")):
+            with self.subTest(line=line):
+                self.assertEqual(check_review_passes.families_in(line), {family})
+        both = self.CLAUDE + ", Antigravity (Gemini3.1 Pro)"
+        self.assertEqual(self.count(both, ("deepseek", "gemini"))["state"], "failure")
+
+    def test_a_harness_in_the_model_field_does_not_meet_the_rule(self) -> None:
+        for name in ("Codex CLI running Falcon 3", "Gemini CLI: Phi-4", "Codex CLI: Hunyuan 3", "Gemini API, Phi-4",
+                     "Codex app, Phi-4", "Codex SDK, Phi-4", "Codex plugin, Phi-4", "Codex harness, Phi-4",
+                     "Codex running Phi-4", "Codex GitHub App running Phi-4",
+                     # These name no harness.
+                     "Codex: GPT-OSS 120B", "Codex: GPT\u2011OSS 120B", "Codex: GLM-5", "Codex: MiniMax M3", "CodexGLM"):
+            with self.subTest(name=name):
+                result = self.count(self.CLAUDE, ("deepseek", self.named(name)))
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+
+    def test_an_objection_blocks_however_its_verdict_is_written(self) -> None:
+        """Opus on #684: "**Verdict:** REQUEST CHANGES" was left out, and the count turned green."""
+        for line in ("**Verdict:** REQUEST CHANGES", "**Verdict: REQUEST CHANGES (blocking)**", "## Verdict: REQUEST CHANGES",
+                     "- Verdict: REQUEST CHANGES", "> Verdict: REQUEST CHANGES", "`Verdict: REQUEST CHANGES`",
+                     "__Verdict__: request changes", "Verdict: `REQUEST CHANGES`", "Verdict: _REQUEST CHANGES_"):
+            with self.subTest(line=line):
+                result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", "1 pass(es) on head request changes"))
+        for line in ("Verdict: CHANGES REQUESTED", "Verdict: REQUEST_CHANGES", "Verdict : REQUEST CHANGES", ""):
+            with self.subTest(line=line):
+                result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", "1 pass(es) on head request changes or have no readable Verdict line (1)"))
+                self.assertEqual([p["handle"] for p in result["not_counted"]], ["r-muse"])
+                self.assertEqual(len(result["counted"]), 2)
+        for line in ("**Verdict:** APPROVE", "**Verdict: COMMENT (minor)**"):
+            with self.subTest(line=line):
+                self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini"), verdict=line)["state"], "success")
+        # On an older head it no longer blocks.
+        self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict="", sha="b" * 40)["state"],
+                         "success")
+
+    def test_marks_and_case_do_not_make_another_session(self) -> None:
+        for session in ("`gemini-app-0a1b2c3d`", "**gemini-app-0a1b2c3d**", "GEMINI-APP-0A1B2C3D", "gemini-app-0a1b2c3d,"):
+            with self.subTest(session=session):
+                self.named("DeepSeek V4.1", session)
+                self.assertEqual(self.count(self.CLAUDE, ("gemini", "named"))["description"],
+                                 f"1/2 independent passes on head {HEAD_SHA[:7]}")
+                authoring = self.CLAUDE + "\nWritten in session Gemini-App-0a1b2c3d."
+                self.assertEqual(self.count(authoring, ("codex", "named"))["description"],
+                                 f"1/2 independent passes on head {HEAD_SHA[:7]}")
 
     def test_a_maintainers_open_model_pass_does_not_hide_the_required_one(self) -> None:
         """Gemini and DeepSeek on #678: a choice of passes that meets every rule must be found."""
@@ -829,6 +897,41 @@ class DisclosureTests(unittest.TestCase):
             for prefix in ("Assisted-by: ", "- **Assisted-by (Required AI Disclosure):** "):
                 with self.subTest(line=prefix + credit):
                     self.assertEqual(check_review_passes.scan_disclosures(prefix + credit), ({family}, []))
+
+    def test_other_hyphens_and_a_list_below_the_label_are_read(self) -> None:
+        """Opus on #684: the change counted as written by nobody, or by the first of the list only."""
+        scan = check_review_passes.scan_disclosures
+        both = {"anthropic", "google"}
+        for label in ("Assisted\u2011by", "Assisted\u2010by", "Assisted by", "Assisted_by", "Co\u2011Authored\u2011By"):
+            with self.subTest(label=label):
+                self.assertEqual(scan(f"{label}: Gemini 4 Carbon"), ({"google"}, []))
+        self.assertTrue(self.ambiguous("Assisted\u2011by: Antigravity"))
+        claude, gemini = "Claude Code (Claude Opus 5.6)", "Gemini app (Gemini 4 Carbon)"
+        for text in (f"Assisted-by:\n- {claude}\n- {gemini}", f"Assisted-by:\r\n\r\n1. {claude}\r\n2. {gemini}",
+                     f"- **Assisted-by (Required AI Disclosure):**\n  - {claude}\n\n  - {gemini}\n- **Tier:** T1"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), (both, []))
+        self.assertEqual(scan(f"Assisted-by:\n- {claude}\n- Antigravity"), ({"anthropic"}, ["Antigravity"]))
+        # What follows a disclosure is not part of it: the next field of the PR template, or prose.
+        for text in (f"- **Assisted-by:**\n\nAssisted-by: {claude}\n\n- **Payout:** `N/A`, not Gemini",
+                     f"Assisted-by: {claude}\n- Gemini found this", f"Assisted-by:\n- {claude}\n\nGemini found this",
+                     f"- **Assisted-by:**\n  - {claude}\n- **Reviewed by:** Gemini",
+                     "- **Assisted-by:**\n- **Issue:** Claude\n- **Reviewed by:** Gemini"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), ({"anthropic"}, []))
+
+    def test_no_comment_or_description_keeps_the_counter_busy(self) -> None:
+        """65,000 line feeds after "Verdict:" took a minute (Opus on #684)."""
+        header = "Reviewer: @bob via T (GPT-6), session codex-0a1b2c3d — non-author\n"
+        start = time.process_time()
+        for body in (header + "Verdict:" + "\n" * 65000 + "x", "Reviewer: @bob via" + " a (" * 16000,
+                     "Reviewer: @bob via" + " " * 65000 + "x",
+                     "Reviewer: @bob via T (GPT-6), session a" + "." * 65000 + "b — non-author"):
+            check_review_passes.parse_pass(body, "u", "bob", "t")
+        for body in ("\n" * 65000 + "x", "Assisted-by:\n- a\n" * 4000):
+            check_review_passes.scan_disclosures(body)
+            check_review_passes.CO_AUTHOR.findall(body)
+        self.assertLess(time.process_time() - start, 5)
 
     def test_antigravity_with_an_unrecognized_model_blocks(self) -> None:
         self.assertTrue(self.ambiguous("Assisted-by: Antigravity (Carbon)"))
