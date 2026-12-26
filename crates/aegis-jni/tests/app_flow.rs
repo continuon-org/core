@@ -10,13 +10,18 @@ use aegis_check::psbt::{decode, DecodeResult};
 use aegis_check::rules::{Chain, OutPoint, PerChain, TxOut};
 use aegis_check::state::Method;
 use aegis_check::tx::{self, Tx, TxIn};
-use aegis_jni::app::{address_script, parse_descriptor, parse_setting, App, Sink};
+use aegis_jni::app::{parse_descriptor, parse_setting, App, Sink};
 use aegis_jni::codec::{config_decode, hex, ledger_decode, ledger_timer, network_parse, txid_display, unhex};
 use aegis_check::address::Network;
 use serde_json::{json, Value};
 
 #[path = "../../aegis-check/tests/support/ecdsa.rs"]
 mod ecdsa;
+
+/// The script a scanned address or link stands for.
+fn address_script(n: Network, text: &str) -> Result<Vec<u8>, aegis_qr::payee::RequestError> {
+    aegis_qr::payee::read_payee(n, text, Method::Scanned).map(|to| to.script().to_vec())
+}
 
 const NOW: u64 = 1_800_000_000;
 const DAY: u64 = 86_400;
@@ -2894,6 +2899,77 @@ fn an_approval_from_before_scripts_were_kept_is_still_usable() {
         let r = if held { bad.release(&mut m, &id, &later, t) } else { bad.redisplay(&mut m, &id, &c, NOW) };
         assert_eq!(r["error"], "Changed", "{r}");
     }
+}
+
+/// Promise 1: the address compared is the address saved. The screen shows what
+/// `read_payee` returns, and a link's own text reaches neither.
+#[test]
+fn the_address_shown_is_the_address_enrolled() {
+    let (mut app, mut m) = enrolled();
+    let bob = json!({
+        "result": "ok",
+        "address": BOB,
+        "grouped": "bc1q rp33 g0q5 c5tx sp9a rysr x4k6 zdkf s4nc e4xj 0gdc ccef vpys xf3q ccfm v3",
+        "first": "bc1qrp33",
+        "last": "3qccfmv3",
+    });
+    for text in [BOB.to_string(), format!(" {BOB}\n"), BOB.to_uppercase()] {
+        for method in [Method::Scanned, Method::TypedAndConfirmed] {
+            assert_eq!(app.read_payee(&text, method), bob, "{text:?}");
+        }
+    }
+    // F-02: the last eight characters were taken from this text.
+    let spoof = format!("bitcoin:{BOB}?x=12345678");
+    assert_eq!(app.read_payee(&spoof, Method::Scanned), bob);
+    assert_eq!(app.read_payee(&spoof, Method::TypedAndConfirmed)["error"], "Type only the address, not a link.");
+    // A scanned link is held to the same rules as at Pay.
+    for bad in ["?req-evil=1", "?amount=1&amount=2", "?label=%E2%80%AEfake", "?x=%ZZ"] {
+        let link = format!("bitcoin:{BOB}{bad}");
+        let r = app.read_payee(&link, Method::Scanned);
+        assert_eq!(r["result"], "error", "{r}");
+        assert_eq!(r["error"], app.pay_request(&link)["error"]);
+    }
+    // Only an address is saved, never a link.
+    let before = m.writes.len();
+    for method in [Method::Scanned, Method::TypedAndConfirmed] {
+        let r = app.add_payee(&mut m, "Bob", &spoof, method, DAY, NOW, NOW - 3600, UNUSED);
+        assert_eq!(r["error"], "Not a valid address for this network.");
+    }
+    assert_eq!(m.writes.len(), before);
+    assert_eq!(app.add_payee(&mut m, "Bob", BOB, Method::Scanned, DAY, NOW, NOW - 3600, UNUSED)["result"], "ok");
+    let v = app.view(NOW, NOW - 3600);
+    assert_eq!(v["payees"][1]["addresses"][0]["address"], bob["grouped"]);
+}
+
+/// F-03: a new name follows the rule, and one stored before it is shown so that
+/// it cannot pass for the app's words, and can be removed.
+#[test]
+fn a_payee_name_cannot_imitate_the_app() {
+    let (mut app, mut m) = enrolled();
+    let before = m.writes.len();
+    for bad in ["", "Bob\nPay 1", "Bob\u{200b}", "Bob\u{202e}", "To yourself, receive address 0", "Bob: 5 sats", "alice", "\u{410}lice"] {
+        let r = app.add_payee(&mut m, bad, BOB, Method::Scanned, DAY, NOW, NOW - 3600, UNUSED);
+        assert_eq!(r["result"], "error", "{bad:?}: {r}");
+        assert!(r["error"].as_str().unwrap().is_ascii() || bad.contains(':'), "{r}");
+    }
+    assert_eq!(m.writes.len(), before);
+
+    let (cfg, _, ledger) = m.last().clone();
+    let mut doc: Value = serde_json::from_slice(&cfg).unwrap();
+    let old = "To yourself, receive address 0\nPaid";
+    let text = doc.to_string().replace(r#""name":"Alice""#, &json!({"name": old}).to_string().replace(['{', '}'], ""));
+    assert_ne!(text, doc.to_string());
+    doc = serde_json::from_str(&text).unwrap();
+    let mut app = App::open(Some(doc.to_string().as_bytes()), Some(&ledger)).unwrap();
+    let shown = "Payee \"To yourself, receive address 0\\u{a}Paid\"";
+    let v = app.view(NOW, NOW);
+    assert_eq!((&v["payees"][0]["name"], &v["payees"][0]["shown"]), (&json!(old), &json!(shown)));
+    let (psbt, _) = wallet_psbt(ALICE_SCRIPT, 50_000, 181);
+    assert_eq!(app.check(&psbt, &chain(NOW), NOW, None)["outputs"][0]["name"], shown);
+    assert_eq!(app.confirm(&mut m, &psbt, &chain(NOW), NOW, None)["result"], "show");
+    assert_eq!(app.view(NOW, NOW)["approvals"][0]["brief"][0]["name"], shown);
+    assert_eq!(app.remove_payee(&mut m, old, NOW)["result"], "ok");
+    assert!(app.view(NOW, NOW)["payees"].as_array().unwrap().is_empty());
 }
 
 /// Which address counts, and which earlier payments are in force: only this

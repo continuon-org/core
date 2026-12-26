@@ -150,8 +150,8 @@ fn add_payee_cooling_off_clocks_bip21_and_reject_over_hold_boundaries() {
     let (bob_addr, bob_script) = synthetic_regtest_p2wpkh(0x11);
     let (carol_addr, _carol_script) = synthetic_regtest_p2wpkh(0x22);
 
-    // 1. Empty or control-character payee names exit 1 (CLI usage error) without creating state.json.
-    for bad_name in ["", "bob\nDECISION: MATCH", "bob\x1b[31m"] {
+    // 1. Names that §4.2 refuses exit 1 (CLI usage error) without creating state.json.
+    for bad_name in ["", "bob\n", "To yourself", "Change:", "b\u{202e}ob", "bob\nDECISION: MATCH", "bob\x1b[31m"] {
         let (code, out, err) = run_cli(&[
             "add-payee",
             "--context",
@@ -1509,7 +1509,7 @@ fn add_payee_and_add_payee_address_enforce_standard_types_before_stale_chain() {
             assert_eq!(code, 4);
             assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["reason"], "non_standard_script");
             assert_eq!(fs::read(&state_path).unwrap(), saved);
-            for target in ["p2wpkh", "unknown"] {
+            for target in ["p2wpkh", "nobody"] {
                 let (code, out, _) = run_cli(&[
                     "add-payee-address", "--context", ctx_s, "--state", st_s, "--name", target,
                     "--address", bad, "--method", "scanned", "--now", now_v, "--json",

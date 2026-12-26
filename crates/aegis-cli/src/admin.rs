@@ -4,15 +4,16 @@
 use std::collections::BTreeSet;
 
 use aegis_check::address::{address as encode_script_address, Network};
+use aegis_check::payee::{shown, PayeeName};
 use aegis_check::rules::{self, Account, Bytes, Chain, Decision, PerChain, DAY};
 use aegis_check::state::{self, Method, Setting, State, Status, MAX_WINDOW};
 use aegis_check::time::Clocks;
-use aegis_qr::bip21::parse_bip21;
+use aegis_qr::payee::{read_payee, RequestError};
 use serde_json::{json, Value};
 
 use crate::chain_sync::ChainOverlayResult;
-use crate::codec::{decode_address, format_display_txid, hex_encode, network_name, parse_network};
-use crate::context::{is_bip21_intended_spec, LoadedContext};
+use crate::codec::{format_display_txid, hex_encode, network_name, parse_network};
+use crate::context::LoadedContext;
 use crate::error::CliError;
 use crate::report::{EXIT_HOLD, EXIT_MATCH, EXIT_REJECT};
 use crate::state_store::{encode_setting, encode_state_json, JsonStateStore};
@@ -21,16 +22,17 @@ use crate::{
     CommonOverrides, NoopStore, RunOutput,
 };
 
-fn validate_payee_name(flag: &str, name: &str) -> Result<(), CliError> {
-    if name.is_empty() {
-        return Err(CliError::Usage(format!("{flag} must not be empty")));
-    }
-    if name.chars().any(char::is_control) {
-        return Err(CliError::Usage(format!(
-            "{flag} must not contain control characters"
-        )));
-    }
-    Ok(())
+/// The one rule for new names (§4.2). Removing a payee and changing its limits
+/// take any stored name, so one from before the rule can still be removed.
+fn parse_payee_name(name: &str) -> Result<PayeeName, CliError> {
+    PayeeName::read(name).map_err(|e| CliError::Usage(format!("--name {name:?} is refused: {e:?}")))
+}
+
+fn look_alike(other: &state::PayeeEntry) -> CliError {
+    CliError::Config(format!(
+        "--name looks like the enrolled payee {}; use that name exactly or a different one",
+        shown(&other.name)
+    ))
 }
 
 fn parse_method_arg(val: &str) -> Result<Method, CliError> {
@@ -50,28 +52,24 @@ fn method_name(m: Method) -> &'static str {
     }
 }
 
-/// Decode a payee address or (when `method == Method::Scanned`) a `bitcoin:`
-/// BIP 21 QR URI bound to `network` (§4.1, §4.2).
+/// The payee address the app and the scanner read the same way (§4.1, §4.2).
 fn parse_payee_address_spec(
     network: Network,
     spec: &str,
     method: Method,
 ) -> Result<(String, Bytes), CliError> {
-    if is_bip21_intended_spec(spec) {
-        if method != Method::Scanned {
-            return Err(CliError::Usage(
-                "typed payee enrollment requires a bare address, not a 'bitcoin:' URI (§4.2)"
-                    .into(),
-            ));
+    match read_payee(network, spec, method) {
+        Ok(to) => Ok((to.address().to_string(), to.script().to_vec())),
+        Err(RequestError::TypedLink) => Err(CliError::Usage(
+            "typed payee enrollment requires a bare address, not a 'bitcoin:' URI (§4.2)".into(),
+        )),
+        Err(RequestError::Link(e)) => {
+            Err(CliError::Config(format!("invalid BIP 21 URI '{spec}': {e:?}")))
         }
-        let parsed = parse_bip21(spec)
-            .map_err(|e| CliError::Config(format!("invalid BIP 21 URI '{spec}': {e:?}")))?;
-        let script = decode_address(network, &parsed.address)?;
-        Ok((parsed.address, script))
-    } else {
-        let script = decode_address(network, spec)?;
-        let canonical = encode_script_address(network, &script).unwrap_or_else(|| spec.to_string());
-        Ok((canonical, script))
+        Err(e) => Err(CliError::Config(format!(
+            "invalid Bitcoin address '{spec}' for network {}: {e:?}",
+            network_name(network)
+        ))),
     }
 }
 
@@ -432,7 +430,8 @@ pub(crate) fn run_add_payee(args: &[String]) -> Result<RunOutput, CliError> {
         state_path.ok_or_else(|| CliError::Usage("'add-payee' requires --state <file>".into()))?;
     let name =
         name_arg.ok_or_else(|| CliError::Usage("'add-payee' requires --name <name>".into()))?;
-    validate_payee_name("--name", name)?;
+    let payee = parse_payee_name(name)?;
+    let name = payee.as_str();
     let addr_spec = address_arg
         .ok_or_else(|| CliError::Usage("'add-payee' requires --address <addr_or_bip21>".into()))?;
     let method = method_arg
@@ -471,7 +470,7 @@ pub(crate) fn run_add_payee(args: &[String]) -> Result<RunOutput, CliError> {
     if is_own_script(&loaded, &check_acct, &script) {
         return map_state_error(state::Error::OwnScript, as_json, &chain_res.warning);
     }
-    if st.payees.iter().any(|e| e.name == name) {
+    if st.payee_named(&payee).map_err(look_alike)?.is_some() {
         return map_state_error(state::Error::DuplicateName, as_json, &chain_res.warning);
     }
     if st
@@ -494,7 +493,7 @@ pub(crate) fn run_add_payee(args: &[String]) -> Result<RunOutput, CliError> {
     match st.add_payee(
         &mut store,
         &check_acct,
-        name.to_string(),
+        payee.clone(),
         script.clone(),
         method,
         cooling_off,
@@ -587,7 +586,8 @@ pub(crate) fn run_add_payee_address(args: &[String]) -> Result<RunOutput, CliErr
         .ok_or_else(|| CliError::Usage("'add-payee-address' requires --state <file>".into()))?;
     let name = name_arg
         .ok_or_else(|| CliError::Usage("'add-payee-address' requires --name <name>".into()))?;
-    validate_payee_name("--name", name)?;
+    let payee = parse_payee_name(name)?;
+    let name = payee.as_str();
     let addr_spec = address_arg.ok_or_else(|| {
         CliError::Usage("'add-payee-address' requires --address <addr_or_bip21>".into())
     })?;
@@ -626,7 +626,7 @@ pub(crate) fn run_add_payee_address(args: &[String]) -> Result<RunOutput, CliErr
     {
         return map_state_error(state::Error::ScriptInUse, as_json, &chain_res.warning);
     }
-    if !st.payees.iter().any(|e| e.name == name) {
+    if st.payee_named(&payee).map_err(look_alike)?.is_none() {
         return map_state_error(state::Error::UnknownPayee, as_json, &chain_res.warning);
     }
     if !is_chain_fresh(&loaded, &chain_res) {
@@ -723,7 +723,6 @@ pub(crate) fn run_remove_payee(args: &[String]) -> Result<RunOutput, CliError> {
         .ok_or_else(|| CliError::Usage("'remove-payee' requires --state <file>".into()))?;
     let name =
         name_arg.ok_or_else(|| CliError::Usage("'remove-payee' requires --name <name>".into()))?;
-    validate_payee_name("--name", name)?;
 
     let (net, loaded_opt) = match (context_path, network_arg) {
         (Some(ctx_file), maybe_net) => {
@@ -865,7 +864,6 @@ fn build_setting(
         let p = payee_opt.ok_or_else(|| {
             CliError::Usage(format!("per-payee rule '{r}' requires --payee <name>"))
         })?;
-        validate_payee_name("--payee", p)?;
         Ok(p.to_string())
     };
 
