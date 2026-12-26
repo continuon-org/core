@@ -106,8 +106,16 @@ impl Timer {
         let n = self.count;
         self.payees = marked(&self.payees, &scripts(before), scripts(after), n);
         // A cancelled payment that is confirmed again is a new record.
-        let again = |a: &&ApprovalRecord| a.status == Status::Cancelled && after.approval(&a.txid).is_some_and(|b| b.status.live());
-        let known: Vec<Txid> = before.approvals.iter().filter(|a| !again(a)).map(|a| a.txid).collect();
+        let again = |a: &&ApprovalRecord| {
+            a.status == Status::Cancelled
+                && after.approval(&a.txid).is_some_and(|b| b.status.live())
+        };
+        let known: Vec<Txid> = before
+            .approvals
+            .iter()
+            .filter(|a| !again(a))
+            .map(|a| a.txid)
+            .collect();
         self.approvals = marked(&self.approvals, &known, txids(after), n);
         self.loosenings = marked(&self.loosenings, &before.pending, after.pending.clone(), n);
     }
