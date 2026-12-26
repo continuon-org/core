@@ -100,6 +100,17 @@ def base_files() -> dict[str, str]:
     }
 
 
+def specs_that_wave2_names(text: str) -> list[str]:
+    """The specs in the sentence of §6.1 about the registry. An item in another form is an error, so
+    that a new one is never skipped."""
+    sentence = re.search(r"the registry must list the spec of every rule in this file: (.*?), and any", text)
+    assert sentence, "wave 2 §6.1 has no list of specs"
+    items = re.split(r", | and ", sentence[1])
+    for item in items:
+        assert re.fullmatch(r"`\w+Spec`", item), f"wave 2 §6.1 names {item}, which is not a spec name in backticks"
+    return [item.strip("`") for item in items]
+
+
 class ManifestCase(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -300,12 +311,21 @@ class WithoutLean(ManifestCase):
     def test_registry_lists_the_specs_that_wave2_names(self) -> None:
         """The first of the two checks that §6.1 leaves to the people who check the manifest, and the
         vector files: a changed list has to change here too."""
-        sentence = re.search(r"the registry must list the spec of every rule in this file: (.*?), and any",
-                             (REPO_ROOT / sm.WAVE2).read_text(encoding="utf-8"))
-        named = re.findall(r"`(\w+Spec)`", sentence[1])
+        named = specs_that_wave2_names((REPO_ROOT / sm.WAVE2).read_text(encoding="utf-8"))
         listed = sm.parse_registry((REPO_ROOT / sm.REGISTRY).read_text(encoding="utf-8"))
         self.assertEqual(sorted(named), sorted(Path(path).stem for path in listed["consensus_spec_files"]))
         self.assertEqual(listed["consensus_vector_files"], CONSENSUS_VECTORS)
+
+    def test_every_name_in_the_wave2_sentence_is_read(self) -> None:
+        text = (REPO_ROOT / sm.WAVE2).read_text(encoding="utf-8")
+        last = " and `ValidBlockSpec`, and any"
+        self.assertEqual(text.count(last), 1)
+        added = text.replace(last, ", `ValidBlockSpec` and `SwapSpec`, and any")
+        self.assertEqual(specs_that_wave2_names(added), specs_that_wave2_names(text) + ["SwapSpec"])
+        for name in ("`SwapSpec.lean`", "`ConsensusRules.SwapSpec`", "SwapSpec", "`Swap`"):
+            for changed in (f", `ValidBlockSpec` and {name}, and any", f", {name} and `ValidBlockSpec`, and any"):
+                with self.subTest(changed=changed), self.assertRaisesRegex(AssertionError, re.escape(name)):
+                    specs_that_wave2_names(text.replace(last, changed))
 
     def test_missing_spec_list_fails(self) -> None:
         self.files[sm.REGISTRY] = "consensus_vector_files: []\n"

@@ -4,8 +4,9 @@
 //! [`Coins`](crate::chain::Coins) is the set of unspent outputs that the rules read and change.
 //! What the index stores for a coin is defined here too, see [`encode_coin`].
 //!
-//! Status: `SpendSpec.lean` is admitted under `ARCHITECTURE.md` §8(a), and `vectors/spend_vectors.json`
-//! compares it with this code.
+//! Status: the rules of [`core_types::spend`] are admitted under `ARCHITECTURE.md` §8(a)
+//! (`SpendSpec.lean`). `tests/spend_vectors.rs` replays Lean's rows on the coins as stored here, with
+//! a toy hash and toy signatures, and tests [`Spending`] with real ones.
 
 use crate::chain::Coins;
 use crate::error::StoreError;

@@ -4,8 +4,8 @@
 //! follows it when blocks join or leave. It never looks at a chain by itself: every call takes the
 //! store, and the first one after a change of the tip catches up.
 //!
-//! Status: policy, not consensus, but it asks [`crate::rules`], so the same limits hold: no live
-//! node may use it yet.
+//! Status: prototype, and policy rather than consensus. The block rules that it asks through
+//! [`crate::rules`] are admitted under `ARCHITECTURE.md` §8(a).
 
 use crate::chain::ChainStore;
 use crate::error::StoreError;

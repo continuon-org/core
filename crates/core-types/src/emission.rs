@@ -1,10 +1,10 @@
 //! Emission schedule of `rfcs/specs/wave2-tier1-consensus.md` §5, following
 //! `lean/monetary-invariants/MonetaryInvariants/EmissionSpec.lean`.
 //!
-//! Status: admitted under `ARCHITECTURE.md` §8(a) (`lean/consensus-registry.yaml`). CI compares it
-//! with the Lean definitions on `vectors/emission_vectors.json`. A proof under `verification/`
-//! shows that its translation to Lean returns the values they define at every `u64` height. That
-//! proof trusts the translator.
+//! Status: admitted under `ARCHITECTURE.md` §8(a) (`lean/consensus-registry.yaml`). For every `u64`
+//! height, `verification/rules-aeneas` proves that the Lean translation of this module computes the
+//! schedule. That proof trusts the translator. CI also compares the compiled code with the
+//! schedule on `vectors/emission_vectors.json`.
 
 use crate::{Amount, BlockHeight};
 

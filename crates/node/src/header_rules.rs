@@ -4,7 +4,9 @@
 //! [`crate::rules`] does the same for whole blocks. A header that passes here can still belong to an
 //! invalid block, which the block store finds out.
 //!
-//! Status: these rules are admitted under `ARCHITECTURE.md` §8(a), as in [`crate::rules`].
+//! Status: the rules behind `chain_work` and `outworks` are admitted under `ARCHITECTURE.md` §8(a),
+//! as in [`crate::rules`]. `threshold` and `height_bound` limit which headers sync keeps. They are
+//! policy (`docs/p2p-wire.md` §7.1), not consensus rules.
 
 use crate::chain::BlockLink;
 use crate::p2p::headers::{ChainEnd, HeaderRules};
