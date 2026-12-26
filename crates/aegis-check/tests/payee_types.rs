@@ -7,6 +7,7 @@
 mod support;
 
 use aegis_check::address::{address, decode_address, grouped, Network};
+use aegis_check::payee::PayeeName;
 use aegis_check::rules::{
     findings, script_kind, verdict, Account, Chain, Decision, DerivedKey, Finding, KeyOrigin,
     ScriptKind, DAY,
@@ -133,7 +134,7 @@ fn five_standard_types_enroll_via_add_payee_and_add_address() {
             state.add_payee(
                 &mut store,
                 &account,
-                name.into(),
+                PayeeName::read(name).unwrap(),
                 decoded.clone(),
                 method,
                 DAY,
@@ -152,7 +153,7 @@ fn five_standard_types_enroll_via_add_payee_and_add_address() {
         .add_payee(
             &mut single_store,
             &account,
-            "all".into(),
+            PayeeName::read("all").unwrap(),
             first,
             Method::Scanned,
             DAY,
@@ -180,7 +181,7 @@ fn non_standard_addresses_decode_for_summary_but_are_refused_by_both_add_methods
         .add_payee(
             &mut store,
             &account,
-            "alice".into(),
+            PayeeName::read("alice").unwrap(),
             alice,
             Method::Scanned,
             DAY,
@@ -234,7 +235,7 @@ fn non_standard_addresses_decode_for_summary_but_are_refused_by_both_add_methods
                 state.add_payee(
                     &mut store,
                     &account,
-                    format!("new_{label}"),
+                    PayeeName::read(&format!("new_{label}")).unwrap(),
                     script.clone(),
                     method,
                     DAY,
@@ -285,7 +286,7 @@ fn non_standard_check_precedes_own_script_and_in_use_and_rules_reject_stored_bc1
         state.add_payee(
             &mut store,
             &own_account,
-            "own".into(),
+            PayeeName::read("own").unwrap(),
             bc1z.clone(),
             Method::Scanned,
             DAY,
@@ -313,7 +314,7 @@ fn non_standard_check_precedes_own_script_and_in_use_and_rules_reject_stored_bc1
         state.add_payee(
             &mut store,
             &account,
-            "fresh".into(),
+            PayeeName::read("fresh").unwrap(),
             bc1z.clone(),
             Method::Scanned,
             DAY,

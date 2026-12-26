@@ -12,8 +12,9 @@ use aegis_qr::account::{
     AccountProgress, AccountScanner, AccountScript, CoinNetwork, EnrolledAccount,
     EnrolledDescriptor,
 };
-use aegis_qr::bip21::{is_bip21, parse_bip21, MAX_MONEY_SATS};
+use aegis_qr::bip21::{is_bip21, MAX_MONEY_SATS};
 use aegis_qr::descriptor::{consistent, supported};
+use aegis_qr::payee::{read_request, RequestError};
 use serde_json::Value;
 
 use crate::codec::{
@@ -901,17 +902,14 @@ fn decode_bip21_uri(
     uri: &str,
     explicit_amount: Option<u64>,
 ) -> Result<Bip21Intended, String> {
-    let parsed =
-        parse_bip21(uri).map_err(|e| format!("invalid BIP 21 payment request '{uri}': {e:?}"))?;
-    let script =
-        aegis_check::address::decode_address(network, &parsed.address).ok_or_else(|| {
-            format!(
-                "BIP 21 address '{}' is not a valid {} address",
-                parsed.address,
-                network_name(network)
-            )
-        })?;
-    let amount = match (parsed.amount_sats, explicit_amount) {
+    let request = read_request(network, uri).map_err(|e| match e {
+        RequestError::Link(e) => format!("invalid BIP 21 payment request '{uri}': {e:?}"),
+        _ => format!(
+            "the address of BIP 21 request '{uri}' is not a valid {} address",
+            network_name(network)
+        ),
+    })?;
+    let amount = match (request.sats, explicit_amount) {
         (Some(uri_amt), Some(exp_amt)) => {
             if uri_amt != exp_amt {
                 return Err(format!(
@@ -936,8 +934,8 @@ fn decode_bip21_uri(
         }
     };
     Ok(Bip21Intended {
-        address: parsed.address,
-        script,
+        address: request.to.address().to_string(),
+        script: request.to.script().to_vec(),
         amount,
     })
 }

@@ -19,6 +19,7 @@
 
 mod support;
 
+use aegis_check::payee::PayeeName;
 use aegis_check::psbt::Malformed;
 use aegis_check::rules::*;
 use aegis_check::state::*;
@@ -232,7 +233,7 @@ fn per_payee_rule_boundaries_target_isolation_and_removal_cleanup() {
         .add_payee(
             &mut store,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB_SCRIPT),
             Method::TypedAndConfirmed,
             2 * DAY,
@@ -706,7 +707,7 @@ fn payee_address_methods_dating_multi_address_cooling_and_stored_floors() {
         .add_payee(
             &mut store,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             bob.clone(),
             Method::TypedAndConfirmed,
             DAY,
@@ -913,7 +914,7 @@ fn hold_recompute_hold_clock_dating_second_input_spend_and_duplicate_cancel() {
         .add_payee(
             &mut store,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             bob.clone(),
             Method::Scanned,
             30 * DAY,
@@ -1121,7 +1122,7 @@ fn malformed_bytes_scripts_and_non_approvable_psbts_are_refused_without_writes()
             b.state.add_payee(
                 &mut store,
                 &account,
-                "bad".into(),
+                PayeeName::read("bad").unwrap(),
                 bad_script.clone(),
                 Method::Scanned,
                 DAY,
