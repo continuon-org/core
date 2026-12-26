@@ -4210,7 +4210,7 @@ fn an_amount_that_only_the_wallet_claims_is_marked() {
 /// was: every place shows it as the payee book does.
 #[test]
 fn an_old_name_is_shown_alike_everywhere() {
-    for old in ["Landlord: 30,000 sats to the usual address\n\n", "To yourself"] {
+    for old in ["Landlord: 30,000 sats to the usual address\n\n", "To yourself", "Rene\u{301}"] {
         let (mut app, mut m) = enrolled();
         assert_eq!(app.confirm(&mut m, &one_coin(0, 0, 150), &chain(NOW), NOW, None)["result"], "show");
         // A first cap is in force at once. A higher one waits.
@@ -4237,6 +4237,9 @@ fn an_old_name_is_shown_alike_everywhere() {
         assert_eq!(&r["payments"][0]["brief"][0]["name"], book);
         let s = app.check(&one_coin(1, 1, 150), &chain(NOW), NOW, None);
         assert_eq!((&s["outputs"][0]["name"], &s["earlier"][0]["name"]), (book, book), "{s}");
+        // Entered for the check, the name is the payee's as it was stored.
+        let i = aegis_jni::app::parse_intended(&json!({"payee": old, "sats": 30_000}).to_string()).unwrap();
+        assert_eq!(app.check(&one_coin(1, 1, 150), &chain(NOW), NOW, i)["decision"], "MATCH", "{old:?}");
     }
 }
 
@@ -4251,7 +4254,8 @@ fn a_typed_name_is_compared_in_its_stored_form() {
     let (psbt, _) = wallet_psbt(BOB_SCRIPT, 50_000, 181);
     for name in [typed, "Ren\u{e9}"] {
         let i = aegis_jni::app::parse_intended(&json!({"payee": name, "sats": 50_000}).to_string()).unwrap();
-        let v = app.check(&psbt, &chain(later), later, i);
+        let v = app.check(&psbt, &chain(later), later, i.clone());
         assert_eq!(v["decision"], "MATCH", "{name:?} {v}");
+        assert_eq!(app.confirm(&mut m, &psbt, &chain(later), later, i)["result"], "show", "{name:?}");
     }
 }

@@ -221,12 +221,24 @@ fn names_that_look_the_same_are_found() {
         ("\u{ac00}", "\u{1100}\u{1161}"),
         ("\u{9cb}", "\u{9c7}\u{9be}"),
         ("\u{f900}", "\u{8c48}"),
-        // A Greek capital nu, a Cyrillic yo, a bar, and a Cyrillic straight U.
+        // Greek: a capital nu, a yot. Cyrillic: yo, a straight U, izhitsa, qa.
         ("Nina", "\u{39d}ina"),
         ("Zo\u{eb}", "Zo\u{451}"),
-        ("Alice", "A|ice"),
+        ("jan", "\u{3f3}an"),
         ("Yes", "\u{4ae}es"),
+        ("Vera", "\u{474}era"),
+        ("Quinn", "\u{51a}uinn"),
         ("\u{3bc}", "\u{b5}"),
+        // The same Greek name in small letters, and i with a dot of its own.
+        (
+            "\u{39d}\u{3af}\u{3ba}\u{3bf}\u{3c2}",
+            "\u{3bd}\u{3af}\u{3ba}\u{3bf}\u{3c2}",
+        ),
+        ("Alice", "Ali\u{307}ce"),
+        ("\u{130}pek", "ipek"),
+        // An accent that makes no letter.
+        ("Bob", "Bob\u{332}"),
+        ("Bob", "Bob\u{363}"),
     ] {
         assert!(like(a, b), "{a} {b}");
     }
@@ -235,6 +247,10 @@ fn names_that_look_the_same_are_found() {
         ("Bob 1", "Bob 2"),
         ("Rene", "René"),
         ("André", "Андре"),
+        // Kana with and without the voicing mark, and i with a breve.
+        ("\u{30d1}\u{30d1}", "\u{30d0}\u{30d0}"),
+        ("\u{304c}", "\u{304b}"),
+        ("\u{439}", "\u{438}"),
     ] {
         assert!(!like(a, b), "{a} {b}");
     }
@@ -246,6 +262,9 @@ fn a_line_of_the_summary_is_no_name() {
         "Total leaving the wallet",
         "U\u{39d}KNOWN RECIPIENT",
         "To yourse|f",
+        "Unknown reci\u{307}pient",
+        "To yourse\u{320}lf",
+        "Ch\u{e1}nge",
     ] {
         assert!(PayeeName::read(n).is_err(), "{n}");
     }

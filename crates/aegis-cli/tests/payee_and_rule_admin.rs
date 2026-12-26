@@ -329,17 +329,26 @@ fn add_payee_cooling_off_clocks_bip21_and_reject_over_hold_boundaries() {
     assert_eq!(doc["script"], json!(hex_encode(&bob_script)));
 
     // A name that looks like his exits 1 and saves nothing, for a new payee
-    // and for another address of his.
+    // and for another address of his. An old name that the rule refuses cannot
+    // be given again, so the advice is another one.
     let saved = fs::read(&state_path).expect("state");
-    for command in ["add-payee", "add-payee-address"] {
-        let (code, _, err) = run_cli(&[
-            command, "--context", ctx_s, "--state", st_s, "--name", "B0b",
-            "--address", &carol_addr, "--method", "scanned", "--now", &behind_now,
-        ]);
-        assert_eq!(code, 1, "{command}: {err}");
-        assert!(err.contains("looks like the enrolled payee bob"), "{err}");
-        assert_eq!(fs::read(&state_path).expect("state"), saved);
+    let old = String::from_utf8(saved.clone()).expect("utf-8").replace("\"bob\"", "\"bob:\"");
+    for (state, advice) in [
+        (saved.clone(), "payee bob; use that name exactly or"),
+        (old.into_bytes(), "payee Payee \"bob:\"; remove that payee first or"),
+    ] {
+        fs::write(&state_path, &state).expect("write");
+        for command in ["add-payee", "add-payee-address"] {
+            let (code, _, err) = run_cli(&[
+                command, "--context", ctx_s, "--state", st_s, "--name", "B0b",
+                "--address", &carol_addr, "--method", "scanned", "--now", &behind_now,
+            ]);
+            assert_eq!(code, 1, "{command}: {err}");
+            assert!(err.contains(advice), "{err}");
+            assert_eq!(fs::read(&state_path).expect("state"), state);
+        }
     }
+    fs::write(&state_path, &saved).expect("write");
 
     // Exact `MAX_CLOCK_AHEAD` edge (`now = base_mtp + 7_200`) succeeds for Carol.
     let ahead_exact = (base_mtp + MAX_CLOCK_AHEAD).to_string();

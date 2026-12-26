@@ -88,7 +88,7 @@ pub enum NameError {
     /// Longer than [`MAX_NAME`].
     TooLong,
     /// This character breaks a line, is invisible, changes the direction of
-    /// text, is a symbol, or is a colon, which the app puts after a name.
+    /// text, is a symbol, a bar, or a colon, which the app puts after a name.
     Character(char),
     /// It reads like one of the app's own labels, such as "To yourself".
     Label,
@@ -138,11 +138,13 @@ impl PayeeName {
                 return Err(NameError::Character(c));
             }
         }
-        let f = folded(&name);
+        let f = folded(&name, 'n');
         if f.is_empty() {
             return Err(NameError::Empty);
         }
-        if LABELS.contains(&f.as_str()) || PHRASES.iter().any(|p| f.contains(p)) {
+        // An accent does not make the app's words another name.
+        let bare: String = f.chars().filter(|c| !is_accent(*c)).collect();
+        if LABELS.contains(&bare.as_str()) || PHRASES.iter().any(|p| bare.contains(p)) {
             return Err(NameError::Label);
         }
         Ok(Self(name))
@@ -155,7 +157,8 @@ impl PayeeName {
     /// Whether the two would look alike in a list: equal but for upper and
     /// lower case, spaces, punctuation and letters that share a shape.
     pub fn looks_like(&self, other: &str) -> bool {
-        folded(&self.0) == folded(other)
+        // A Greek capital nu looks like an N, its small letter like a v.
+        ['n', 'v'].map(|nu| folded(&self.0, nu) == folded(other, nu)) != [false; 2]
     }
 }
 
@@ -184,7 +187,7 @@ pub fn shown(name: &str) -> String {
         Err(_) => {
             let mut s = String::from("Payee \"");
             for c in name.chars() {
-                match allowed(c) && !is_right_to_left(c) || c == ':' {
+                match allowed(c) && !is_right_to_left(c) || matches!(c, ':' | '|') {
                     true => s.push(c),
                     false => s.extend(c.escape_unicode()),
                 }
@@ -206,7 +209,8 @@ fn is_right_to_left(c: char) -> bool {
 /// punctuation.
 fn allowed(c: char) -> bool {
     match c {
-        ':' => false,
+        // The app puts a colon after a name, and a bar passes for an l.
+        ':' | '|' => false,
         ' '..='~' => true,
         '’' | '‘' | '–' | '—' | '·' | '・' => true,
         // Fillers that are letters by class and draw nothing.
@@ -229,15 +233,34 @@ fn allowed(c: char) -> bool {
     }
 }
 
-/// The name reduced to the shapes of its letters, accents and digits.
-fn folded(name: &str) -> String {
-    name.nfd()
-        // A Greek capital nu is an N, though its small letter looks like a v.
-        .map(|c| if c == '\u{39D}' { 'n' } else { c })
-        .flat_map(char::to_lowercase)
-        .filter(|c| c.is_alphanumeric() || is_accent(*c) || *c == '|')
+/// The name reduced to the shapes of its letters and digits, each with the
+/// accents of its ready-made letter, and a Greek capital nu as `nu`. An accent
+/// that makes no ready-made letter can be hard to see (a dot on an i), so it is
+/// left out. Marks of other scripts stay in their letter: the kana ga is not ka.
+fn folded(name: &str, nu: char) -> String {
+    let mut out = String::new();
+    for c in name.nfc().filter(|c| !is_accent(*c)) {
+        let mut parts = core::iter::once(c).nfd();
+        let letter = parts.next().unwrap_or(c);
+        let accents: String = parts.collect();
+        let (letter, accents) = match accents.chars().all(is_accent) {
+            true => (letter, accents.as_str()),
+            false => (c, ""),
+        };
+        out.extend(shape(if letter == '\u{39D}' { nu } else { letter }));
+        // The small letter of a capital i with a dot is an i.
+        if !(accents == "\u{307}" && out.ends_with('l')) {
+            out += accents;
+        }
+    }
+    out
+}
+
+fn shape(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase()
+        .filter(|c| c.is_alphanumeric())
         .map(|c| match c {
-            '|' | 'i' | '1' | 'ı' | 'і' | 'ι' | 'ӏ' => 'l',
+            'i' | '1' | 'ı' | 'і' | 'ι' | 'ӏ' => 'l',
             '0' | 'о' | 'ο' => 'o',
             'а' | 'α' | 'ɑ' => 'a',
             'в' | 'β' => 'b',
@@ -260,5 +283,4 @@ fn folded(name: &str) -> String {
             'ζ' => 'z',
             c => c,
         })
-        .collect()
 }

@@ -436,6 +436,7 @@ mod tests {
             assert!(t.contains("Payee \"To yourself\\u{a}Paid\""), "{t}");
         }
         assert!(name_like("Shop: main").contains("Remove that payee first"));
+        assert!(name_like("Rene\u{301}").contains("Remove that payee first"));
         assert!(name_like("Shop").contains("Enter that name exactly"));
     }
 }
