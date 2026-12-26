@@ -8,7 +8,9 @@ covered by its proof. A function that is also called from elsewhere is still lis
 of one caller says nothing about the inputs that another one gives it.
 
 Charon, the tool that reads the Rust for the proofs, finds the calls. It takes in all methods of a
-trait implementation together, so the list can have a method that nothing calls. It never misses one.
+trait implementation together, so the list can have a method that nothing calls. It misses only a function
+that the compiler runs itself, such as one that gives the length of an array: the program has just the result,
+which the proof of the code around it covers.
 
 usage: rule_functions.py            fail if rule-functions.txt is out of date
        rule_functions.py --bless    write it again, and keep the reasons after `#`
@@ -38,9 +40,9 @@ HEADER = """\
 # unproved  needs a proof before the candidate freeze, of its own or as part of its callers. This list may only get
 #           shorter. A new entry needs a reason after "  # ".
 """
-# The compiler writes the methods of these traits: check.sh refuses one written by hand. A closure (Fn) is a part of
-# the function around it, and the end of a variable (Destruct) runs no code of ours.
-COMPILER = r"\{impl (?:Clone|Copy|Debug|Default|Destruct|Eq|Fn|FnMut|FnOnce|Hash|PartialEq)\b"
+# The compiler writes the methods of these traits, so they are not listed. `functions` refuses one written by hand. A
+# closure (Fn) is a part of the function around it, and the end of a variable (Destruct) runs no code of ours.
+COMPILER = ("Clone", "Copy", "Debug", "Default", "Destruct", "Eq", "Fn", "FnMut", "FnOnce", "Hash", "PartialEq")
 
 
 def short(path: str) -> str:
@@ -65,10 +67,23 @@ def pattern(path: str) -> str:
     return re.sub(r"\{[\w:]+\}", "_", path)
 
 
+def by_compiler(function: dict, crate: dict) -> bool:
+    """Whether the compiler wrote this method of a trait in COMPILER."""
+    if not isinstance(function["src"], dict) or "TraitImpl" not in function["src"]:
+        return False
+    source = function["src"]["TraitImpl"]
+    trait = crate["trait_decls"][source["trait_ref"]["id"]]["item_meta"]["name"][-1]["Ident"][0]
+    impl = crate["trait_impls"][source["impl_ref"]["id"]]
+    # "Builtin" is what the compiler makes without being asked, such as for a closure. The other one is `derive`.
+    return trait in COMPILER and (impl["src"] == "Builtin" or {"Builtin": "AutomaticallyDerived"}
+                                  in impl["item_meta"]["attr_info"]["attributes"])
+
+
 def functions(text: str, llbc: dict) -> dict[str, bool]:
     """The functions of core-types that Charon found, and whether it looked inside. `text` is the printed `llbc`."""
     # The printed form has the readable names, but it is made for people. So count with the other one.
     want: Counter[str] = Counter()
+    skip: Counter[str] = Counter()
     # `fun_decls` also has functions that Charon took in at first and then did not need. It prints only the others.
     used = set()
     for group in llbc["translated"]["ordered_decls"]:
@@ -81,7 +96,9 @@ def functions(text: str, llbc: dict) -> dict[str, bool]:
         if (function and function["def_id"] in used and function["item_meta"]["is_local"]
                 and function["src"] != "AdtConstructor" and "GlobalInitializer" not in function["src"]
                 and "Ident" in function["item_meta"]["name"][-1]):
-            want["::".join(p["Ident"][0] if "Ident" in p else "{}" for p in function["item_meta"]["name"])] += 1
+            name = "::".join(p["Ident"][0] if "Ident" in p else "{}" for p in function["item_meta"]["name"])
+            want[name] += 1
+            skip[name] += by_compiler(function, llbc["translated"])
     braces = r"\{(?:[^{}]|\{[^{}]*\})*\}"
     path = rf"core_types(?:::(?:\w+|{braces}))+"
     # The name is in a comment if the code has only a part of it.
@@ -92,12 +109,19 @@ def functions(text: str, llbc: dict) -> dict[str, bool]:
     if missing := want - Counter(re.sub(braces, "{}", name) for name, _ in names):
         raise ValueError(f"cannot find these functions in what Charon prints: {dict(missing)}")
     found = {}
+    skipped: Counter[str] = Counter()
     for name, body in names:
-        if re.sub(braces, "{}", name) not in want or re.search(COMPILER, name):
+        if re.sub(braces, "{}", name) not in want:
+            continue
+        if re.search(rf"\{{impl (?:{'|'.join(COMPILER)})\b", name):
+            skipped[re.sub(braces, "{}", name)] += 1
             continue
         if short(name) in found:
             raise ValueError(f"two functions have the name {short(name)}")
         found[short(name)] = body
+    # The names above are only text, and a trait of our own can have the name of one in COMPILER.
+    if skipped != skip:
+        raise ValueError(f"written by hand, but in a trait of COMPILER, so not listed: {dict(skipped - skip)}")
     return found
 
 
@@ -114,6 +138,10 @@ def charon(root: Path, method: str, proved: dict[str, str], folder: Path) -> dic
 
 def reached(root: Path) -> dict[str, tuple[str, list[str]]]:
     """For each function: `proved` or `unproved`, and the methods that reach it."""
+    # With this attribute, code written by hand looks derived.
+    for file in sorted((root / "crates/core-types").rglob("*.rs")):
+        if b"automatically_derived" in file.read_bytes():
+            raise ValueError(f"{file.relative_to(root)} has the attribute automatically_derived")
     paths = claims((root / AXIOMS.relative_to(ROOT)).read_text(encoding="utf-8"))
     proved = {short(path): pattern(path) for path in paths}
     found: dict[str, tuple[str, list[str]]] = {}

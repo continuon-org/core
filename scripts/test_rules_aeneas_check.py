@@ -635,6 +635,19 @@ class RuleFunctions(unittest.TestCase):
             "core_types::chain_rules::outworks is a rule function that is not in rule-functions.txt",
             "core_types::chain_rules::planted is a rule function that is not in rule-functions.txt",
             "core_types::u256::{U256}::div_rem is proved and reached by chain_work, not as rule-functions.txt says"])
+        # Methods that the compiler normally writes. Without the refusal, they would be missing from the list.
+        rules.write_text(source, encoding="utf-8")
+        codec = tmp / CRATE / "src/codec.rs"
+        source = codec.read_text(encoding="utf-8")
+        eq = "impl PartialEq for OutPoint {\n    fn eq(&self, other: &Self) -> bool {\n        self.txid == other.txid\n    }\n}\n"
+        struct = re.search(r"#\[derive\(([^)]*)\)\]\npub struct OutPoint \{", source)
+        traits = ", ".join(t for t in struct[1].split(", ") if t != "PartialEq")
+        by_hand = source.replace(struct[0], struct[0].replace(struct[1], traits)) + "\n"
+        for planted, message in ((eq, "written by hand.*eq"), ("#[automatically_derived]\n" + eq, "automatically_derived")):
+            with self.subTest(message=message):
+                codec.write_text(by_hand + planted, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    rule_functions.problems(tmp)
 
 
 if __name__ == "__main__":

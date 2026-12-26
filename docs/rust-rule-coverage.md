@@ -13,7 +13,7 @@ This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-covera
 | `link` | `chain_rules::link` | — | A1 to A6, A8 |
 | `chain_work` | `chain_rules::chain_work` | — | A1 to A8 |
 | `connect` | `chain_rules::connect` | — | A1 to A8 |
-| `outworks` | `chain_rules::outworks` | — | A1 to A5, A8 |
+| `outworks` | `chain_rules::outworks` | — | A1 to A5, A7, A8 |
 
 The assumptions are those that the proof of the method will need. When all four have a proof, every function that they call is covered too.
 
@@ -31,7 +31,7 @@ Each statement is in [`RustSpec.lean`](../verification/rules-aeneas/RulesAeneas/
 | `header_read_matches` | `codec::{impl Wire for BlockHeader}::read` | `headerCodec` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
 | `merkle_root_matches` | `merkle::domain_merkle_root` | `root` | DomainMerkleSpec | The hash and the leaf encoding always return, and give the same answer for the same input | A1 to A6 | Rule Code Proofs |
 
-Two results are narrower than they may sound. `header_read_matches` does not say which error a bad header gives, and compares the unread bytes only for a header that is accepted. `domain_merkle_root` refuses more leaves than half the address space, where the definition still has a root. A block has at most 4,096 transactions.
+Two results are narrower than they may sound. `header_read_matches` does not say which error a bad header gives, and compares the unread bytes only for a header that is accepted. `domain_merkle_root` gives no root for an empty list or for more leaves than half the address space, where the definition still has one. A block has 1 to 4,096 transactions.
 
 ## Assumptions
 
@@ -133,19 +133,22 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 
 | File | Functions | Tests |
 | --- | --- | --- |
-| `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs` |
+| `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
 | `rules.rs` | `sha3`, `blake3` | `hashes_are_the_published_functions` in `rules.rs` |
 | `rules.rs` | `signature_valid`, `verify` | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
 | `spending.rs` | `connect`, `env` | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
 | `spending.rs` | `take`, `add`, `key` | `the_blocks_of_the_specification` in `spend_vectors.rs` |
+| `header_rules.rs` | `chain_work`, `outworks` | `headers_get_the_same_answers` in `rules.rs` |
 | `spending.rs` | `encode_coin`, `decode_coin` | `only_the_bytes_of_a_coin_are_read_as_one`, `a_damaged_coin_is_a_local_failure` in `spend_vectors.rs` |
 
-The other functions in these two files are for a miner, for waiting payments or for tests: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`.
+`header_rules.rs` checks the headers that peers send, before the node asks for their blocks. It cannot make a bad block valid, but with wrong arguments the node would never ask for a good one.
+
+The other functions in these three files are for a miner, for waiting payments, for tests or for the choice of which headers to download: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `threshold`, `height_bound`, `less`.
 
 ## What keeps this page true
 
-- [`rule_functions.py`](../verification/rule_functions.py) lets Charon follow every call from the four methods and compares the result with `rule-functions.txt`. The `Rule Code Proofs` job runs it when the rule code or a proof changes. It fails if a rule function has no proof and is not in the file, or if the file still calls a proved one unproved.
-- [`test_rust_rule_coverage.py`](../scripts/test_rust_rule_coverage.py) runs on every pull request. It fails if a row names a function, definition, statement, test or job that does not exist, if a statement of `Axioms.lean` has no row, if a row calls a function proved that is not, or if a rule of `valid-block-coverage.md` is missing.
+- [`rule_functions.py`](../verification/rule_functions.py) lets Charon follow every call from the four methods and compares the result with `rule-functions.txt`. The `Rule Code Proofs` job runs it when the rule code or a proof changes. It fails if a rule function has no proof and is not in the file, or if the file still calls a proved one unproved. It also fails if someone writes a method by hand that the compiler normally derives, such as `eq` or `clone`.
+- [`test_rust_rule_coverage.py`](../scripts/test_rust_rule_coverage.py) runs on every pull request. It fails if a row names a function, definition, statement, test or job that does not exist, if a statement of `Axioms.lean` has no row, if a row calls a function proved that is not, if a rule of `valid-block-coverage.md` is missing, or if the node calls other functions of `chain_rules` than the four.
 - The unproved functions may only get fewer. A pull request that adds one must give a reason after its name in `rule-functions.txt`, or the same test fails.
 
 None of these files is locked. The statements are, with the list of what the job must prove, so a change here cannot make the job accept less.

@@ -27,6 +27,9 @@ NODE = "crates/node/src/"
 FILES = {**SPECS, "DomainMerkleSpec": "lean/domain-merkle/DomainMerkle/DomainMerkleSpec.lean",
          "RustSpec": "verification/rules-aeneas/RulesAeneas/RustSpec.lean"}
 NO_PROOF = "—"
+# What each file of the node calls in `chain_rules`. Together with a method that only a miner needs, these are METHODS.
+CALLS = {"rules.rs": {"link", "chain_work", "outworks", "unmined_header_valid"}, "spending.rs": {"connect"},
+         "header_rules.rs": {"outworks"}}
 
 
 def names(cell: str) -> list[str]:
@@ -138,7 +141,7 @@ def problems(files: dict[str, str]) -> list[str]:
     # The code in the node.
     section = doc.split("\n## Between the node and the rule code\n", 1)[1].split("\n## ", 1)[0]
     others = names(re.findall(r"^The other functions .*$", section, re.M)[0])
-    named: dict[str, list[str]] = {"rules.rs": [], "spending.rs": []}
+    named: dict[str, list[str]] = {file: [] for file in CALLS}
     for row in rows(table(doc, "Between the node and the rule code"), 3):
         file = row[0].strip("`")
         if file not in named:
@@ -152,13 +155,22 @@ def problems(files: dict[str, str]) -> list[str]:
             for test in names(group):
                 if f"#[test]\nfn {test}()" not in files.get(f"crates/node/tests/{test_file}", ""):
                     out.append(f"{test} is not a test in {test_file}")
-    defined = {file: set(re.findall(r"^ *(?:pub(?:\(crate\))? )?(?:const )?fn (\w+)", files[NODE + file], re.M))
+    code = {file: files[NODE + file].split("\n#[cfg(test)]\nmod tests {", 1)[0] for file in named}
+    for file, text in code.items():
+        text = re.sub(r"//.*", "", text)
+        if "\nuse core_types::chain_rules;\n" not in text or (
+                calls := set(re.findall(r"\bchain_rules::(\w+)\(", text))) != CALLS[file]:
+            out.append(f"{NODE}{file} should call these functions of chain_rules: {sorted(CALLS[file])}")
+    trait = files[NODE + "chain.rs"].split("\npub trait ChainRules {\n", 1)[1].split("\n}\n", 1)[0]
+    if sorted(re.findall(r"^    fn (\w+)", trait, re.M)) != sorted(METHODS):
+        out.append(f"the methods of ChainRules are not {METHODS}")
+    defined = {file: set(re.findall(r"^ *(?:pub(?:\(crate\))? )?(?:const )?fn (\w+)", code[file], re.M))
                for file in named}
     for file, functions in named.items():
         out += [f"{name} is not in {NODE}{file}" for name in functions if name not in defined[file]]
         out += [f"{NODE}{file} has {name}, which the page does not name"
                 for name in sorted(defined[file] - set(functions) - set(others))]
-    out += [f"{name} is not in the two files of the node" for name in others if name not in set().union(*defined.values())]
+    out += [f"{name} is not in the files of the node" for name in others if name not in set().union(*defined.values())]
     return out
 
 
@@ -171,7 +183,7 @@ def without_reason(before: str, after: str) -> list[str]:
 
 class RustRuleCoverageTests(unittest.TestCase):
     def setUp(self):
-        paths = [DOC, RULES, LIST, AXIOMS, WORKFLOWS, NODE + "rules.rs", NODE + "spending.rs", *FILES.values(),
+        paths = [DOC, RULES, LIST, AXIOMS, WORKFLOWS, *(NODE + file for file in (*CALLS, "chain.rs")), *FILES.values(),
                  *(str(p.relative_to(ROOT)) for p in (ROOT / "crates/node/tests").glob("*.rs"))]
         self.files = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
 
@@ -237,6 +249,15 @@ class RustRuleCoverageTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.edited(AXIOMS, "def claims : List Claim := [\n", "def claims : List Claim := [\n  extra,\n")
 
+    def test_the_node_calls_the_four_methods(self):
+        for file, old, new in (("rules.rs", "chain_rules::link(&sha3, block)", "core_types::block::link(&sha3, block)"),
+                               ("spending.rs", "chain_rules::connect(", "chain_rules::connect_all("),
+                               ("header_rules.rs", "chain_rules::outworks(a, b)", "a > b")):
+            with self.subTest(file=file):
+                self.assertIn("should call these functions", self.edited(NODE + file, old, new))
+        self.assertIn("the methods of ChainRules", self.edited(NODE + "chain.rs", "    fn outworks(&self, a: &ChainWork, b: &ChainWork) -> bool;\n",
+                                                               "    fn outworks(&self, a: &ChainWork, b: &ChainWork) -> bool;\n    fn undo(&self);\n"))
+
     def test_the_list_may_only_get_shorter(self):
         after = "unproved  link  core_types::a::f\nunproved  link  core_types::a::g  # split out of f\n"
         before = "unproved  link  core_types::a::f\n"
@@ -271,11 +292,19 @@ def claims : List Claim := [
 """
 
     def llbc(self, *functions):
-        """Functions as (name parts, src). A part in braces is an implementation."""
+        """Functions as (name parts, src). A part in braces is an implementation. If src is a word, it is a trait,
+        with a derived implementation, or with one written by hand if the word starts with `my `."""
+        traits, impls, functions = [], [], list(functions)
+        for i, (parts, src) in enumerate(functions):
+            if isinstance(src, str) and src != "Normal":
+                derived = [] if src.startswith("my ") else [{"Builtin": "AutomaticallyDerived"}]
+                functions[i] = parts, {"TraitImpl": {"trait_ref": {"id": len(traits)}, "impl_ref": {"id": len(impls)}}}
+                traits.append({"item_meta": {"name": [{"Ident": [src.removeprefix("my "), 0]}]}})
+                impls.append({"src": "Normal", "item_meta": {"attr_info": {"attributes": derived}}})
         decls = [{"def_id": i, "src": src, "item_meta": {"is_local": True, "name": [
             {"Impl": {}} if part.startswith("{") else {"Ident": [part, 0]} for part in parts]}}
             for i, (parts, src) in enumerate(functions)]
-        return {"translated": {"fun_decls": [*decls, None],
+        return {"translated": {"fun_decls": [*decls, None], "trait_decls": traits, "trait_impls": impls,
                                "ordered_decls": [{"Fun": {"NonRec": d["def_id"]}} for d in decls]}}
 
     def test_functions(self):
@@ -300,10 +329,14 @@ fn LIMIT() -> u8
 {
 }
 """
-        llbc = self.llbc((["core_types", "a", "{", "read"], "Normal"), (["core_types", "a", "{", "new"], "Normal"),
-                         (["core_types", "a", "{", "clone"], "Normal"), (["core_types", "a", "LIMIT"], {"GlobalInitializer": {}}))
+        others = ((["core_types", "a", "{", "read"], "my W"), (["core_types", "a", "{", "new"], "Normal"),
+                  (["core_types", "a", "LIMIT"], {"GlobalInitializer": {}}))
+        clone = ["core_types", "a", "{", "clone"]
+        llbc = self.llbc(*others, (clone, "Clone"))
         want = {"core_types::a::{impl W for T}::read": False, "core_types::a::{T}::new": True}
         self.assertEqual(rule_functions.functions(text, llbc), want)
+        with self.assertRaisesRegex(ValueError, "written by hand.*clone"):
+            rule_functions.functions(text, self.llbc(*others, (clone, "my Clone")))
         # A function that Charon prints in an unexpected way is an error. Otherwise it would be missing from the list.
         with self.assertRaisesRegex(ValueError, "cannot find these functions.*new"):
             rule_functions.functions(text.replace("pub fn core_types::a", "pub async fn core_types::a"), llbc)
