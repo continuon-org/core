@@ -27,7 +27,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::payee::PayeeName;
+use crate::payee::{shown, PayeeName};
 use crate::rules::{
     cap_limit, findings, locate, script_kind, tally, verdict, Account, Approval, Bytes, CapKind,
     Chain, ChainState, Context, Decision, Finding, HoldRecord, Intended, OutPoint, Paid, Payee,
@@ -735,14 +735,15 @@ impl State {
             .map(|e| e.name.as_str())
     }
 
-    /// The payee with this name, if there is one. `Err` is a payee whose name
-    /// only looks the same, so the owner could take one for the other: the
+    /// The payee with this name, if there is one. `Err` is a payee whose name,
+    /// as stored or as shown, only looks the same, so the owner could take one for the other: the
     /// caller refuses the new name.
     pub fn payee_named(&self, name: &PayeeName) -> Result<Option<&PayeeEntry>, &PayeeEntry> {
         if let Some(e) = self.payees.iter().find(|e| e.name == name.as_str()) {
             return Ok(Some(e));
         }
-        match self.payees.iter().find(|e| name.looks_like(&e.name)) {
+        let alike = |e: &&PayeeEntry| name.looks_like(&e.name) || name.looks_like(&shown(&e.name));
+        match self.payees.iter().find(alike) {
             Some(e) => Err(e),
             None => Ok(None),
         }

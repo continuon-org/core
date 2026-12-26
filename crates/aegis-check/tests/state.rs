@@ -502,6 +502,20 @@ fn cancel_needs_no_unlock_and_frees_the_caps() {
 }
 
 #[test]
+fn a_new_name_is_not_what_stands_for_an_old_one() {
+    for old in ["Change", "Rene\u{301}"] {
+        let mut b = base();
+        b.state.payees[0].name = old.into();
+        let shown = aegis_check::payee::shown(old);
+        assert!(shown.starts_with("Payee \""), "{shown}");
+        let new = PayeeName::read(&shown).unwrap();
+        assert_eq!(b.state.payee_named(&new).unwrap_err().name, old);
+        let other = PayeeName::read("Carol").unwrap();
+        assert_eq!(b.state.payee_named(&other), Ok(None));
+    }
+}
+
+#[test]
 fn a_new_payee_waits_out_its_cooling_off() {
     let mut b = base();
     let mut s = Mem::default();
