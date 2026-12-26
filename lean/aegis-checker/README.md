@@ -16,13 +16,13 @@ lake exe export-lifecycle-traces   # prints vectors/aegis_lifecycle_traces.json
 | --- | --- |
 | [RulesSpec.lean](AegisChecker/RulesSpec.lean) | Decoded PSBT, owner context, findings, `check`, and the statements below |
 | [RulesProofs.lean](AegisChecker/RulesProofs.lean) | Proofs of those statements |
-| [Vectors.lean](AegisChecker/Vectors.lean) | 32 P01 vectors (baseline plus 31 cases), 152 one-rule vectors and two nominal-size checks |
+| [Vectors.lean](AegisChecker/Vectors.lean) | 32 P01 vectors (baseline plus 31 cases), 154 one-rule vectors and two nominal-size checks |
 | [ExportVectors.lean](ExportVectors.lean) | Writes each vector's name, expected decision and expected reasons as JSON |
 | [ExportInputs.lean](ExportInputs.lean) | Writes every vector in full (owner context, decoded PSBT, expected decision and findings as structured values) for the Rust checker in [crates/aegis-check](../../crates/aegis-check/README.md) |
 | [ApprovalSpec.lean](AegisChecker/ApprovalSpec.lean), [ApprovalProofs.lean](AegisChecker/ApprovalProofs.lean) | The two clocks and the approval transition table, their statements and proofs |
 | [AccountingSpec.lean](AegisChecker/AccountingSpec.lean), [AccountingProofs.lean](AegisChecker/AccountingProofs.lean) | The state between checks (payee book, rules, pending loosenings, approvals, tombstones) and every operation on it, with a store that can fail |
 | [PersistenceSpec.lean](AegisChecker/PersistenceSpec.lean), [PersistenceProofs.lean](AegisChecker/PersistenceProofs.lean) | Decoding the stored ledger, which writes need the owner, and the sealed file across crashes and rollbacks |
-| [TraceVectors.lean](AegisChecker/TraceVectors.lean) | 39 multi-step state traces, 49 stored-ledger cases, 15 owner-authentication cases and 8 vault traces, with hand-worked expectations |
+| [TraceVectors.lean](AegisChecker/TraceVectors.lean) | 41 multi-step state traces, 49 stored-ledger cases, 15 owner-authentication cases and 8 vault traces, with hand-worked expectations |
 | [ExportLifecycleTraces.lean](ExportLifecycleTraces.lean) | Writes those traces for the Rust replays |
 | [ExportJson.lean](AegisChecker/ExportJson.lean) | JSON encoders shared by the two input exporters |
 
@@ -116,7 +116,7 @@ These are marked so a reviewer can overrule them.
 **P01 answer key (§10).** Under the default settings every P01 case except two ends in REJECT, HOLD or, where its only fault is a cap, WAIT (case 05). Case 04 (50,000 raised to 58,000 inside every cap) and case 21 (RBF signalled) MATCH by design: the owner catches 04 on the phone summary, and fee bumping cannot redirect funds. `r_intended_amount` shows 04 becoming REJECT once the owner enters an intended amount, and `r_rbf_disallowed` shows 21 becoming HOLD once the owner turns RBF off.
 
 1. **Intended payment.** §5.2 asks for exactly one payee output with exactly the intended amount, and for a BIP 21 request that output's script must be the request's address. An intended payment for a name not in the payee book is REJECT. A BIP 21 address the payee book does not hold has no output to match, so it is REJECT too.
-2. **Per-payee caps are keyed by payee name.** This transaction's amount to a payee (`paidTo`) counts every output to any entry with that name, rolling totals use each approval's recorded per-name totals (`Approval.paid`), and a hold's limit is the lowest on any entry with that name. A name repeated across entries therefore cannot split a payment under a cap or an intended amount (`r_dup_name_split_cap`, `r_dup_name_intended`).
+2. **Per-payee caps follow the payee's addresses and its name.** This transaction's amount to a payee (`paidTo`) counts every output to any entry with that name, rolling totals use what each approval paid to a payee, output by output (`Approval.paid`), and count it if it went to an address of the payee under any name or was made under the payee's name to any address (`payeeWindowTotal`), and a hold's limit is the lowest on any entry with that name. A name repeated across entries therefore cannot split a payment under a cap or an intended amount (`r_dup_name_split_cap`, `r_dup_name_intended`).
 3. **`NON_WITNESS_UTXO` disagreeing with the chain source** is REJECT. §5.1#2 only names disagreements involving `WITNESS_UTXO`.
 4. **BIP 68 locks** are REJECT whatever the transaction version. With version 1 they have no effect, but version 1 is HOLD anyway.
 5. **Sequence 0** is not a relative lock (lock value zero) but does signal RBF.

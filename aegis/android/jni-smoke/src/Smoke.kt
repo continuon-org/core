@@ -126,6 +126,13 @@ fun main() {
     val chain = """{"tip":200,"mtp":1800000000,"synced_at":1800000000,"began":{"boot":"one","uptime":1000},"highest_used":{"external":null,"internal":null},"used":[],"utxos":[],"confirmations":[],"txs":[]}"""
     check(Native.freshChain(chain, 1_800_003_600) && !Native.freshChain(chain, 1_800_003_601), "fresh chain boundary")
     check(!Native.freshChain("{}", 1_800_000_000), "incomplete chain refused")
+    // F-02: a link's own text is neither shown nor saved.
+    val link = "bitcoin:bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080?x=12345678"
+    val read = JSONObject(Native.appReadPayee(h, link, "scanned"))
+    check(read.getString("address") == "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080" && read.getString("last") == "7kygt080", "a scanned link reads as its address: $read")
+    check(JSONObject(Native.appReadPayee(h, link, "typed")).getString("result") == "error", "a typed link is refused")
+    check(JSONObject(Native.appAddPayee(h, auth, "Alice", link, "scanned", 86400, 1_800_000_000, chain)).getString("result") == "error", "a link is not saved")
+    check(JSONObject(Native.appAddPayee(h, auth, "Alice\nBob", read.getString("address"), "scanned", 86400, 1_800_000_000, chain)).getString("result") == "error", "a name with a line break is refused")
     val r = JSONObject(Native.appAddPayee(h, Mem(true, boom = true), "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, 1_800_000_000, chain))
     check(r.getString("result") == "error", "throwing sink is an error, no crash: $r")
     val added = JSONObject(Native.appAddPayee(h, auth, "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, 1_800_000_000, chain))

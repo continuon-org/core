@@ -15,8 +15,8 @@ import org.continuon.aegis.Native
  * the random histories seldom find such a break again.
  */
 enum class Break(val promise: Int, val says: String?, val history: Machine.() -> Unit) {
-    /** A pasted payment link is saved as a payee, and its last eight characters are the sender's choice. */
-    F02(1, "the owner compares", {
+    /** A pasted payment link is saved as a payee, and its last eight characters are the sender's choice. Fixed, as F-03, by one reader in Rust. */
+    F02(1, null, {
         val a = Address.of(ALICE)
         val typed = "bitcoin:$a?label=${a.dropLast(8)}qqqqqqqq"
         val r = add("Alice", typed, ALICE)
@@ -24,7 +24,7 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
     }),
 
     /** A payee's name can hold a line break, which hides the rest of a notification. */
-    F03(6, "holds a line break", {
+    F03(6, null, {
         val r = Aegis.addPayee(Aegis.signer(), "Alice\n", Address.of(ALICE), "typed", DAY)
         must(6, r.getString("result") != "ok") { "a payee's name holds a line break" }
     }),

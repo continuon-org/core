@@ -718,6 +718,23 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appExposure<'l>(
     })
 }
 
+/// Read a payee address as it was scanned or typed (§4.2). Changes nothing.
+#[no_mangle]
+pub extern "system" fn Java_org_continuon_aegis_Native_appReadPayee<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    text: JString<'l>,
+    method: JString<'l>,
+) -> jstring {
+    let t = take!(env, jstr(&mut env, &text));
+    let m = take!(env, jstr(&mut env, &method));
+    with_app(&mut env, h, |a, _| match method_parse(&m) {
+        Ok(m) => a.read_payee(&t, m),
+        Err(e) => err(e),
+    })
+}
+
 /// Find the payee of a scanned payment request (§3.5). Changes nothing.
 #[no_mangle]
 pub extern "system" fn Java_org_continuon_aegis_Native_appPayRequest<'l>(

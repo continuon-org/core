@@ -338,6 +338,10 @@ object Aegis {
         return JSONObject(Native.appExposure(handle, c, now()))
     }
 
+    /** The address in a scanned or typed [text], as Rust reads it (§4.2). */
+    @Synchronized
+    fun readPayee(text: String, method: String): JSONObject = if (ready()) JSONObject(Native.appReadPayee(handle, text, method)) else hold(RECOVERY)
+
     /** The enrolled payee a scanned payment request names (§3.5). */
     @Synchronized
     fun payRequest(text: String): JSONObject = if (ready()) JSONObject(Native.appPayRequest(handle, text)) else hold(RECOVERY)
