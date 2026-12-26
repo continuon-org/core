@@ -26,6 +26,7 @@ use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
 use parts::{fill, mine_alone, mine_program, serve, start_node, Place};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1437,6 +1438,86 @@ fn a_new_miner_gets_its_turn() {
     info(at).unwrap();
     miner.check_log(&log(at)).unwrap();
     assert!(start.elapsed() < 25 * SECOND, "{:?}", start.elapsed());
+}
+
+/// The transactions of a full block come slowly, and the job is too old in the middle. The next job goes
+/// on where that one has ended. Nothing is asked for twice, not even the log, whose answer waits behind
+/// all of them.
+#[test]
+fn nothing_is_asked_for_twice() {
+    let net = network("asked", Limits::DEFAULT);
+    fill(net.node);
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let old = Mutex::new(BTreeSet::new());
+    let (first, count) = (AtomicUsize::new(usize::MAX), asked.clone());
+    let change = move |from_miner: bool, mut message: Value| {
+        let kind = message.as_object().unwrap().keys().next().unwrap().clone();
+        let body = &mut message[kind.as_str()];
+        if from_miner && kind == "log" {
+            count.lock().unwrap().push(format!("log {}", body["from"]));
+        }
+        if from_miner || kind != "transaction" {
+            return vec![message];
+        }
+        // As many seconds in all as the log is not asked for again, and some more.
+        std::thread::sleep(SECOND * 4 / 5);
+        let (job, index) = (
+            body["job"].as_u64().unwrap(),
+            body["index"].as_u64().unwrap(),
+        );
+        let from = body["from"].as_u64().unwrap();
+        let _ =
+            first.compare_exchange(usize::MAX, job as usize, Ordering::SeqCst, Ordering::SeqCst);
+        if job as usize == first.load(Ordering::SeqCst) && from > 0 {
+            assert!(old.lock().unwrap().insert(index));
+            body["part"] = Value::Null;
+        } else if let Some(bytes) = body["part"]["bytes"].as_str() {
+            // Another job can have the same transaction at another place.
+            let part = format!("{from} {}", &bytes[..64]);
+            count.lock().unwrap().push(part);
+        }
+        vec![message]
+    };
+    let to = between(net.open, Arc::new(change));
+    let at = net.proxy("miner", to);
+    until(|| work(at, [1; 32]).is_ok());
+    until(|| info(at).is_ok());
+    let mut asked = std::mem::take(&mut *asked.lock().unwrap());
+    let all = asked.len();
+    let parts = asked.iter().filter(|part| !part.starts_with("log")).count();
+    assert!(parts > 25, "{asked:?}");
+    let list = format!("{asked:?}");
+    asked.sort();
+    asked.dedup();
+    assert_eq!(asked.len(), all, "{list}");
+}
+
+/// The miner's own node has the same transactions, so the pool need not send them. Without such a node,
+/// they come from the pool.
+#[test]
+fn transactions_come_from_the_own_node() {
+    let net = network("own", Limits::DEFAULT);
+    fill(net.node);
+    let nobody = listen().0.local_addr().unwrap();
+    for (name, node, asks) in [("with", net.node, false), ("without", nobody, true)] {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        let change = move |from_miner: bool, message: Value| {
+            if from_miner && message.get("transaction").is_some() {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+            vec![message]
+        };
+        let to = between(net.open, Arc::new(change)).to_string();
+        let proxy = Proxy::open(&net.place.0.join(name), to, *net.remote.log()).unwrap();
+        proxy.use_node(node);
+        proxy.start().unwrap();
+        let at = serve(proxy);
+        let mut miner = net.miner(at, [1; 32]);
+        // The job is whole: the miner's node checks its block.
+        miner.step().unwrap();
+        assert_eq!(asked.load(Ordering::SeqCst) > 0, asks);
+    }
 }
 
 /// Transactions and blocks come out of one budget for all who have not worked yet, whatever the number of

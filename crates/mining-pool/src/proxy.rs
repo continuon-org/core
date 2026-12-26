@@ -27,16 +27,19 @@ use core_types::codec::{
 use core_types::weight::W_MAX;
 use core_types::Hash32;
 use node::rules::sha3;
+use node_rpc::client::call;
 use node_rpc::hex::Hex;
 use node_rpc::jsonrpc::{result, Params, RpcError, Service};
+use serde::Deserialize;
+use serde_json::json;
 use serde_json::value::RawValue;
 use std::collections::btree_map::Entry as Slot;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::net::{Shutdown, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The file with the checked part of the pool's log.
@@ -55,14 +58,18 @@ const PING: Duration = Duration::from_secs(50);
 /// The wait after a failed connection doubles up to the second value.
 const RETRY: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(15));
 
-/// Time until the log is asked for again if no answer comes. The pool answers every question, but in a
-/// flood each one waits for its turn, and a second question costs a second turn. So this is only for an
-/// answer that somebody on the way holds back.
+/// Time until the log is asked for again if neither its answer comes nor one about a block, which the pool
+/// may have to give first. The pool answers every question, but in a flood each one waits for its turn,
+/// and a second question costs a second turn. So this is only for an answer that somebody on the way
+/// holds back.
 const LOG_AGAIN: Duration = Duration::from_secs(20);
 
 /// Questions for transactions that are on their way at the same time. Few, because the pool reads the
 /// next one only after it has sent an answer.
 const FETCHES: usize = 32;
+
+/// Time until the miner's own node is asked again, if it answered and if not.
+const NODE_AGAIN: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
 
 /// Bytes of the log that this program keeps. `mine` and `audit` read no longer one either.
 const MOST_LOG: usize = 1 << 30;
@@ -89,6 +96,8 @@ pub struct Proxy {
     changed: Condvar,
     /// Held while a message is sent, so that none starts inside another one.
     sending: Mutex<()>,
+    /// The miner's own node.
+    node: OnceLock<SocketAddr>,
 }
 
 struct State {
@@ -104,6 +113,10 @@ struct State {
     building: Option<(SignedJob, Checked)>,
     transactions: HashMap<Hash32, Vec<u8>>,
     fetches: VecDeque<Fetch>,
+    /// What came of transactions whose job is not live any more. The next job mostly has them too.
+    parts: HashMap<Hash32, Vec<u8>>,
+    /// When the miner's own node may be asked for transactions again.
+    node_after: Option<Instant>,
     next_id: u64,
     shares: BTreeMap<u64, Pending>,
     /// The pool's answers about its latest job.
@@ -111,11 +124,18 @@ struct State {
     /// The block before a job, while its parts come.
     parents: BTreeMap<u32, Parent>,
     log_asked: Option<Instant>,
+    /// Questions about blocks that went out before that one and have no answer yet.
+    log_behind: usize,
     contradictions: usize,
     /// Shares that seemed to count, but the pool refused them when they came again.
     lost: usize,
     /// Why the pool itself, and nobody else, is at fault.
     fault: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Template {
+    block: Hex<Vec<u8>>,
 }
 
 /// A transaction on its way.
@@ -392,18 +412,67 @@ impl Proxy {
                 building: None,
                 transactions: HashMap::new(),
                 fetches: VecDeque::new(),
+                parts: HashMap::new(),
+                node_after: None,
                 next_id: 0,
                 shares: BTreeMap::new(),
                 ends: BTreeMap::new(),
                 parents: BTreeMap::new(),
                 log_asked: None,
+                log_behind: 0,
                 contradictions: 0,
                 lost: 0,
                 fault: None,
             }),
             changed: Condvar::new(),
             sending: Mutex::new(()),
+            node: OnceLock::new(),
         }))
+    }
+
+    /// Takes transactions from the miner's own node as well, before it asks the pool for them. A node
+    /// that is not there does no harm.
+    pub fn use_node(&self, node: SocketAddr) {
+        let _ = self.node.set(node);
+    }
+
+    /// Asks the miner's own node for the transactions that a new job needs. Whatever it answers, only
+    /// what has the right digest is used.
+    fn ask_node(&self, signed: &SignedJob) {
+        let Some(node) = self.node.get() else {
+            return;
+        };
+        let missing: BTreeSet<Hash32> = {
+            let state = self.state();
+            if state.node_after.is_some_and(|after| Instant::now() < after) {
+                return;
+            }
+            let digests = signed.transactions.iter().map(|digest| digest.0);
+            digests
+                .filter(|digest| !state.transactions.contains_key(digest))
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let params = json!({ "locking_digest": Hex([0; 32]) });
+        let template = call::<Template>(*node, "getblocktemplate", params).ok();
+        let block = template.and_then(|template| Block::decode(&template.block.0).ok());
+        let mut state = self.state();
+        let wait = if block.is_some() {
+            NODE_AGAIN.0
+        } else {
+            NODE_AGAIN.1
+        };
+        state.node_after = Some(Instant::now() + wait);
+        let own = block.iter().flat_map(|block| &block.txs.as_slice()[1..]);
+        for transaction in own {
+            let bytes = transaction.encode();
+            let digest = digest(&bytes);
+            if missing.contains(&digest) {
+                state.transactions.insert(digest, bytes);
+            }
+        }
     }
 
     /// Keeps a connection until the program ends. Each problem is shown once.
@@ -501,6 +570,7 @@ impl Proxy {
         state.line = None;
         state.building = None;
         state.fetches.clear();
+        state.parts.clear();
         for parent in state.parents.values_mut() {
             parent.bytes.clear();
         }
@@ -553,6 +623,9 @@ impl Proxy {
         self.ask(Some(line.clone()), &asks);
         loop {
             let answer = receive(line, MOST_ANSWERED, 2 * PING)?;
+            if let Answer::Job(signed) = &answer {
+                self.ask_node(signed);
+            }
             let mut state = self.state();
             let asks = state.take(answer)?;
             drop(state);
@@ -814,6 +887,14 @@ impl State {
         asks
     }
 
+    /// The pool answers in the order of the questions, and those about blocks wait for turns as well.
+    fn log_comes_later(&mut self) {
+        if let Some(asked) = self.log_asked.as_mut().filter(|_| self.log_behind > 0) {
+            *asked = Instant::now();
+            self.log_behind -= 1;
+        }
+    }
+
     fn log_question(&mut self) -> Option<Ask> {
         let copy = &self.known.as_ref()?.copy;
         let waits = self.log_asked.is_some_and(|at| at.elapsed() < LOG_AGAIN);
@@ -821,6 +902,8 @@ impl State {
             return None;
         }
         self.log_asked = Some(Instant::now());
+        let parents = self.parents.values().filter(|parent| parent.done.is_none());
+        self.log_behind = self.fetches.len() + parents.count();
         let from = copy.length() as u64;
         Some(Ask::Log { from })
     }
@@ -846,9 +929,15 @@ impl State {
                 index,
                 from,
                 part,
-            } => self.take_transaction((job, index, from), part),
+            } => {
+                self.log_comes_later();
+                self.take_transaction((job, index, from), part)
+            }
             Answer::Share { id, result } => Ok(self.take_result(id, result)),
-            Answer::Parent { job, from, part } => self.take_parent(job, from, part),
+            Answer::Parent { job, from, part } => {
+                self.log_comes_later();
+                self.take_parent(job, from, part)
+            }
             Answer::Log { from, text } => self.take_log(from, &text),
         }
     }
@@ -1012,16 +1101,14 @@ impl State {
                 continue;
             }
             let (job, index) = (signed.work.job, index as u32);
-            asks.push(Ask::Transaction {
-                job,
-                index,
-                from: 0,
-            });
+            let bytes = self.parts.remove(&digest.0).unwrap_or_default();
+            let from = bytes.len() as u32;
+            asks.push(Ask::Transaction { job, index, from });
             self.fetches.push_back(Fetch {
                 digest: digest.0,
                 job,
                 index,
-                bytes: Vec::new(),
+                bytes,
             });
         }
         if !complete {
@@ -1045,6 +1132,7 @@ impl State {
         let jobs = &self.jobs;
         self.parents.retain(|job, _| jobs.contains_key(job));
         self.building = None;
+        self.parts.clear();
         Ok(Vec::new())
     }
 
@@ -1061,7 +1149,11 @@ impl State {
             return Err(wrong("another transaction than the one asked for"));
         }
         let Some(part) = part else {
-            // The job is old. A newer one is here or comes soon.
+            // The job is old. A newer one is here or comes soon, and goes on from here.
+            let held: usize = self.parts.values().map(Vec::len).sum();
+            if held + fetch.bytes.len() <= 2 * W_MAX as usize && !fetch.bytes.is_empty() {
+                self.parts.insert(fetch.digest, fetch.bytes);
+            }
             let current = self.building.as_ref();
             if current.is_some_and(|(signed, _)| signed.work.job == job) {
                 self.building = None;
@@ -1211,6 +1303,47 @@ mod tests {
         state.fresh = Some(later(30));
         assert!(!state.is_idle(later(90)));
         assert!(state.is_idle(later(91)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The pool answers in order. While parts of a block come, the log is not late.
+    #[test]
+    fn the_log_waits_behind_a_block() {
+        let dir = std::env::temp_dir().join(format!("pqr-behind-{}", std::process::id()));
+        let proxy = Proxy::open(&dir, "127.0.0.1:1".into(), [0; 32]).unwrap();
+        let mut state = proxy.state();
+        let before = Instant::now();
+        state.log_asked = Some(before);
+        state.log_behind = 1;
+        let (job, index, from) = (3, 0, 0);
+        state.fetches.push_back(Fetch {
+            digest: [1; 32],
+            job,
+            index,
+            bytes: Vec::new(),
+        });
+        // An answer to a question from after it says nothing.
+        state
+            .take(Answer::Pong {
+                id: 1,
+                latest: None,
+            })
+            .unwrap();
+        assert_eq!(state.log_asked, Some(before));
+        let answer = Answer::Transaction {
+            job,
+            index,
+            from,
+            part: None,
+        };
+        state.take(answer).unwrap();
+        let after = state.log_asked;
+        assert!(after.unwrap() > before);
+        // That was the last one before it. Somebody on the way may hold its answer back.
+        let part = None;
+        state.take(Answer::Parent { job, from, part }).unwrap();
+        assert_eq!(state.log_asked, after);
+        drop(state);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
