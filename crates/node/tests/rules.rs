@@ -519,6 +519,8 @@ fn headers_get_the_same_answers() {
             (Some(expected), _) => {
                 assert_eq!(work, Some(expected), "{}", offer.what);
                 tree.insert((offer.id, expected, header), &RealHeaders);
+                // `outworks` decides which chain is the best.
+                assert_eq!(tree.best_end().tip().id, offer.tip, "{}", offer.what);
                 good += 1;
             }
             (None, Some(_)) => only_the_body_is_bad.push(offer.what),
@@ -526,9 +528,6 @@ fn headers_get_the_same_answers() {
         }
     }
     assert_eq!((good, bad), (35, 14));
-    // The best chain is the one with the most work, which `outworks` decides.
-    let most = offers.iter().filter_map(|offer| offer.work).max();
-    assert_eq!(Some(tree.best_end().work), most);
     assert_eq!(
         only_the_body_is_bad,
         [
