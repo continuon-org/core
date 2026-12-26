@@ -151,18 +151,27 @@ def isInstanceName (s : String) : Bool :=
   | 'i' :: 'n' :: 's' :: 't' :: c :: _ => c.isUpper
   | _ => false
 
-/-- Whether Lean generated `n`: a projection, a recursor or helper of an inductive
-type, an unnamed instance, or a `notation`. -/
-def isGenerated (env : Environment) (c : ConstantInfo) : Bool :=
-  let n := c.name
-  let last := (n.components.getLastD .anonymous).toString
-  let ofInductive := match env.find? n.getPrefix with
-    | some (.inductInfo _) | some (.ctorInfo _) => true
-    | _ => false
-  n.isInternal || env.isProjectionFn n || n.components.any (isInstanceName ·.toString) ||
-    c.type.isConstOf ``ParserDescr || c.type.isConstOf ``TrailingParserDescr ||
-    (ofInductive && ["casesOn", "recOn", "below", "brecOn", "noConfusion", "noConfusionType",
-      "ctorIdx", "toCtorIdx", "ofNat", "ctorElim", "ctorElimType", "elim"].contains last)
+/-- Whether someone wrote `n` in a source file. Lean records a source position for
+every written declaration (private ones and instances too) and for none that it
+generates, except the helpers of `deriving` and of `notation`. -/
+def isWritten (env : Environment) (n : Name) : Bool := (declRangeExt.find? env n).isSome
+
+/-- Whether `n` needs no locked statement: a projection, a derived `DecidableEq` or
+`Repr` instance with its helper, or part of a `notation`. -/
+def isRoutine (env : Environment) (c : ConstantInfo) : Bool :=
+  let head (n : Name) : Option Name := (env.find? n).bind (·.type.getForallBody.getAppFn.constName?)
+  let derived (n : Name) : Bool :=
+    isInstanceName (n.components.getLastD .anonymous).toString &&
+      (head n == some ``DecidableEq || head n == some ``Repr)
+  let helper := ["decEq", "repr"].contains (c.name.components.getLastD .anonymous).toString
+  env.isProjectionFn c.name || derived c.name || (helper && derived c.name.getPrefix) ||
+    [``ParserDescr, ``TrailingParserDescr, ``Macro, ``PrettyPrinter.Unexpander].any c.type.isConstOf
+
+/-- Whether `c` is a closed proposition, also when its type only unfolds to `Prop`. -/
+def isClosedProp (env : Environment) (c : ConstantInfo) : Bool :=
+  !(c matches .thmInfo _) && match Kernel.whnf env {} c.type with
+    | .ok t => t == .sort .zero
+    | .error _ => false
 
 /-- A pure environment-only monad, so `collectAxioms` runs without elaborating anything. -/
 abbrev EnvM := StateM Environment
@@ -210,13 +219,19 @@ def main : IO UInt32 := do
     let some idx := env.getModuleIdx? specMod | continue
     for n in env.header.moduleData[idx.toNat]!.constNames do
       let some c := env.find? n | continue
-      if c matches .thmInfo _ | .ctorInfo _ | .recInfo _ then continue
-      let generatedCtorIdx := n.components.any (·.toString == "ctorIdx")
+      let written := isWritten env n
+      if c matches .thmInfo _ then
+        if written && !env.isProjectionFn n then
+          IO.eprintln s!"{n}: a spec module states claims; prove them in a proof module"
+          failed := true
+        continue
+      if c matches .ctorInfo _ | .recInfo _ then continue
+      let generatedCtorIdx := !written && n.components.any (·.toString == "ctorIdx")
       if !generatedCtorIdx && (c matches .opaqueInfo _ || c.isUnsafe || isExtern env n
           || (Compiler.getImplementedBy? env n).isSome) then
         IO.eprintln s!"{n}: a spec module cannot use opaque, partial, unsafe, @[extern] or @[implemented_by]"
         failed := true
-      else if !claimed.contains n && !isGenerated env c then
+      else if written && !claimed.contains n && !isRoutine env c then
         unclaimed := n :: unclaimed
   for n in unclaimed do
     unless unclaimedDefinitions.any (·.1 == n) do
@@ -240,7 +255,7 @@ def main : IO UInt32 := do
     match env.getModuleIdx? specMod with
     | some idx =>
       for n in env.header.moduleData[idx.toNat]!.constNames do
-        let closedProp := (env.find? n).any fun c => !(c matches .thmInfo _) && c.type == .sort .zero
+        let closedProp := (env.find? n).any (isClosedProp env)
         if (closedProp || (n.components.getLastD .anonymous).toString.endsWith "Stmt")
             && !lockedTriples.any (·.2.1 == n) then
           IO.eprintln s!"{n}: declared in {specMod} but missing from lockedTriples"
@@ -261,6 +276,10 @@ def main : IO UInt32 := do
         failed := true
     | _, _ =>
       IO.eprintln s!"{stmt}: not a definition imported from {specMod}"
+      failed := true
+    -- Without source positions the check for unclaimed definitions would pass everything.
+    unless isWritten env stmt do
+      IO.eprintln s!"{stmt}: no source position"
       failed := true
     match env.find? thm with
     | some (.thmInfo ti) =>

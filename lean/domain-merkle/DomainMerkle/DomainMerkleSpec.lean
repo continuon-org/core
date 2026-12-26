@@ -266,6 +266,17 @@ def PaddingFor (verifier : Verifier) : Prop :=
 /-- `PaddingFor` holds for `verify`. -/
 def PaddingStmt : Prop := PaddingFor verify
 
+/-- **Sibling length.** No input verifies with a sibling that is not 32 bytes
+long. The collision statements do not need this check, so without this
+statement `verify` could lose it unnoticed. -/
+def SiblingLengthFor (verifier : Verifier) : Prop :=
+  ∀ (H : UInt8 → List UInt8 → Digest) (bytes : List UInt8) (i n : Nat)
+    (π : List Digest) (r s : Digest), s ∈ π → s.length ≠ 32 →
+    verifier H bytes i n π r = false
+
+/-- `SiblingLengthFor` holds for `verify`. -/
+def SiblingLengthStmt : Prop := SiblingLengthFor verify
+
 /-! ## Cross-depth openings
 
 `leaf_count` is caller-supplied, so a claimed count can have another depth

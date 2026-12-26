@@ -14,5 +14,5 @@
     "aegis/payments/pilot/replay.sh"
   ],
   "coverage": "one",
-  "gap": "The G2 axioms executables (after #193) and the Aegis pilot audit (aegis/payments/pilot/Audit.lean via replay.sh, after #239) read axioms from the Lean environment. scripts/repo_lint.py, check_review_passes.py, test_proof_inventory.py and harvest_review_findings.py still match Markdown, YAML, Rust or Lean text with regexes or hand-written lexers."
+  "gap": "The G2 axioms executables (after #193) and the Aegis pilot audit (aegis/payments/pilot/Audit.lean via replay.sh, after #239) read axioms from the Lean environment. scripts/repo_lint.py, check_review_passes.py, test_proof_inventory.py, test_g2_stmt_binding.py and harvest_review_findings.py still match Markdown, YAML, Rust or Lean text with regexes or hand-written lexers."
 }

@@ -47,19 +47,25 @@ def extractProof (H : Nat → Nat → Nat) : MerkleTree → List Direction → O
 def CollisionResistant (H : Nat → Nat → Nat) : Prop :=
   ∀ a b c d : Nat, H a b = H c d → a = c ∧ b = d
 
-/-- Locked Statement 1: Any proof extracted from a valid tree path verifies against `merkleRoot H tree`. -/
-def MerkleCompletenessStmt : Prop :=
+/-- `verify` accepts every proof extracted from a tree. -/
+def MerkleCompletenessFor (verify : (Nat → Nat → Nat) → Nat → MerkleProof → Nat → Bool) : Prop :=
   ∀ (H : Nat → Nat → Nat) (tree : MerkleTree) (path : List Direction) (val : Nat) (proof : MerkleProof),
     extractProof H tree path = some (val, proof) →
-    verifyMerkleProof H val proof (merkleRoot H tree) = true
+    verify H val proof (merkleRoot H tree) = true
 
-/-- Locked Statement 2: Under collision resistance, two different leaf values at the same tree position cannot both verify against the same root. -/
-def MerkleBindingSoundnessStmt : Prop :=
+/-- Locked Statement 1: Any proof extracted from a valid tree path verifies against `merkleRoot H tree`. -/
+def MerkleCompletenessStmt : Prop := MerkleCompletenessFor verifyMerkleProof
+
+/-- `verify` binds one leaf value to each position under a root. -/
+def MerkleBindingSoundnessFor (verify : (Nat → Nat → Nat) → Nat → MerkleProof → Nat → Bool) : Prop :=
   ∀ (H : Nat → Nat → Nat) (v1 v2 : Nat) (p1 p2 : MerkleProof) (root : Nat),
     CollisionResistant H →
     p1.map Prod.fst = p2.map Prod.fst →
-    verifyMerkleProof H v1 p1 root = true →
-    verifyMerkleProof H v2 p2 root = true →
+    verify H v1 p1 root = true →
+    verify H v2 p2 root = true →
     v1 = v2
+
+/-- Locked Statement 2: Under collision resistance, two different leaf values at the same tree position cannot both verify against the same root. -/
+def MerkleBindingSoundnessStmt : Prop := MerkleBindingSoundnessFor verifyMerkleProof
 
 end MonetaryInvariants

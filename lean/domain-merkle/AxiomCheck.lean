@@ -10,6 +10,7 @@ import DomainMerkle
 #print axioms DomainMerkle.padding_soundness
 #print axioms DomainMerkle.padding_soundness_full
 #print axioms DomainMerkle.padding_stmt
+#print axioms DomainMerkle.sibling_length_stmt
 #print axioms DomainMerkle.pow2_depth_pred_lt
 #print axioms DomainMerkle.singleton_locality
 #print axioms DomainMerkle.cross_depth_soundness_stmt
@@ -23,4 +24,5 @@ import DomainMerkle
 #print axioms DomainMerkle.accept_all_fails_soundness
 #print axioms DomainMerkle.accept_all_fails_binding
 #print axioms DomainMerkle.accept_all_fails_padding
+#print axioms DomainMerkle.no_sibling_length_check_fails
 #print axioms DomainMerkle.no_depth_check_fails_cross_depth
