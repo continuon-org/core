@@ -39,7 +39,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The file with the checked part of the pool's log.
@@ -70,6 +70,9 @@ const FETCHES: usize = 32;
 
 /// Time until the miner's own node is asked again, if it answered and if not.
 const NODE_AGAIN: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(60));
+
+/// How long a job waits for that node. It answers in well under a second, also with a full block.
+const NODE_WAIT: Duration = Duration::from_secs(2);
 
 /// Bytes of the log that this program keeps. `mine` and `audit` read no longer one either.
 const MOST_LOG: usize = 1 << 30;
@@ -431,7 +434,7 @@ impl Proxy {
     }
 
     /// Takes transactions from the miner's own node as well, before it asks the pool for them. A node
-    /// that is not there does no harm.
+    /// that is not there or does not answer does no harm.
     pub fn use_node(&self, node: SocketAddr) {
         let _ = self.node.set(node);
     }
@@ -455,8 +458,16 @@ impl Proxy {
         if missing.is_empty() {
             return;
         }
-        let params = json!({ "locking_digest": Hex([0; 32]) });
-        let template = call::<Template>(*node, "getblocktemplate", params).ok();
+        // In a thread of its own, because a node that is stuck must not stop what the pool sends.
+        let (sender, answer) = mpsc::channel();
+        let node = *node;
+        let thread = std::thread::Builder::new().spawn(move || {
+            let params = json!({ "locking_digest": Hex([0; 32]) });
+            let _ = sender.send(call::<Template>(node, "getblocktemplate", params).ok());
+        });
+        let template = thread
+            .ok()
+            .and_then(|_| answer.recv_timeout(NODE_WAIT).ok()?);
         let block = template.and_then(|template| Block::decode(&template.block.0).ok());
         let mut state = self.state();
         let wait = if block.is_some() {
