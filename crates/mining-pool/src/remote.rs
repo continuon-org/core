@@ -15,6 +15,7 @@ use node::p2p::budget::{Bucket, Ledger, Payer};
 use node::p2p::peers::{most_served, Newcomer, PeerId};
 use node::rules::sha3;
 use node_rpc::hex::Hex;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
@@ -181,14 +182,52 @@ struct Latest {
     transactions: BTreeMap<u32, Arc<[Vec<u8>]>>,
 }
 
-/// What is sent to all together who have no counted share. The addresses take turns, whatever the number
-/// of their connections, so nobody waits longer than one turn of each other address.
+/// What one customer can usually get: an IPv4 /24 or an IPv6 /48, as in the node's own limits.
+fn site(from: Payer) -> Payer {
+    match from {
+        Payer::V4([a, b, c, _]) => Payer::V4([a, b, c, 0]),
+        Payer::V6([a, b, c, d, e, f, ..]) => Payer::V6([a, b, c, d, e, f, 0, 0]),
+    }
+}
+
+/// Those who wait, in the order of their turns.
+#[derive(Default)]
+struct Line {
+    next: u64,
+    order: BTreeMap<u64, Payer>,
+    places: BTreeMap<Payer, u64>,
+}
+
+impl Line {
+    /// Whoever is in the line already stays where it is.
+    fn join(&mut self, from: Payer) {
+        if let Entry::Vacant(place) = self.places.entry(from) {
+            place.insert(self.next);
+            self.order.insert(self.next, from);
+            self.next += 1;
+        }
+    }
+
+    fn leave(&mut self, from: Payer) {
+        if let Some(place) = self.places.remove(&from) {
+            self.order.remove(&place);
+        }
+    }
+
+    fn first(&self) -> Option<Payer> {
+        self.order.first_key_value().map(|(_, first)| *first)
+    }
+}
+
+/// What is sent to all together who have no counted share. The turns go round by site, and those of a site
+/// by address (IPv6: /64), whatever the number of connections. So nobody can get more by having more of
+/// what one customer gets for nothing.
 struct Strangers {
     bucket: Bucket,
-    next: u64,
-    queue: BTreeMap<u64, Payer>,
-    /// The place in the queue, and the connections that wait.
-    waiting: BTreeMap<Payer, (u64, usize)>,
+    sites: Line,
+    /// The addresses of each site in the line, and how many connections of each wait.
+    addresses: BTreeMap<Payer, Line>,
+    waiting: BTreeMap<Payer, usize>,
 }
 
 impl Strangers {
@@ -196,33 +235,39 @@ impl Strangers {
         let (burst, per_10_s) = (limits.strangers_burst, limits.strangers_per_10_s);
         Strangers {
             bucket: Bucket::new(burst, per_10_s, Duration::ZERO),
-            next: 0,
-            queue: BTreeMap::new(),
+            sites: Line::default(),
+            addresses: BTreeMap::new(),
             waiting: BTreeMap::new(),
         }
     }
 
     fn join(&mut self, from: Payer) {
-        if let Some((_, count)) = self.waiting.get_mut(&from) {
-            *count += 1;
-            return;
-        }
-        self.queue.insert(self.next, from);
-        self.waiting.insert(from, (self.next, 1));
-        self.next += 1;
+        *self.waiting.entry(from).or_default() += 1;
+        self.sites.join(site(from));
+        self.addresses.entry(site(from)).or_default().join(from);
     }
 
-    /// One connection waits no more. If others from its address do, they are the last in the queue now.
+    /// One connection waits no more. The others keep their places.
     fn leave(&mut self, from: Payer) {
-        let Some((place, count)) = self.waiting.remove(&from) else {
+        let Some(count) = self.waiting.get_mut(&from) else {
             return;
         };
-        self.queue.remove(&place);
-        if count > 1 {
-            self.queue.insert(self.next, from);
-            self.waiting.insert(from, (self.next, count - 1));
-            self.next += 1;
+        *count -= 1;
+        if *count > 0 {
+            return;
         }
+        self.waiting.remove(&from);
+        if let Entry::Occupied(mut line) = self.addresses.entry(site(from)) {
+            line.get_mut().leave(from);
+            if line.get().first().is_none() {
+                line.remove();
+                self.sites.leave(site(from));
+            }
+        }
+    }
+
+    fn first(&self) -> Option<Payer> {
+        self.addresses.get(&self.sites.first()?)?.first()
     }
 
     /// Takes a turn. If it is not time for that, returns how long to wait, or nothing if another address
@@ -232,11 +277,20 @@ impl Strangers {
         if open > now {
             return Err(Some(open - now));
         }
-        if self.queue.first_key_value().map(|(_, first)| *first) != Some(from) {
+        if self.first() != Some(from) {
             return Err(None);
         }
         self.bucket.charge(units, now);
         self.leave(from);
+        // If others from there wait, they are the last now.
+        if let Some(line) = self.addresses.get_mut(&site(from)) {
+            self.sites.leave(site(from));
+            self.sites.join(site(from));
+            if self.waiting.contains_key(&from) {
+                line.leave(from);
+                line.join(from);
+            }
+        }
         Ok(())
     }
 }
@@ -749,51 +803,68 @@ mod tests {
         assert!(!places.worked.contains_key(&first));
     }
 
-    /// Whoever has the most connections and asks for the most gets no more than its turn.
+    /// Whoever has the most connections and addresses and asks for the most gets no more than its turn.
     #[test]
     fn strangers_take_turns() {
-        let limits = Limits {
-            strangers_burst: 1,
-            strangers_per_10_s: 1_000,
-            ..LIMITS
-        };
-        let [greedy, two, new] =
-            ["203.0.113.1", "203.0.113.2", "192.0.2.1"].map(|ip| Payer::of(ip.parse().unwrap()));
-        let mut strangers = Strangers::new(&limits);
-        for _ in 0..12 {
-            strangers.join(greedy);
-        }
-        strangers.join(two);
-        // Each turn is worth a second.
-        let mut turns = Vec::new();
-        for second in 0..30 {
-            if second == 6 {
-                strangers.join(new);
+        let of = |ip: &str| Payer::of(ip.parse().unwrap());
+        // One customer with many addresses, and two others. Twelve connections from the first address.
+        let v4: Vec<_> = (1..=200).map(|n| of(&format!("203.0.113.{n}"))).collect();
+        let v6 = (1..=200).map(|n| of(&format!("2001:db8:1:{n:x}::1")));
+        let v6: Vec<_> = v6.collect();
+        for greedy in [v4, v6] {
+            let limits = Limits {
+                strangers_burst: 1,
+                strangers_per_10_s: 1_000,
+                ..LIMITS
+            };
+            let mut strangers = Strangers::new(&limits);
+            for _ in 0..11 {
+                strangers.join(greedy[0]);
             }
-            let now = at(second);
-            let mut who = Vec::new();
-            for from in [greedy, two, new] {
-                if strangers.take(from, 100, now).is_ok() {
-                    // It asks for more at once.
-                    strangers.join(from);
-                    who.push(from);
+            greedy.iter().for_each(|from| strangers.join(*from));
+            let others = [of("192.0.2.1"), of("2001:db8:2::1")];
+            // Each turn is worth a second, and whoever had one asks for more at once.
+            let mut turns = Vec::new();
+            for second in 0..700 {
+                if second == 10 {
+                    others.iter().for_each(|from| strangers.join(*from));
+                }
+                let first = strangers.first().unwrap();
+                let wrong = if first == others[0] {
+                    others[1]
+                } else {
+                    others[0]
+                };
+                let now = at(second);
+                assert!(strangers.take(wrong, 100, now).is_err());
+                if strangers.take(first, 100, now).is_ok() {
+                    strangers.join(first);
+                    turns.push(first);
                 }
             }
-            assert!(who.len() <= 1);
-            turns.extend(who);
+            assert!(turns.len() > 690);
+            let start = turns.iter().position(|from| others.contains(from)).unwrap();
+            assert!(start <= 11);
+            let count = |from: Payer| turns[start..].iter().filter(|turn| **turn == from).count();
+            for other in others {
+                assert!(count(other) >= turns[start..].len() / 3);
+            }
+            // The addresses of one customer take turns too.
+            assert!(greedy.iter().all(|from| count(*from) <= 2));
+            assert!(greedy.iter().filter(|from| count(**from) >= 1).count() > 190);
+            // Whoever goes does not move the others, and holds nobody up.
+            let first = strangers.first().unwrap();
+            strangers.join(first);
+            strangers.leave(first);
+            assert_eq!(strangers.first(), Some(first));
+            for _ in 0..11 {
+                strangers.leave(greedy[0]);
+            }
+            greedy.iter().for_each(|from| strangers.leave(*from));
+            strangers.leave(others[0]);
+            assert_eq!(strangers.take(others[1], 1, at(800)), Ok(()));
+            assert!(strangers.sites.order.is_empty() && strangers.sites.places.is_empty());
+            assert!(strangers.addresses.is_empty() && strangers.waiting.is_empty());
         }
-        assert!(turns.len() >= 28);
-        let first = turns.iter().position(|from| *from == new).unwrap();
-        assert!(first <= 9);
-        for three in turns[first..].chunks_exact(3) {
-            assert_eq!(BTreeSet::from_iter(three.iter().copied()).len(), 3);
-        }
-        // Whoever has gone does not hold the others up.
-        for _ in 0..12 {
-            strangers.leave(greedy);
-        }
-        strangers.leave(two);
-        assert_eq!(strangers.take(new, 1, at(60)), Ok(()));
-        assert!(strangers.queue.is_empty() && strangers.waiting.is_empty());
     }
 }

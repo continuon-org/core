@@ -55,8 +55,10 @@ const PING: Duration = Duration::from_secs(50);
 /// The wait after a failed connection doubles up to the second value.
 const RETRY: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(15));
 
-/// Time until the log is asked for again.
-const LOG_AGAIN: Duration = Duration::from_secs(2);
+/// Time until the log is asked for again if no answer comes. The pool answers every question, but in a
+/// flood each one waits for its turn, and a second question costs a second turn. So this is only for an
+/// answer that somebody on the way holds back.
+const LOG_AGAIN: Duration = Duration::from_secs(20);
 
 /// Questions for transactions that are on their way at the same time. Few, because the pool reads the
 /// next one only after it has sent an answer.
@@ -866,7 +868,9 @@ impl State {
             Ok(mut accepted) => {
                 accepted.block = accepted.block.map(|status| clean(&status, 20));
                 let first = share.counted.is_none();
-                share.counted = Some((accepted.shares, newest));
+                // After a repeated question, only more jobs lead to the next one.
+                let shares = if first { accepted.shares } else { usize::MAX };
+                share.counted = Some((shares, newest));
                 if first {
                     share.result = Some(Ok(accepted));
                 }
@@ -987,7 +991,6 @@ impl State {
             asks = self.build()?;
         }
         asks.extend(self.confirm()?);
-        self.log_asked = None;
         asks.extend(self.log_question());
         Ok(asks)
     }
@@ -1084,6 +1087,7 @@ impl State {
     fn take_log(&mut self, from: u64, text: &str) -> io::Result<Vec<Ask>> {
         let known = self.known.as_mut();
         let copy = &mut known.ok_or_else(|| wrong("a log before the name"))?.copy;
+        self.log_asked = None;
         if from != copy.length() as u64 {
             return Ok(Vec::new());
         }
@@ -1100,7 +1104,6 @@ impl State {
         }
         copy.add(text).map_err(wrong)?;
         let mut asks = self.confirm()?;
-        self.log_asked = None;
         asks.extend(self.log_question());
         Ok(asks)
     }
@@ -1208,6 +1211,38 @@ mod tests {
         state.fresh = Some(later(30));
         assert!(!state.is_idle(later(90)));
         assert!(state.is_idle(later(91)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The pool can refuse a repeated share before the program has taken the first answer.
+    #[test]
+    fn an_answer_is_not_lost() {
+        let dir = std::env::temp_dir().join(format!("pqr-answer-{}", std::process::id()));
+        let proxy = Proxy::open(&dir, "127.0.0.1:1".into(), [0; 32]).unwrap();
+        let mut state = proxy.state();
+        let share = Pending {
+            ask: (0, [1; 32], [2; 32]),
+            result: None,
+            broke: false,
+            refused: None,
+            counted: None,
+        };
+        state.shares.insert(7, share);
+        let accepted = |shares| Accepted {
+            shares,
+            block: None,
+        };
+        state.take_result(7, Ok(accepted(3)));
+        assert_eq!(state.shares[&7].counted, Some((3, 0)));
+        // The next question comes after some more jobs, whatever this answer says.
+        state.take_result(7, Ok(accepted(0)));
+        assert_eq!(state.shares[&7].counted, Some((usize::MAX, 0)));
+        state.take_result(7, Err("too late".into()));
+        assert_eq!(state.lost, 1);
+        let kept = &state.shares[&7];
+        assert!(kept.counted.is_none());
+        assert_eq!(kept.result.as_ref().unwrap().as_ref().unwrap().shares, 3);
+        drop(state);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -1294,6 +1294,68 @@ fn a_greedy_connection_waits_alone() {
     }
 }
 
+/// The turns are for addresses, so a test needs a second one: that of this computer. Nothing is sent.
+fn own_address() -> Option<IpAddr> {
+    let route = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+    let own = route.connect("192.0.2.1:9").and(route.local_addr());
+    let own = own.ok().map(|own| own.ip()).filter(|ip| !ip.is_loopback());
+    if own.is_none() {
+        eprintln!("This computer has no address, so there is nothing to test.");
+    }
+    own
+}
+
+/// The log waits for its turn like everything else, and whoever loses its place while it waits holds
+/// nobody up.
+#[test]
+fn a_turn_is_not_blocked() {
+    let limits = Limits {
+        per_address: 1,
+        strangers_burst: 1,
+        strangers_per_10_s: 20,
+        ..Limits::DEFAULT
+    };
+    let net = network("blocked", Limits::DEFAULT);
+    let Some(own) = own_address() else { return };
+    let listener = TcpListener::bind("0.0.0.0:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let key = PoolKey::open(&net.place.0.join("pool")).unwrap();
+    let remote = Remote::new(net.pool.clone(), key, limits).unwrap();
+    remote.serve(listener).unwrap();
+    let connect = |ip: IpAddr| {
+        let line = TcpStream::connect((ip, port)).unwrap();
+        let log = Hex(*net.remote.log());
+        let version = VERSION;
+        ask(&line, &Ask::Hello { version, log });
+        assert!(matches!(reply(&line), Some(Answer::Welcome { .. })));
+        line
+    };
+    let local: IpAddr = [127, 0, 0, 1].into();
+    let first = connect(local);
+    let start = Instant::now();
+    // Each answer counts as 1 KiB at least, and 2 KiB a second are for strangers.
+    for _ in 0..8 {
+        ask(&first, &Ask::Log { from: 0 });
+        let answer = reply(&first);
+        assert!(
+            matches!(answer, Some(Answer::Log { .. })),
+            "{answer:?} {:?}",
+            start.elapsed()
+        );
+    }
+    assert!(start.elapsed() > 3 * SECOND, "{:?}", start.elapsed());
+    ask(&first, &Ask::Log { from: 0 });
+    // Another one from its address takes its place. It has been there for longer.
+    let second = connect(local);
+    until(|| hear(&first).is_none());
+    let other = connect(own);
+    ask(&other, &Ask::Log { from: 0 });
+    let start = Instant::now();
+    assert!(matches!(reply(&other), Some(Answer::Log { .. })));
+    assert!(start.elapsed() < 20 * SECOND, "{:?}", start.elapsed());
+    drop(second);
+}
+
 /// Asks for the block before the newest job without an end.
 fn take_blocks(line: &TcpStream, taken: &AtomicUsize) {
     let (mut newest, mut asked) = (0, false);
@@ -1322,15 +1384,7 @@ fn take_blocks(line: &TcpStream, taken: &AtomicUsize) {
 fn a_new_miner_gets_its_turn() {
     let net = network("turns", Limits::DEFAULT);
     fill(net.node);
-    // The turns are for addresses, so this needs a second one: that of this computer. Nothing is sent.
-    let route = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
-    let own = match route.connect("192.0.2.1:9").and(route.local_addr()) {
-        Ok(own) if !own.ip().is_loopback() => own.ip(),
-        _ => {
-            eprintln!("This computer has no address, so there is nothing to test.");
-            return;
-        }
-    };
+    let Some(own) = own_address() else { return };
     let listener = TcpListener::bind("0.0.0.0:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let key = PoolKey::open(&net.place.0.join("pool")).unwrap();
