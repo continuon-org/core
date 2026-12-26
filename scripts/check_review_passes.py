@@ -43,8 +43,8 @@ G1_GLOBS = [
     # of a spec. AxiomCheck.lean stays editable, because Axioms.lean requires every locked theorem in it.
     "lean/*Spec.lean", "lean/*/Axioms.lean", "lean/*/lakefile.*", "lean/*/lake-manifest.json",
     "lean/*/lean-toolchain",
-    # MonetarySpec imports these, and a definition or instance here can change what its 21M cap
-    # statements say. scripts/lean_check.py fails if a locked module imports an unlocked one.
+    # Shared definitions for specs. In a file that a spec imports, a definition or instance can
+    # change what the spec's statements say. scripts/lean_check.py fails if a locked module imports an unlocked one.
     "lean/CoreLemmas/CoreLemmas.lean", "lean/CoreLemmas/CoreLemmas/Basic.lean",
     # The proofs about the Rust rule code (#528), with the scripts that compare the translation and
     # pin its tools.

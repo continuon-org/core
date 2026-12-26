@@ -209,6 +209,10 @@ def main : IO UInt32 := do
   let mut unclaimed := []
   for specMod in specModules do
     let some idx := env.getModuleIdx? specMod | continue
+    -- `Lean.addDecl` adds a definition with no source position, which `isWritten` cannot see.
+    if env.header.moduleData[idx.toNat]!.imports.any (·.module.getRoot == `Lean) then
+      IO.eprintln s!"{specMod}: a spec module cannot import Lean"
+      failed := true
     for n in env.header.moduleData[idx.toNat]!.constNames do
       let some c := env.find? n | continue
       let written := isWritten env n

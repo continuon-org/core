@@ -11,7 +11,7 @@ from receipt import Observation
 from wallet_latency import Coin, Payment, make_key, output, owner, receive, send, u32
 from concurrent.futures import ThreadPoolExecutor
 
-# CI has an older OpenSSL. The two tests that sign for real need 3.5 or later.
+# The two tests that sign for real need OpenSSL 3.5 or later, which CI has.
 SIGNS = "SLH-DSA-SHA2-128s" in run(["openssl", "list", "-signature-algorithms"], capture_output=True, text=True).stdout
 needs_slh_dsa = unittest.skipUnless(SIGNS, "this OpenSSL has no SLH-DSA")
 
