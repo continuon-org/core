@@ -134,9 +134,10 @@ HUMAN_LINE = re.compile(
     r"^Reviewer:\s*@(?P<handle>[A-Za-z0-9][A-Za-z0-9-]*)\s+\(human\)\s+[—–-]+\s+(?P<tail>.+)$"
 )
 SHA_LINE = re.compile(r"(?im)^Commit Reviewed:\s*`?([0-9a-f]{40})`?\s*$")
-# Markdown marks around the label or the verdict are fine. One class for blanks and marks
+# Markdown marks around the label or the verdict are fine, except ">": a quoted verdict is not the
+# reviewer's own. One class for blanks and marks
 # after the colon: "\s*\**\s*" took a minute on a comment of 65,000 line feeds.
-VERDICT_LINE = re.compile(r"(?im)^[ \t>#*_`-]*Verdict[*_`]*:[\s*_`]*(APPROVE|COMMENT|REQUEST CHANGES)")
+VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`-]*Verdict[*_`]*:[\s*_`]*(APPROVE|COMMENT|REQUEST CHANGES)")
 # Disclosure lines match anywhere on a line, in any Markdown form (list, heading,
 # quote, table). Over-matching prose only excludes more families, which is the
 # safe direction; anchoring kept missing valid forms.
@@ -272,8 +273,9 @@ def parse_pass(body: str, url: str, poster: str, at: str) -> Pass | None:
         p = Pass(url, poster, at, "human", m["handle"])
     sha = SHA_LINE.search(body)
     p.sha = sha.group(1).lower() if sha else ""
-    verdict = VERDICT_LINE.search(body)
-    p.verdict = verdict.group(1).upper() if verdict else ""
+    # Lines that disagree leave the verdict unreadable, which blocks: the first may only repeat an older one.
+    verdicts = {v.upper() for v in VERDICT_LINE.findall(body)}
+    p.verdict = verdicts.pop() if len(verdicts) == 1 else ""
     if p.handle.lower() != poster.lower():
         p.problems.append(f"handle @{p.handle} is not the posting account @{poster}")
     return p

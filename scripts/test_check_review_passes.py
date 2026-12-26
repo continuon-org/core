@@ -351,20 +351,27 @@ class RequiredFamilyTests(unittest.TestCase):
     def test_an_objection_blocks_however_its_verdict_is_written(self) -> None:
         """Opus on #684: "**Verdict:** REQUEST CHANGES" was left out, and the count turned green."""
         for line in ("**Verdict:** REQUEST CHANGES", "**Verdict: REQUEST CHANGES (blocking)**", "## Verdict: REQUEST CHANGES",
-                     "- Verdict: REQUEST CHANGES", "> Verdict: REQUEST CHANGES", "`Verdict: REQUEST CHANGES`",
+                     "- Verdict: REQUEST CHANGES", "`Verdict: REQUEST CHANGES`",
                      "__Verdict__: request changes", "Verdict: `REQUEST CHANGES`", "Verdict: _REQUEST CHANGES_"):
             with self.subTest(line=line):
                 result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
                 self.assertEqual((result["state"], result["description"]),
                                  ("failure", "1 pass(es) on head request changes"))
-        for line in ("Verdict: CHANGES REQUESTED", "Verdict: REQUEST_CHANGES", "Verdict : REQUEST CHANGES", ""):
+        for line in ("Verdict: CHANGES REQUESTED", "Verdict: REQUEST_CHANGES", "Verdict : REQUEST CHANGES", "",
+                     "> Verdict: REQUEST CHANGES", "- Verdict: APPROVE (last round)\nVerdict: REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES\n`Verdict: APPROVE`"):
             with self.subTest(line=line):
                 result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
                 self.assertEqual((result["state"], result["description"]),
                                  ("failure", "1 pass(es) on head request changes or have no readable Verdict line (1)"))
                 self.assertEqual([p["handle"] for p in result["not_counted"]], ["r-muse"])
                 self.assertEqual(len(result["counted"]), 2)
-        for line in ("**Verdict:** APPROVE", "**Verdict: COMMENT (minor)**"):
+        # A quoted approval is not the reviewer's own verdict (Opus on #684), nor is a quoted objection.
+        result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"),
+                            verdict="> Verdict: APPROVE\n\nVerdict: REQUEST CHANGES")
+        self.assertEqual(result["description"], "1 pass(es) on head request changes")
+        for line in ("> Verdict: REQUEST CHANGES\n\nVerdict: APPROVE", "Verdict: APPROVE\n**Verdict:** approve",
+                     "**Verdict:** APPROVE", "**Verdict: COMMENT (minor)**"):
             with self.subTest(line=line):
                 self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini"), verdict=line)["state"], "success")
         # On an older head it no longer blocks.
