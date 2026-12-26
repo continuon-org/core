@@ -1,11 +1,17 @@
 //! `pqr-pool`: a mining pool for the local test network, a miner for it, and its auditor.
 #![forbid(unsafe_code)]
 
-use mining_pool::audit::{audit, chain_height, copy_log, Seen, MOST_LOG_BYTES, MOST_LOG_TIME};
+use mining_pool::audit::{
+    audit, chain_height, copy_log, Seen, MISSING, MOST_LOG_BYTES, MOST_LOG_TIME,
+};
 use mining_pool::book::Rules;
-use mining_pool::miner::Miner;
+use mining_pool::miner::{Miner, NOT_ON_TIP};
 use mining_pool::pool::{AccountInfo, Pool, PoolInfo};
+use mining_pool::proxy::Proxy;
+use mining_pool::remote::{Limits, Remote};
 use mining_pool::share::BLOCK_UNITS;
+use mining_pool::sign::PoolKey;
+use mining_pool::wire::clean;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
 use node_rpc::server::Server;
@@ -14,7 +20,7 @@ use serde_json::json;
 use std::error::Error;
 use std::fs::File;
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -28,6 +34,12 @@ test network, whose coins have no value. Pre-launch: no coin exists yet.
 
   run <directory> [port] [node port]
       Runs a pool that keeps its log in the directory. It needs a running node (pqr-devnet run).
+  run <directory> <port> <node port> <address:port>
+      The same, and miners on other computers can connect at the last address. It prints the pool's
+      name, which they need.
+  connect <directory> <name>@<host:port> [port]
+      Connects to a pool on another computer, checks what it sends, and looks like a pool on this
+      one. The directory keeps a copy of the pool's log. Then use mine and audit with this port.
   mine <address> <count> [port] [node port]
       Finds up to 10,000 shares for the address (rpqr1...). Then it looks for them in the pool's
       log, and audits the same copy of it.
@@ -53,27 +65,36 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match args[..] {
-        ["run", dir] => run(dir, POOL_PORT, NODE_PORT),
-        ["run", dir, port] => number(port).and_then(|p| run(dir, p, NODE_PORT)),
-        ["run", dir, port, node] => number(port).and_then(|p| run(dir, p, number(node)?)),
-        ["mine", to, count] => number(count).and_then(|n| mine(to, n, POOL_PORT, NODE_PORT)),
+        ["run", dir] => run(dir, POOL_PORT, NODE_PORT, None),
+        ["run", dir, port] => number(port).and_then(|p| run(dir, p, NODE_PORT, None)),
+        ["run", dir, port, node] => number(port).and_then(|p| run(dir, p, number(node)?, None)),
+        ["run", dir, port, node, open] => {
+            number(port).and_then(|p| run(dir, p, number(node)?, Some(open)))
+        }
+        ["connect", dir, pool] => connect(dir, pool, POOL_PORT),
+        ["connect", dir, pool, port] => number(port).and_then(|p| connect(dir, pool, p)),
+        ["mine", to, count] => {
+            number(count).and_then(|n| fair(POOL_PORT, mine(to, n, POOL_PORT, NODE_PORT)))
+        }
         ["mine", to, count, port] => {
-            number(count).and_then(|n| mine(to, n, number(port)?, NODE_PORT))
+            number(count).and_then(|n| fair(number(port)?, mine(to, n, number(port)?, NODE_PORT)))
         }
-        ["mine", to, count, port, node] => {
-            number(count).and_then(|n| mine(to, n, number(port)?, number(node)?))
-        }
+        ["mine", to, count, port, node] => number(count)
+            .and_then(|n| fair(number(port)?, mine(to, n, number(port)?, number(node)?))),
         ["account", of] => account(of, POOL_PORT),
         ["account", of, port] => number(port).and_then(|p| account(of, p)),
-        ["audit"] => check(POOL_PORT, NODE_PORT),
-        ["audit", port] => number(port).and_then(|p| check(p, NODE_PORT)),
-        ["audit", port, node] => number(port).and_then(|p| check(p, number(node)?)),
+        ["audit"] => fair(POOL_PORT, check(POOL_PORT, NODE_PORT)),
+        ["audit", port] => number(port).and_then(|p| fair(p, check(p, NODE_PORT))),
+        ["audit", port, node] => number(port).and_then(|p| fair(p, check(p, number(node)?))),
         _ => Err(USAGE.into()),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            // It can quote a line that somebody else wrote.
+            for line in e.to_string().lines() {
+                eprintln!("{}", clean(line, 1_000));
+            }
             ExitCode::FAILURE
         }
     }
@@ -88,7 +109,7 @@ fn local(port: u16) -> SocketAddr {
     (Ipv4Addr::LOCALHOST, port).into()
 }
 
-fn run(dir: &str, port: u16, node: u16) -> Result<()> {
+fn run(dir: &str, port: u16, node: u16, open: Option<&str>) -> Result<()> {
     let pool = Arc::new(Pool::open(Path::new(dir), local(node), Rules::DEFAULT)?);
     let server = Server::bind(local(port))?;
     let info = pool.info()?;
@@ -98,9 +119,36 @@ fn run(dir: &str, port: u16, node: u16) -> Result<()> {
         info.shares,
         info.blocks_found
     );
+    if let Some(open) = open {
+        let listener = TcpListener::bind(open)?;
+        let at = listener.local_addr()?;
+        let remote = Remote::new(
+            pool.clone(),
+            PoolKey::open(Path::new(dir))?,
+            Limits::DEFAULT,
+        )?;
+        remote.serve(listener)?;
+        let name = node_rpc::hex::encode(remote.log());
+        println!("Miners on other computers can connect to {name}@{at}");
+    }
     let maker = pool.clone();
     std::thread::spawn(move || keep_up_to_date(&maker));
     server.serve(pool)
+}
+
+fn connect(dir: &str, pool: &str, port: u16) -> Result<()> {
+    let name = pool.split_once('@');
+    let name = name.and_then(|(name, at)| Some((node_rpc::hex::decode(name)?, at)));
+    let name = name.and_then(|(name, at)| Some((<[u8; 32]>::try_from(name).ok()?, at)));
+    let (log, at) = name.ok_or("a pool is its name of 64 digits, @, its host, : and its port")?;
+    let proxy = Proxy::open(Path::new(dir), at.to_owned(), log)?;
+    let server = Server::bind(local(port))?;
+    proxy.start()?;
+    println!(
+        "Test network only: these coins have no value.\nThe pool at {at} is on {} now.",
+        server.address()?
+    );
+    server.serve(proxy)
 }
 
 /// Makes a new job at each new tip, and every few seconds.
@@ -142,13 +190,64 @@ struct ChainInfo {
     tip: Hex<[u8; 32]>,
 }
 
+/// A problem that a missing or a changed answer can cause.
+#[derive(Debug)]
+struct Doubtful(String);
+
+/// A problem in what the pool has signed. The log is part of that.
+#[derive(Debug)]
+struct Proven(String);
+
+impl std::fmt::Display for Doubtful {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::fmt::Display for Proven {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Doubtful {}
+impl std::error::Error for Proven {}
+
+/// Nobody can change a pool's jobs or its log on the way, but they can change its other answers, and hold
+/// back all of them. So this says who can have caused a problem with a pool on another computer.
+fn who(problem: &(dyn Error + 'static)) -> Option<&'static str> {
+    if problem.is::<Doubtful>() {
+        Some(
+            "The pool is on another computer. Somebody on the way can cause this too, by holding back \
+             or changing what it says. Try again on another connection before you blame the pool.",
+        )
+    } else if problem.is::<Proven>() {
+        Some("The pool has signed this, so nobody else can have caused it.")
+    } else {
+        None
+    }
+}
+
+fn fair(port: u16, done: Result<()>) -> Result<()> {
+    let Err(problem) = done else { return Ok(()) };
+    let Some(note) = who(&*problem) else {
+        return Err(problem);
+    };
+    let far: std::result::Result<bool, _> = call(local(port), "isremote", json!({}));
+    if far.is_ok_and(|far| far) {
+        return Err(format!("{problem}\n{note}").into());
+    }
+    Err(problem)
+}
+
 fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
     if count > 10_000 {
         return Err("at most 10,000 shares".into());
     }
     let payee = digest_of(to, port)?;
-    let process = std::process::id().to_le_bytes();
-    let machine = std::array::from_fn(|i| process.get(i).copied().unwrap_or(0));
+    // Two machines with one number and one payee would do the same work.
+    let mut machine = [0; 7];
+    getrandom::fill(&mut machine).map_err(|e| e.to_string())?;
     let mut miner = Miner::new(local(port), payee, Rules::DEFAULT.max_level, machine);
     miner.node = Some(local(node));
     let (mut shares, mut blocks, mut problem) = (0, 0, None);
@@ -166,13 +265,17 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
                 refused += usize::from(info.tip.0 == miner.parent);
                 if miner.too_many_late() {
                     let message = "the pool refused too many shares of this miner as out of date";
-                    problem = Some(message.into());
+                    problem = Some(Doubtful(message.into()).into());
                     break;
                 }
             }
             // The log is still checked: a pool that hides a job could answer with an error.
             Err(e) => {
-                problem = Some(e);
+                problem = Some(if e == NOT_ON_TIP {
+                    Doubtful(e).into()
+                } else {
+                    e.into()
+                });
                 break;
             }
         }
@@ -192,16 +295,16 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
     for block in &unpaid {
         if miner.in_chain(block)? {
             let message = "The pool refused a share as out of date, but its block is in the chain.";
-            return Err(message.into());
+            return Err(Doubtful(message.into()).into());
         }
     }
     if refused > 0 {
         let message = format!(
             "The pool refused {refused} share(s) as out of date, but your node still had the same tip."
         );
-        return Err(message.into());
+        return Err(Doubtful(message).into());
     }
-    problem.map_or(Ok(()), |problem| Err(problem.into()))
+    problem.map_or(Ok(()), Err)
 }
 
 fn account(of: &str, port: u16) -> Result<()> {
@@ -226,6 +329,7 @@ fn balance(atoms: i64) -> String {
 struct Copied {
     height: u64,
     earlier: Option<Seen>,
+    info: PoolInfo,
     log: String,
     /// Programs in one directory copy, check and remember the log one after the other. Otherwise the
     /// slower one would forget what the faster one saw.
@@ -243,10 +347,11 @@ impl Copied {
         };
         let height = chain_height(local(node))?;
         // Before it answers, the pool looks for blocks that a miner sent to the node itself.
-        let _: PoolInfo = call(local(port), "getpoolinfo", json!({}))?;
+        let info: PoolInfo = call(local(port), "getpoolinfo", json!({}))?;
         Ok(Self {
             height,
             earlier,
+            info,
             log: copy_log(local(port), MOST_LOG_BYTES, MOST_LOG_TIME)?,
             _turn: turn,
         })
@@ -270,7 +375,7 @@ fn check(port: u16, node: u16) -> Result<()> {
 }
 
 fn judge(copy: &Copied, port: u16, node: u16) -> Result<()> {
-    let info: PoolInfo = call(local(port), "getpoolinfo", json!({}))?;
+    let info = &copy.info;
     let report = audit(info.rules, &copy.log, local(node), copy.height)?;
     println!(
         "Rules: {:?}\n{} shares, {} of them on blocks outside the chain.\n\
@@ -306,7 +411,11 @@ fn judge(copy: &Copied, port: u16, node: u16) -> Result<()> {
         );
     }
     if !report.faults.is_empty() {
-        return Err(report.faults.join("\n").into());
+        let faults = report.faults.join("\n");
+        if report.faults.iter().all(|fault| fault.ends_with(MISSING)) {
+            return Err(Doubtful(faults).into());
+        }
+        return Err(Proven(faults).into());
     }
     println!(
         "Every share is real work, and every job on a block of the chain pays what the log says."
@@ -330,4 +439,20 @@ fn judge(copy: &Copied, port: u16, node: u16) -> Result<()> {
         return Err(message.into());
     }
     remember(&seen, port)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mistake in the command is nobody's fault but the user's, and a signed one only the pool's.
+    #[test]
+    fn a_message_names_the_right_one() {
+        let note = |problem: Box<dyn Error>| who(&*problem);
+        assert_eq!(note(USAGE.into()), None);
+        let doubtful = note(Doubtful(String::new()).into()).unwrap();
+        assert!(doubtful.contains("Somebody on the way"));
+        let proven = note(Proven(String::new()).into()).unwrap();
+        assert!(proven.contains("nobody else"));
+    }
 }
