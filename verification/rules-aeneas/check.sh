@@ -54,8 +54,8 @@ for path, dirs, files in os.walk(root):
     for name in {".cargo", "rust-toolchain", "rust-toolchain.toml"}.intersection(dirs + files):
         refuse(f"{path}/{name} can change what is translated or what users build")
     dirs[:] = set(dirs) - {".git", ".lake", "target"}
-# The job runs only when a file in these folders changes, so none may be a link to a file elsewhere.
-for folder in crate, root / "lean", here:
+# The job runs only when this file or one in these folders changes, so none may be a link to a file elsewhere.
+for folder in crate, root / "lean", here, root / "scripts" / "release-toolchain.env":
     if folder.resolve() != root.resolve() / folder.relative_to(root):
         refuse(f"{folder} is a link, or is in one, so a change to its target would not be checked")
     for path, dirs, files in os.walk(folder):

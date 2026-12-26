@@ -295,6 +295,11 @@ class Check(unittest.TestCase):
                 self.assertIn("is a link", result.stdout)
             (self.repo / folder).unlink()
             (self.repo / "moved").rename(self.repo / folder)
+        (self.repo / self.release).rename(self.repo / "docs/settings")
+        (self.repo / self.release).symlink_to("../docs/settings")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("release-toolchain.env is a link", result.stdout)
 
     def test_the_source_may_not_ask_how_it_is_compiled(self) -> None:
         self.assertEqual(self.check().returncode, 0)
@@ -357,7 +362,7 @@ class Check(unittest.TestCase):
         self.assertEqual(len(readers), 1, "check.sh, install.sh and repro_build.sh must have the same release_settings")
         for script in scripts:
             text = (REPO_ROOT / script).read_text(encoding="utf-8").replace(*readers, "")
-            self.assertNotIn('release-toolchain.env"', text, f"{script} may read the file only in release_settings")
+            self.assertNotIn('/release-toolchain.env"', text, f"{script} may read the file only in release_settings")
         for text in ["", settings.replace(version, ""), settings + version, settings + 'RUST_VERSION="1.95.0"\n',
                      settings.replace(version, "").replace(host, host + version),
                      settings + 'cargo() { command cargo "$@"; }\n', settings + " \n", "X=1\n" + settings,
