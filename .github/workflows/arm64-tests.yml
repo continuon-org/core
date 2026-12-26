@@ -1,0 +1,46 @@
+name: ARM64 Tests
+
+# G3 and every other test job run on x86-64. People will run nodes on ARM64 machines too, where
+# the hash crates take other code paths. This runs the same workspace tests there, as optimized
+# code, after a change has reached main. It isn't a required check and never delays a PR.
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time. While one runs, only the newest commit waits, so a busy day on main can't
+# fill the organization's runners.
+concurrency:
+  group: arm64-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  arm64-tests:
+    name: "Rust Workspace Tests on ARM64 (release)"
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # Without this, a changed runner label could run the x86-64 tests a second time and pass.
+      - name: Check that this is an ARM64 machine and compiler
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          rustc -vV | grep -x 'host: aarch64-unknown-linux-gnu'
+          grep -m1 '^Features' /proc/cpuinfo
+
+      - name: Run cargo test --workspace (release)
+        run: cargo test --workspace --locked --release --no-fail-fast
