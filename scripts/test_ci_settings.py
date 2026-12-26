@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import shutil
@@ -56,6 +57,33 @@ class SettingsFileTests(unittest.TestCase):
             self.assertLess(steps.index(step), steps.index("working-directory: pr"))
 
 
+@unittest.skipUnless(all(map(shutil.which, ("git", "bash", "cargo", "jq"))), "needs git, bash, cargo and jq")
+class CratesOutsideTheWorkspaceTests(unittest.TestCase):
+    def passes(self, *paths: str) -> bool:
+        body = job("g0-license-audit").split("would not see\n        run: |\n", 1)[1]
+        script = textwrap.dedent(body.split("\n      - name:", 1)[0])
+        crate = '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2021"\n[lib]\npath = "lib.rs"\n'
+        files = {"Cargo.toml": '[workspace]\nmembers = ["a"]\nresolver = "2"\n', "a/Cargo.toml": crate, "a/lib.rs": "",
+                 "Cargo.lock": 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n', **dict.fromkeys(paths, crate)}
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            for path, text in files.items():
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+            done = subprocess.run(["bash", "-c", script], cwd=repo, capture_output=True, text=True,
+                                  env={**os.environ, "RUNNER_TEMP": tmp})
+        self.assertEqual(bool(done.returncode), "::error::Every Cargo.toml" in done.stdout, done.stderr)
+        return done.returncode == 0
+
+    def test_a_crate_outside_the_workspace_is_refused(self) -> None:
+        self.assertTrue(self.passes())
+        for path in ("b/Cargo.toml", "a/b/Cargo.toml", "tools/x/cargo.toml", "\u00e9/Cargo.toml"):
+            with self.subTest(path):
+                self.assertFalse(self.passes(path))
+
+
 class WorkflowTests(unittest.TestCase):
     def test_the_rust_tests_name_their_toolchain(self) -> None:
         self.assertRegex(job("g3-rust-tests"), r"(?m)^    env:\n      RUSTUP_TOOLCHAIN: \S")
@@ -64,6 +92,10 @@ class WorkflowTests(unittest.TestCase):
         for name in ("docs-and-manifests", "g0-license-audit", "g3-rust-tests", "g1-spec-lock"):
             with self.subTest(name):
                 self.assertNotRegex(job(name), r"(?m)^ +(- )?(if|continue-on-error):")
+
+    def test_the_licence_check_reads_optional_and_test_dependencies(self) -> None:
+        self.assertIn("          arguments: --all-features\n", job("g0-license-audit"))
+        self.assertIn("\n[licenses]\nversion = 2\ninclude-dev = true\n", "\n" + (REPO_ROOT / "deny.toml").read_text())
 
     def test_python_ignores_the_folder_it_starts_in(self) -> None:
         code = re.sub(r"(?m)^ *#.*", "", WORKFLOW)
