@@ -119,6 +119,8 @@ class G1SpecLockStep(unittest.TestCase):
                 "lean/CoreLemmas/lakefile.toml", "lean/new-package/lean-toolchain",
                 "lean/consensus-rules/lake-manifest.json", "scripts/lean_check.py",
                 "verification/rules-aeneas/check.sh", "SPEC-MANIFEST.sha256",
+                "verification/slh-verify-aeneas/Axioms.lean",
+                "scripts/repro_build.sh", "scripts/release-toolchain.env",
                 ".gitattributes", "lean/monetary-invariants/.gitattributes")):
             with self.subTest(path=path):
                 self.git("checkout", "-q", "-b", f"pr{index}", "main")
