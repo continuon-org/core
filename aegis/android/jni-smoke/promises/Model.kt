@@ -12,17 +12,15 @@ fun must(promise: Int, ok: Boolean, message: () -> String) { if (!ok) throw Brok
 
 const val HOUR = 3600L
 const val DAY = 24 * HOUR
-/** A wait may end this much early: Bitcoin's clock is loose (promise 2, first limit).
- * With the phone clock set back, a record gets the median time past of the last
+/** A date the app shows may be this much off: Bitcoin's clock is loose. No wait
+ * ends early by it, as each also runs on the phone's own timer (promise 2). With the phone clock set back, a record gets the median time past of the last
  * sync: up to an hour old, and then up to six blocks behind. With Bitcoin's ten
  * minutes a block that is two hours; the blocks here take [World.EVERY]. */
 const val EARLY = HOUR + 6 * World.EVERY
-/** A payment may leave a limit's period this much early, for the same reason. */
-const val LOOSE = 3 * HOUR
 
 /** One rule. A higher value is looser, so a waiting time is kept as its negative. No limit is [Long.MAX_VALUE]. */
 data class Rule(val value: Long, val next: Long? = null, val asked: Long = 0) {
-    private fun due() = next != null && Clock.real >= asked + DAY - EARLY
+    private fun due() = next != null && Clock.real >= asked + DAY
     /** Whether the app may use [x] now. */
     fun allows(x: Long) = x == value || (x == next && due())
     val loosest get() = if (due()) maxOf(value, next!!) else value
@@ -72,7 +70,7 @@ data class Model(
     /** What left the wallet for [scripts], or for anyone, in the last [period], counting only what must count.
      * The phone cannot know of a cancelled payment in a block before a sync shows it. */
     fun counted(w: World, period: Long, scripts: Set<String>? = null) = payments.values
-        .filter { it.confirmed > Clock.real - period + LOOSE && it.at != At.CANCELLED && !gone(w, it.tx, 1) }
+        .filter { it.confirmed > Clock.real - period && it.at != At.CANCELLED && !gone(w, it.tx, 1) }
         .sumOf { p -> if (scripts == null) p.debit else p.paid.filterKeys { it in scripts }.values.sum() }
 
     companion object {
@@ -136,7 +134,7 @@ data class Model(
                 "voided" -> other && p.at != At.HELD && p.at != At.CANCELLED
                 // Cancelled, forgotten after a month, or replaced before its release. A payment that the phone found in a block stays.
                 else -> p.at == At.CANCELLED || (p.at == At.SETTLED && w.confirmations(id) == 0) || (other && p.at == At.HELD) ||
-                    ((p.at == At.SETTLED || own || other) && Clock.real > p.confirmed + 30 * DAY - LOOSE)
+                    ((p.at == At.SETTLED || own || other) && Clock.real > p.confirmed + 30 * DAY)
             }
             if (!fine) return "the payment $id is ${list[id] ?: "gone"}, not ${p.at}"
         }
@@ -151,7 +149,7 @@ data class Model(
 
     /** This state after a sync that hid nothing: the phone knows of every payment in a block, also a waiting or cancelled one. */
     fun known(w: World) = copy(payments = payments.mapValues { (id, p) ->
-        if (p.at in listOf(At.HELD, At.CANCELLED) && w.confirmations(id) > 0 && Clock.real <= p.confirmed + 30 * DAY - LOOSE) p.copy(at = At.SETTLED) else p
+        if (p.at in listOf(At.HELD, At.CANCELLED) && w.confirmations(id) > 0 && Clock.real <= p.confirmed + 30 * DAY) p.copy(at = At.SETTLED) else p
     })
 }
 
