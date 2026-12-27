@@ -129,8 +129,14 @@ impl Clocks {
     }
 
     /// [`RuleTime::cannot_be`] on the later clock, for the screens.
-    pub(crate) const fn cannot_be(self, date: u64) -> bool {
-        RuleTime(self.preview()).cannot_be(date)
+    pub(crate) fn cannot_be(self, date: u64, waited: u64) -> bool {
+        RuleTime(self.preview()).cannot_be(date, waited)
+    }
+
+    /// When a wait of `n` seconds ended or ends on the timer alone, for the
+    /// screens, after `waited` seconds of it.
+    pub(crate) fn shown_end(self, n: u64, waited: u64) -> u64 {
+        self.shown_after(n).saturating_sub(waited)
     }
 
     /// The phone clock is within `secs` of `synced_at`, the phone-clock time
@@ -164,11 +170,14 @@ impl RuleTime {
         date.max(self.0.saturating_sub(waited))
     }
 
-    /// `date` lies further ahead than any clock lets a record be dated
-    /// ([`Clocks::date`]). So the phone clock was wrong then, together with
-    /// the chain, or one of them is now.
-    pub(crate) const fn cannot_be(self, date: u64) -> bool {
-        date > self.0.saturating_add(MAX_CLOCK_AHEAD)
+    /// `date` is too late for a record that has waited `waited` seconds on the
+    /// timer: by more than [`Clocks::date`] allows and the day that the synced
+    /// tip may be old. So the phone clock was wrong then, together with the
+    /// chain, or one of them is now. Both sides grow alike with time, so a date
+    /// that is wrong stays wrong, also when it comes.
+    pub(crate) fn cannot_be(self, date: u64, waited: u64) -> bool {
+        u128::from(date) + u128::from(waited)
+            > u128::from(self.0) + u128::from(MAX_CLOCK_AHEAD + crate::rules::DAY)
     }
 
     /// How far `deadline` is away on this clock.

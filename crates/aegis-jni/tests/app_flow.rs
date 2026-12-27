@@ -3943,12 +3943,13 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert_eq!((&r["synced_at"], &r["sync_note"]), (&Value::Null, &json!(aegis_jni::describe::DAY_OLD_SYNC)), "{r}");
 }
 
-/// The timer alone ends no wait either.
+/// The timer alone ends no wait either, as long as the clocks are at most 26 hours
+/// behind it. Further off, the date itself was wrong (#631).
 #[test]
 fn the_clocks_still_decide_after_a_day_on_the_timer() {
     let (mut app, mut m) = phone();
     let txid = waiting(&mut app, &mut m, NOW);
-    app.tick(60 * DAY);
+    app.tick(41 * DAY);
     let t = NOW + DAY; // on the phone clock; the chain is an hour behind
     let r = app.release(&mut m, &txid, &chain(t), t);
     assert_eq!((&r["result"], &r["release_at"]), (&json!("too_early"), &json!(NOW + DAY)), "{r}");
@@ -4260,5 +4261,37 @@ fn a_typed_name_is_compared_in_its_stored_form() {
         let v = app.check(&psbt, &chain(later), later, i.clone());
         assert_eq!(v["decision"], "MATCH", "{name:?} {v}");
         assert_eq!(app.confirm(&mut m, &psbt, &chain(later), later, i)["result"], "show", "{name:?}");
+    }
+}
+
+/// #631: a date from the future that does not count never counts later either,
+/// not when that date comes, and the shown end of a wait is the real one.
+#[test]
+fn a_wrong_date_does_not_come_back() {
+    for (hours, end) in [(3, 27), (24, 48), (27, 24), (120, 24)] {
+        let (mut app, mut m) = phone();
+        assert_eq!(app.set_rule(&mut m, setting(r#"{"kind": "day_cap", "value": 100000}"#), BACK, BACK)["result"], "ok");
+        let (t0, ahead) = (NOW + DAY, NOW + DAY + hours * 3600);
+        app.tick(80 * DAY);
+        assert_eq!(app.observe_chain(&mut m, &chain(ahead), ahead)["result"], "ok");
+        let r = app.confirm(&mut m, &wallet_psbt(ALICE_SCRIPT, 60_000, 0).0, &chain(ahead), ahead, None);
+        assert_eq!(r["result"], "show", "{r}");
+        let held = waiting(&mut app, &mut m, ahead);
+        let saved = (m.last().0.to_vec(), m.last().2.to_vec());
+        let next = wallet_psbt(ALICE_SCRIPT, 60_000, 161).0;
+        for h in (0..end).step_by(4).chain([end, end + 1, end + 2]).chain((end + 3..hours + 30).step_by(4)) {
+            let (t, up) = (t0 + h * 3600, 80 * DAY + h * 3600);
+            let mut app = App::open_at(Some(&saved.0), Some(&saved.1), up, "one").unwrap();
+            // The median time past of [`chain`] is an hour behind.
+            let done = if end == 24 { h >= end } else { h > end };
+            let day = app.check(&next, &chain(t), t, None);
+            assert_eq!(day["decision"], if done { "MATCH" } else { "WAIT" }, "{hours} ahead, at {h}: {day}");
+            let view = app.view(t, t - 3600);
+            let list = view["approvals"].as_array().unwrap();
+            let shown = [&list.iter().find(|a| a["txid"] == held.as_str()).unwrap()["release_at"], &view["payees"][1]["addresses"][0]["cooling_until"]];
+            assert_eq!(shown, [&json!(t0 + end * 3600); 2], "{hours} ahead, at {h}");
+            let r = app.release(&mut Mem::authed(), &held, &chain(t), t);
+            assert_eq!(r["result"], if done { "show" } else { "too_early" }, "{hours} ahead, at {h}: {r}");
+        }
     }
 }

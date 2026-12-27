@@ -269,6 +269,24 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
     }),
 
     /**
+     * Found by the review of #785. A sync looks for change 20 ahead, further than
+     * new change may go. One small payment there counts as the last used address,
+     * so the next change can go past what Electrum finds.
+     */
+    DUST(4, "Electrum looks no further than", {
+        payee()
+        val before = w.highest(1)
+        w.pay(Account.at(1, before + 20).script, 546)
+        w.pass(3600)
+        sync()
+        // Electrum looks 10 past the last used address that it can see.
+        var seen = -1
+        while (true) seen = (seen + 1..seen + 10).lastOrNull { w.paid(Account.at(1, it).hex) } ?: break
+        val r = pay(ALICE, 40_000, Account.at(1, before + 30))
+        must(4, r?.optString("result") != "show") { "change goes to 1/${before + 30}, and Electrum looks no further than 1/${seen + 10}" }
+    }),
+
+    /**
      * Found in review. A Keystore that fails can answer as if nothing were
      * there. Asked at the wrong moment, a frozen phone then went on without
      * its owner, and a phone that was only starting froze.

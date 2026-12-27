@@ -7,7 +7,7 @@ use aegis_check::state::Method;
 use aegis_check::tx::{self, Tx, TxIn};
 use aegis_jni::app::{parse_descriptor, parse_intended, parse_setting, App, Sink};
 use aegis_chain::wallet::{Snapshot, UsedScript, WalletTx};
-use aegis_jni::codec::{account_tag, chain_encode, chain_parse, hex, txid_display, unhex, ChainInput, ChainOrigin};
+use aegis_jni::codec::{config_decode, account_tag, chain_encode, chain_parse, hex, txid_display, unhex, ChainInput, ChainOrigin};
 use serde_json::{json, Value};
 
 #[path = "../../aegis-check/tests/support/ecdsa.rs"]
@@ -407,4 +407,21 @@ fn every_older_versions_snapshot_opens() {
         }
         assert!(app.exposure(&c, NOW).is_object(), "{name}");
     }
+}
+
+/// #696: a change window of 20 from an older version is where it started, not
+/// a choice. Any other value stays, and so does a 20 chosen since.
+#[test]
+fn an_older_change_window_of_twenty_becomes_ten() {
+    let old: Value = serde_json::from_slice(&set("7-cancelled").config).unwrap();
+    let read = |window: Value| {
+        let mut c = old.clone();
+        c["window"] = window;
+        let w = config_decode(c.to_string().as_bytes()).unwrap().window;
+        (w.external, w.internal)
+    };
+    for (was, is) in [(20, 10), (21, 21), (1_000, 1_000)] {
+        assert_eq!(read(json!({"external": 20, "internal": was})), (20, is));
+    }
+    assert_eq!(read(json!({"external": 25, "change": 20})), (25, 20));
 }

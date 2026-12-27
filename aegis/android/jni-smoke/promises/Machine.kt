@@ -774,6 +774,8 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
             1, 2 -> if (Break.CLOCK_BACK in open && withheld) 0 else if (Break.F23 !in open && r.nextInt(5) == 0) -Clock.real - far else -far
             else -> 0
         }
+        // The last sync may already have hidden blocks: then it agrees with the clock from here on.
+        if (Clock.skew < 0 && withheld) tricked = true
         log("  the phone clock is ${Clock.skew / HOUR} h off")
         if (r.nextInt(3) == 0) { w.pass(r.nextLong(30 * HOUR)); shaky(r) { when (r.nextInt(3)) { 0 -> addPayee(r); 1 -> rule(r); else -> pay(r) } } }
         saw(if (Clock.skew < 0) "clock behind" else if (Clock.skew > 0) "clock ahead" else "clock right")

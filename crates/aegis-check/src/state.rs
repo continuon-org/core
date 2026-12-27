@@ -485,14 +485,16 @@ impl State {
 
     /// The date from which the rules count the approval ([`RuleTime::since`]).
     fn approval_from(&self, a: &ApprovalRecord, clock: RuleTime) -> u64 {
-        let date = self.known(a.confirmed_at, clock.cannot_be(a.confirmed_at));
-        clock.since(date, self.waited(&a.txid))
+        let waited = self.waited(&a.txid);
+        let date = self.known(a.confirmed_at, clock.cannot_be(a.confirmed_at, waited));
+        clock.since(date, waited)
     }
 
     /// The date from which the rules count the payee address.
     fn address_from(&self, a: &PayeeAddress, clocks: Clocks) -> u64 {
-        let date = self.known(a.added_at, clocks.rule().cannot_be(a.added_at));
-        clocks.rule().since(date, self.address_waited(a))
+        let (clock, waited) = (clocks.rule(), self.address_waited(a));
+        let date = self.known(a.added_at, clock.cannot_be(a.added_at, waited));
+        clock.since(date, waited)
     }
 
     /// The pending loosenings, each with the earliest time it can take effect
@@ -585,17 +587,27 @@ impl State {
         let left = self
             .hold_timer(p)
             .map_or_else(|| self.cooling_left(p), |(_, left)| left);
-        let wrong = self
-            .approval(&p.txid)
-            .is_some_and(|a| clocks.cannot_be(a.confirmed_at));
-        self.known(end, wrong).max(clocks.shown_after(left))
+        let waited = self.waited(&p.txid);
+        let wrong = self.timer.is_some()
+            && self
+                .approval(&p.txid)
+                .is_some_and(|a| clocks.cannot_be(a.confirmed_at, waited));
+        match (wrong, left) {
+            (false, _) => end.max(clocks.shown_after(left)),
+            (true, 0) => clocks.shown_end(DAY, waited).min(clocks.phone()),
+            (true, _) => clocks.shown_after(left),
+        }
     }
 
     /// When the cooling-off of `a`, an address of `e`, can end at the earliest,
     /// for the screens.
     pub fn cooling_until(&self, e: &PayeeEntry, a: &PayeeAddress, clocks: Clocks) -> u64 {
-        self.known(a.added_at, clocks.cannot_be(a.added_at))
-            .saturating_add(e.cooling_off.max(DAY))
+        let (wait, waited) = (e.cooling_off.max(DAY), self.address_waited(a));
+        if self.timer.is_some() && clocks.cannot_be(a.added_at, waited) {
+            return clocks.shown_end(wait, waited);
+        }
+        a.added_at
+            .saturating_add(wait)
             .max(clocks.shown_after(self.address_left(e, a)))
     }
 
