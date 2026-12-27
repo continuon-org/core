@@ -280,16 +280,19 @@ def main (args : List String) : IO UInt32 := do
     let (wrong, found) ← checkClaim env started c
     errors := errors ++ wrong
     theorems := theorems ++ found
-  for e in errors do IO.eprintln s!"error: {e}"
-  let load (module : Name) : IO (Name → Option ConstantInfo) := do
-    let env ← importModules #[{ module }] {} 0
-    return fun n => if moduleOf? env n == some module then env.find? n else none
-  searchPathRef.modify ((folder / "renamed") :: ·)
+  -- Only the file with the second translation, without Mathlib and Aeneas once more.
+  let file := folder / "renamed" / "Renamed.olean"
+  let files ← #[file, file.addExtension "server", file.addExtension "private"].filterM (·.pathExists)
+  let mut theirs : NameMap ConstantInfo := {}
+  for (data, _) in ← readModuleDataParts files do
+    for c in data.constants do theirs := theirs.insert c.name c
+  let statements := env
+  let ours (n : Name) := if moduleOf? statements n == some `RulesAeneas.Generated then statements.find? n else none
   let renamed ← namesIn (folder / "renamed")
   let pairs := (← namesIn (folder / "release" / "out")).toList.map fun (item, n) => (n, renamed.getD item .anonymous)
-  let misread := compareReadings (← load `RulesAeneas.Generated) (← load `Renamed) pairs
-  for e in misread do IO.eprintln s!"error: {e}"
-  unless errors.isEmpty && misread.isEmpty do return 1
+  errors := errors ++ compareReadings ours theirs.find? pairs
+  for e in errors do IO.eprintln s!"error: {e}"
+  unless errors.isEmpty do return 1
   for (name, type) in theorems do
     -- Nothing reads the value, because the challenge has no proofs.
     match env.addDeclCore 0 0 (.thmDecl { name, type, levelParams := [], value := type }) none (doCheck := false) with

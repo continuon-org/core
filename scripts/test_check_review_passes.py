@@ -723,7 +723,9 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
 
     @staticmethod
     def files_named_in(script: str) -> set[str]:
-        # Every file of the repository that a line of code in scripts/ names, however it writes the folder.
+        # The files of the repository that a line of code in scripts/ names with a plain path, from any folder above
+        # the file. It does not find a path that the shell puts together: `cd` into another folder and then the bare name,
+        # braces, variables inside the name, wildcards, or a name cut by quotes. The review has to look for those.
         found = set()
         code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
         for token in re.findall(r"[\w./-]+", code):
@@ -743,7 +745,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         for path in named:
             self.assertTrue(check_review_passes.matches(path, check_review_passes.G1_GLOBS), path)
 
-    def test_files_named_in_finds_every_spelling(self) -> None:
+    def test_files_named_in_finds_a_plain_path_in_every_spelling(self) -> None:
         for line, path in (
             ('. "$root/aegis/android/release-toolchain.env"', "aegis/android/release-toolchain.env"),
             ('. "${root}/scripts/repo_lint.py"', "scripts/repo_lint.py"),
