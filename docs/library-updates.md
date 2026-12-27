@@ -28,3 +28,5 @@ Release notes list the important updates.
 
 - Some GitHub Actions are named by a tag that can move, and the main Rust tests use the newest stable compiler.
 - The weekly scan for known flaws reads all Rust and Android libraries, but it fails only for known malware and for flaws inside the Aegis app. Flaws in the node's and wallets' libraries are only listed in its report. It does not cover compilers, Actions or proof tools.
+- The mutation tests, the Aegis debug build, its restart test and the development container also use the newest compiler or tools.
+- The weekly scan also lists known flaws in build and test libraries, mostly those of the Android build. They have no written reason or date yet.
