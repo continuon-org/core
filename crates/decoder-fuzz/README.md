@@ -38,10 +38,9 @@ CI ([`decoder-fuzz.yml`](../../.github/workflows/decoder-fuzz.yml)) fuzzes for 5
 
 ## Limits
 
-- The comparison sees whether a decoder accepts the bytes, and what it writes back. It cannot notice two fields read in each other's place. Nor does it cover the rules of `read_block` about roots and weight. [`src/check.rs`](./src/check.rs) checks those, but it takes the expected roots from `core_types` itself, so a wrong way to compute them passes. The vector tests of `core-types` cover both.
+- The comparison sees whether a decoder accepts the bytes, and what it writes back. It cannot notice two fields read in each other's place. Nor does it cover the rules of `read_block` about roots and weight. [`src/check.rs`](./src/check.rs) checks those, but it takes the expected roots from `core_types` itself, so a wrong way to compute them passes. The vector tests of `core-types` cover both. For speed, the rules use a cheap hash with `read_block`, not SHA3-256, which would take most of the time on a large block.
 - `cargo afl` compiles in release mode, but always turns on overflow checks and debug assertions. So an overflow stops the fuzzer instead of wrapping. The comparison and `cargo test --release` run without them, as a node would.
 - `compare.sh` leaves out objects over 50,000 bytes, so it does not reach the largest counts and sizes. The Lean vectors have a case on each side of those that apply to consensus objects, and `crates/node/tests/p2p.rs` tests the ones of messages.
-- Under AFL++, a block with more than 256 transactions is checked only with the roots it came with. The checks with the right roots and with one wrong root would hash all its transactions twice more, and on a slow machine that alone could pass the limit of 1 s for one input. `cargo test` does them on blocks of up to 4,096 transactions.
 - The connection state machine, the handshake and the block storage are not fuzzed.
 
 ## Why AFL++ 4.40c
