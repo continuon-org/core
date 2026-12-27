@@ -14,3 +14,5 @@ python3 tools/packages/build_packages.py /tmp/packages    # a new folder
 | PyPI `continuon` | The claim checker, with the files it reads | `tools/claim-check` |
 
 **Publishing needs the owner's yes each time.** A version can never be replaced on either site. Build from a clean checkout of `main`: `build_packages.py` refuses files that are not committed, and each package names its commit. Raise `VERSION` in `build_packages.py` first.
+
+The Python package holds copies of repository files, so check them for names that the project no longer uses before you publish it. A published version keeps them for good.

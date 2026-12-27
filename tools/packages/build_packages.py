@@ -34,8 +34,8 @@ unexpected_cfgs = {{ level = "warn", check-cfg = ['cfg(kani)'] }}
 """
 
 PYPROJECT = f"""[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["flit_core >=3.12,<4"]
+build-backend = "flit_core.buildapi"
 
 [project]
 name = "continuon"
@@ -49,33 +49,32 @@ urls = {{ Repository = "{REPOSITORY}" }}
 
 [project.scripts]
 continuon = "continuon.cli:main"
-
-[tool.hatch.build.targets.wheel]
-packages = ["continuon"]
 """
 
 
 def files_read() -> list[str]:
-    """Every file the claim checker opens to answer all of its names."""
+    """Every file the claim checker opens to answer all of its names and theorems."""
     sys.path.insert(0, str(ROOT / CHECKER))
     from claim_check import Checker
 
     checker = Checker()
-    for name in checker.names:
+    for name in (*checker.names, *checker.theorem_names):
         checker.check(name)
     return sorted(checker.src._texts)
 
 
-def copy(paths: list[str], target: Path) -> None:
+def copy(paths: list[str], target: Path, source: Path = ROOT) -> None:
     for path in paths:
         (target / path).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / path, target / path)
+        shutil.copyfile(source / path, target / path)
 
 
 def build(out: Path, commit: str) -> None:
     rust, python = out / "rust", out / "python"
-    shutil.copytree(ROOT / "crates/core-types/src", rust / "src")
-    (rust / "Cargo.toml").write_text(CARGO, encoding="utf-8")
+    crate = "crates/core-types"
+    # Only files that Git knows: an ignored file does not count as a change.
+    copy([str(Path(path).relative_to(crate)) for path in git("ls-files", f"{crate}/src").splitlines()], rust, ROOT / crate)
+    (rust / "Cargo.toml").write_text(f'{CARGO}\n[package.metadata]\ncommit = "{commit}"\n', encoding="utf-8")
     package = python / "continuon"
     copy([*files_read(), *(f"{CHECKER}/{name}" for name in ("claim_check.py", "mcp_server.py", "claims.json"))],
          package / "repo")
