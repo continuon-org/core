@@ -28,39 +28,12 @@ pub const SHARED_CHANGE_NOTE: &str =
 pub const EMERGENCY_SELF_SPEND_ADVISORY: &str =
     "A signature may already exist: spend the affected inputs promptly in a fresh, checked payment to one of your own receive addresses (a self output, §5.1) so any leaked transaction becomes invalid.";
 
-/// True when a pre-sign [`Finding`] points to a compromised or broken host
-/// computer under `aegis/phone-verifier.md` §7.
-///
-/// Cap overruns (`WAIT`), new-payee cooling-off (`WAIT`), fee-cap rejections,
-/// input-derivation mismatches alone, and stale chain data do not trigger the
-/// §7 compromise response.
-pub fn is_presign_tampering(f: &Finding) -> bool {
-    use Finding::*;
-    matches!(
-        f,
-        UnknownOutput(_)
-            | NonStandardOutput(_)
-            | SelfInPayment(_)
-            | RelativeTimelock(_)
-            | OutputClaimsOwner(_)
-            | OutputDerivationMismatch(_)
-            | PrevTxMismatch(_)
-            | PrevIndexMissing(_)
-            | FundingConflict(_)
-            | SighashNotAllowed(_)
-            | IntendedAmountMismatch(_)
-            | UnintendedPayee(_)
-            | IntendedOutputCount(_)
-            | IntendedScriptMismatch(_)
-    )
-}
-
 /// True when any pre-sign finding triggers §7 tampering response. One that only
 /// says that another payment approved here used this one's change address does
 /// not (§5.3).
 pub fn has_presign_tampering(ctx: &Context, p: &Psbt, fs: &[Finding]) -> bool {
     fs.iter()
-        .any(|f| is_presign_tampering(f) && !is_shared_change(ctx, p, f))
+        .any(|f| f.is_tampering() && !is_shared_change(ctx, p, f))
 }
 
 /// What to tell the owner below a refusal: the §7 alert, or what happened to a
@@ -73,27 +46,6 @@ pub fn refusal_note(ctx: &Context, p: &Psbt, fs: &[Finding]) -> String {
     } else {
         String::new()
     }
-}
-
-/// True when a post-sign [`SignedFinding`] (§5.4) indicates tampering with the
-/// returned signed PSBT or transaction.
-pub fn is_postsign_tampering(f: &SignedFinding) -> bool {
-    use SignedFinding::*;
-    matches!(
-        f,
-        NotApproved
-            | ScriptSigNotEmpty(_)
-            | WitnessShape(_)
-            | SignatureEncoding(_)
-            | HighS(_)
-            | SighashNotAll(_)
-            | KeyNotCompressed(_)
-            | KeyMismatch(_)
-            | BadSignature(_)
-            | MalformedFinalWitness(_)
-            | FieldForOtherVersion
-            | PartlyFinalized
-    )
 }
 
 /// True when a post-sign refusal indicates a signature may already exist and
@@ -203,7 +155,7 @@ pub fn export_postsign_evidence(
     signed_bytes: &[u8],
     findings: &[SignedFinding],
 ) -> Result<(), CliError> {
-    let tampering = findings.iter().any(is_postsign_tampering);
+    let tampering = findings.iter().any(SignedFinding::is_tampering);
     let emergency = needs_emergency_self_spend(findings);
     let findings_json: Vec<Value> = findings
         .iter()
@@ -211,7 +163,7 @@ pub fn export_postsign_evidence(
             json!({
                 "tag": signed_finding_tag(f),
                 "severity": decision_name(f.severity()),
-                "tampering": is_postsign_tampering(f),
+                "tampering": f.is_tampering(),
                 "detail": format!("{f:?}"),
             })
         })

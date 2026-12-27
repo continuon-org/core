@@ -117,8 +117,6 @@ pub const aegis_cli::evidence::SHARED_CHANGE_NOTE: &str
 pub fn aegis_cli::evidence::export_postsign_evidence(&str, u64, aegis_check::address::Network, aegis_check::rules::Decision, aegis_check::rules::Txid, &[u8], &[aegis_check::signed::SignedFinding]) -> core::result::Result<(), aegis_cli::error::CliError>
 pub fn aegis_cli::evidence::export_presign_evidence(&str, &aegis_cli::evidence::PreSignEvidence<'_>) -> core::result::Result<(), aegis_cli::error::CliError>
 pub fn aegis_cli::evidence::has_presign_tampering(&aegis_check::rules::Context, &aegis_check::rules::Psbt, &[aegis_check::rules::Finding]) -> bool
-pub fn aegis_cli::evidence::is_postsign_tampering(&aegis_check::signed::SignedFinding) -> bool
-pub fn aegis_cli::evidence::is_presign_tampering(&aegis_check::rules::Finding) -> bool
 pub fn aegis_cli::evidence::needs_emergency_self_spend(&[aegis_check::signed::SignedFinding]) -> bool
 pub fn aegis_cli::evidence::refusal_note(&aegis_check::rules::Context, &aegis_check::rules::Psbt, &[aegis_check::rules::Finding]) -> alloc::string::String
 pub mod aegis_cli::report

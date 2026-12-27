@@ -14,19 +14,21 @@ refused payments and the chain snapshots with the app's Kotlin code (#725).
 | `5-ab3d09e` | 26 December 2026 | Payee scripts in the approvals, the timer, `verified` in a summary |
 | `6-sync-age` | 26 December 2026 | The age of a sync on the phone's own clock (#717): `began` in the snapshot |
 | `7-cancelled` | 26 December 2026 | The record of a cancelled payment, and one in a block that the phone never showed (#702) |
+| `8-no-latest-time` | 27 December 2026 | No `latest_seen` any more, and the change window as `change` (#631, #696) |
 
 | File | What it is |
 | --- | --- |
 | `config.json`, `ledger.json` | The two documents inside `aegis.sealed` |
 | `chain.json` | What is inside `chain.sealed`. The first app had no sync, so there it is a file as the owner imported it |
 | `refused.json` | The record of one refused payment |
+| `returned.json` | The record of a refused result of the signer, since set 8 |
 
 The phone's life is the function `live` in `saved_records.rs`. The sets of
 older commits were written by the same function in a test inside a checkout of
 that commit. It leaves out what the version did not have: receive addresses
 and the backup check in the first, and the check of the signed payment in the
-first two. The wrapper of `refused.json` (`time`, `why`, `psbt`, `summary`) is
-by hand, as `MainActivity.saveEvidence` writes it in all of them.
+first two. The wrapper of `refused.json` and
+`returned.json` (`time`, `why`, `psbt`, `summary`) is by hand, as `MainActivity.saveEvidence` writes it in all of them.
 
 Everything uses published test keys, on a mainnet account. From the second set
 on, the app itself takes only test networks.
@@ -45,7 +47,7 @@ meant:
 2. Write a new set, named with the next number and a word for the change:
 
    ```bash
-   AEGIS_NEW_SET=7-payee-notes cargo test -p aegis-jni --test saved_records newest
+   AEGIS_NEW_SET=9-payee-notes cargo test -p aegis-jni --test saved_records newest
    ```
 
 3. Add it to `SETS` in the test and to the table above.

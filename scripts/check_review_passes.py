@@ -56,7 +56,8 @@ G1_GLOBS = [
     "verification/aegis-aeneas/*Spec.lean", "verification/aegis-aeneas/Axioms.lean",
     "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
     "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
-    # What decides if the signature check is proved. It is not in a CI job yet.
+    # What decides if the signature check is proved. No CI job runs it yet, and the statements and the script that it
+    # needs are not locked. That comes with the job.
     "verification/slh-verify-aeneas/Axioms.lean",
     # The rule proofs are about the programs that these two build. A change here could build other rules, and the
     # proof job does not run this script (review of #600).
