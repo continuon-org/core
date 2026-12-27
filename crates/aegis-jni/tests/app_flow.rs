@@ -3711,11 +3711,105 @@ fn a_lone_payment_far_ahead_does_not_move_the_change_window() {
         let mut c = chain(NOW);
         c.highest_used.internal = paid.last().copied();
         c.chain.used.extend(paid.iter().map(|&i| unhex(&key(i)).unwrap()));
-        for (i, is) in [(last, "MATCH"), (last + 1, "REJECT"), (paid.last().map_or(10, |h| h + 11), "REJECT")] {
-            let (app, _) = enrolled();
+        let (app, _) = enrolled();
+        for i in 0..=paid.last().map_or(10, |h| h + 11) {
+            let is = if i <= last && !paid.contains(&i) { "MATCH" } else { "REJECT" };
             let p = wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0;
             assert_eq!(app.check(&p, &c, NOW, None)["decision"], is, "paid {paid:?}, change to {i}");
         }
+        // A coin in a block is the owner's wherever it is.
+        for &i in &paid {
+            let s = app.check(&spends_change(i), &c, NOW, None);
+            assert_eq!(s["decision"], "MATCH", "paid {paid:?}, a coin on {i}: {s}");
+        }
+    }
+}
+
+/// A payment to Alice of the whole coin on change address 1/`at`.
+fn spends_change(at: u32) -> Vec<u8> {
+    let k = parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, at).unwrap();
+    let spend = |txid, vout, value, script| Tx {
+        version: 2,
+        inputs: [TxIn { prevout: OutPoint { txid, vout }, script_sig: Vec::new(), sequence: 0xffff_fffd, witness: Vec::new() }].into(),
+        outputs: [TxOut { value, script }].into(),
+        locktime: 0,
+    };
+    let funding = spend([7; 32], 3, 60_000, k.script.clone());
+    let unsigned = spend(funding.txid(), 0, 59_500, unhex(ALICE_SCRIPT).unwrap());
+    let mut coin = Vec::new();
+    tx::write_txout(&mut coin, &funding.outputs[0]);
+    let (path_key, path) = bip32(&hex(&k.origin.key), 1, at);
+    let mut out = b"psbt\xff".to_vec();
+    let rec = |out: &mut Vec<u8>, k: &[u8], v: &[u8]| {
+        tx::write_var_bytes(out, k);
+        tx::write_var_bytes(out, v);
+    };
+    rec(&mut out, &[0x00], &unsigned.serialize_no_witness());
+    out.push(0);
+    rec(&mut out, &[0x00], &funding.serialize_no_witness());
+    rec(&mut out, &[0x01], &coin);
+    rec(&mut out, &path_key, &path);
+    out.extend([0, 0]);
+    out
+}
+
+/// The refusal of the owner's own change address too far ahead names it and the
+/// way out. No other refused output gets that text.
+#[test]
+fn a_change_address_too_far_ahead_is_named_as_the_owners() {
+    let (app, _) = enrolled();
+    let says = |psbt: &[u8]| {
+        let v = app.check(psbt, &chain(NOW), NOW, None);
+        assert_eq!((&v["decision"], &v["tampering"]), (&json!("REJECT"), &json!(true)), "{v}");
+        v["findings"].to_string()
+    };
+    let psbt = |i| wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0;
+    for i in [10, 20, 99] {
+        let f = says(&psbt(i));
+        assert!(f.contains(&format!("is your own change address 1/{i}, but too far ahead")), "{f}");
+    }
+    for p in [psbt(100), wallet_psbt(BOB_SCRIPT, 50_000, 0).0] {
+        let f = says(&p);
+        assert!(f.contains("Unknown recipient") && !f.contains("your own change address"), "{f}");
+    }
+}
+
+/// A payee whose address is the owner's own, far ahead on the change chain, stops
+/// payments also where the rules read that address as nobody's.
+#[test]
+fn an_own_change_address_beyond_the_reach_is_no_payee() {
+    let (mut app, _) = enrolled();
+    let own = parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, 25).unwrap().script;
+    let mut me = app.state.payees[0].clone();
+    (me.name, me.addresses[0].script) = ("Me".into(), own.clone());
+    app.state.payees.push(me);
+    let psbt = wallet_psbt(&hex(&own), 50_000, 159).0;
+    let mut c = chain(NOW);
+    c.highest_used.internal = Some(19);
+    c.chain.used.push(parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, 19).unwrap().script);
+    let v = app.check(&psbt, &c, NOW, None);
+    assert_eq!((&v["decision"], v["findings"].to_string().contains("\u{201c}Me\u{201d}")), (&json!("HOLD"), true), "{v}");
+}
+
+/// The same limit holds for a payment that the phone builds. Somebody is paying
+/// all ten change addresses, and one 20 ahead is paid already. With no address left,
+/// the phone says so. It does not build a payment that its own check then refuses.
+#[test]
+fn the_phone_builds_no_change_that_it_refuses_itself() {
+    let (app, _) = enrolled();
+    let c = |paid: Option<u32>| {
+        let mut c = synced_wallet(NOW, &wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2);
+        let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+        let paths = &mut c.wallet.as_mut().unwrap().paths;
+        paths.extend(paid.into_iter().chain(0..10).map(|i| (aegis_check::rules::Chain::Internal, i)));
+        c.chain.used.extend(paid.map(key));
+        c.highest_used.internal = paid;
+        c.unconfirmed.extend((0..10).map(key));
+        c
+    };
+    for paid in [None, Some(19)] {
+        let b = app.build(&request(50_000, "2", false, false), &c(paid), NOW);
+        assert!(b["error"].as_str().unwrap_or_default().starts_with("No unused change address is left."), "{paid:?} {b}");
     }
 }
 

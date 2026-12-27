@@ -1225,7 +1225,6 @@ fn render_psbt_finding(place: Place, finding: &Finding, lk: &PreSignLookups<'_>)
     let mut fields = vec![
         ("rule", Node::str(rule)),
         ("severity", Node::str(decision_name(finding.severity()))),
-        // Two payments approved here may share a change address (§5.3).
         ("tampering", Node::Bool(finding.is_tampering())),
     ];
 

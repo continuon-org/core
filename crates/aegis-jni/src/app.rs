@@ -85,6 +85,9 @@ pub trait Sink {
 /// The age in seconds from which a signed return's result calls the history out
 /// of date: `FRESH` in MainActivity.kt, after which the app syncs before the check.
 const HISTORY_FRESH: u64 = 600;
+/// How far past the last used change address an unknown output is still named
+/// as the owner's own, for the text of a refusal only.
+const FAR_CHANGE: u32 = 100;
 /// How far past the last used change address a sync looks at least.
 const SCAN_CHANGE: u32 = 20;
 
@@ -910,6 +913,8 @@ impl App {
             let mut v = summary_json(s, None);
             v["left_behind"] = self.left_behind(chain, ctx, &p);
             v["conflicts"] = json!(self.conflicts(&p));
+            let far = self.far_change(chain, s);
+            v["findings"].as_array_mut().into_iter().for_each(|f| f.extend(far.iter().map(|t| json!(t))));
             v
         };
         let intended = self.by_stored_name(intended);
@@ -1051,6 +1056,22 @@ impl App {
         })
     }
 
+    /// What to say of an unknown output that is an own change address too far
+    /// ahead (§5.3). A wallet that skipped more addresses than the change window
+    /// offers such a one without any fault of the computer.
+    fn far_change(&self, chain: &ChainInput, s: &Summary) -> Vec<String> {
+        let unknown: Vec<_> = s.findings.iter().filter_map(|f| if let Finding::UnknownOutput(x) = f { Some(x) } else { None }).collect();
+        let Some(e) = self.enrollment.as_ref().filter(|_| !unknown.is_empty()) else {
+            return Vec::new();
+        };
+        let own = e.account(chain.highest_used, PerChain { external: 0, internal: FAR_CHANGE });
+        own.keys
+            .iter()
+            .filter(|k| k.chain == Chain::Internal && unknown.iter().any(|u| **u == k.script))
+            .map(|k| describe::far_change(self.network(), &k.script, k.index))
+            .collect()
+    }
+
     // ------------------------------------------------------------ Payments created on the phone (§3.5)
 
     /// Approvals in force, other than `p`'s own, that spend a coin `p` spends:
@@ -1112,7 +1133,9 @@ impl App {
     fn for_builder(&self, chain: &ChainInput, now: u64) -> R<(Snapshot, Account, State)> {
         let snapshot = self.snapshot(chain).filter(|s| s.synced_at != 0).ok_or(describe::NO_HISTORY)?;
         let clocks = Clocks::new(now, chain.chain.mtp);
-        let account = self.account(chain.highest_used, clocks)?;
+        let mut account = self.account(chain.highest_used, clocks)?;
+        // The change addresses that a check allows, and no others.
+        account.drop_lost_change(&chain.chain.used);
         // Spends on chain can end an approval, as at a check.
         let mut st = self.state.clone();
         if st.observe_spends(&mut Preview, &chain.spends, clocks).is_err() {
