@@ -66,7 +66,8 @@ class WorkflowTests(unittest.TestCase):
                 self.assertNotRegex(job(name), r"(?m)^ +(- )?(if|continue-on-error):")
 
     def test_python_ignores_the_folder_it_starts_in(self) -> None:
-        commands = re.findall(r"(?m)^(?! *#).*?\bpython3 (\S+)", WORKFLOW)
+        code = re.sub(r"(?m)^ *#.*", "", WORKFLOW)
+        commands = re.findall(r"\bpython[\d.]*[ \t]+(\S+)", code)
         self.assertGreater(len(commands), 5)
         self.assertEqual(set(commands), {"-I"})
 
