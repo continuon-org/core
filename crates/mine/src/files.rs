@@ -21,6 +21,11 @@ fn failed(path: &Path, e: impl std::fmt::Display) -> Failure {
     Failure::new("disk", format!("{}: {e}", path.display()))
 }
 
+/// The directory if nobody names another one.
+pub fn default_dir() -> Option<PathBuf> {
+    Some(std::env::home_dir()?.join(".continuon-mine"))
+}
+
 /// Makes the directory. Only its owner can look into it, because the wallet is there.
 pub fn make_dir(dir: &Path) -> Result<()> {
     let mut builder = std::fs::DirBuilder::new();

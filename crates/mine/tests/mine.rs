@@ -318,8 +318,9 @@ fn nothing_is_hashed_without_the_owners_permission() {
     });
     let told = place.told().unwrap();
     let expected = format!(
-        "mine --to {} --solo --node {} --load 37 --count 3 --json --control\nresume\nstop\n",
+        "mine --to {} --permission {} --solo --node {} --load 37 --count 3 --json --control\nresume\nstop\n",
         good.address,
+        place.dir().display(),
         node.port()
     );
     assert_eq!(told, expected);
@@ -630,6 +631,64 @@ while sleep 0.5; do echo '{{"event":"status","state":"mining"}}'; done"#
             }
         }
     });
+}
+
+/// It says that it rests, but only in between.
+#[test]
+fn a_miner_that_mines_now_and_then_in_a_pause_is_ended() {
+    std::thread::scope(|threads| {
+        for rest in ["paused", "waiting"] {
+            threads.spawn(move || {
+                let place = Place::new();
+                place.allowed();
+                let miner = format!(
+                    r#"echo $$ > $told.pid
+while sleep 0.5; do
+  echo '{{"event":"status","state":"mining"}}'
+  sleep 0.5
+  echo '{{"event":"status","state":"{rest}"}}'
+done"#
+                );
+                let (done, took) = during(&place, &miner, |_| {
+                    wait("mining", || state(&place).0 == "mining");
+                    files::write(&place.dir().join(files::REQUEST), "pause").unwrap();
+                });
+                let failure = done.unwrap_err();
+                assert!(failure.message.contains("mined in a pause"), "{failure}");
+                assert!(took < Duration::from_secs(20), "{rest}: {took:?}");
+                assert!(!is_alive(&place));
+            });
+        }
+    });
+}
+
+/// A share that the pool refuses and a block that came too late bring nothing. And the miner always
+/// works in the same directory, where it remembers the log of a pool.
+#[test]
+fn only_what_counts_is_counted() {
+    let place = Place::new();
+    place.allowed();
+    let miner = r#"pwd > $told.pwd
+read -r line
+echo '{"event":"share","accepted":true,"reason":null}'
+echo '{"event":"share","accepted":false,"reason":"old"}'
+echo '{"event":"share","accepted":true,"reason":null}'
+echo '{"event":"block","height":1,"status":"active"}'
+echo '{"event":"block","height":1,"status":"side_branch"}'
+echo '{"event":"stopping"}'
+echo '{"event":"stopped","hashes":5}'"#;
+    let (done, _) = during(&place, miner, |_| {});
+    done.unwrap();
+    let text = files::read(&place.dir().join(files::STATUS)).unwrap();
+    let status: Value = serde_json::from_str(&text.unwrap()).unwrap();
+    assert_eq!(
+        (&status["shares"], &status["blocks"]),
+        (&json!(2), &json!(1))
+    );
+    assert_eq!(status["hashes"], 5);
+    let worked_in = std::fs::read_to_string(place.0.join("told.pwd")).unwrap();
+    let dir = std::fs::canonicalize(place.dir()).unwrap();
+    assert_eq!(Path::new(worked_in.trim()), dir);
 }
 
 /// After `stopping` a miner may still check a pool's log for longer than it has to pause.

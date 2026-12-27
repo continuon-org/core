@@ -177,6 +177,7 @@ fn settings(node: SocketAddr) -> Settings {
         node,
         speed: 1e6,
         load: 100,
+        most_load: 100,
         paused: false,
         count: None,
         max_hashes: None,
@@ -527,8 +528,12 @@ fn states_without_a_node(
     };
     let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
     let states = Mutex::new(Vec::new());
+    let stops = AtomicU64::new(0);
     let say = |event| match event {
         Event::Status { state, .. } => states.lock().unwrap().push(state),
+        Event::Stopping => {
+            stops.fetch_add(1, Ordering::SeqCst);
+        }
         other => panic!("{other:?}"),
     };
     std::thread::scope(|scope| {
@@ -536,6 +541,9 @@ fn states_without_a_node(
             act(&shared);
             std::thread::sleep(time);
             shared.control(Control::Stop);
+            // Nothing is hashed from here on, and that is said at once, even if a call still hangs.
+            std::thread::sleep(Duration::from_secs(1));
+            assert_eq!(stops.load(Ordering::SeqCst), 1);
         });
         let reached = connect(&shared, &say, || source::solo(node, &address()));
         assert!(matches!(reached, Ok(None)));
@@ -546,11 +554,8 @@ fn states_without_a_node(
 /// The program that controls the miner ends it if it does not say that it is paused.
 #[test]
 fn it_says_that_it_is_paused_also_without_a_node() {
-    // Nobody listens there any more.
-    let gone = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
+    // No other test can get this port.
+    let gone = "127.0.0.1:1".parse().unwrap();
     let time = Duration::from_millis(1500);
     let states = states_without_a_node(gone, time, |_| {});
     assert_eq!(states, [Activity::Paused]);
@@ -574,7 +579,7 @@ fn it_reports_also_while_a_node_hangs() {
     let node = listener.local_addr().unwrap();
     let hangs = std::thread::spawn(move || {
         let call = listener.accept().unwrap();
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(Duration::from_secs(5));
         drop(call);
     });
     let states = states_without_a_node(node, Duration::ZERO, |shared| {

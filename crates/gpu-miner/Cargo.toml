@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 core-types = { path = "../core-types" }
 getrandom = "=0.4.4"
+mine = { path = "../mine" }
 mining-pool = { path = "../mining-pool" }
 node = { path = "../node" }
 node-rpc = { path = "../node-rpc" }
