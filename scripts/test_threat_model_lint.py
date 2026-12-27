@@ -69,7 +69,7 @@ class ThreatModelLintTests(unittest.TestCase):
         for status in (
             "", "-", "Covered", "Covered:", "Out of scope:", "Out of scope", "Not Covered: A1",
             "Covered: x", "Covered: section 4", "Out of scope: -", "Out of scope: no reason", "Out of scope: a - b",
-            "Covered: the Aegis model", "run by hand only",
+            "Covered: the Aegis model", "Not needed: people run it by hand only",
             "Out of scope: <!-- why is that so -->",
         ):
             with self.subTest(status):
