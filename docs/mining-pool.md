@@ -116,7 +116,7 @@ Five rules keep the log honest, and a log that breaks one does not replay:
 - **A share is for a job on the same block as the newest job, with no job on another block in between.** A pool could otherwise accept shares and keep them back, give out jobs on the next blocks that do not count them, and write them down up to 15 blocks later, after one more job on the old block. In a test, an operator that did no work got all of the first 12 blocks this way.
 - **The header of a job has a coinbase with exactly these payments.** Only so is the work for it work for the pool. An operator could otherwise mine for itself, keep the blocks, and write down the hashes that found none.
 
-The pool keeps nothing else. After a restart it reads the log again and repeats every check. A half-written last line is cut off. The log is on the disk before a job that pays for it goes out.
+After a restart the pool reads the log again and repeats every check. A half-written last line is cut off. The log is on the disk before a job that pays for it goes out. The pool keeps only two other things: its [key](./mining-pool-remote.md#2-messages), and each found block until its node has answered for it, in the folder `unsent-blocks`. If the pool stops in between, it sends the block after the next start.
 
 All lines form a hash chain. The digest after each line is a SHA3-256 hash of the digest before it (32 zero bytes at the start) and of the line as the pool writes it, without the end of the line. The digest after the last line before the job stands in the `miner_tag` of the coinbase, so **each block fixes the work it pays for before it is found**. The digest of the first line stands there too, as the name of the log.
 

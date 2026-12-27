@@ -420,16 +420,20 @@ fn miners_find_their_work_in_the_log() {
     assert_eq!(found, [Some(lacks.to_owned()), None, None]);
 }
 
-/// A node that can be told not to take blocks.
+/// A node that does not take blocks while it has something else to say.
 struct Shy {
     node: SocketAddr,
-    refuses: AtomicBool,
+    says: Mutex<Option<&'static str>>,
 }
 
 impl Service for Shy {
     fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
-        if method == "submitblock" && self.refuses.load(Ordering::SeqCst) {
-            return Err(RpcError::new(RpcError::INTERNAL, "not now"));
+        match *self.says.lock().unwrap() {
+            Some(NOTHING) if method == "submitblock" => {
+                return Err(RpcError::new(RpcError::INTERNAL, NOTHING));
+            }
+            Some(status) if method == "submitblock" => return result(&json!({ "status": status })),
+            _ => {}
         }
         let params: Value = params.read()?;
         call(self.node, method, params)
@@ -437,14 +441,16 @@ impl Service for Shy {
     }
 }
 
+const NOTHING: &str = "not now";
+
 /// A block that the node did not take is sent again. When the node has it, miners get a job on it
 /// at once.
 #[test]
 fn a_found_block_is_sent_until_the_node_answers() {
     let place = Place::new("again");
     let node = start_node(&place.0.join("node"));
-    let refuses = AtomicBool::new(true);
-    let shy = Arc::new(Shy { node, refuses });
+    let says = Mutex::new(Some(NOTHING));
+    let shy = Arc::new(Shy { node, says });
     let pool = Pool::open(&place.0.join("pool"), serve(shy.clone()), RULES).unwrap();
     let pool = Arc::new(pool);
     let at = serve(pool.clone());
@@ -459,7 +465,7 @@ fn a_found_block_is_sent_until_the_node_answers() {
     assert_eq!(miner.step().unwrap().block.unwrap(), "waiting");
     assert!(net.pool.refresh().is_err());
     assert_eq!(net.height(), 0);
-    shy.refuses.store(false, Ordering::SeqCst);
+    *shy.says.lock().unwrap() = None;
     net.pool.refresh().unwrap();
     assert_eq!(net.height(), 1);
     assert_eq!(miner.work().unwrap().height, 2);
@@ -470,6 +476,84 @@ fn a_found_block_is_sent_until_the_node_answers() {
     assert_eq!((info.miners, info.shares, info.blocks_found), (1, 2, 2));
     assert_eq!(info.log_length, net.log().len() as u64);
     assert_eq!(net.audit().faults, [""; 0]);
+}
+
+/// A pool that can be stopped while its miners stay.
+struct Stoppable(Mutex<Option<Pool>>);
+
+impl Service for Stoppable {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .call(method, params)
+    }
+}
+
+/// The pool stops after `before`, and its node takes blocks again. The miner's only block still reaches
+/// the chain and counts.
+fn the_block_comes_after_a_restart(name: &str, says: &'static str, before: impl Fn(&Path)) {
+    let place = Place::new(name);
+    let node = start_node(&place.0.join("node"));
+    let says = Mutex::new(Some(says));
+    let shy = Arc::new(Shy { node, says });
+    let (between, directory) = (serve(shy.clone()), place.0.join("pool"));
+    let open = || Pool::open(&directory, between, RULES).unwrap();
+    let pool = Arc::new(Stoppable(Mutex::new(Some(open()))));
+    // At level 0, every share is a block. This miner has no node of its own.
+    let mut miner = Miner::new(serve(pool.clone()), [1; 32], 0, [0; 7]);
+    assert_ne!(miner.step().unwrap().block.unwrap(), "active");
+    assert_eq!(chain_height(node).unwrap(), 0);
+    let unsent = || std::fs::read_dir(directory.join("unsent-blocks")).unwrap();
+    assert_eq!(unsent().count(), 1);
+
+    drop(pool.0.lock().unwrap().take());
+    before(&directory.join(LOG_NAME));
+    *shy.says.lock().unwrap() = None;
+    let pool = open();
+    pool.refresh().unwrap();
+    assert_eq!(chain_height(node).unwrap(), 1);
+    assert_eq!(pool.info().unwrap().blocks_found, 1);
+    assert_eq!(unsent().count(), 0);
+    let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();
+    assert_eq!(audit_now(RULES, &log, node).faults, [""; 0]);
+}
+
+#[test]
+fn a_found_block_survives_a_restart() {
+    the_block_comes_after_a_restart("again-share", NOTHING, |_| {});
+}
+
+/// The pool stopped before the share was in its log.
+#[test]
+fn a_found_block_survives_without_its_share() {
+    the_block_comes_after_a_restart("again-block", NOTHING, |path| {
+        let log = std::fs::read_to_string(path).unwrap();
+        let share = log.trim_end().rfind('\n').unwrap() + 1;
+        assert!(log[share..].starts_with("{\"share\""));
+        std::fs::write(path, &log[..share]).unwrap();
+    });
+}
+
+/// The node did not judge the block, for example because its clock was slow.
+#[test]
+fn an_early_block_is_tried_again() {
+    the_block_comes_after_a_restart("again-early", "too_early", |_| {});
+    the_block_comes_after_a_restart("again-parent", "unknown_parent", |_| {});
+}
+
+/// If only the copy on the disk fails, the block goes out all the same.
+#[test]
+fn a_found_block_goes_out_without_a_copy() {
+    let net = network("no-copy");
+    let folder = net.place.0.join("pool/unsent-blocks");
+    std::fs::remove_dir(&folder).unwrap();
+    std::fs::write(&folder, "").unwrap();
+    let mut miner = net.miner([1; 32], 0);
+    assert_eq!(miner.step().unwrap().block.unwrap(), "active");
+    assert_eq!(net.height(), 1);
 }
 
 /// The auditor finds what a dishonest operator changes in the log.
@@ -2648,13 +2732,12 @@ fn the_check_of_a_block_counts_as_the_pools_time() {
 /// The pool's job is out of date, but the time went into the answer of the miner's own node.
 #[test]
 fn a_slow_node_does_not_count_without_a_job() {
-    let net = network("slow-node");
-    net.pool.refresh().unwrap();
-    mine_and_send(net.node);
-    let mut miner = net.miner([1; 32], 3);
+    let split = Split::new("slow-node");
+    mine_and_send(split.other);
+    let mut miner = split.miner(split.net.at);
     miner.node = Some(serve(Arc::new(Troubled {
         time: Duration::from_secs(1),
-        ..Troubled::of(net.node, "getchaininfo")
+        ..Troubled::of(split.other, "getchaininfo")
     })));
     assert!(miner.try_job().unwrap().is_none());
     assert!(
