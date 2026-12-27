@@ -139,6 +139,10 @@ fn practice() -> Vec<String> {
 
 /// A node inside the test, on a port that the system chooses.
 fn node(place: &Place) -> SocketAddr {
+    node_on(place, 0)
+}
+
+fn node_on(place: &Place, port: u16) -> SocketAddr {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let number = COUNT.fetch_add(1, Ordering::Relaxed);
     let dir = place.0.join(format!("chain-{number}"));
@@ -146,7 +150,7 @@ fn node(place: &Place) -> SocketAddr {
     let index = RedbIndex::open(dir.join("index.redb"), 1 << 20).unwrap();
     let store = REGTEST.open(fs, DEFAULT_SEGMENT_BYTES, index, Spending::REAL);
     let node = Node::new("regtest", GENESIS_ID, store.unwrap(), unix_now);
-    let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+    let server = Server::bind((Ipv4Addr::LOCALHOST, port).into()).unwrap();
     let address = server.address().unwrap();
     std::thread::spawn(move || server.serve(Arc::new(node)));
     address
@@ -542,10 +546,64 @@ fn a_miner_that_does_not_obey_is_ended() {
         let failure = done.unwrap_err();
         assert_eq!(failure.code, "miner_failed");
         assert!(failure.message.contains(message), "{failure}");
-        let pid = std::fs::read_to_string(place.0.join("told.pid")).unwrap();
-        let process = Path::new("/proc").join(pid.trim());
-        assert!(!process.exists(), "the miner still runs");
+        assert!(!is_alive(&place), "the miner still runs");
     }
+}
+
+/// The process that the script `miner` has written down.
+fn is_alive(place: &Place) -> bool {
+    let pid = std::fs::read_to_string(place.0.join("told.pid")).unwrap();
+    Path::new("/proc").join(pid.trim()).exists()
+}
+
+/// A node can take a while to stop. The miner must not go on in that time.
+#[test]
+fn the_miner_ends_before_the_node() {
+    let place = Place::new();
+    let mut permit = place.allowed();
+    let program = place.0.join("slow-node");
+    let started = place.0.join("node-started");
+    let script = format!(
+        "#!/bin/sh\ntrap 'sleep 5; exit 0' TERM\ntouch {}\nwhile :; do sleep 0.1; done\n",
+        started.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, PermissionsExt::from_mode(0o700)).unwrap();
+    let free = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let miner = place.script(&format!("echo $$ > $told.pid\n{OBEDIENT}"));
+    let setup = Setup {
+        node: program,
+        ..place.setup(port, miner)
+    };
+    std::thread::scope(|threads| {
+        let run = threads.spawn(|| run(&setup, Printed::default(), &AtomicBool::new(false)));
+        wait("the node's start", || started.exists());
+        // The test answers in place of the script.
+        node_on(&place, port);
+        wait("mining", || state(&place).0 == "mining");
+        permit.max_watts -= 1;
+        place.put("mine/permission.json", &json!(permit).to_string());
+        wait("the miner's end", || !is_alive(&place));
+        assert!(
+            !run.is_finished(),
+            "the miner went on until the node had stopped"
+        );
+        assert_eq!(run.join().unwrap().unwrap_err().code, "permission_changed");
+    });
+}
+
+/// Without its output nobody knows what the miner does.
+#[test]
+fn a_miner_that_closes_its_output_is_ended() {
+    let place = Place::new();
+    place.allowed();
+    let miner = "echo $$ > $told.pid\nexec >&-\nsleep 30";
+    let (done, took) = during(&place, miner, |_| {});
+    assert_eq!(done.unwrap_err().code, "miner_failed");
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert!(!is_alive(&place));
 }
 
 #[test]

@@ -36,6 +36,8 @@ const OBEY: Duration = Duration::from_secs(10);
 const SILENCE: Duration = Duration::from_secs(30);
 /// For its check of a pool's log after it has stopped hashing.
 const LAST_CHECK: Duration = Duration::from_secs(300);
+/// From the end of its output to the end of the miner.
+const LAST_MOMENT: Duration = Duration::from_secs(2);
 /// For a new node to answer.
 const NODE_START: Duration = Duration::from_secs(60);
 /// For the node to finish its last block and stop.
@@ -263,13 +265,15 @@ impl Watch<'_> {
             "stop_with": "continuon-mine stop",
         }));
         self.change("starting", None);
-        let node = match self.node()? {
+        let mut node = match self.node()? {
             Ok(node) => node,
             Err(end) => return Ok(end),
         };
         let mut miner = Miner::start(self.setup, &self.permit)?;
-        let done = self.mine(&mut miner, node);
+        let done = self.mine(&mut miner, &mut node);
+        // First the miner: the node can take a while to stop, and nobody watches the limits then.
         drop(miner);
+        drop(node);
         done
     }
 
@@ -389,7 +393,7 @@ impl Watch<'_> {
     }
 
     /// The watch over the miner. It never waits for anything but a tick.
-    fn mine(&mut self, miner: &mut Miner, mut node: Option<Node>) -> Result<End> {
+    fn mine(&mut self, miner: &mut Miner, node: &mut Option<Node>) -> Result<End> {
         let mut allowed = false;
         // The time that is written down as used ends here.
         let mut paid_until = Instant::now();
@@ -419,7 +423,7 @@ impl Watch<'_> {
                 }
                 continue;
             }
-            self.node_lives(&mut node)?;
+            self.node_lives(node)?;
             if heard.elapsed() > SILENCE {
                 let message = "the miner says nothing any more, so it was ended";
                 return Err(Failure::new("miner_failed", message));
@@ -492,6 +496,7 @@ impl Watch<'_> {
                 self.shares += 1;
                 self.output.say(&event);
             }
+            "warning" => self.output.say(&event),
             "stopping" => self.change("stopping", None),
             "error" => {
                 let message = format!("{} ({})", text("message"), text("code"));
@@ -502,8 +507,16 @@ impl Watch<'_> {
         Ok(false)
     }
 
-    /// The miner has ended by itself.
+    /// The miner has closed its output, so it should end by itself at once.
     fn ended(&self, miner: &mut Miner, stopped: bool) -> Result<End> {
+        let until = Instant::now() + LAST_MOMENT;
+        while matches!(miner.child.try_wait(), Ok(None)) {
+            if Instant::now() > until {
+                let message = "the miner has closed its output and goes on, so it was ended";
+                return Err(Failure::new("miner_failed", message));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let status = miner.child.wait();
         if stopped && status.as_ref().is_ok_and(|status| status.success()) {
             return Ok(End::Count);
