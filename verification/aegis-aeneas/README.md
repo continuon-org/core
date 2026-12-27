@@ -31,7 +31,7 @@ The `Aegis Limits Proof` job ([`aegis-aeneas.yml`](../../.github/workflows/aegis
 
 ## Does it notice mistakes?
 
-We planted 18 mistakes in the Rust, one at a time: windows of the wrong length, `<` for `<=`, the later clock instead of the earlier one, voided approvals or this same payment counted, limits mixed up, and parts of the hold's conditions left out. The proofs refused all 18 and accepted the unchanged code. The crate's own tests noticed 16. They missed a hold record for one limit that covers every other limit too, and earlier approvals cut to 32 bits, which first matters above about 43 BTC. `limits.rs` now has a test for each.
+We planted 18 mistakes in the Rust, one at a time: windows of the wrong length, `<` for `<=`, the later clock instead of the earlier one, voided approvals or this same payment counted, limits mixed up, and parts of the hold's conditions left out. The proofs refused all 18 and accepted the unchanged code. The crate's own tests noticed 16. They missed a hold record for one limit that covers every other limit too, and earlier approvals cut to 32 bits, which first matters above about 43 BTC. `limits.rs` now has a test for each. The proof takes the caller's function as given, so that function needs a test of its own: `a_hold_for_other_limits_covers_no_payee_limit` in `lean_vectors.rs` checks the one that tells a payee's limits apart.
 
 ## Run it
 

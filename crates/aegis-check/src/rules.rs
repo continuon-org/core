@@ -14,8 +14,8 @@
 //! Lean counterpart. They expose `locate`, `classify`, `funding`, per-output
 //! cooling-off end times, per-payee cap totals, each finding's position and the
 //! §5.6 release time for the summary (§6), the Relay rebuild (§3.1) and the
-//! refused-payment report (§7.1). `clocks` and
-//! `synced_within` (before `clock`) name the clock comparisons the Lean rules
+//! refused-payment report (§7.1). `clocks` (in
+//! `limits.rs`) and `synced_within` (before `clock`) name the clock comparisons the Lean rules
 //! write inline; [`crate::time`] holds the only two ways to combine the clocks.
 //! The funding evidence functions (`trusted`, `claimed`, `allTaproot`,
 //! `funding`) sit in a private module. `funding` returns `Established` in

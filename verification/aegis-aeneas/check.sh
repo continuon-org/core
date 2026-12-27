@@ -51,6 +51,7 @@ lake exe axioms
 echo "=== Checking every module with the kernel ==="
 # lake build accepts a theorem that was added without the kernel's check. leanchecker does not. It
 # fails on more than one module at a time.
-for file in AegisAeneas/*.lean; do
-  lake env leanchecker "AegisAeneas.$(basename "$file" .lean)"
+# Axioms.lean refuses a declaration in any other module.
+for module in Generated LimitsSpec Proofs Refutations; do
+  lake env leanchecker "AegisAeneas.$module"
 done

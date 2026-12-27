@@ -42,6 +42,10 @@ def claims : List Claim := [
   ⟨`AegisAeneas.broken_limits_refuted, `AegisAeneas.BrokenLimitsRefutedStmt,
     [condition `BrokenLimitsMatchesFor]⟩]
 
+/-- The modules that may declare anything. A new one must be added here and in check.sh. -/
+def checked : List Name := [`AegisAeneas.Generated, `AegisAeneas.LimitsSpec, `AegisAeneas.Proofs,
+  `AegisAeneas.Refutations]
+
 /-- The locked rules that the conditions compare with. -/
 def rules : List ((Name × Name) × List (Name × Name)) := [
   (condition `WindowTotalMatchesFor, [rule `Aegis.Checker.windowTotal]),
@@ -100,8 +104,8 @@ def main : IO UInt32 := do
   -- Read each module by itself: when two modules have the same theorem, `env` keeps only one proof.
   for (mod, data) in env.header.moduleNames.zip env.header.moduleData do
     if mod.getRoot == `AegisAeneas then
-      -- check.sh gives only the files directly in AegisAeneas/ to leanchecker.
-      if mod.getNumParts != 2 && !data.constants.isEmpty then
+      -- check.sh gives only these modules to leanchecker.
+      if !checked.contains mod && !data.constants.isEmpty then
         errors := s!"{mod} may not declare anything" :: errors
       for info in data.constants do
         if info.getUsedConstantsAsSet.contains ``sorryAx then
