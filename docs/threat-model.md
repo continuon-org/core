@@ -15,7 +15,7 @@
 
 | Directory | What it is | Threats |
 | --- | --- | --- |
-| `crates/core-types` | Candidate consensus rules | Covered: §2 to §5 (A1, A2, A4, A5) |
+| `crates/core-types` | Consensus rules | Covered: §2 to §5 (A1, A2, A4, A5) |
 | `crates/node` | Block storage, block rules, waiting transactions, network | Covered: §2 to §5 (A1 to A5, P1, P2, P9, P10) |
 | `crates/node-cli`, `crates/devnet` | `pqr-node` and a local test network | Covered: §4 (P1, P2, P3, P8) |
 | `crates/node-rpc` | Interface for programs on the same computer | Covered: §4 (P3, P4, P9) |
@@ -106,7 +106,7 @@ Everything in a fork's pull request is hostile: code, text, branch name, depende
 | **P8** | **Someone who gives a node false launch values,** to start it on another chain | The node derives the first block itself and stops if its ID is not the expected one, which finds a mistake in the launch file | It does not find a false file, because the expected ID is in the same file. Until a release carries the ID, people have to compare it with each other. The node does not check the Bitcoin and drand values: that takes [`launch.py`](../tools/genesis-beacon/LAUNCH.md) and several independent sources |
 | **P9** | **A payer who takes a payment back,** by replacing it while it waits or by a reorganization | No program calls a payment final before it is in a block | Every waiting payment can be replaced ([`mempool.md`](./mempool.md) §4). A shop has to decide how many blocks to wait for. The node shows the work above a payment and gives no advice |
 | **P10** | **Someone who links payments to a person** or an internet address | Peers hear of a payment after random delays, and the order of announcements does not show who made it (OPEN-9) | All payments are public on the chain. How well the delays hide the payer from someone connected to many nodes is not measured. An observer of the plain connection (P2) sees which node sends what, and Tor is undecided (OPEN-10) |
-| **P11** | **A stranger who connects to a pool,** to push out its miners or use up the computer | Connections, time, message sizes and traffic have limits. A miner with a counted share in the last hour keeps its place ([`mining-pool-remote.md`](./mining-pool-remote.md) §§3, 4) | A large flood can fill the pool's line or keep new miners out, and after a restart all are new (§5 there). A little work from 32 addresses can hold all places. Untried over the internet |
+| **P11** | **A stranger who connects to a pool,** to push out its miners or use up the computer | Connections, time, message sizes and traffic have limits. A miner with a counted share in the last hour keeps its place ([`mining-pool-remote.md`](./mining-pool-remote.md) §§3, 4) | A large flood can fill the line or keep new miners out, and after a restart all are new (§5 there). A little work from 32 addresses can hold all places. Untried over the internet |
 
 ### Named threat: one farm gets the first chips (exclusive first-batch chip capture)
 
@@ -119,13 +119,13 @@ Everything in a fork's pull request is hostile: code, text, branch name, depende
 
 **What limits it.** Mainly open chip, FPGA and GPU designs before launch (#95). They help a second supplier, but not in a foundry's queue. `BLAKE3` keeps out chips for plain SHA3-256 coins, not chips for ours.
 
-**What remains.** Consensus cannot prevent or reliably detect this, because an operator can use many addresses. The coins exposed depend on the lead and the emission schedule (#126).
+**What remains.** Consensus cannot prevent or reliably detect this, because an operator can use many addresses. The coins exposed depend on the lead and on #126.
 
 ---
 
 ## 5. High-Priority Review Areas (What to Flag)
 
-These add to the lists in [`REVIEW.md`](../REVIEW.md) §4.
+Besides [`REVIEW.md`](../REVIEW.md) §4:
 
 ### Rust rules and cryptography
 

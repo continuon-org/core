@@ -1,15 +1,18 @@
 //! Replays `vectors/valid_block_vectors.json`, which
 //! `lean/consensus-rules/ExportValidBlockVectors.lean` computes from `ValidBlockSpec.lean`,
-//! against the rules of `core_types::block` and `core_types::spend` joined here.
+//! against `core_types::chain_rules`, which joins the rules of `core_types::block` and
+//! `core_types::spend` for the node.
 //!
-//! The crate has no function for a whole block yet, so [`connect`] is that join, for this test
-//! only. The rows use the toy hashes and signature of `ValidBlockVectors.lean`, so they test the
-//! rules and how they are joined, never the primitives.
+//! [`ask`] puts its questions as the block store does. The answers give no reason, so [`connect`]
+//! joins the same rules here and checks why a block is invalid. The rows use the toy hashes and
+//! signature of `ValidBlockVectors.lean`, so they test the rules and how they are joined, never the
+//! primitives.
 
 #[allow(dead_code)]
 mod support;
 
 use core_types::block::*;
+use core_types::chain_rules::{self, Ancestors, BlockLink};
 use core_types::chainwork::{block_work, ChainWork};
 use core_types::codec::{self, *};
 use core_types::spend::{connect_block, Coins, Env, Failure, SpendError, UtxoEntry};
@@ -49,7 +52,7 @@ fn toy_verify(
     signature[..32] == toy_hash(0xff, &data)
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 struct Utxo(HashMap<OutPoint, UtxoEntry>);
 
 impl Coins for Utxo {
@@ -64,8 +67,9 @@ impl Coins for Utxo {
     }
 }
 
-/// Every header from genesis to the tip, and the coins after the tip.
-#[derive(Debug, Clone, PartialEq)]
+/// Every header from genesis to the tip, and the coins after the tip. Without headers, the state
+/// before genesis.
+#[derive(Debug, Clone, PartialEq, Default)]
 struct State {
     headers: Vec<BlockHeader>,
     utxo: Utxo,
@@ -81,7 +85,55 @@ enum Fault {
     Spend(SpendError),
 }
 
-/// Lean `validBlock`.
+/// Work of the chain with these headers. Genesis adds nothing.
+fn work(headers: &[BlockHeader]) -> ChainWork {
+    headers.iter().skip(1).fold(ChainWork::ZERO, |sum, h| {
+        let target = core_types::asert::expand(h.n_bits.get()).unwrap();
+        sum.checked_add(&block_work(&target).unwrap()).unwrap()
+    })
+}
+
+/// Lean `validBlock`, or `validGenesis` before genesis, as `core_types::chain_rules` answers it.
+fn ask(genesis_id: Hash32, extra: &ExtraSigWeight, state: &State, bytes: &[u8]) -> Option<State> {
+    let link = chain_rules::link(&toy_hash, bytes)?;
+    let links: Vec<BlockLink> = state
+        .headers
+        .iter()
+        .map(|h| BlockLink {
+            id: codec::block_id(&toy_hash, h),
+            parent: h.prev_hash,
+            timestamp: h.timestamp.get(),
+            n_bits: h.n_bits.get(),
+        })
+        .collect();
+    let height = links.len() as u64;
+    let chain = links.first().map(|genesis| Ancestors {
+        height,
+        parent_work: work(&state.headers),
+        genesis: *genesis,
+        recent: &links[links.len().saturating_sub(11)..],
+    });
+    let total =
+        chain_rules::chain_work(&toy_hash, &toy_blake3, &genesis_id, chain.as_ref(), bytes)?;
+    let net = Env {
+        hash: toy_hash,
+        verify: toy_verify,
+        genesis_id,
+    };
+    let mut after = state.clone();
+    let Ok(valid) = chain_rules::connect(&net, extra, height, &mut after.utxo, bytes);
+    if !valid {
+        return None;
+    }
+    let header = Block::decode(bytes).unwrap().header;
+    assert_eq!(link.id, codec::block_id(&toy_hash, &header));
+    assert_eq!(link.parent, header.prev_hash);
+    after.headers.push(header);
+    assert_eq!(total, work(&after.headers));
+    Some(after)
+}
+
+/// Lean `validBlock`, with the reason why a block is invalid.
 fn connect(
     genesis_id: Hash32,
     extra: &ExtraSigWeight,
@@ -97,13 +149,9 @@ fn connect(
     };
     let height = state.headers.len() as u64;
     let timestamps: Vec<u64> = state.headers.iter().map(|h| h.timestamp.get()).collect();
-    let parent_work = state.headers[1..].iter().fold(ChainWork::ZERO, |sum, h| {
-        let target = core_types::asert::expand(h.n_bits.get()).unwrap();
-        sum.checked_add(&block_work(&target).unwrap()).unwrap()
-    });
     let context = HeaderContext {
         parent_id: codec::block_id(&toy_hash, parent),
-        parent_work,
+        parent_work: work(&state.headers),
         height,
         genesis_timestamp: genesis.timestamp.get(),
         genesis_n_bits: genesis.n_bits.get(),
@@ -126,17 +174,6 @@ fn connect(
     let mut headers = state.headers.clone();
     headers.push(block.header);
     Ok(State { headers, utxo })
-}
-
-/// Lean `validGenesis`.
-fn genesis(genesis_id: Hash32, bytes: &[u8]) -> Option<State> {
-    let block = read_block(&toy_hash, bytes).ok()?;
-    let valid = genesis_header_valid(&toy_hash, &genesis_id, &block.header)
-        && genesis_body_valid(block.txs.as_slice());
-    valid.then(|| State {
-        headers: vec![block.header],
-        utxo: Utxo(HashMap::new()),
-    })
 }
 
 fn int<T: std::str::FromStr<Err: std::fmt::Debug>>(j: &Json) -> T {
@@ -244,6 +281,8 @@ fn valid_blocks_match_lean() {
         } else {
             Err(reason(name))
         };
+        let got = ask(genesis_id, &extra, &before, &bytes);
+        assert_eq!(got.as_ref(), want.as_ref().ok(), "{name}");
         assert_eq!(connect(genesis_id, &extra, &before, &bytes), want, "{name}");
     }
 }
@@ -254,7 +293,12 @@ fn genesis_blocks_match_lean() {
     let rows = vectors.get("valid_genesis").arr();
     assert_eq!(rows.len(), 11);
     for row in rows {
-        let got = genesis(row.get("genesis_id").hash(), &row.get("block").bytes());
+        let got = ask(
+            row.get("genesis_id").hash(),
+            &ExtraSigWeight::TESTNET_V0,
+            &State::default(),
+            &row.get("block").bytes(),
+        );
         assert_eq!(
             got.is_some(),
             row.get("valid").bool(),
@@ -271,15 +315,17 @@ fn chains_match_lean() {
     let rows = vectors.get("valid_chains").arr();
     assert_eq!(rows.len(), 8);
     for row in rows {
-        let blocks: Vec<_> = row.get("blocks").arr().iter().map(Json::bytes).collect();
-        let got = blocks.split_first().and_then(|(first, rest)| {
-            rest.iter()
-                .try_fold(genesis(genesis_id, first)?, |state, bytes| {
-                    connect(genesis_id, &ExtraSigWeight::TESTNET_V0, &state, bytes).ok()
-                })
+        let mut blocks = row.get("blocks").arr().iter();
+        let end = blocks.try_fold(State::default(), |state, block| {
+            ask(
+                genesis_id,
+                &ExtraSigWeight::TESTNET_V0,
+                &state,
+                &block.bytes(),
+            )
         });
         assert_eq!(
-            got.is_some(),
+            end.is_some_and(|state| !state.headers.is_empty()),
             row.get("valid").bool(),
             "{}",
             row.get("name").str()

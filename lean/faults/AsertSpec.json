@@ -4,7 +4,8 @@
   "ConsensusRules.AsertProofs"
  ],
  "vectors": {
-  "export-vectors": "vectors/asert_vectors.json"
+  "export-vectors": "vectors/asert_vectors.json",
+  "export-template-vectors": "vectors/template_vectors.json"
  },
  "faults": [
   {
