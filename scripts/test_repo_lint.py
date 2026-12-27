@@ -1511,6 +1511,22 @@ class RepoLintTests(unittest.TestCase):
             l007 = [f for f in repo_lint.run_lints(root, True, root) if f.rule == "L007"]
             self.assertTrue(l007, "Expected L007 to reject divergent Lean toolchain versions across lean/ packages")
 
+    def test_l011_accepts_the_lint_script_for_a_rule_id(self) -> None:
+        # Main's copy of the lint does not know a new rule ID yet, so the first lesson cites the script.
+        lid = repo_lint.RULE_LESSONS["L012"]
+        for checks, clean in ((["scripts/repo_lint.py"], True), (["L012"], True), (["L001"], False), (["scripts/other.py"], False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _scaffold_valid_repo(root)
+                for name in ("repo_lint.py", "other.py"):
+                    (root / "scripts").mkdir(exist_ok=True)
+                    (root / "scripts" / name).write_text("pass\n", encoding="utf-8")
+                path = root / "lessons" / "entries" / f"{lid}.json"
+                data = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(json.dumps(data | {"checks": checks}), encoding="utf-8")
+                found = [f.message for f in repo_lint.check_lessons_register(root, root) if "must include" in f.message]
+                self.assertEqual(not found, clean, (checks, found))
+
     def test_l011_rejects_directory_as_executable_lesson_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -1907,18 +1923,45 @@ mod tests { fn t() { let _ = -1i64 as u64; } }
         self.assertEqual(self.lint("fn f(x: i64) { let _ = x as u64; }\n", "crates/core-types/src/lib.rs", kotlin=False), [])
 
     def test_refuses_another_meaning_of_an_allowed_type(self):
-        for line in ("type JavaTime = jlong;", "pub struct JavaTime(pub i64);", "type jint = i64;", "use jni::sys::jlong as JavaTime;", "pub use jni::{sys::{jboolean, jlong as\n jint}};"):
+        for line in ("type JavaTime = jlong;", "pub struct JavaTime(pub i64);", "type jint = i64;", "use jni::sys::jlong as JavaTime;", "pub use jni::{sys::{\n jboolean, jlong as\n jint}};"):
             self.assertTrue(self.lint(self.GOOD + line), line)
             # Another file, without exports, can hand the wrong type to the exports.
             self.assertEqual(len(self.lint(line, "crates/aegis-jni/src/types.rs", kotlin=False)), 1, line)
         self.assertEqual(self.lint("use a::b as c; fn f(x: i64) -> jint { x as jint }", "crates/aegis-jni/src/types.rs", kotlin=False), [])
 
-    def test_refuses_an_unchecked_cast_where_the_time_is_read(self):
+    def test_accepts_renames_in_imports_beside_exports(self):
+        for line in ("use std::fmt::Result as FmtResult;", "pub(crate) use a::{b as c, d::{self as e}};", "use Trait as _;"):
+            self.assertEqual(self.lint(self.GOOD + line), [], line)
+        for line in ("use a::b; fn f(x: i64) -> u64 { x as u64 }", "fn f<'a>(x: &'a i64) -> impl Sized + use<'a> { *x as u64 }"):
+            self.assertEqual(len(self.lint(self.GOOD + line)), 1, line)
+
+    def test_reads_a_source_folder_named_target(self):
+        bad = self.GOOD.replace("now: JavaTime", "now: jlong")
+        self.assertEqual(len(self.lint(bad, "crates/aegis-jni/src/target/mod.rs", kotlin=False)), 1)
+        self.assertEqual(self.lint(bad, "crates/aegis-jni/target/debug/build/x/out/src/a.rs", kotlin=False), [])
+
+    def test_accepts_a_callback_for_a_c_library(self):
+        callback = 'use a::b as c;\nextern "C" fn compare(a: *const i32, b: *const i32) -> i32 { (a as usize - b as usize) as i32 }\n'
+        self.assertEqual(self.lint(callback, "crates/core-types/src/sort.rs", kotlin=False), [])
+        # A file that names Java or JNI, or a macro that names the function, may be an export.
+        for text in (callback + "use jni::JNIEnv;", callback.replace("compare", "Java_x_Native_f"), callback.replace("compare", "$name")):
+            self.assertTrue(self.lint(text, "crates/core-types/src/sort.rs", kotlin=False), text)
+
+    def test_refuses_any_change_where_the_time_is_read(self):
         text = (REPO_ROOT / repo_lint.JAVA_TIME).read_text(encoding="utf-8")
         self.assertEqual(self.lint(text, repo_lint.JAVA_TIME, kotlin=False), [])
-        for unchecked in ("Some(self.0 as u64)", "Some(self.0.cast_unsigned())"):
-            bad = text.replace("u64::try_from(self.0).ok()", unchecked)
-            self.assertEqual(len(self.lint(bad, repo_lint.JAVA_TIME, kotlin=False)), 1, unchecked)
+        self.assertEqual(self.lint(text.replace("impl JavaTime", "// Why.\n\nimpl  JavaTime"), repo_lint.JAVA_TIME, kotlin=False), [])
+        read = "u64::try_from(self.0).ok()"
+        for old, new in (
+            (read, "Some(self.0 as u64)"),
+            (read, "Some(self.0.cast_unsigned())"),
+            (read, "Some(u64::from_le_bytes(self.0.to_le_bytes()))"),
+            (read, "Some(self.0.unsigned_abs())"),
+            ("JavaTime(jlong)", "JavaTime(pub jlong)"),
+            ("Clone, Copy", "Clone, Copy, Debug"),
+        ):
+            self.assertIn(old, text)
+            self.assertEqual(len(self.lint(text.replace(old, new), repo_lint.JAVA_TIME, kotlin=False)), 1, new)
 
     def test_fails_when_it_cannot_see_the_exports(self):
         self.assertEqual(len(self.lint("fn f() {}\n")), 1)
