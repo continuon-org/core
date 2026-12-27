@@ -38,7 +38,7 @@ No phase has a date yet, because nobody has estimated the rest of `crates/node`.
 | BLAKE3 inner PoW hash, §8(b) | #86 | #327, #335 (merged) | Done: pinned pure-Rust `blake3`, the designers' vectors, and differential tests against a second implementation, including exact 144 B headers. The `0x07`/`0x08` PoW wrapper is separate §8(a) logic, in `CodecSpec` (`PowBindsStmt`) | — | — |
 | SLH-DSA-SHA2-128s and SHAKE-128s, §8(b) | #85 (closed) | #135 (merged) | Meets the conditions: pinned `slh-dsa` and `fips205`, NIST ACVP demo vectors, and differential tests on valid and malformed inputs. `scheme_id` dispatch and message encoding are separate §8(a) logic | — | — |
 
-Supporting gate work on `main`: locked theorem types are bound to their statements in the G2 packages (#288), `lean/aegis-checker` also fails on a statement with no audited refutation (#320), the Lean multi-checker replay (#265, #83) blocks a merge, and the specs, `Axioms.lean`, lakefile, manifest and toolchain of every package under `lean/` are G1-locked with the scripts that check them (#266). Still open: the refutation check for the other packages (#294).
+Supporting gate work on `main`: locked theorem types are bound to their statements in the G2 packages (#288), each of them also fails on a statement with no audited refutation (#320, #294), the Lean multi-checker replay (#265, #83) blocks a merge, and the specs, `Axioms.lean`, lakefile, manifest and toolchain of every Lean package are G1-locked with the scripts that check them (#266).
 
 ## 2. Node, genesis and Testnet v0 launch
 
@@ -176,6 +176,19 @@ These are research goals, not promises. None delays Testnet v0 or Mainnet, and n
 | H2 | **Pay for a proof.** An agent solves a problem, proves it without revealing the answer, and is paid when it reveals it | Research (#184). The planned `0x03` coin can hold the payment. The buyer still has to come back once to fund it | A working trade on a test network: one Lean theorem, one buyer, one seller, with each side trying to cheat |
 | H3 | **Check the whole chain from one small proof**, so that an agent with little memory can verify supply and payments itself | Research (#104, #157) | One measured proof over real testnet blocks, stating exactly what it leaves out |
 | H4 | **An agent that can spend, but only within its owner's limits**, enforced by keys and not by the agent's good behaviour | The planned `0x01` shared-custody coin is the base (#105). Limits on amounts would come from a co-signer the owner controls | A test wallet that a hostile prompt cannot push past its limit |
+
+**What H1 could be used for.** These examples show what the research is for. They are not planned products. In each one, the receiver is named when the lock is made.
+
+| Use | What opens it | Limits |
+| --- | --- | --- |
+| **A reward that a proof releases.** Money is locked for a named research team | The team has a valid proof of the theorem | It is not an open bounty, because an unknown solver cannot be named. The payer does not automatically get to read the proof |
+| **A sale that finishes itself.** An agent sells data and goes offline, and the buyer's copy opens later | A payment made for this sale, for example to an address used only once, has a stated amount of work above it | The copy must also be locked to the buyer's own key, because everyone can see the payment. One faked chain could open many sales at once, and buyers can be invented. So all the sales it could open together must be worth much less than it costs to fake that work, and a seller who is offline cannot know that total. It shows that the buyer paid, not that the data is good |
+| **A promise with money behind it.** A software maker locks money for a named customer | The customer has a proof that one exact version of a program breaks a promise written as mathematics | It shows that the program can fail, not that the customer lost anything. If someone else finds the flaw, the customer needs the proof from them |
+
+- **Two keys.** Whoever makes a lock knows the secret inside it. So in the first and third uses the coin also needs a key that only the receiver holds, and it can return to the payer after a wait. The planned `0x01` and `0x03` coins (#105) could each express this. If neither is admitted before the freeze, these two uses need another design.
+- **A lock that can be checked.** The receiver cannot see whether the lock holds the right secret. A dishonest maker could lock something useless, and in the first and third uses take the coin back after the wait. So the maker must also prove, without revealing the secret, that the lock contains it. Until such a proof exists, the receiver has to trust the maker.
+- **Only provable facts.** The lock can check a calculation. An event in the outside world still needs someone trusted to report it.
+- **A stronger lock than the basic one.** The basic security definition of witness encryption protects the secret only while the statement is false. A theorem can be true before anyone has proved it, so these uses need the stronger, extractable kind. That is harder to get: PQ-WOMBAT, for example, does not claim it.
 
 **How research becomes real**
 

@@ -10,8 +10,10 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import tomllib
+import unicodedata
 
 
 CODE_ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +51,7 @@ RULE_LESSONS = {
     "L007": "L007",
     "L010": "L010",
     "L011": "L011",
+    "L012": "L-261225-4v9b",
 }
 
 L001_RE = re.compile(r"\bdebug_assert(?:_eq|_ne)?\s*!")
@@ -122,7 +125,14 @@ JNI_HANDLE_NAMES = frozenset({"h", "app"})
 JNI_EXPORT_RE = re.compile(r"\bextern\b\s*fn\s+([^\s(<]+)")
 JNI_CAST_RE = re.compile(r"\b(?:as\b(?!\s*(?:\*\s*(?:mut|const)\b|jlong\b))\s*\S+|cast_unsigned\b)")
 JNI_REDEFINED_RE = re.compile(r"\b(?:type|struct|enum|union|use\b[^;]*\bas)\s+(JavaTime|jint|jboolean)\b")
+# Renames in a `use` are no casts. The characters leave out `<` and `(`, so `impl Trait + use<'a>` is not taken for one.
+JNI_IMPORT_RE = re.compile(r"\buse\s[\w\s:,{}*$#]*;")
 JAVA_TIME = "crates/aegis-jni/src/java_time.rs"
+# All the code of that file, with single spaces: the one place that reads the sign of a Java time.
+JAVA_TIME_CODE = (
+    "use jni::sys::jlong; #[repr(transparent)] #[derive(Clone, Copy)] pub struct JavaTime(jlong); "
+    "impl JavaTime { pub fn seconds(self) -> Option<u64> { u64::try_from(self.0).ok() } }"
+)
 KOTLIN_NATIVE = "aegis/android/app/src/main/java/org/continuon/aegis/Native.kt"
 
 L005_PATTERNS = [
@@ -1073,8 +1083,12 @@ def _walk_contained_files(
     *,
     suffix: str | None = None,
     prune_dirs: set[str] | None = None,
+    keep_under: str | None = None,
 ) -> tuple[list[Path], list[LintFinding]]:
-    """Walk base_dir without following symlinks, flagging unexpected symlinked dirs or files."""
+    """Walk base_dir without following symlinks, flagging unexpected symlinked dirs or files.
+
+    A directory named in prune_dirs is skipped, unless it lies in one named keep_under.
+    """
     ok, findings = _validate_contained_dir(files_root, base_dir, rule)
     if not ok:
         return [], findings
@@ -1085,8 +1099,9 @@ def _walk_contained_files(
         dirnames.sort()
         kept_dirs: list[str] = []
         cur_dir = Path(dirpath)
+        may_prune = keep_under not in cur_dir.relative_to(base_dir).parts
         for d in dirnames:
-            if d in pruned:
+            if may_prune and d in pruned:
                 continue
             d_path = cur_dir / d
             if d_path.is_symlink():
@@ -2339,8 +2354,23 @@ def _jni_findings(rel: str, text: str) -> tuple[int, list[LintFinding]]:
     """The number of Java exports in one Rust file, and what is wrong with the numbers they take."""
     prod = extract_rust_prod_code(text)
     findings: list[LintFinding] = []
+    if rel == JAVA_TIME:
+        if " ".join(prod.split()) != JAVA_TIME_CODE:
+            findings.append(
+                LintFinding(
+                    "L012",
+                    rel,
+                    0,
+                    "The code that reads the sign of a Java time has changed. If a negative time still gives None in every "
+                    "case, change JAVA_TIME_CODE in scripts/repo_lint.py with it.",
+                )
+            )
+        return 0, findings
+    names_java = re.search(r"jni|java", prod, re.IGNORECASE) is not None
     exports = 0
     for m in JNI_EXPORT_RE.finditer(prod):
+        if not names_java and re.fullmatch(r"\w+", m.group(1)):
+            continue  # A callback for a C library: the file never names Java or JNI.
         exports += 1
         line = _line_number_at(prod, m.start())
         open_idx = _skip_rust_generics(prod, m.end())
@@ -2362,13 +2392,13 @@ def _jni_findings(rel: str, text: str) -> tuple[int, list[LintFinding]]:
                     "which makes the caller check for a negative number, and name a handle h or app.",
                 )
             )
-    if rel != JAVA_TIME:
-        for m in JNI_REDEFINED_RE.finditer(prod):
-            findings.append(
-                LintFinding("L012", rel, _line_number_at(prod, m.start()), f"'{m.group(1)}' may not be defined again outside {JAVA_TIME}.")
-            )
-    if exports or rel == JAVA_TIME:
-        for m in JNI_CAST_RE.finditer(prod):
+    for m in JNI_REDEFINED_RE.finditer(prod):
+        findings.append(
+            LintFinding("L012", rel, _line_number_at(prod, m.start()), f"'{m.group(1)}' may not be defined again outside {JAVA_TIME}.")
+        )
+    if exports:
+        body = JNI_IMPORT_RE.sub(lambda m: re.sub(r"\S", " ", m.group(0)), prod)
+        for m in JNI_CAST_RE.finditer(body):
             findings.append(
                 LintFinding(
                     "L012",
@@ -2397,7 +2427,7 @@ def check_jni_numbers(files_root: Path) -> list[LintFinding]:
     exports = 0
     crates = root / "crates"
     if os.path.lexists(crates):
-        files, walk_findings = _walk_contained_files(root, crates, "L012", suffix=".rs", prune_dirs={"target"})
+        files, walk_findings = _walk_contained_files(root, crates, "L012", suffix=".rs", prune_dirs={"target"}, keep_under="src")
         findings.extend(walk_findings)
         for path in files:
             text, read_finding = _read_contained_regular_text(root, path, "L012")
@@ -2743,6 +2773,109 @@ def check_skills_and_bridge(files_root: Path) -> list[LintFinding]:
     return findings
 
 
+# Published by others and checked by its SHA-256, so its CRLF line ends stay.
+CRLF_FILES = frozenset({"crates/aegis-check/tests/data/bip340_test_vectors.csv"})
+# Formats that are not text. Such a file passes only if it is not valid UTF-8 either.
+BINARY_SUFFIXES = (".gif", ".ico", ".jpeg", ".jpg", ".pdf", ".png", ".webp", ".woff2")
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp", "Zs"})
+# Letters and marks that show nothing (Unicode's Default_Ignorable_Code_Point), and the blank U+2800.
+INVISIBLE_RE = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
+    "\U000e0000-\U000e0fff]"
+)
+# U+FE0F shows a symbol (category So or one of these twelve), or a key such as 1 in a box, as an emoji.
+EMOJI_OUTSIDE_SO = "\u203c\u2049\u2139\u2194\u2934\u2935\u25fb\u25fc\u25fd\u25fe\u3030\u303d"
+EMOJI_RE = re.compile("([^\x00-\x7f\u2800])\ufe0f|[0-9#*]\ufe0f\u20e3")
+PYTHON_SUFFIXES = (".py", ".pyi", ".pyw")
+# Python reads such a file in another encoding than every check does (PEP 263).
+PYTHON_CODING_RE = re.compile(r"(?:[^\n]*\n)?[ \t]*#[^\n]*coding[:=][ \t]*[-\w.]")
+
+
+def _files_to_read(root: Path) -> list[Path]:
+    """Every file that git tracks or would add, or without a git checkout every file but build output."""
+    if os.path.lexists(root / ".git"):
+        command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        listed = subprocess.run(command, capture_output=True, check=True).stdout
+        paths = {root / os.fsdecode(name) for name in listed.split(b"\0") if name}
+    else:
+        paths = set()
+        for folder, folders, names in os.walk(root):
+            folders[:] = [d for d in folders if d not in {".lake", "__pycache__", "node_modules", "target"}]
+            paths.update(Path(folder, name) for name in names)
+    return sorted(paths)
+
+
+def _hidden_characters(text: str) -> dict[str, int]:
+    """Where each refused character first stands in text."""
+
+    def blank_emoji(match: re.Match[str]) -> str:
+        symbol = match.group(1) is None or unicodedata.category(match.group(1)) == "So" or match.group(1) in EMOJI_OUTSIDE_SO
+        return "x" * len(match.group()) if symbol else match.group()
+
+    text = EMOJI_RE.sub(blank_emoji, text)
+    hidden = (c for c in set(text) if unicodedata.category(c) in HIDDEN_CATEGORIES or INVISIBLE_RE.match(c))
+    return {c: text.index(c) for c in sorted(hidden) if c != " "}
+
+
+def _is_python(rel: str, text: str) -> bool:
+    return rel.endswith(PYTHON_SUFFIXES) or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
+
+
+def check_text_characters(files_root: Path) -> list[LintFinding]:
+    """TEXT: no character that two programs can read differently (#733).
+
+    Python ends a line at a lone carriage return and Rust, bash and Lean do not, so one line can be
+    a comment for a check and code for the program. The only control character or space allowed
+    in a text file is a tab, a line feed or a plain space. Characters that show nothing or change
+    the direction of the text are refused too, and in file names a tab and a line feed as well.
+    CRLF_FILES may have CRLF line ends.
+    """
+    root = files_root.resolve()
+    try:
+        paths = _files_to_read(root)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return [LintFinding("TEXT", ".", 0, f"Cannot list the files that git tracks: {exc}")]
+    findings: list[LintFinding] = []
+    for path in paths:
+        rel = path.relative_to(root).as_posix()
+        if _hidden_characters(rel):
+            findings.append(LintFinding("TEXT", ascii(rel), 0, "The file's name contains a hidden character."))
+        if path.is_symlink():
+            # The file behind it is judged by its own name, so an encoding declaration could hide there.
+            if rel.endswith(PYTHON_SUFFIXES):
+                findings.append(LintFinding("TEXT", rel, 0, "A Python file must not be a link."))
+            continue
+        data, read_finding = _read_contained_regular_bytes(root, path, "TEXT")
+        if read_finding is not None:
+            findings.append(read_finding)
+        if data is None:
+            continue
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if not rel.endswith(BINARY_SUFFIXES):
+                findings.append(LintFinding("TEXT", rel, data.count(b"\n", 0, exc.start) + 1, "Not valid UTF-8."))
+            continue
+        if rel in CRLF_FILES:
+            text = text.replace("\r\n", "\n")
+        if _is_python(rel, text) and PYTHON_CODING_RE.match(text):
+            findings.append(LintFinding("TEXT", rel, 1, "Remove the encoding declaration. Python reads UTF-8 without it."))
+        bad = {c: place for c, place in _hidden_characters(text).items() if c not in "\t\n"}
+        if bad:
+            first = min(bad.values())
+            names = ", ".join(f"U+{ord(c):04X}" for c in bad)
+            findings.append(
+                LintFinding(
+                    "TEXT",
+                    rel,
+                    text.count("\n", 0, first) + 1,
+                    f"Contains {names}, which programs or people can read differently. Use LF line ends and plain "
+                    "spaces, and write such a character as an escape.",
+                )
+            )
+    return findings
+
+
 def _load_trusted_leaderboard_module(code_root: Path):
     """Load generate_leaderboard.py strictly from CODE_ROOT (never from untrusted FILES_ROOT)."""
     gen_path = code_root / "scripts" / "generate_leaderboard.py"
@@ -3082,13 +3215,14 @@ def check_lessons_register(files_root: Path, code_root: Path = CODE_ROOT) -> lis
             )
             continue
         checks = entry.get("checks")
-        if not isinstance(checks, list) or rule_id not in checks:
+        # A new rule cites this script: CI also runs main's copy, which refuses a rule ID it does not know yet.
+        if not isinstance(checks, list) or not {rule_id, "scripts/repo_lint.py"}.intersection(c for c in checks if isinstance(c, str)):
             findings.append(
                 LintFinding(
                     "L011",
                     f"lessons/entries/{target_lid}.json",
                     0,
-                    f"Lesson '{target_lid}' must include '{rule_id}' in its 'checks' list.",
+                    f"Lesson '{target_lid}' must include '{rule_id}' or 'scripts/repo_lint.py' in its 'checks' list.",
                 )
             )
 
@@ -3620,6 +3754,131 @@ def check_discovery_manifests(files_root: Path) -> list[LintFinding]:
     return findings
 
 
+THREAT_MODEL_PATH = "docs/threat-model.md"
+THREAT_MODEL_HEADING = "### Every program, and where it is covered"
+# Each directory inside these needs a row of its own. Every other top-level directory needs one row.
+THREAT_MODEL_SPLIT_DIRS = ("aegis", "crates", "hardware", "tools")
+THREAT_MODEL_IGNORED_DIRS = frozenset({"__pycache__", "node_modules", "target"})
+# An attacker of the page counts only if its row says something about it.
+THREAT_MODEL_ATTACKER_RE = re.compile(r"^\| \*\*([AP]\d+)\*\* \|.*\w", flags=re.MULTILINE)
+THREAT_MODEL_UNFINISHED_RE = re.compile(r"\b(?:TODO|TBD|FIXME)\b", flags=re.IGNORECASE)
+
+
+def _threat_model_status_ok(status: str, paths: list[str]) -> bool:
+    """"Covered:" names an attacker (A1, P1), or for Aegis its own model. "Out of scope:" gives a
+    reason of at least three words."""
+    if status.startswith("Covered: "):
+        aegis = "Aegis model" in status and all("aegis" in path for path in paths)
+        return aegis or re.search(r"\b[AP]\d+\b", status) is not None
+    prefix, reason = status[:14], status[14:]
+    return prefix == "Out of scope: " and sum(bool(re.search(r"\w", w)) for w in reason.split()) >= 3
+
+
+def _threat_model_dirs(root_resolved: Path) -> list[str]:
+    """Directories that need a row in the threat model.
+
+    Hidden directories hold tool settings and need none, except `.github`, whose workflows run
+    code. A directory without any file is ignored: git does not track it, so it is only left over
+    from another branch.
+    """
+
+    def children(rel: str) -> list[str]:
+        found = []
+        for name in sorted(os.listdir(root_resolved / rel)):
+            path = root_resolved / rel / name
+            if name in THREAT_MODEL_IGNORED_DIRS or (name.startswith(".") and name != ".github"):
+                continue
+            if path.is_dir() and not path.is_symlink() and holds_a_file(path):
+                found.append(f"{rel}/{name}" if rel else name)
+        return found
+
+    def holds_a_file(path: Path) -> bool:
+        for _, dirnames, filenames in os.walk(path):
+            if filenames:
+                return True
+            dirnames[:] = [d for d in dirnames if d not in THREAT_MODEL_IGNORED_DIRS]
+        return False
+
+    needed: list[str] = []
+    for top in children(""):
+        needed.extend(children(top) if top in THREAT_MODEL_SPLIT_DIRS else [top])
+    return needed
+
+
+def check_threat_model(files_root: Path) -> list[LintFinding]:
+    """Every program has a row in the threat model, and every row names a directory that exists.
+
+    This shows that a program is listed, not that what the page says about it is right.
+    """
+    root_resolved = files_root.resolve()
+    doc = root_resolved / THREAT_MODEL_PATH
+
+    def finding(line: int, message: str) -> LintFinding:
+        return LintFinding("THREATS", THREAT_MODEL_PATH, line, message)
+
+    text, read_finding = _read_contained_regular_text(root_resolved, doc, "THREATS")
+    if read_finding is not None:
+        return [read_finding]
+    if text is None:
+        return [finding(0, "Missing required threat model.")]
+    # A row in a comment is not on the page. Blank it, and keep the line numbers.
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m.group().count("\n"), text, flags=re.DOTALL)
+    attackers = set(THREAT_MODEL_ATTACKER_RE.findall(visible))
+    lines = visible.split("\n")
+    if lines.count(THREAT_MODEL_HEADING) != 1:
+        return [finding(0, f"Expected the heading '{THREAT_MODEL_HEADING}' exactly once.")]
+
+    findings = _validate_markdown_links(root_resolved, doc, "THREATS", preloaded_text=text)
+    needed = _threat_model_dirs(root_resolved)
+    listed: dict[str, int] = {}
+    start = lines.index(THREAT_MODEL_HEADING) + 1
+    rows = 0
+    for number, line in enumerate(lines[start:], start + 1):
+        if line.startswith("#"):
+            break
+        if not line.startswith("|"):
+            continue
+        rows += 1
+        if rows <= 2:  # The table's head and the line under it.
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        paths = re.findall(r"`([^`]+)`", cells[0])
+        if len(cells) != 3 or not paths:
+            findings.append(finding(number, "A row needs three cells, with directories in backticks in the first."))
+            continue
+        if not re.search(r"\w", cells[1]):
+            findings.append(finding(number, "The second cell must say what it is."))
+        if THREAT_MODEL_UNFINISHED_RE.search(line):
+            findings.append(finding(number, "The row is not finished."))
+        if not _threat_model_status_ok(cells[2], paths):
+            findings.append(
+                finding(
+                    number,
+                    "The last cell must say 'Covered: <attackers, such as P3, or for Aegis code the Aegis model>' or "
+                    "'Out of scope: <why, in at least three words>'.",
+                )
+            )
+        for name in re.findall(r"\b[AP]\d+\b", cells[2]) if cells[2].startswith("Covered: ") else ():
+            if name not in attackers:
+                findings.append(finding(number, f"'{name}' is not an attacker with a filled row on this page."))
+        for path in paths:
+            if path in listed:
+                findings.append(finding(number, f"'{path}' is already listed in line {listed[path]}."))
+            elif path not in needed:
+                findings.append(finding(number, f"'{path}' is not a directory that needs a row. Remove it."))
+            listed.setdefault(path, number)
+    for path in needed:
+        if path not in listed:
+            findings.append(
+                finding(
+                    0,
+                    f"'{path}' has no row under '{THREAT_MODEL_HEADING}'. Say who might attack it and "
+                    "where that is covered, or why it is out of scope.",
+                )
+            )
+    return findings
+
+
 def run_lints(
     files_root: Path,
     skip_leaderboard: bool = False,
@@ -3630,9 +3889,11 @@ def run_lints(
     findings.extend(check_jni_numbers(files_root))
     findings.extend(check_lean_rules(files_root))
     findings.extend(check_skills_and_bridge(files_root))
+    findings.extend(check_text_characters(files_root))
     findings.extend(check_leaderboard_parity(files_root, code_root=code_root, skip_leaderboard=skip_leaderboard))
     findings.extend(check_lessons_register(files_root, code_root=code_root))
     findings.extend(check_discovery_manifests(files_root))
+    findings.extend(check_threat_model(files_root))
     return findings
 
 
@@ -3718,12 +3979,14 @@ def main(argv: list[str] | None = None) -> int:
         ("L012 (Numbers from Java are checked for their sign)", check_jni_numbers(files_root)),
         ("L005,L007 (Lean safety & Gate G2 package completeness)", check_lean_rules(files_root)),
         ("L006 (Skills portability, symlinks & CLAUDE.md bridge)", check_skills_and_bridge(files_root)),
+        ("TEXT (No hidden characters, odd line ends or other encodings in any file)", check_text_characters(files_root)),
         (
             "L010 (LEDGER.json & LEADERBOARD.md parity)",
             check_leaderboard_parity(files_root, code_root=CODE_ROOT, skip_leaderboard=skip_leaderboard),
         ),
         ("L011 (LESSONS.md, entries schema & lessons-kept)", check_lessons_register(files_root, code_root=CODE_ROOT)),
         ("DISCOVERY (Honest discovery manifests & cross-file parity)", check_discovery_manifests(files_root)),
+        ("THREATS (every program is in docs/threat-model.md)", check_threat_model(files_root)),
     ]
 
     all_findings: list[LintFinding] = []

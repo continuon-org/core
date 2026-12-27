@@ -221,7 +221,9 @@ fun main() {
     check(JSONObject(Native.appRemovePayee(h2, auth, "Alice", 1_800_000_000)).getString("result") == "ok", "remove payee with auth")
     check(JSONObject(Native.appView(h2, 1_800_000_000, 1_800_000_000)).getJSONArray("payees").length() == 0, "view shows payee removed")
     Native.appFree(h2)
-    check(Native.appOpen(auth.last!!.first, auth.last!!.third, -1, "one") == 0L && Native.lastError().contains("running time"), "a running time below 0 is refused")
+    for (t in listOf(-1L, Long.MIN_VALUE)) {
+        check(Native.appOpen(auth.last!!.first, auth.last!!.third, t, "one") == 0L && Native.lastError().contains("running time"), "a running time of $t is refused")
+    }
     check(Native.appOpen("{\"v\":9}".toByteArray(), null, 1_000, "one") == 0L && Native.lastError().isNotEmpty(), "bad config refused: ${Native.lastError()}")
     trezorSmoke()
     syncSmoke()

@@ -547,7 +547,7 @@ def clean_review(text: str) -> str:
     lines = [ln for ln in text.splitlines()
              if not re.match(r"^\s*(Reviewer|Commit Reviewed)\s*:", ln, re.I)]
     text = "\n".join(lines).strip()
-    # The counter reads the first Verdict line, so exactly one may appear.
+    # Verdict lines that disagree make the counter block, so exactly one may appear.
     verdicts = len(counter.VERDICT_LINE.findall(text))
     if verdicts != 1:
         raise ValueError(f"model output has {verdicts} 'Verdict: APPROVE|COMMENT|REQUEST CHANGES' lines, not one")

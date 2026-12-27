@@ -105,6 +105,20 @@ jobs:
           python3 -I scripts/repo_lint.py --verbose
           python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
+      - name: Run the tests under tools/
+        working-directory: pr
+        run: |
+          set -euo pipefail
+          # Four files at once. A failing file prints all its output, and xargs then fails the step.
+          printf '%s\0' tools/*/test_*.py | xargs -0 -P 4 -n 1 bash -c '
+            cd "$(dirname "$1")"
+            if out=$(python3 -m unittest -v "$(basename "$1" .py)" 2>&1); then
+              echo "$1: $(tail -n 1 <<< "$out")"
+            else
+              printf "::error file=%s::the tests fail\n%s\n" "$1" "$out"
+              exit 1
+            fi' _
+
   g0-license-audit:
     name: "G0: License Audit (cargo-deny)"
     runs-on: ubuntu-latest

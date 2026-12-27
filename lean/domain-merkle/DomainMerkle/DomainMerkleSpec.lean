@@ -194,16 +194,15 @@ abbrev BindingCollision (H : UInt8 → List UInt8 → Digest) (leaves : List (Li
 
 /-! ## Normative statements
 
-The four propositions below, and `CrossDepthSoundnessStmt` after them,
-are the normative claims of this specification. They live in this file — the file the G1 spec-lock
+The `XStmt` propositions below are the normative claims of this specification. They live in this file — the file the G1 spec-lock
 covers — so that weakening any of them trips the lock; only their
 proofs live in `DomainMerkleProofs.lean` (`completeness_stmt`,
 `soundness_stmt`, `binding_stmt`, `padding_stmt`,
-`cross_depth_soundness_stmt`). Each `XStmt` is
+`sibling_length_stmt`, `cross_depth_soundness_stmt`). Each `XStmt` is
 a one-argument predicate `XFor` applied to `verify`, and G2 (`Axioms.lean`)
 requires an audited theorem `¬ XFor broken` for another verifier, so no
 statement here can hold for every verifier (`L-261216-qzii`). Each one holds
-for every hash `H` and takes the hash contract `(∀ t data, (H t data).length = 32)` as an
+for every hash `H`, and all but `SiblingLengthStmt` take the hash contract `(∀ t data, (H t data).length = 32)` as an
 explicit hypothesis; collision resistance is never assumed —
 soundness, binding and padding are stated as extraction of an
 explicit `CollisionWitness` tied to this opening and committed path. -/
@@ -265,6 +264,17 @@ def PaddingFor (verifier : Verifier) : Prop :=
 
 /-- `PaddingFor` holds for `verify`. -/
 def PaddingStmt : Prop := PaddingFor verify
+
+/-- **Sibling length.** No input verifies with a sibling that is not 32 bytes
+long. The collision statements do not need this check, so without this
+statement `verify` could lose it unnoticed. -/
+def SiblingLengthFor (verifier : Verifier) : Prop :=
+  ∀ (H : UInt8 → List UInt8 → Digest) (bytes : List UInt8) (i n : Nat)
+    (π : List Digest) (r s : Digest), s ∈ π → s.length ≠ 32 →
+    verifier H bytes i n π r = false
+
+/-- `SiblingLengthFor` holds for `verify`. -/
+def SiblingLengthStmt : Prop := SiblingLengthFor verify
 
 /-! ## Cross-depth openings
 
