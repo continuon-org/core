@@ -50,7 +50,7 @@ pub const COPY_NAME: &str = "pool-copy.jsonl";
 const NO_JOB: Duration = Duration::from_secs(60);
 
 /// How long a program on this computer waits for the pool.
-const WAIT: Duration = Duration::from_secs(30);
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
 
 const CONNECT: Duration = Duration::from_secs(10);
 const PING: Duration = Duration::from_secs(50);

@@ -9,7 +9,7 @@ pow_hash(header) = SHA3-256(0x07 ‖ BLAKE3(header) ‖ header[0..32] ‖ contex
 
 Each counter costs 3 BLAKE3 compressions and one Keccak-f[1600] permutation. The context leaves out only the nonce, so a new timestamp costs a new context. Rolling timestamps instead of counters therefore saves nothing while a permutation costs more than two compressions, which published GPU and ASIC rates put at 3 to 8.5.
 
-It is the GPU part of [#95](https://github.com/continuon-org/core/issues/95), licensed `MIT OR Apache-2.0` like the rest of the repository. It is written from the BLAKE3 paper and FIPS 202, and contains no code from another miner or hash library. It is not a miner yet: there is no node to fetch work from and nothing submits a block.
+It is the GPU part of [#95](https://github.com/continuon-org/core/issues/95), licensed `MIT OR Apache-2.0` like the rest of the repository. It is written from the BLAKE3 paper and FIPS 202, and contains no code from another miner or hash library. The program here only checks and measures. The miner that uses the kernel is [`continuon-gpu-miner`](../../docs/gpu-miner.md).
 
 **No speed is claimed.** The kernel has not been timed on any graphics card.
 

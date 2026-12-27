@@ -50,6 +50,7 @@ Nobody can mine CTN yet: there is no public network. To practise on a local test
 - `crates/node-rpc`, `crates/devnet`: Interface of a node (block templates, JSON-RPC) and a local test network for miners and wallets; described in `docs/node-rpc.md`.
 - `crates/mine`: The one command `continuon-mine`, which mines within the limits that the computer's owner has set; described in `crates/mine/SKILL.md`.
 - `crates/mining-pool`: Mining pool for the local test network that pays every block's reward to the miners directly and never holds their coins; described in `docs/mining-pool.md`.
+- `crates/gpu-miner`: Miner for graphics cards, alone or in a pool, for test networks only. It has not run on a real card yet; described in `docs/gpu-miner.md`.
 
 ## Imperative Agent Execution Checklist
 1. Check the [pre-launch policy](./INCENTIVES.md#no-new-external-implementation-work-before-launch) first. An open issue or RFC alone does not authorize new external implementation work. Link eligible PRs to the relevant issue or RFC.

@@ -1,6 +1,6 @@
 //! `list`, `check` and `bench` for the reference kernel. See `README.md`.
 
-use pow_gpu::{bench, list_devices, self_check, Miner, Result, BENCH_TARGET, HEADER_BYTES};
+use pow_gpu::{bench, hosted, list_devices, self_check, Miner, Result, BENCH_TARGET, HEADER_BYTES};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -10,9 +10,6 @@ const USAGE: &str = "usage: pow-gpu list
 
 bench needs a GPU on a machine you own or control. Without --device, check and bench use the
 first GPU, and check uses the first device of any kind if there is no GPU.";
-
-/// Set by hosted machines on which AGENTS.md section 3, item 5 rules out long hashing.
-const HOSTED: [&str; 3] = ["CI", "GITHUB_ACTIONS", "CODESPACES"];
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -82,7 +79,7 @@ fn check(index: usize) -> Result<()> {
 }
 
 fn measure(device: Option<usize>, seconds: u64) -> Result<()> {
-    if let Some(name) = HOSTED.iter().find(|name| std::env::var_os(name).is_some()) {
+    if let Some(name) = hosted() {
         return Err(format!(
             "{name} is set, so this looks like a hosted machine. Run the benchmark on hardware \
              you own or control (AGENTS.md section 3, item 5)."

@@ -16,6 +16,15 @@ pub use device::{list_devices, DeviceInfo, Miner, HIT_CAPACITY};
 /// Errors from the OpenCL driver, or a wrong answer from a device.
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// The variable that shows a hosted machine, if one is set. AGENTS.md section 3, item 5 rules out long
+/// hashing there.
+pub fn hosted() -> Option<&'static str> {
+    let names = ["CI", "GITHUB_ACTIONS", "CODESPACES"];
+    names
+        .into_iter()
+        .find(|name| std::env::var_os(name).is_some())
+}
+
 /// Header length of wave 2.
 pub const HEADER_BYTES: usize = 144;
 

@@ -4,6 +4,7 @@ use crate::book::{split, Rules};
 use crate::job::read_coinbase;
 use crate::journal::parse;
 use crate::ledger::{Entry as LogEntry, Job, Ledger};
+use crate::miner::Problem;
 use crate::pool::LogPage;
 use core_types::asert::expand;
 use core_types::block::expected_n_bits;
@@ -37,21 +38,24 @@ pub const MOST_LOG_TIME: Duration = Duration::from_secs(600);
 
 /// Copies the whole log of a pool that nobody needs to trust. It could send text without an end, so
 /// more than `most` bytes are an error, and so are pages that still come after the time `within`.
-pub fn copy_log(pool: SocketAddr, most: usize, within: Duration) -> Result<String, String> {
+pub fn copy_log(pool: SocketAddr, most: usize, within: Duration) -> Result<String, Problem> {
     let start = Instant::now();
     let mut log = String::new();
     loop {
         let from = log.len() as u64;
-        let page: LogPage =
-            call(pool, "getlog", json!({ "from": from })).map_err(|e| e.to_string())?;
+        let page: LogPage = call(pool, "getlog", json!({ "from": from }))?;
         if page.text.is_empty() {
             return Ok(log);
         }
         if page.text.len() > most - log.len() {
-            return Err(format!("the pool's log has more than {most} bytes"));
+            return Err(Problem::Wrong(format!(
+                "the pool's log has more than {most} bytes"
+            )));
         }
         if start.elapsed() > within {
-            return Err(format!("the pool's log did not end within {within:?}"));
+            return Err(Problem::Wrong(format!(
+                "the pool's log did not end within {within:?}"
+            )));
         }
         log.push_str(&page.text);
     }
