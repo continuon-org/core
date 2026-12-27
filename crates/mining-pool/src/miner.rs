@@ -12,6 +12,7 @@ use crate::share::{level, nonce, share_target, tail, units, Tail, BLOCK_UNITS};
 use core_types::block::pow_hash;
 use core_types::codec::{block_id, Block, BlockHeader, Wire};
 use core_types::u256::U256;
+use core_types::weight::W_MAX;
 use core_types::Hash32;
 use node::rules::{blake3, sha3};
 use node_rpc::client::{call, CallError};
@@ -96,6 +97,14 @@ fn send(node: SocketAddr, block: &Block) -> Result<(), String> {
         return Ok(());
     }
     Err(format!("your node did not take a solved block: {status}"))
+}
+
+/// No longer block is valid, and the miner's node would not even read it.
+fn fits(block: &[u8]) -> Result<(), Problem> {
+    if block.len() as u64 > W_MAX {
+        return Err("the pool's block is too large".into());
+    }
+    Ok(())
 }
 
 /// Why there is no job.
@@ -453,6 +462,24 @@ impl Miner {
         })
     }
 
+    /// Like [`Miner::ask_node`], with a block that the pool chose. That can be why the node fails or takes
+    /// long, so it is the node's fault only if the node does not answer other calls either.
+    fn show_node<T: DeserializeOwned>(
+        &mut self,
+        node: SocketAddr,
+        method: &str,
+        params: Value,
+    ) -> Result<T, Problem> {
+        match call(node, method, params).map_err(Problem::from) {
+            Err(Problem::Away(reason)) => {
+                self.node_info(node)?;
+                let reason = format!("your node did not check the pool's block: {reason}");
+                Err(Problem::Away(reason))
+            }
+            answer => answer,
+        }
+    }
+
     fn node_info(&mut self, node: SocketAddr) -> Result<ChainInfo, Problem> {
         self.ask_node(node, "getchaininfo", json!({}))
     }
@@ -508,6 +535,7 @@ impl Miner {
         let Some(whole) = whole else {
             return Ok(None);
         };
+        fits(&whole.0)?;
         if whole.0.get(32..144) != Some(&work.header.0[..]) {
             return Err("the pool's block is not the one of its job".into());
         }
@@ -520,7 +548,7 @@ impl Miner {
             return Err("the time of the pool's job is ahead of your node's".into());
         }
         let params = json!({ "block": whole });
-        let checked: CheckedBlock = self.ask_node(node, "checktemplate", params)?;
+        let checked: CheckedBlock = self.show_node(node, "checktemplate", params)?;
         if !checked.valid {
             if self.node_info(node)?.tip.0 != self.parent {
                 return Ok(None);
@@ -557,6 +585,7 @@ impl Miner {
         let Some(ParentBlock { block: parent, job }) = parent else {
             return Ok(false);
         };
+        fits(&parent.0)?;
         let block = Block::decode(&parent.0).map_err(|_| "the pool's block does not decode")?;
         if block_id(&sha3, &block.header) != self.parent {
             return Err("the pool's block is not the one before its job".into());
@@ -576,7 +605,7 @@ impl Miner {
             return Ok(false);
         }
         let params = json!({ "block": parent, "prefer": true });
-        let Submitted { status } = self.ask_node(node, "submitblock", params)?;
+        let Submitted { status } = self.show_node(node, "submitblock", params)?;
         if status == "invalid" {
             return Err("your node refuses the block before the pool's job".into());
         }

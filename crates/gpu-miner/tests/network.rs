@@ -1,7 +1,8 @@
 //! The miner on a local test network, through real connections. A slow stand-in on the CPU takes the
 //! place of the card. It hashes at most a fixed number of times, so this is safe on a hosted machine.
 
-use core_types::codec::{Block, BlockHeader, Wire};
+use core_types::codec::{Block, BlockHeader, BoundedVec, Wire};
+use core_types::weight::W_MAX;
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
 use devnet::rules::regtest;
@@ -10,6 +11,7 @@ use gpu_miner::event::{Activity, Event};
 use gpu_miner::hasher::{hash_at, nonce_at, Hasher, Header, PROBE};
 use gpu_miner::source::{self, check_pool, Nonces, Sent, Source};
 use mining_pool::book::Rules;
+use mining_pool::job::{read_coinbase, with_payments};
 use mining_pool::miner::Problem;
 use mining_pool::pool::{Pool, NOT_READY, SHARE_REFUSED};
 use node::chain::ChainStore;
@@ -848,4 +850,98 @@ fn it_waits_for_a_pool_without_jobs() {
     let (clean, events) = miner.end();
     assert!(clean);
     assert_eq!(events.last(), Some(&Event::Stopped { hashes: 0 }));
+}
+
+/// The miner's node cannot even read these blocks. That is not the node's fault.
+#[test]
+fn a_pool_with_too_large_blocks_is_left() {
+    let node = node("large-node");
+    let real = serve(pool("large", node));
+    let change = move |method: &str| {
+        (method == "getworkblock").then(|| {
+            // With the header of the job, so that only the length is wrong.
+            let work: Value = call(
+                real,
+                "getwork",
+                json!({ "locking_digest": node_rpc::hex::encode(&PAYEE) }),
+            )
+            .unwrap();
+            let job = json!({ "job": work["job"] });
+            let block: Value = call(real, "getworkblock", job).unwrap();
+            let bytes = node_rpc::hex::decode(block.as_str().unwrap()).unwrap();
+            let block = Block::decode(&bytes).unwrap();
+            // As few transactions as possible, because their number is limited too.
+            let (_, mark) = read_coinbase(block.txs.as_slice()[0].base()).unwrap();
+            let paid: Vec<_> = (0..400u16)
+                .map(|i| {
+                    (
+                        [[1; 30].as_slice(), &i.to_le_bytes()]
+                            .concat()
+                            .try_into()
+                            .unwrap(),
+                        1,
+                    )
+                })
+                .collect();
+            let mut large = with_payments(block.clone(), 1, &mark, &paid).unwrap();
+            let tx = large.txs.as_slice()[0].clone();
+            let count = W_MAX as usize / tx.encode().len() + 1;
+            large.txs = BoundedVec::new(vec![tx; count]).unwrap();
+            large.header = block.header;
+            Ok(json!(node_rpc::hex::encode(&large.encode())))
+        })
+    };
+    let odd = serve(Arc::new(Between { pool: real, change }));
+    let source = work(source::pool(odd, node, &address()));
+    let (clean, events) = Running::start(source, Cpu::new(), settings(node)).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool"), "{events:?}");
+}
+
+/// The miner's node answers everything else, so the pool's block is why it fails.
+#[test]
+fn a_pool_whose_blocks_no_node_can_check_is_left() {
+    let real = node("check-node");
+    let pool = serve(pool("check", real));
+    let change = |method: &str| {
+        let fails = || refusal(RpcError::INTERNAL, "too much");
+        (method == "checktemplate").then(fails).flatten()
+    };
+    let node = serve(Arc::new(Between { pool: real, change }));
+    let source = work(source::pool(pool, node, &address()));
+    let (clean, events) = Running::start(source, Cpu::new(), settings(node)).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool"), "{events:?}");
+}
+
+/// The owner pauses for long while the miner tries to send a share. The pool was away for a moment only.
+#[test]
+fn a_pause_does_not_count_while_a_share_waits() {
+    let away = Arc::new(AtomicBool::new(false));
+    let flag = away.clone();
+    let (node, _pool, source) = odd_pool("pause", move |_| {
+        let gone = || refusal(NOT_READY, "no node");
+        flag.load(Ordering::SeqCst).then(gone).flatten()
+    });
+    let cpu = Cpu {
+        time: Duration::from_millis(200),
+        search_lie: |found| found.into_iter().take(1).collect(),
+        ..Cpu::new()
+    };
+    let settings = Settings {
+        speed: 0.0,
+        ..settings(node)
+    };
+    let miner = Running::start(source, cpu, settings);
+    miner.wait_for(|event| is_state(event, Activity::Mining));
+    away.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(1));
+    miner.shared.control(Control::Pause);
+    std::thread::sleep(Duration::from_secs(25));
+    miner.shared.control(Control::Resume);
+    away.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(2));
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
 }

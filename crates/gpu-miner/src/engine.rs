@@ -103,6 +103,8 @@ struct State {
     work: Option<Arc<Work>>,
     /// Since when there is none.
     without: Instant,
+    /// Until when that time was counted against the pool.
+    counted: Instant,
     reason: Option<String>,
     /// The block after this one is solved, so more work on it would be for nothing.
     solved: Option<Hash32>,
@@ -112,6 +114,9 @@ struct State {
     shares: VecDeque<Found>,
     load: u8,
     paused: bool,
+    /// When that began, and all earlier pauses that the source of the work was not told of.
+    paused_at: Instant,
+    pauses: Duration,
     stop: bool,
     /// The card has stopped for good.
     done: bool,
@@ -146,6 +151,7 @@ impl Shared {
             state: Mutex::new(State {
                 work: None,
                 without: Instant::now(),
+                counted: Instant::now(),
                 reason: None,
                 solved: None,
                 left: None,
@@ -153,6 +159,8 @@ impl Shared {
                 shares: VecDeque::new(),
                 load: settings.load,
                 paused: settings.paused,
+                paused_at: Instant::now(),
+                pauses: Duration::ZERO,
                 stop: false,
                 done: false,
                 searching: false,
@@ -169,8 +177,11 @@ impl Shared {
     pub fn control(&self, control: Control) {
         let mut state = self.lock();
         match control {
-            Control::Resume => state.paused = false,
+            Control::Resume => state.resume(),
             Control::Pause => {
+                if !state.paused {
+                    state.paused_at = Instant::now();
+                }
                 state.paused = true;
                 // It will be old when the miner goes on.
                 state.drop_work();
@@ -234,12 +245,26 @@ impl State {
         }
     }
 
-    /// Zero while there is some, and while nobody wants any.
-    fn time_without_work(&self) -> Duration {
+    /// Leaves the pause out of the time without work, whatever the other threads did meanwhile.
+    fn resume(&mut self) {
+        if self.paused {
+            self.paused = false;
+            let time = self.paused_at.elapsed();
+            self.pauses += time;
+            self.without += time;
+            self.counted += time;
+        }
+    }
+
+    /// The time without work that this did not give before. Zero while there is some, and while nobody
+    /// wants any.
+    fn count_without_work(&mut self) -> Duration {
         if self.work.is_some() || self.paused {
             return Duration::ZERO;
         }
-        self.without.elapsed()
+        let from = self.without.max(self.counted);
+        self.counted = Instant::now();
+        self.counted.saturating_duration_since(from)
     }
 
     fn has(&self, work: &Arc<Work>) -> bool {
@@ -606,7 +631,6 @@ fn serve_source<'scope>(
         Source::Solo { .. } => "node",
         Source::Pool { .. } => "pool",
     };
-    let mut paused: Option<Instant> = None;
     let mut asked: Option<Instant> = None;
     let mut wait = SHORT_WAIT;
     let mut log_check = Instant::now();
@@ -631,13 +655,12 @@ fn serve_source<'scope>(
             return source.record().filter(|miner| miner.has_worked());
         }
         if state.paused || state.stop {
-            paused = paused.or_else(|| state.paused.then(Instant::now));
             drop(shared.wait(state, STATUS_TIME));
             continue;
         }
-        if let Some(since) = paused.take() {
-            source.paused(since.elapsed());
-            state.without = Instant::now();
+        let pauses = std::mem::take(&mut state.pauses);
+        if !pauses.is_zero() {
+            source.paused(pauses);
             asked = None;
         }
         let due = if state.work.is_some() { refresh } else { wait };
@@ -657,7 +680,7 @@ fn serve_source<'scope>(
         match next {
             Ok(Some(work)) => {
                 confirmed = Instant::now();
-                let without = shared.lock().time_without_work();
+                let without = shared.lock().count_without_work();
                 match source.works_on(&work, without) {
                     Ok(()) => shared.change(|state| state.take_work(work)),
                     Err(problem) => shared.fail(code, problem.to_string()),
@@ -840,6 +863,37 @@ mod tests {
         assert_eq!(adapted(1 << 20, RUN_TIME * 3), 1 << 19);
         assert_eq!(adapted(MAX_RUN, Duration::ZERO), MAX_RUN);
         assert_eq!(adapted(1, RUN_TIME * 9), 1);
+    }
+
+    /// Each second without work counts once, and none of a pause.
+    #[test]
+    fn time_without_work_counts_once() {
+        let settings = Settings {
+            node: ([127, 0, 0, 1], 1).into(),
+            speed: 1.0,
+            load: 100,
+            paused: false,
+            count: None,
+            max_hashes: None,
+        };
+        let shared = Shared::new(&settings, Arc::default());
+        let ago = |seconds| {
+            Instant::now()
+                .checked_sub(Duration::from_secs(seconds))
+                .unwrap()
+        };
+        let mut state = shared.lock();
+        (state.without, state.counted) = (ago(30), ago(100));
+        assert_eq!(state.count_without_work().as_secs(), 30);
+        assert_eq!(state.count_without_work().as_secs(), 0);
+
+        // 30 seconds, of which the last 20 are a pause.
+        (state.without, state.counted) = (ago(30), ago(100));
+        (state.paused, state.paused_at) = (true, ago(20));
+        assert_eq!(state.count_without_work().as_secs(), 0);
+        state.resume();
+        assert_eq!(state.count_without_work().as_secs(), 10);
+        assert_eq!(state.pauses.as_secs(), 20);
     }
 
     #[test]
