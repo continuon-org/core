@@ -42,4 +42,4 @@ until [[ "$(adb get-state 2>/dev/null)" == device &&
   fi
   sleep 3
 done
-python3 "$here/drive.py" "$apk" "$out"
+python3 -I "$here/drive.py" "$apk" "$out"
