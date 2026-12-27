@@ -62,7 +62,8 @@ private const val BOB = "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysx
 
 private fun clockSetBack(dir: File) {
     val synced = JSONObject(Aegis.chainJson()!!).put("mtp", Aegis.now() - 3600).put("synced_at", Aegis.now())
-    var up = 1_000L
+    // Ahead of the steps before this one, which use the running time of this computer.
+    var up = Aegis.uptime() + 1_000
     Aegis.uptime = { up }
     check(Aegis.chainStore().put(synced.toString()) == null, "a snapshot with a recent tip")
     fun payee(name: String, address: String) = Aegis.addPayee(Aegis.signer(), name, address, "scanned", 86_400)
@@ -77,6 +78,7 @@ private fun clockSetBack(dir: File) {
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "a payee dated on an old snapshot is refused")
     check(rule("""{"kind":"fee_rate_cap","value":80}""").getString("error").contains("sync from the last hour"), "so is loosening a rule")
     check(Aegis.confirm(ByteArray(1), "", "MATCH").getString("error").contains("sync from the last hour"), "and Confirm")
+    check(Aegis.release("00".repeat(32), Aegis.generation()).getString("error").contains("sync from the last hour"), "and a release")
     val tight = """{"kind":"payment_cap","value":1000}"""
     check(loosens("""{"kind":"fee_rate_cap","value":80}""") && !loosens(tight), "the app knows which of the two needs a sync")
     check(rule(tight).getString("result") == "ok", "tightening a rule needs none")
