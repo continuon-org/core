@@ -5,9 +5,10 @@ use crate::book::{split, Rules};
 use crate::job::{coinbase_weight, with_payments, Work};
 use crate::journal::Journal;
 use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
-use crate::share::{miner_id, Tail};
+use crate::share::{hashes, miner_id, Tail};
 use crate::sign::PoolKey;
 use crate::unsent::Unsent;
+use core_types::asert::expand;
 use core_types::codec::{block_id, pow_context, Block, Wire};
 use core_types::Hash32;
 use node::rules::sha3;
@@ -321,6 +322,10 @@ impl State {
     fn plan(&mut self, template: &Template, active: &[bool]) -> Result<Planned, PoolError> {
         let (height, reward) = (template.height, template.reward_atoms);
         let shares = self.ledger.book().shares();
+        let bad = |_| PoolError::Other("the node's template cannot be used");
+        let block = Block::decode(&template.block.0).map_err(bad)?;
+        let target = expand(block.header.n_bits.get());
+        let target = target.ok_or(PoolError::Other("the node's template has no difficulty"))?;
         let paid = match self.first {
             // Before the first share there is nobody to pay but the log's first miner.
             Some(first) if shares == 0 && reward > 0 => {
@@ -331,7 +336,7 @@ impl State {
             }
             _ => {
                 let (book, rules) = (self.ledger.book(), &self.ledger.rules);
-                let claims = book.claims(rules, shares, reward, |at| {
+                let claims = book.claims(rules, (shares, hashes(&target)), reward, |at| {
                     active.get(at).is_some_and(|active| *active)
                 });
                 split(rules, &claims, reward)
@@ -345,8 +350,6 @@ impl State {
         }
         let mark = self.ledger.mark();
         let mark = mark.ok_or(PoolError::Other("the log's digest is missing"))?;
-        let bad = |_| PoolError::Other("the node's template cannot be used");
-        let block = Block::decode(&template.block.0).map_err(bad)?;
         let block = with_payments(block, height, &mark, &payments).map_err(bad)?;
         Ok(Planned {
             head: mark.head,
@@ -855,6 +858,8 @@ impl Pool {
         let tail: Tail = std::array::from_fn(|i| nonce[16 + i]);
         let (shares, block) = {
             let mut state = self.state()?;
+            // A share that the disk did not take is in the ledger all the same, and does not count.
+            state.usable()?;
             let known = state.adopted.remove(&(job, *nonce));
             if known || state.ledger.has_share(job, nonce) {
                 let accepted = Accepted {
@@ -882,7 +887,9 @@ impl Pool {
     fn account(&self, payee: &Hash32) -> Result<AccountInfo, PoolError> {
         let state = self.state()?;
         let book = state.ledger.book();
-        let window = book.window(&state.ledger.rules, book.shares());
+        // As if the last job's block were paid now.
+        let hashes = state.ledger.jobs().last().map_or(1, |job| job.hashes);
+        let window = book.window(&state.ledger.rules, book.shares(), hashes);
         let accounts = book.accounts(|at| state.active.get(at).is_some_and(|active| *active));
         let miner = state.ledger.number(payee);
         let units = miner.and_then(|m| window.get(&m)).map_or(0, |w| w.units);
@@ -1030,7 +1037,10 @@ mod tests {
         let mut miner = Miner::new(node, payee, 0, [0; 7]);
         let nonce = miner.search(&checked.header, &checked.target).unwrap();
         pool.state().unwrap().journal.full = true;
-        assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        // Also when the miner sends it again: the share is in no log.
+        for _ in 0..2 {
+            assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        }
         let folder = directory.join(crate::unsent::UNSENT_NAME);
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
         let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();

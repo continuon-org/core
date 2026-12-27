@@ -35,6 +35,8 @@ One miner alone waits long for a block. A pool shares the reward of each block a
 
 A **share** is a hash that is good enough to show work, but usually not good enough for a block. A miner chooses a **level** from 0 to 10: at level *n* a share is 2ⁿ times easier to find than a block, and counts for 2⁻ⁿ of one. A small miner takes a high level and sends more shares, each worth less. On average the worth is the same at every level.
 
+**Work is counted in hashes.** A block at the difficulty of the share's job takes some number of hashes on average, and a share at level *n* counts as 2⁻ⁿ of them. The block that pays for the share compares this with the hashes that it takes itself. So a share for a block that was half as hard is worth half as much, whenever the pool writes it down. A share always counts for at least 2⁻³² of a block.
+
 The 32 bytes of the nonce are:
 
 | Bytes | Content |
@@ -50,7 +52,7 @@ A share counts only for one of the 16 latest jobs, all on the current tip, and o
 
 ## 3. Sharing the reward
 
-**A block pays for the latest work before it, up to eight blocks' worth.** Shares are counted back from the newest one until their worth adds up to 8, wherever a block was found in between. Each miner earns the part of the reward that its work is of this window. This is pay-per-last-N-shares, in the form that Rosenfeld calls [unit-PPLNS](https://bitcoil.co.il/pool_analysis.pdf).
+**A block pays for the latest work before it, up to eight blocks' worth.** A block's worth is the hashes that this block takes on average (section 2). Shares are counted back from the newest one until their worth adds up to 8, wherever a block was found in between. Each miner earns the part of the reward that its work is of this window. This is pay-per-last-N-shares, in the form that Rosenfeld calls [unit-PPLNS](https://bitcoil.co.il/pool_analysis.pdf).
 
 - A share earns the same on average whenever it comes, so joining only at good moments ("hopping") gains nothing.
 - A miner that leaves is still paid for the work in the window, as long as the pool goes on.
@@ -103,7 +105,7 @@ The pool writes these lines to `pool-log.jsonl` and publishes the file:
 
 | Line | Content |
 | --- | --- |
-| `pool` | Only the first line: the genesis ID, the rules and 16 random bytes. A pool does not open a log of another chain or with other rules |
+| `pool` | Only the first line: the genesis ID, the rules and 16 random bytes. A pool does not open a log of another chain or with other rules, nor one from before work was counted in hashes |
 | `miner` | The payout digest of a new miner |
 | `job` | A header to mine, how many shares it pays for, what it pays, and the proof that the header has these payments |
 | `share` | Job, miner and the rest of the nonce. If it is good enough, it is a block as well |
@@ -233,7 +235,7 @@ The test miner does not check that the miner itself is paid, or how much. That n
 
 The last point matters most to a small miner. An operator can work in its own pool for a while, and then give each miner a separate copy that goes on from there. The operator's old work counts in every copy until the miner alone has done eight blocks' worth of work, and each copy replays without a fault. In a test with 20 such miners, they did all the work after the copying and got 10% of the coins, instead of 88% in one log `[measured, 8 runs]`. Only the blocks of the other copies in the chain show this, once there are any.
 
-It cannot see shares that the pool never wrote down. It does not know the exact difficulty of jobs on blocks that have left the chain, or that never existed. It says how many shares these are, and reports a job there whose work is more than an eighth easier than the chain's. It cannot check either how such a job divides the reward. A pool can show a log that ends too early, so the audit says for which block the last job is. It cannot tell when the first jobs of a log were made: an operator can start a log with easy work on old blocks, which counts until eight blocks' worth of newer work has replaced it. It uses the rules that the pool names, and prints them. Nothing compares them with those of section 5. With a window of 64 blocks' worth, the longest that is allowed, old work counts eight times as long. It checks that a block pays the whole subsidy, and that all it pays goes to the right miners. It does not check that the coinbase claims all fees. A pool that leaves out fees burns them and gains nothing.
+It cannot see shares that the pool never wrote down. It does not know the exact difficulty of jobs on blocks that have left the chain, or that never existed. It says how many shares these are, and reports a job there whose work is more than an eighth easier than the chain's. It cannot check either how such a job divides the reward. A pool can show a log that ends too early, so the audit says for which block the last job is. It cannot tell when the first jobs of a log were made: an operator can start a log with work on old blocks. Such work counts by its hashes, so it is paid no better than work on the tip, but it finds no block for the others. It uses the rules that the pool names, and prints them. Nothing compares them with those of section 5. With a window of 64 blocks' worth, the longest that is allowed, old work counts eight times as long. It checks that a block pays the whole subsidy, and that all it pays goes to the right miners. It does not check that the coinbase claims all fees. A pool that leaves out fees burns them and gains nothing.
 
 **Nothing shows that a log was made for one miner, also on the local test network.** An operator can open a new pool and work in it alone. The blocks that it finds pay it for this work in full. After eight blocks' worth it gives the pool to one new miner, and opens the next one. The miner's blocks then pay for the operator's work once more, until the miner alone has done eight blocks' worth. Each of these logs has a name of its own and no fault. In a test, 20 miners did 1.6 blocks' worth of work each. In one shared pool they got 32.5 rewards for it, and 1.4 with a pool for each. The operator got 209 rewards for 160 blocks' worth of work `[measured, one run each, unchanged code]`. It does not even need to work: before the first share there is nobody to pay, so the first job of a log pays whoever asked first, and its block can pay the operator alone. It can stretch this over more blocks: it refuses each share that solves a block as too late, after the next block is there, and sends the block itself. The log then has blocks and no shares, and every block pays the operator. `mine` fails if it finds the block of a refused share in the chain while the log had less than one block's worth of work, but only at the end of its run, and only for its own shares. The only remedy today is that miners compare: `audit` in a directory with the file `pool-seen-<port>.json` of another miner fails if the pool shows another log than that miner saw.
 
@@ -273,9 +275,8 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 - **Miners without a node** must trust the operator to pass their blocks on and to give out good jobs (section 7). They could send their blocks to several public nodes, and ask these for the tip and the difficulty.
 - **The GPU miner on a card.** `continuon-pool mine` is a small test miner that gives up after 100,000 hashes. [`continuon-gpu-miner`](./gpu-miner.md) works with the pool and makes the same checks, but has never run on a graphics card.
 - **Work for its own transactions.** Miners cannot choose the transactions. A remedy is a job that a miner proposes and the pool only checks for its coinbase, as in Stratum V2's job declaration.
-- **Work measured in hashes.** A share counts as a part of a block at the difficulty of its own job. It must count by its hashes, compared with the difficulty of the block that pays for it. Otherwise an operator can start logs with easy work on old blocks (section 7).
 - **Slow answers.** `mine` and `audit` stop at a log of 1 GiB or after ten minutes. A pool can still keep a program waiting longer by sending one answer byte by byte.
-- **Memory and time.** Shares stay in memory, about 48 bytes each `[estimate]`, and balances are added up from the first block each time. Both need a summary that the log commits to. The audit computes the payments of every job: 0.5 ms with 100 miners and 70 blocks, 46 ms with 1,000 miners and 700 blocks `[measured, one run]`. The log also has the payments of every job. With a new job every five seconds it grows by about 35 MB a day with 100 payees, and 290 MB with 1,000 `[estimate]`.
+- **Memory and time.** Shares stay in memory, about 64 bytes each `[estimate]`, and balances are added up from the first block each time. Both need a summary that the log commits to. The audit computes the payments of every job: 0.5 ms with 100 miners and 70 blocks, 46 ms with 1,000 miners and 700 blocks `[measured, one run]`. The log also has the payments of every job. With a new job every five seconds it grows by about 35 MB a day with 100 payees, and 290 MB with 1,000 `[estimate]`.
 - **Shown to an outside person,** who sets it up from the documentation. This is part of the launch condition.
 
 **Smaller limits:**

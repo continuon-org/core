@@ -1062,6 +1062,33 @@ fn easy_work_does_not_count() {
     assert_eq!(forged.audit(net.node).faults, [old]);
 }
 
+/// The same clock. The difficulty changes after the share, and the pool and the audit count it by its
+/// hashes. Block 1 takes 15 on average, block 2 takes 16, and 260 blocks later it is 1.13 times as many,
+/// 18.
+#[test]
+fn a_share_is_worth_less_when_blocks_are_harder() {
+    let net = network_with("harder", || 1);
+    let mut miner = net.miner([1; 32], 0);
+    assert_eq!(miner.step().unwrap().block.unwrap(), "active");
+    let units = |net: &Network| {
+        net.pool.refresh().unwrap();
+        let params = json!({ "locking_digest": Hex([1; 32]) });
+        let info: AccountInfo = call(net.at, "getaccount", params).unwrap();
+        assert_eq!(info.units, info.window_units);
+        info.units as f64 / 4_294_967_296.0
+    };
+    let is = |worth: f64, right: f64| assert!((worth - right).abs() < 1e-6, "{worth} {right}");
+    is(units(&net), 15.0 / 16.0);
+    while net.height() < 260 {
+        mine_and_send(net.node);
+    }
+    is(units(&net), 15.0 / 18.0);
+    // Its next share is worth a whole block.
+    miner.step().unwrap();
+    is(units(&net), 15.0 / 18.0 + 1.0);
+    assert_eq!(net.audit().faults, [""; 0]);
+}
+
 fn mine_and_send(node: SocketAddr) {
     let params = json!({ "block": Hex(mine_alone(node).encode()) });
     let sent: Value = call(node, "submitblock", params).unwrap();

@@ -32,6 +32,17 @@ pub struct Rules {
     pub least_payout_atoms: u64,
     /// The smallest shares are worth `2^-max_level` blocks.
     pub max_level: u8,
+    /// How work is counted. Older logs do not say it, and cannot be read any more: they counted a
+    /// share as a part of a block of its own job, however easy that one was.
+    pub counted_in: Counted,
+}
+
+/// What makes two shares worth the same.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Counted {
+    /// The hashes that they take on average.
+    Hashes,
 }
 
 impl Rules {
@@ -41,6 +52,7 @@ impl Rules {
         most_payees: 1_000,
         least_payout_atoms: 100_000,
         max_level: 10,
+        counted_in: Counted::Hashes,
     };
 
     /// Whether the arithmetic of this module is exact and a block has room for the payees.
@@ -55,7 +67,7 @@ impl Rules {
 /// A miner's part of the window.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Work {
-    /// 2^32 for each block's worth.
+    /// 2^32 for each block's worth, at the difficulty of the block that pays.
     pub units: u64,
     /// The sum over these units of the units that can still come before they leave the window.
     pub ahead: u128,
@@ -94,41 +106,37 @@ pub struct Claim {
 /// The work and the blocks of the pool, without their proofs.
 #[derive(Debug, Clone, Default)]
 pub struct Book {
-    shares: Vec<(Miner, u64)>,
+    shares: Vec<(Miner, u128)>,
     found: Vec<Found>,
 }
 
 impl Book {
-    pub fn add_share(&mut self, miner: Miner, units: u64) {
-        self.shares.push((miner, units));
+    /// `work` is in 2^-32 hashes ([`crate::share::work`]).
+    pub fn add_share(&mut self, miner: Miner, work: u128) {
+        self.shares.push((miner, work));
     }
 
     pub fn shares(&self) -> usize {
         self.shares.len()
     }
 
-    /// All work, 2^32 for each block's worth.
-    pub fn units(&self) -> u128 {
-        self.shares
-            .iter()
-            .map(|(_, units)| u128::from(*units))
-            .sum()
-    }
-
     pub fn found(&self) -> &[Found] {
         &self.found
     }
 
-    /// The work that a block pays for if the first `shares` shares came before it.
-    pub fn window(&self, rules: &Rules, shares: usize) -> BTreeMap<Miner, Work> {
+    /// The work that a block pays for if the first `shares` shares came before it, and it takes
+    /// `hashes` hashes on average ([`crate::share::hashes`]).
+    pub fn window(&self, rules: &Rules, shares: usize, hashes: u128) -> BTreeMap<Miner, Work> {
         let size = rules.window_blocks * BLOCK_UNITS;
         let mut newer = 0;
         let mut window: BTreeMap<Miner, Work> = BTreeMap::new();
-        for &(miner, units) in self.shares.iter().take(shares).rev() {
-            let units = units.min(size - newer);
-            if units == 0 {
+        for &(miner, work) in self.shares.iter().take(shares).rev() {
+            if newer == size {
                 break;
             }
+            // At least 1, so that there is somebody to pay as soon as there is a share.
+            let units = u64::try_from(work / hashes.max(1)).unwrap_or(u64::MAX);
+            let units = units.clamp(1, size - newer);
             newer += units;
             let work = window.entry(miner).or_default();
             work.units += units;
@@ -137,16 +145,17 @@ impl Book {
         window
     }
 
-    /// Records a block that was built after `shares` shares and pays `paid`.
+    /// Records a block that was built after `shares` shares, takes `hashes` hashes on average and pays
+    /// `paid`.
     pub fn add_found(
         &mut self,
         rules: &Rules,
         (id, height): (Hash32, u64),
-        shares: usize,
+        (shares, hashes): (usize, u128),
         paid: Vec<(Miner, u64)>,
     ) {
         let reward = paid.iter().map(|(_, atoms)| atoms).sum();
-        let window = self.window(rules, shares);
+        let window = self.window(rules, shares, hashes);
         let mut changes: BTreeMap<Miner, i64> = BTreeMap::new();
         // Without any work before it, the block belongs to whoever it pays.
         if !window.is_empty() {
@@ -189,18 +198,18 @@ impl Book {
         accounts
     }
 
-    /// Everybody's claim on a block that pays `reward`, comes after the first `shares` shares and
-    /// extends a chain with the blocks that `counts` accepts. The claims add up to `reward`, unless
+    /// Everybody's claim on a block that pays `reward`, comes after the first `shares` shares, takes
+    /// `hashes` hashes on average and extends a chain with the blocks that `counts` accepts. The claims add up to `reward`, unless
     /// there is no work yet. `reward` is at most all coins there can be, 21,000,000. Much larger
     /// numbers would not fit into the arithmetic.
     pub fn claims(
         &self,
         rules: &Rules,
-        shares: usize,
+        (shares, hashes): (usize, u128),
         reward: u64,
         counts: impl Fn(usize) -> bool,
     ) -> Vec<Claim> {
-        let window = self.window(rules, shares);
+        let window = self.window(rules, shares, hashes);
         let earned = earnings(&window, reward);
         let mut accounts = self.accounts(counts);
         for &(miner, atoms) in &earned {

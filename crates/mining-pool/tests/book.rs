@@ -1,7 +1,7 @@
 //! How rewards are split: small cases by hand, and long random runs of a pool.
 
-use mining_pool::book::{split, Book, Claim, Miner, Rules, LEAST_OUTPUT};
-use mining_pool::share::BLOCK_UNITS;
+use mining_pool::book::{split, Book, Claim, Counted, Miner, Rules, LEAST_OUTPUT};
+use mining_pool::share::{work, BLOCK_UNITS};
 use std::collections::{BTreeMap, BTreeSet};
 
 const HALF: u64 = BLOCK_UNITS / 2;
@@ -14,6 +14,7 @@ fn small(usual_payees: usize, most_payees: usize) -> Rules {
         most_payees,
         least_payout_atoms: 20_000,
         max_level: 10,
+        counted_in: Counted::Hashes,
     }
 }
 
@@ -35,9 +36,9 @@ fn a_window_by_hand() {
     let rules = small(3, 3);
     let mut book = Book::default();
     for (miner, units) in [(9, BLOCK_UNITS), (0, HALF), (1, HALF), (2, QUARTER)] {
-        book.add_share(miner, units);
+        book.add_share(miner, u128::from(units));
     }
-    let claims = book.claims(&rules, 4, 100_000, |_| true);
+    let claims = book.claims(&rules, (4, 1), 100_000, |_| true);
     assert_eq!(
         atoms(&claims),
         [(0, 25_000, 0), (1, 50_000, 3_125), (2, 25_000, 4_687)]
@@ -48,12 +49,58 @@ fn a_window_by_hand() {
     );
 
     // Before the last share: half and half. Later work does not change an earlier job.
-    let claims = book.claims(&rules, 3, 100_001, |_| true);
+    let claims = book.claims(&rules, (3, 1), 100_001, |_| true);
     assert_eq!(atoms(&claims), [(0, 50_001, 0), (1, 50_000, 6_250)]);
 
     // Before any work there is nothing to split.
-    assert!(book.claims(&rules, 0, 100_000, |_| true).is_empty());
+    assert!(book.claims(&rules, (0, 1), 100_000, |_| true).is_empty());
     assert!(split(&rules, &[], 100_000).is_empty());
+}
+
+/// A share counts by its hashes, not by how hard a block was when it was found. A's block took 25
+/// hashes, B's 50, and C, the oldest, found a quarter of one that takes 400. The next block takes 100
+/// and pays for as many: A's 25, B's 50 and 25 of C's 100. If it takes 200, it pays for all 175.
+#[test]
+fn work_counts_by_its_hashes() {
+    let rules = small(3, 3);
+    let mut book = Book::default();
+    for (miner, hashes, level) in [(2, 400, 2), (1, 50, 0), (0, 25, 0)] {
+        book.add_share(miner, work(hashes, level));
+    }
+    let earned = |hashes, reward| {
+        let claims = book.claims(&rules, (3, hashes), reward, |_| true);
+        claims.iter().map(|c| c.atoms).collect::<Vec<_>>()
+    };
+    assert_eq!(earned(100, 100), [25, 50, 25]);
+    assert_eq!(earned(200, 175), [25, 50, 100]);
+    // The balances after a block use the hashes of that block.
+    let mut found = book.clone();
+    found.add_found(&rules, ([0; 32], 1), (3, 200), vec![(0, 175)]);
+    let balances = found.accounts(|_| true);
+    let balances: Vec<_> = balances.values().map(|a| a.balance).collect();
+    assert_eq!(balances, [-150, 50, 100]);
+
+    // An operator's past of 8 blocks, each 1,000 times easier than now, is worth 8 thousandths of one.
+    let mut book = Book::default();
+    for _ in 0..8 {
+        book.add_share(0, work(1_000, 0));
+    }
+    book.add_share(1, work(1_000_000, 0));
+    let claims = book.claims(&Rules::DEFAULT, (9, 1_000_000), 1_008, |_| true);
+    assert_eq!(
+        claims.iter().map(|c| c.atoms).collect::<Vec<_>>(),
+        [8, 1_000]
+    );
+
+    // The extremes: hardly any work is still paid, and the hardest does not overflow.
+    let most = (1 << 96) - 1;
+    let mut book = Book::default();
+    book.add_share(0, work(1, 20));
+    let claims = book.claims(&Rules::DEFAULT, (1, most), 5, |_| true);
+    assert_eq!(atoms(&claims), [(0, 5, 0)]);
+    book.add_share(1, work(most, 0));
+    let claims = book.claims(&rules, (2, 1), 5, |_| true);
+    assert_eq!(atoms(&claims), [(1, 5, 0)]);
 }
 
 /// One miner did the last eight blocks' worth, one share for each. If others go on, the next blocks
@@ -62,9 +109,9 @@ fn a_window_by_hand() {
 fn the_advance_of_a_wide_window() {
     let mut book = Book::default();
     for _ in 0..8 {
-        book.add_share(0, BLOCK_UNITS);
+        book.add_share(0, u128::from(BLOCK_UNITS));
     }
-    let claims = book.claims(&Rules::DEFAULT, 8, 800, |_| true);
+    let claims = book.claims(&Rules::DEFAULT, (8, 1), 800, |_| true);
     assert_eq!(atoms(&claims), [(0, 800, 700)]);
 }
 
@@ -77,16 +124,21 @@ fn small_claims_wait_as_credit() {
     let work = BLOCK_UNITS / 10;
     // The oldest share is a little larger, so that the window is exactly full.
     for (miner, units) in [(0, BLOCK_UNITS - 4 * work), (1, 3 * work), (2, work)] {
-        book.add_share(miner, units);
+        book.add_share(miner, u128::from(units));
     }
     let mut paid = Vec::new();
     for block in 0..3 {
-        let claims = book.claims(&rules, 3, 100_000, |_| true);
+        let claims = book.claims(&rules, (3, 1), 100_000, |_| true);
         assert_eq!(claims.iter().map(|c| c.atoms).sum::<i64>(), 100_000);
         let payments = split(&rules, &claims, 100_000);
         let total: u64 = payments.iter().map(|(_, atoms)| atoms).sum();
         assert_eq!(total, 100_000);
-        book.add_found(&rules, ([block; 32], u64::from(block)), 3, payments.clone());
+        book.add_found(
+            &rules,
+            ([block; 32], u64::from(block)),
+            (3, 1),
+            payments.clone(),
+        );
         let accounts = book.accounts(|_| true);
         assert_eq!(accounts.values().map(|a| a.balance).sum::<i64>(), 0);
         paid.push(payments);
@@ -104,7 +156,7 @@ fn small_claims_wait_as_credit() {
 fn claim(miner: Miner, atoms: i64, advance: u64) -> Claim {
     let mut book = Book::default();
     book.add_share(miner, 1);
-    let mut claim = book.claims(&small(1, 1), 1, 1, |_| true)[0];
+    let mut claim = book.claims(&small(1, 1), (1, 1), 1, |_| true)[0];
     (claim.atoms, claim.advance) = (atoms, advance);
     claim
 }
@@ -230,35 +282,35 @@ fn the_longest_waiting_claim_is_paid() {
     let work = |book: &mut Book, parts: &[(Miner, u64)]| {
         for &(miner, percent) in parts {
             // A hundredth is a little more here, so that no older work is left in the window.
-            book.add_share(miner, percent * (BLOCK_UNITS / 100 + 1));
+            book.add_share(miner, u128::from(percent * (BLOCK_UNITS / 100 + 1)));
         }
         book.shares()
     };
     let shares = work(&mut book, &[(0, 60), (4, 10), (5, 30)]);
-    let earned = book.claims(&rules, shares, 1_000_000, |_| true);
+    let earned = book.claims(&rules, (shares, 1), 1_000_000, |_| true);
     let of = |claims: &[Claim], miner| claims.iter().find(|c| c.miner == miner).unwrap().atoms;
     let five = of(&earned, 5) as u64;
     book.add_found(
         &rules,
         ([0; 32], 1),
-        shares,
+        (shares, 1),
         vec![(0, 1_000_000 - five), (5, five)],
     );
     assert_eq!(book.accounts(|_| true)[&5].balance, 0);
     let shares = work(&mut book, &[(0, 75), (4, 5), (5, 20)]);
-    book.add_found(&rules, ([1; 32], 2), shares, vec![(0, 1_000_000)]);
+    book.add_found(&rules, ([1; 32], 2), (shares, 1), vec![(0, 1_000_000)]);
 
     let shares = work(&mut book, &[(1, 40), (2, 30), (3, 30)]);
-    let claims = book.claims(&rules, shares, 1_000_000, |_| true);
+    let claims = book.claims(&rules, (shares, 1), 1_000_000, |_| true);
     assert!(of(&claims, 5) > of(&claims, 4) && of(&claims, 4) >= 20_000);
     let payments = split(&rules, &claims, 1_000_000);
     let payees = |payments: &[(Miner, u64)]| payments.iter().map(|p| p.0).collect::<Vec<_>>();
     assert_eq!(payees(&payments), [1, 2, 3, 4]);
 
     // Now miner 4 has been paid and waits from here on, so miner 5 is next.
-    book.add_found(&rules, ([2; 32], 3), shares, payments);
+    book.add_found(&rules, ([2; 32], 3), (shares, 1), payments);
     let shares = work(&mut book, &[(1, 40), (2, 26), (3, 24), (4, 10)]);
-    let claims = book.claims(&rules, shares, 1_000_000, |_| true);
+    let claims = book.claims(&rules, (shares, 1), 1_000_000, |_| true);
     assert!(book.accounts(|_| true)[&4].balance > 0 && of(&claims, 4) >= 20_000);
     assert_eq!(payees(&split(&rules, &claims, 1_000_000)), [1, 2, 3, 5]);
 }
@@ -338,12 +390,12 @@ impl Run {
         });
         let miner = chosen.unwrap_or(&power[0]).0;
         let before = self.book.shares();
-        self.book.add_share(miner, BLOCK_UNITS >> LEVEL);
+        self.book.add_share(miner, u128::from(BLOCK_UNITS >> LEVEL));
         *self.done.entry(miner).or_default() += 0.5f64.powi(LEVEL as i32);
         if self.random.next() >= 0.5f64.powi(LEVEL as i32) || before == 0 {
             return false;
         }
-        let claims = self.book.claims(&self.rules, before, REWARD, |_| true);
+        let claims = self.book.claims(&self.rules, (before, 1), REWARD, |_| true);
         let payments = split(&self.rules, &claims, REWARD);
         assert_eq!(payments.iter().map(|(_, a)| a).sum::<u64>(), REWARD);
         assert!(payments.len() <= self.rules.most_payees);
@@ -354,7 +406,8 @@ impl Run {
             *self.paid.entry(miner).or_default() += atoms;
         }
         let place = ([0; 32], self.blocks);
-        self.book.add_found(&self.rules, place, before, payments);
+        self.book
+            .add_found(&self.rules, place, (before, 1), payments);
         let accounts = self.book.accounts(|_| true);
         assert_eq!(accounts.values().map(|a| a.balance).sum::<i64>(), 0);
         for claim in &claims {

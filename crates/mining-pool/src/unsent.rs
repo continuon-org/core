@@ -113,10 +113,13 @@ mod tests {
         std::fs::create_dir(unsent.folder.join("copies")).unwrap();
         std::fs::write(unsent.folder.join("notes"), b"mine").unwrap();
 
-        let mut unsent = Unsent::open(&place).unwrap();
-        unsent.blocks.sort();
-        assert_eq!(unsent.blocks, [b"early.", b"never."]);
-        assert!(!halved.exists() && unsent.folder.join("notes").exists());
+        // Opening it does not take them away.
+        for _ in 0..2 {
+            let mut unsent = Unsent::open(&place).unwrap();
+            unsent.blocks.sort();
+            assert_eq!(unsent.blocks, [b"early.", b"never."]);
+        }
+        assert!(!halved.exists() && place.join(UNSENT_NAME).join("notes").exists());
         std::fs::remove_dir_all(&place).unwrap();
     }
 }

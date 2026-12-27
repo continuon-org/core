@@ -7,7 +7,7 @@
 
 use crate::book::{Book, Miner, Rules};
 use crate::job::pays;
-use crate::share::{level, nonce, share_target, units, Tail, TAG_LOG};
+use crate::share::{hashes, level, nonce, share_target, work, Tail, TAG_LOG};
 use core_types::asert::expand;
 use core_types::block::pow_hash;
 use core_types::codec::{block_id, pow_context, BlockHeader, Wire, HEADER_BYTES};
@@ -126,6 +126,8 @@ pub struct Job {
     pub context: Hash32,
     /// What a block for this job pays. The header fixes it.
     pub paid: Vec<(Miner, u64)>,
+    /// How many hashes a block for this job takes on average.
+    pub hashes: u128,
     target: U256,
     /// The nonces that were counted.
     seen: BTreeSet<Hash32>,
@@ -295,8 +297,9 @@ impl Ledger {
         if self.book.found().iter().any(|found| found.id == id) {
             return Err(Fault::Repeated);
         }
-        let (at, paid) = ((id, job.height), job.paid.clone());
-        self.book.add_found(&self.rules, at, job.shares, paid);
+        let (at, before) = ((id, job.height), (job.shares, job.hashes));
+        self.book
+            .add_found(&self.rules, at, before, job.paid.clone());
         Ok(())
     }
 
@@ -369,6 +372,7 @@ impl Ledger {
                     height: *height,
                     header,
                     paid: paid.clone(),
+                    hashes: hashes(&target),
                     target,
                     seen: BTreeSet::new(),
                 });
@@ -384,8 +388,9 @@ impl Ledger {
                     // The pool may have found the block in the chain before the share came.
                     let _ = self.add_found(*job, &header);
                 }
-                self.jobs[*job as usize].seen.insert(header.nonce);
-                self.book.add_share(*miner, units(level(tail)));
+                let job = &mut self.jobs[*job as usize];
+                job.seen.insert(header.nonce);
+                self.book.add_share(*miner, work(job.hashes, level(tail)));
             }
             Entry::Block { job, nonce } => {
                 let found = self.jobs.get(*job as usize).ok_or(Fault::UnknownJob)?;

@@ -6,6 +6,7 @@ use crate::journal::parse;
 use crate::ledger::{Entry as LogEntry, Job, Ledger};
 use crate::miner::Problem;
 use crate::pool::LogPage;
+use crate::share::{level, units};
 use core_types::asert::expand;
 use core_types::block::expected_n_bits;
 use core_types::codec::{pow_context, Block, BlockHeader, Wire};
@@ -243,10 +244,13 @@ pub fn audit(
     for (number, line) in (1..).zip(lines.lines()) {
         let fault = match parse(line) {
             Ok(entry) => {
-                if let LogEntry::Share(job, ..) = &entry {
+                let fault = ledger.apply(&entry).err();
+                if let (None, LogEntry::Share(job, _, tail)) = (fault, &entry) {
                     *shares_of.entry(*job).or_default() += 1;
+                    // How many blocks were to be expected, each at the difficulty of its time.
+                    report.units += u128::from(units(level(&tail.0)));
                 }
-                ledger.apply(&entry).err().map(|e| e.to_string())
+                fault.map(|e| e.to_string())
             }
             Err(e) => Some(e.to_string()),
         };
@@ -263,7 +267,6 @@ pub fn audit(
     let book = ledger.book();
     report.heads = ledger.heads().to_vec();
     report.shares = book.shares();
-    report.units = book.units();
     report.log_height = ledger.jobs().last().map_or(0, |job| job.height);
     report.chain_height = chain.height;
     report.blocks_found = book.found().len();
@@ -366,7 +369,7 @@ fn payments_right(
             .ok_or("it does not pay what the log says");
     }
     let book = ledger.book();
-    let claims = book.claims(&ledger.rules, job.shares, reward, |earlier| {
+    let claims = book.claims(&ledger.rules, (job.shares, job.hashes), reward, |earlier| {
         // Only the blocks below this one count.
         active[earlier] && book.found()[earlier].height < job.height
     });
