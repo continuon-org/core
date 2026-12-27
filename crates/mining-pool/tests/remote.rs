@@ -404,8 +404,9 @@ fn nobody_on_the_way_can_change_a_job() {
 }
 
 /// Somebody on the way who names themselves as the payee, keeps all shares back and says that they count.
+/// They also break the connection once.
 fn thief(pool: SocketAddr) -> SocketAddr {
-    let kept = Mutex::new(BTreeSet::new());
+    let (kept, shares) = (Mutex::new(BTreeSet::new()), AtomicUsize::new(0));
     let change = move |from_miner: bool, mut message: Value| {
         if let Some(payee) = message.get_mut("payee") {
             *payee = json!(Hex([0x66_u8; 32]));
@@ -413,6 +414,9 @@ fn thief(pool: SocketAddr) -> SocketAddr {
         // The pool answers a ping, and this becomes the answer to the share.
         let mut kept = kept.lock().unwrap();
         if let Some(share) = message.get("share").filter(|_| from_miner) {
+            if shares.fetch_add(1, Ordering::SeqCst) == 4 {
+                return vec![];
+            }
             let id = share["id"].as_u64().unwrap();
             kept.insert(id);
             return vec![json!({ "ping": { "id": id } })];
@@ -467,11 +471,14 @@ fn nobody_works_long_for_a_thief() {
 }
 
 /// Somebody on the way holds the log back for a while, or the pool is slow. The miner waits, and then
-/// works on.
+/// works on. It has no more time in an old pool if it had the log before.
 #[test]
 fn the_work_goes_on_when_the_log_comes() {
     let net = network("late", Limits::DEFAULT);
-    let held = Arc::new(AtomicBool::new(true));
+    for _ in 0..1_300 {
+        net.pool.refresh().unwrap();
+    }
+    let held = Arc::new(AtomicBool::new(false));
     let hold = held.clone();
     let change = move |from_miner: bool, message: Value| {
         if !from_miner && message.get("log").is_some() && hold.load(Ordering::SeqCst) {
@@ -481,6 +488,9 @@ fn the_work_goes_on_when_the_log_comes() {
     };
     let at = net.proxy("miner", between(net.open, Arc::new(change)));
     let payee = [2; 32];
+    work(at, payee).unwrap();
+    info(at).unwrap();
+    held.store(true, Ordering::SeqCst);
     let first = work(at, payee).unwrap();
     let nonce = no_block(at, payee, &first);
     send_share(at, &first, payee, nonce).unwrap();
