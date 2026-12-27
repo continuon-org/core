@@ -404,8 +404,12 @@ impl Watch<'_> {
             match miner.events.recv_timeout(TICK) {
                 Ok(event) => {
                     heard = Instant::now();
-                    if self.event(event, allowed)? {
-                        paused_by = None;
+                    match self.event(event, allowed)? {
+                        Some(true) => paused_by = None,
+                        Some(false) if !allowed || stopped => {
+                            paused_by.get_or_insert_with(|| Instant::now() + OBEY);
+                        }
+                        _ => {}
                     }
                     stopped |= self.state == "stopping";
                 }
@@ -415,6 +419,10 @@ impl Watch<'_> {
             if let Some(end) = self.look()? {
                 self.finish(miner)?;
                 return Ok(end);
+            }
+            if paused_by.is_some_and(|by| Instant::now() > by) {
+                let message = "the miner did not pause, so it was ended";
+                return Err(Failure::new("miner_failed", message));
             }
             if stopped {
                 // It has reached its count, and may still check a pool's log.
@@ -426,10 +434,6 @@ impl Watch<'_> {
             self.node_lives(node)?;
             if heard.elapsed() > SILENCE {
                 let message = "the miner says nothing any more, so it was ended";
-                return Err(Failure::new("miner_failed", message));
-            }
-            if paused_by.is_some_and(|by| Instant::now() > by) {
-                let message = "the miner did not pause, so it was ended";
                 return Err(Failure::new("miner_failed", message));
             }
 
@@ -470,8 +474,8 @@ impl Watch<'_> {
         }
     }
 
-    /// Takes in what the miner says. Returns whether it says that it hashes nothing.
-    fn event(&mut self, event: Option<Value>, allowed: bool) -> Result<bool> {
+    /// Takes in what the miner says. If it says whether it is paused, returns that.
+    fn event(&mut self, event: Option<Value>, allowed: bool) -> Result<Option<bool>> {
         let Some(event) = event else {
             let message = "the miner says something that is no event, so it was ended";
             return Err(Failure::new("miner_failed", message));
@@ -486,7 +490,7 @@ impl Watch<'_> {
                     let reason = Some(text("reason")).filter(|reason| !reason.is_empty());
                     self.change(state, reason);
                 }
-                return Ok(state == "paused");
+                return Ok(Some(state == "paused"));
             }
             "block" => {
                 self.blocks += 1;
@@ -504,7 +508,7 @@ impl Watch<'_> {
             }
             _ => {}
         }
-        Ok(false)
+        Ok(None)
     }
 
     /// The miner has closed its output, so it should end by itself at once.
@@ -538,7 +542,9 @@ impl Watch<'_> {
             match miner.events.recv_timeout(left) {
                 Ok(event) => {
                     let was = self.state == "stopping";
-                    self.event(event, false)?;
+                    if self.event(event, false)? == Some(false) && was {
+                        until = until.min(Instant::now() + OBEY);
+                    }
                     if !was && self.state == "stopping" {
                         until = Instant::now() + LAST_CHECK;
                     }

@@ -47,12 +47,12 @@ target/release/continuon-mine pause                # also: resume, stop, status
 
 ## What the owner can rely on
 
-- Before the owner has said yes, no miner starts. A test checks this for each reason to refuse.
+- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. A miner that somebody starts directly, without this program, does not ask.
 - **Hours:** counted over the last 24 hours and the hour that has begun, also after a restart.
 - **Watts:** a limit on the average. The card works only part of the time: 150 of 300 watts means half. The program does not measure the draw, so this rests on the number that the owner gave. The card still draws up to its full power for moments, and some while it rests. For a fixed ceiling, set the limit of the card itself, for example with `nvidia-smi -pl`.
 - **Stopping:** `continuon-mine stop`, Ctrl-C or closing the terminal. If the program is killed, the miner stops too, but a node that it started goes on. The node does not mine, and the next `start` uses it.
 - `continuon-mine revoke` takes the permission back and stops the mining.
-- It never starts by itself, and the coins go only to the address that the owner saw.
+- It never starts by itself, and an agent has no option to change the address that the owner saw. The miner solves the block that the node gives it and does not check whom it pays. So this holds only if the node on this computer is honest: do not use `--node-port` for a node that the owner does not know.
 - On a rented computer it asks whether the provider allows mining. It knows the large clouds, but not every rented machine.
 
 **The limit of all this:** the permission is a file. A program that runs as the same user can forge it. It keeps honest agents within the owner's limits, and it does not stop malware.

@@ -209,7 +209,7 @@ fn the_owner_allows_and_one_command_mines() {
     for part in [
         "37%",
         "NO VALUE",
-        "1.2 kWh",
+        "1.20 kWh",
         "0.30 a day",
         "8 hours",
         "rctn1",
@@ -425,6 +425,8 @@ fn pause_resume_and_stop() {
     let (dir, computer) = (place.dir(), place.computer());
     assert_eq!(status::ask(&dir, "stop").unwrap()["running"], false);
     assert_eq!(status::ask(&dir, "pause").unwrap_err().code, "not_running");
+    // An older request is not for this run.
+    place.put("mine/request", "stop");
     let (done, _) = during(&place, OBEDIENT, |_| {
         wait("mining", || state(&place).0 == "mining");
         let now = status::status(&dir, &computer).unwrap();
@@ -591,6 +593,42 @@ fn the_miner_ends_before_the_node() {
             "the miner went on until the node had stopped"
         );
         assert_eq!(run.join().unwrap().unwrap_err().code, "permission_changed");
+    });
+}
+
+/// It answers as it should once, and then says that it mines.
+#[test]
+fn a_miner_that_breaks_its_word_is_ended() {
+    std::thread::scope(|threads| {
+        for answer in [
+            r#"{"event":"status","state":"paused"}"#,
+            r#"{"event":"stopping"}"#,
+        ] {
+            for request in ["pause", "stop"] {
+                threads.spawn(move || {
+                    let place = Place::new();
+                    place.allowed();
+                    let miner = format!(
+                        r#"echo $$ > $told.pid
+read -r line
+echo '{{"event":"status","state":"mining"}}'
+read -r line
+echo '{answer}'
+while sleep 0.5; do echo '{{"event":"status","state":"mining"}}'; done"#
+                    );
+                    let (done, took) = during(&place, &miner, |_| {
+                        wait("mining", || state(&place).0 == "mining");
+                        files::write(&place.dir().join(files::REQUEST), request).unwrap();
+                    });
+                    assert_eq!(done.unwrap_err().code, "miner_failed");
+                    assert!(
+                        took < Duration::from_secs(25),
+                        "{answer} {request}: {took:?}"
+                    );
+                    assert!(!is_alive(&place));
+                });
+            }
+        }
     });
 }
 

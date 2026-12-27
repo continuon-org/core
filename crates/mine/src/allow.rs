@@ -101,7 +101,7 @@ pub fn allow(
 fn describe(dir: &Path, permit: &Permit) -> String {
     let to = match permit.address.as_str() {
         "" => format!(
-            "a wallet in {} that you control. The file is not encrypted",
+            "a wallet in {} that you control. Its file is not encrypted",
             dir.join(files::WALLET).display()
         ),
         address => address.to_owned(),
@@ -118,9 +118,9 @@ fn describe(dir: &Path, permit: &Permit) -> String {
          - up to {} hours of mining in any 24 hours\n\
          - up to {} watts for the card on average, by letting it work {}% of the time.\n  \
            This rests on the {} watts that you gave for full load. Nothing measures it.\n\
-         - the coins go to {to}\n\
+         - the coins go to {to},\n  as long as the node on this computer is honest\n\
          \n\
-         Electricity of the card: at most {:.1} kWh a day. Cost: {cost}.\n\
+         Electricity of the card: at most {:.2} kWh a day. Cost: {cost}.\n\
          The rest of the computer comes on top. No income is promised.\n\
          It never starts by itself. It never asks for a key or a recovery phrase.\n",
         permit.hours_per_day,
