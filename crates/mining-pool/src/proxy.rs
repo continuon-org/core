@@ -85,6 +85,16 @@ const CONTRADICTIONS: usize = 3;
 /// some jobs can be made while the answer is on its way.
 const JOBS_LATER: u32 = 4;
 
+/// After so many more signed jobs, this computer gives out no work until the log has the share. Whoever
+/// says falsely that shares count would otherwise have the miner work for others. An honest log is there
+/// much earlier, also if the share had to be sent twice.
+const JOBS_UNPAID: u32 = 2 * JOBS_LATER;
+
+/// One more for so many jobs whose lines this computer did not have yet. A pool sends 512 KiB a second,
+/// which is over 1,000 jobs with 100 payees between two new ones, and may be slower. In a new pool, where
+/// a thief can get whole blocks, this is nothing. The number of a job is signed.
+const COPIED_JOBS: u32 = 256;
+
 /// Places of jobs in lines that nobody has confirmed. A job is signed soon after it is in the log.
 const PLACES: usize = 64;
 
@@ -164,6 +174,8 @@ struct Pending {
     refused: Option<(String, Option<u32>)>,
     /// The pool says that it counts: the number of shares so far, and the newest job at that time.
     counted: Option<(usize, u32)>,
+    /// From this job on there is no more work if the log still lacks it.
+    until: u32,
 }
 
 #[derive(Default)]
@@ -672,7 +684,7 @@ impl Proxy {
         state.ends.insert(id, None);
         let known = state.known.as_ref();
         let signed = known.and_then(|known| Some(*known.copy.signed.last_key_value()?.0));
-        let before = known.map_or(0, |known| known.copy.length());
+        let before = state.log_length();
         let line = state.line.clone();
         drop(state);
         self.ask(line, &[Ask::Ping { id }]);
@@ -706,13 +718,8 @@ impl Proxy {
         if open.into_iter().any(|(_, share)| share.counted.is_some()) {
             return Err(not_ready(UNCOUNTED));
         }
-        let copy = state.known.as_ref().map(|known| &known.copy);
-        if let Some(copy) = copy.filter(|copy| copy.is_behind() && copy.length() > before) {
-            let reason = format!(
-                "the pool's log is still on its way, {} MB so far. Try again in a minute",
-                copy.length() / 1_000_000
-            );
-            return Err(RpcError::new(NOT_READY, reason));
+        if let Some(comes) = state.log_comes(before) {
+            return Err(comes);
         }
         Err(not_ready(
             "the pool, or somebody on the way, does not show its log up to a new job",
@@ -731,13 +738,21 @@ impl Proxy {
             self.ask(line, &[Ask::Payee(Hex(payee))]);
             state = self.state();
         }
+        let before = state.log_length();
         let ready = |state: &mut State| {
+            if state.is_unpaid() {
+                return None;
+            }
             let fresh = state.fresh?.elapsed() < NO_JOB;
             let (work, _) = state.jobs.last_key_value().filter(|_| fresh)?.1;
             Some(work.clone())
         };
         let work = self.wait(state, ready);
         work.ok_or_else(|| {
+            let state = self.state();
+            if state.is_unpaid() {
+                return state.log_comes(before).unwrap_or(not_ready(UNCOUNTED));
+            }
             not_ready("no job comes from the pool, or somebody on the way holds it back")
         })
     }
@@ -751,6 +766,7 @@ impl Proxy {
             broke: false,
             refused: None,
             counted: None,
+            until: u32::MAX,
         };
         let ask = pending.question(id);
         state.shares.insert(id, pending);
@@ -844,6 +860,13 @@ fn not_ready(reason: &'static str) -> RpcError {
     RpcError::new(NOT_READY, reason)
 }
 
+/// Where the work ends if a share is not in the log. It counts since the job `newest`, when the lines of
+/// `there` jobs had come.
+fn last_job(newest: u32, there: usize) -> u32 {
+    let missing = newest.saturating_sub(u32::try_from(there).unwrap_or(u32::MAX));
+    newest.saturating_add(JOBS_UNPAID + missing / COPIED_JOBS)
+}
+
 impl Pending {
     fn question(&self, id: u64) -> Ask {
         let (job, payee, nonce) = self.ask;
@@ -881,6 +904,29 @@ impl State {
     fn is_idle(&self, now: Instant) -> bool {
         let last = self.fresh.max(self.connected);
         !self.payees.is_empty() && last.is_some_and(|at| now.duration_since(at) > NO_JOB)
+    }
+
+    /// Whether an accepted share is missing in the log for so long that the work may be for others.
+    fn is_unpaid(&self) -> bool {
+        let newest = self.newest();
+        let mut shares = self.shares.values();
+        self.lost > 0 || shares.any(|share| share.counted.is_some() && newest >= share.until)
+    }
+
+    fn log_length(&self) -> usize {
+        self.known.as_ref().map_or(0, |known| known.copy.length())
+    }
+
+    /// Says that the log is still on its way, if it is longer than `before`.
+    fn log_comes(&self, before: usize) -> Option<RpcError> {
+        let copy = &self.known.as_ref()?.copy;
+        (copy.is_behind() && copy.length() > before).then(|| {
+            let reason = format!(
+                "the pool's log is still on its way, {} MB so far. Try again in a minute",
+                copy.length() / 1_000_000
+            );
+            RpcError::new(NOT_READY, reason)
+        })
     }
 
     /// What a new connection has to ask again. The pool counts a share only once.
@@ -961,6 +1007,8 @@ impl State {
 
     fn take_result(&mut self, id: u64, result: Result<Accepted, String>) -> Vec<Ask> {
         let newest = self.newest();
+        let known = self.known.as_ref();
+        let there = known.map_or(0, |known| known.copy.ledger.jobs().len());
         let Some(share) = self.shares.get_mut(&id) else {
             return Vec::new();
         };
@@ -972,6 +1020,7 @@ impl State {
                 let shares = if first { accepted.shares } else { usize::MAX };
                 share.counted = Some((shares, newest));
                 if first {
+                    share.until = last_job(newest, there);
                     share.result = Some(Ok(accepted));
                 }
                 // The log may have it already, from this computer or another one.
@@ -1370,6 +1419,7 @@ mod tests {
             broke: false,
             refused: None,
             counted: None,
+            until: u32::MAX,
         };
         state.shares.insert(7, share);
         let accepted = |shares| Accepted {
@@ -1378,16 +1428,37 @@ mod tests {
         };
         state.take_result(7, Ok(accepted(3)));
         assert_eq!(state.shares[&7].counted, Some((3, 0)));
+        assert_eq!(state.shares[&7].until, 8);
+        assert!(!state.is_unpaid());
         // The next question comes after some more jobs, whatever this answer says.
         state.take_result(7, Ok(accepted(0)));
         assert_eq!(state.shares[&7].counted, Some((usize::MAX, 0)));
         state.take_result(7, Err("too late".into()));
         assert_eq!(state.lost, 1);
+        assert!(state.is_unpaid());
+        // After it was said once, this share stops nobody.
+        state.lost = 0;
+        state.shares.get_mut(&7).unwrap().until = 0;
+        assert!(!state.is_unpaid());
         let kept = &state.shares[&7];
         assert!(kept.counted.is_none());
         assert_eq!(kept.result.as_ref().unwrap().as_ref().unwrap().shares, 3);
         drop(state);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The first copy of a long log takes time, and an honest miner works meanwhile. At 512 KiB a second,
+    /// the log of a month (35 MB a day, a job every 5 seconds) takes 401 jobs.
+    #[test]
+    fn a_long_log_has_more_time() {
+        assert_eq!(last_job(0, 0), 8);
+        assert_eq!(last_job(100, 100), 108);
+        assert_eq!(last_job(100, 101), 108);
+        // The oldest log of a new pool that somebody can hold back.
+        assert_eq!(last_job(255, 0), 263);
+        assert_eq!(last_job(518_400, 0), 518_400 + 8 + 2_025);
+        assert_eq!(last_job(518_400, 518_144), 518_400 + 9);
+        assert_eq!(last_job(u32::MAX, 0), u32::MAX);
     }
 
     /// Lines that look like jobs cost no memory of their own, however many come.
