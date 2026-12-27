@@ -9,9 +9,9 @@ lake build --no-cache
 lake exe axioms
 
 # lake build accepts a theorem that was added without the kernel's check. leanchecker does not. It
-# fails on more than one module at a time.
+# fails on more than one module at a time. Axioms.lean refuses a declaration in any other module.
 for module in SlhVerifyAeneas.Fips205 Spec.{Sha256,Sha512,Shake256,SlhDsa} \
-  Fips205Agree.{Statements,Basic,Proofs} Fips205Agree; do
+  Fips205Agree.{Statements,Basic,Proofs}; do
   lake env leanchecker "$module"
 done
 echo "OK"

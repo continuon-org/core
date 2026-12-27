@@ -95,14 +95,15 @@ jobs:
       - name: Refuse files that would change how the checks run
         run: |
           set -euo pipefail
-          # The settings of Cargo and rustup belong in a workflow, which is G1-locked, and a module
+          # The settings of Cargo and rustup belong in a workflow, and those of cargo-deny in deny.toml,
+          # which are G1-locked, and a module
           # with the name of Python's test runner has no use here. Tested by scripts/test_ci_settings.py.
           git -C pr ls-files -z > "$RUNNER_TEMP/tracked"
           status=0
-          LC_ALL=C grep -zqiE '(^|/)(\.cargo|rust-toolchain(\.toml)?|unittest(\.py)?)(/|$)' "$RUNNER_TEMP/tracked" || status=$?
+          LC_ALL=C grep -zqiE '(^|/)(\.cargo|\.?deny\.exceptions\.toml|rust-toolchain(\.toml)?|unittest(\.[^/]*)?)(/|$)' "$RUNNER_TEMP/tracked" || status=$?
           case "$status" in
             1) ;;
-            0) echo "::error::Not allowed here: a .cargo folder, a rust-toolchain file or anything named unittest."
+            0) echo "::error::Not allowed here: a .cargo folder, a rust-toolchain or deny.exceptions.toml file or anything named unittest."
                exit 1 ;;
             *) echo "::error::grep failed with status $status."; exit 1 ;;
           esac
@@ -111,6 +112,9 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I base/scripts/repo_lint.py --files pr --verbose
+
+      - name: Run trusted-base check_dependency_zones.py against PR tree
+        run: python3 -I base/scripts/check_dependency_zones.py --root pr
 
       - name: Run PR scripts, repo_lint.py & Python unit tests
         working-directory: pr
