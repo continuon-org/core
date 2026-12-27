@@ -3772,6 +3772,19 @@ fn a_change_address_too_far_ahead_is_named_as_the_owners() {
         let f = says(&p);
         assert!(f.contains("Unknown recipient") && !f.contains("your own change address"), "{f}");
     }
+    // The window it names is the smallest that allows the payment, worked out by hand.
+    for (paid, i, window) in [(&[][..], 10, 11), (&[19], 20, 20), (&[4, 19], 20, 15), (&[5], 30, 25), (&[60, 110], 115, 61)] {
+        let mut c = chain(NOW);
+        c.highest_used.internal = paid.last().copied();
+        let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+        c.chain.used.extend(paid.iter().map(|&i| key(i)));
+        let (mut app, _) = enrolled();
+        app.state.window.internal = window - 1;
+        let v = app.check(&psbt(i), &c, NOW, None);
+        assert!(v["findings"].to_string().contains(&format!("set the change window to {window} or more")), "paid {paid:?}, change to {i}: {v}");
+        app.state.window.internal = window;
+        assert_eq!(app.check(&psbt(i), &c, NOW, None)["decision"], "MATCH", "paid {paid:?}, change to {i}");
+    }
 }
 
 /// A payee whose address is the owner's own, far ahead on the change chain, stops

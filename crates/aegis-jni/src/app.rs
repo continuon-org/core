@@ -1065,11 +1065,18 @@ impl App {
             return Vec::new();
         };
         let own = e.account(chain.highest_used, PerChain { external: 0, internal: FAR_CHANGE });
-        own.keys
-            .iter()
-            .filter(|k| k.chain == Chain::Internal && unknown.iter().any(|u| **u == k.script))
-            .map(|k| describe::far_change(self.network(), &k.script, k.index))
-            .collect()
+        // The window that reaches an address: the widest step from one paid address to the next.
+        let (mut found, mut next, mut window) = (Vec::new(), 0, 0);
+        for k in own.keys.iter().filter(|k| k.chain == Chain::Internal) {
+            let reaches = window.max(k.index + 1 - next);
+            if unknown.iter().any(|u| **u == k.script) {
+                found.push(describe::far_change(self.network(), &k.script, k.index, reaches));
+            }
+            if chain.chain.used.contains(&k.script) {
+                (next, window) = (k.index + 1, reaches);
+            }
+        }
+        found
     }
 
     // ------------------------------------------------------------ Payments created on the phone (§3.5)

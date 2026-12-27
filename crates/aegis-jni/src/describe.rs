@@ -214,11 +214,11 @@ pub const SIGNATURE_NOT_RECORDED_ADVICE: &str = "Do not send it yet. The phone's
 pub const EXPOSURE_LIMITS: &str = "This covers only what your server showed the phone, which can be incomplete. The phone cannot know whether a computer wallet, a server or another person holds this account's extended public key, which exposes every address in it.";
 
 /// Next to the findings on an unknown output `script` that is the owner's change
-/// address `index`, past the change window (§5.3).
-pub fn far_change(n: Network, script: &[u8], index: u32) -> String {
+/// address `index`, past the change window (§5.3). A change window of `window` reaches it.
+pub fn far_change(n: Network, script: &[u8], index: u32, window: u32) -> String {
     format!(
         "{} is your own change address 1/{index}, but too far ahead for other wallets to find it after a restore. \
-         If your own wallet chose it, because it skipped addresses, raise the change window under Limits.",
+         If your own wallet chose it, because it skipped addresses, set the change window to {window} or more: Rules, then Address windows.",
         addr(n, script)
     )
 }
