@@ -44,7 +44,7 @@ One signature for several coins of the same key (`#63`) is not part of this RFC.
 
 - [x] Strictly 0% premine. Emission is untouched.
 - [x] Hard, commodity-verifiable supply cap. Value rules (wave 2 §4.3) apply to every type unchanged.
-- [x] Zero elliptic-curve / Shor-vulnerable assumptions. Only SHA3-256, SHA-256 and SLH-DSA are used.
+- [x] Zero elliptic-curve / Shor-vulnerable assumptions. The rules use only SHA3-256, SHA-256 and SLH-DSA. Wallets also use SHAKE256, to derive salts and policy codes (§4.4, §6.1).
 - [x] Zero trusted setup.
 - [x] Safe for permanent L1 ossification. There is no upgrade path and no admin key. §8.2 states what a later SHA-256 break would cost.
 - [x] Permissive license compatibility. No new dependency.
@@ -150,7 +150,7 @@ With a salt, the devices compare the policy once. Each later address uses the sa
 
 **Leaving the field out would not remove salts.** Nodes accept a key that no branch names, and such a filler key already works as a salt. It costs 33 bytes and one of the 8 key places. The field does the same job in a form that a device can explain. It is always present, because an optional one would be a second form to specify and prove.
 
-**One public derivation.** Recovery must not depend on one particular wallet, so all wallets use this one. It follows [`docs/wallet-format.md`](../../docs/wallet-format.md) §2:
+**One public derivation.** Recovery must not depend on one particular wallet, so all wallets use this one. It is built like the key derivation in [`docs/wallet-format.md`](../../docs/wallet-format.md) §2, with a label and a secret of its own. It replaces the idea in §3 of that file, which takes the salt from the seed's own output (§9):
 
 ```text
 salt = SHAKE256("PQR-WALLET-SALT-V1" ‖ salt_secret ‖ network ‖ branch ‖ index), 32 bytes
@@ -286,7 +286,7 @@ A payout-list coin can be spent without a signature, but only into the outputs t
 
 ### 7.2 Rules
 
-`params` is 73 bytes: `outputs_digest(32) ‖ sweep_key(33) ‖ sweep_height(8)`. `outputs_digest` is the existing `0x25` digest (wave 2 §4.4.1) of a list of outputs. A `sweep_height` of `2⁶⁴ − 1` is never reached in practice, so it switches the sweep off. It needs no rule of its own.
+`params` is 73 bytes: `outputs_digest(32) ‖ sweep_key(33) ‖ sweep_height(8)`. `outputs_digest` has the form of the `0x25` digest (wave 2 §4.4.1) of a list of outputs. For the empty list, which no `Spend` can have, that is a new hash input (§9). A `sweep_height` of `2⁶⁴ − 1` is never reached in practice, so it switches the sweep off. It needs no rule of its own.
 
 The witness starts with `0x04 ‖ path(1) ‖ sweep_key(33) ‖ sweep_height(8)`, which is 43 bytes. Only the sweep adds more. The node rebuilds `params` with the digest in the last column and compares the hash with the coin.
 
@@ -378,8 +378,9 @@ This RFC makes none of these changes. They come in one re-lock. The whole-block 
 | `SpendSpec.lean` | `authorized`, `InputRules` and the key-binding statement cover several signers, waits, heights and the secret. `Env` gains SHA-256 |
 | `WeightSpec.lean` | One entry in `schemes` per signature, not per input, and the new limit |
 | `ValidBlockSpec.lean` | `txMeasure` and `encodedWeight` read one scheme from each witness. They need one per signature. `BlockLimitsStmt` counts witnesses, one per input, so its 264 stays. Its comment calls them signatures, whose limit becomes 265 and needs a statement of its own |
+| `docs/wallet-format.md` §1, §3 | The salt is decided and comes from the policy's `salt_secret` (§4.4), so a seed alone does not recover `0x01` coins |
 | `crates/core-types`, `crates/node`, wallet | Decoder, rules and signing. The stored coin entry already holds what is needed |
-| **Only if `0x04` is kept or tried** | An input without a signature breaks four stated facts: the limit of 264 inputs, the limit of 4,049 new `Spendable` outputs (`SpendableBoundStmt`, `BlockLimitsStmt`; with three open inputs such a block can create 4,095), "every `Spend` has at least one signed input" (wave 2 §4.2), and the limit on burn data per signature (`BurnBytesStmt`) |
+| **Only if `0x04` is kept or tried** | An input without a signature breaks four stated facts: the limit of 264 inputs, the limit of 4,049 new `Spendable` outputs (`SpendableBoundStmt`, `BlockLimitsStmt`; with three open inputs such a block can create 4,095), "every `Spend` has at least one signed input" (wave 2 §4.2), and "at most `80 B` of burn payload per signature" (wave 2 §4.2). `BurnBytesStmt` itself still holds, because it counts witnesses, but its comment and its figure of 21,120 bytes per block do not. The open path also needs the `0x25` digest of an empty list. `CodecSpec.lean` allows that digest only for 1 to 1,024 outputs, so `HashInput.outputs` and the statements about it (`HashInputStmt`, `HashLayoutStmt`) change, or the empty list gets a tag of its own |
 
 **Trial on the testnet.** Testnet v0 admits only `0x00`. A later testnet build has to admit `0x01` and `0x03`, with `0x04` behind its own switch.
 

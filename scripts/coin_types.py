@@ -238,7 +238,8 @@ UNFOLD, OPEN, SWEEP = 0, 1, 2
 
 
 def outputs_digest(outputs: list[bytes]) -> bytes:
-    """The `0x25` sighash sub-digest (wave 2 §4.4.1) of encoded outputs."""
+    """The `0x25` sighash sub-digest (wave 2 §4.4.1) of encoded outputs. That
+    file needs at least one output. The empty list is new, for the open path."""
     return sha3(b"\x25" + len(outputs).to_bytes(4, "little") + b"".join(outputs))
 
 

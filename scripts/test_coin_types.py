@@ -78,6 +78,23 @@ class Figures(unittest.TestCase):
         self.assertGreater(block + 512, 2_097_152)
         self.assertEqual(ct.spendables_with_open_inputs(), 4_095)
 
+    def test_block_limits_worked_by_hand(self):
+        """An input with 8 keys and 8 signatures is the cheapest per check:
+        63,195 / 8 = 7,899.375, against 7,930 for `0x00` and the joint path."""
+        room = 2_097_152 - 144 - 1 - 12 - 26
+        eight = 40 + 37 + 33 * 8 + 6 + 7_856 * 8
+        self.assertEqual((room, eight), (2_096_969, 63_195))
+        self.assertLessEqual(33 * eight + 7_930, room)  # 33 * 8 + 1 = 265 checks
+        self.assertGreater(266 * eight, 8 * room)
+        self.assertEqual(ct.max_signatures_per_block(), 265)
+
+        # Open inputs: 24 Spends of 1,024 inputs, then one of 679.
+        full, last = 30 + 1_024 * 83, 30 + 679 * 83
+        room = 2_097_152 - 144 - 1 - 12
+        self.assertLessEqual(24 * full + last, room)
+        self.assertGreater(24 * full + last + 83, room)
+        self.assertEqual(ct.max_open_inputs_per_block(), 24 * 1_024 + 679)
+
     def test_wallet_derivations_from_bytes_written_out(self):
         def h(text, hexa):
             return hashlib.shake_256(text + bytes.fromhex(hexa)).digest(32)
