@@ -63,10 +63,21 @@ fn listen() -> (TcpListener, SocketAddr) {
 
 /// A pool that makes a job every second, and more after each block, as the program does.
 fn network(name: &str, limits: Limits) -> Network {
+    network_after(name, limits, |_| {})
+}
+
+/// Its first job already has large transactions.
+fn busy_network(name: &str) -> Network {
+    network_after(name, Limits::DEFAULT, fill)
+}
+
+fn network_after(name: &str, limits: Limits, prepare: fn(SocketAddr)) -> Network {
     let place = Place::new(name);
     let node = start_node(&place.0.join("node"));
+    prepare(node);
     let dir = place.0.join("pool");
     let pool = Arc::new(Pool::open(&dir, node, RULES).unwrap());
+    pool.pay_first(&[1; 32]).unwrap();
     let key = PoolKey::open(&dir).unwrap();
     let remote = Remote::new(pool.clone(), key, limits).unwrap();
     let (listener, open) = listen();
@@ -269,8 +280,7 @@ fn a_miner_elsewhere_is_paid() {
 /// gives out the transactions in another order, so that nothing but the header shows it, gets no work.
 #[test]
 fn nobody_on_the_way_can_change_a_transaction() {
-    let net = network("transactions", Limits::DEFAULT);
-    fill(net.node);
+    let net = busy_network("transactions");
     let (bad, seen) = (
         Arc::new(AtomicBool::new(true)),
         Arc::new(AtomicUsize::new(0)),
@@ -339,7 +349,7 @@ fn nobody_on_the_way_can_change_a_job() {
         ("another payment", |job| {
             // The coinbase pays the thief, and the header's roots stay.
             let text = job["work"]["coinbase"].as_str().unwrap();
-            let changed = text.replace(&"09".repeat(32), &"66".repeat(32));
+            let changed = text.replace(&"01".repeat(32), &"66".repeat(32));
             assert_ne!(text, changed);
             job["work"]["coinbase"] = changed.into();
         }),
@@ -391,6 +401,49 @@ fn nobody_on_the_way_can_change_a_job() {
             });
         }
     });
+}
+
+/// Somebody on the way names themselves as the payee, keeps all shares back and says that they count.
+/// The blocks of a new pool pay whom its operator has named, however many there are.
+#[test]
+fn nobody_on_the_way_can_name_who_is_paid() {
+    let net = network("payee", Limits::DEFAULT);
+    let kept = Mutex::new(BTreeSet::new());
+    let change = move |from_miner: bool, mut message: Value| {
+        if let Some(payee) = message.get_mut("payee") {
+            *payee = json!(Hex([0x66_u8; 32]));
+        }
+        // The pool answers a ping, and this becomes the answer to the share.
+        let mut kept = kept.lock().unwrap();
+        if let Some(share) = message.get("share").filter(|_| from_miner) {
+            let id = share["id"].as_u64().unwrap();
+            kept.insert(id);
+            return vec![json!({ "ping": { "id": id } })];
+        }
+        let id = message.get("pong").and_then(|pong| pong["id"].as_u64());
+        if let Some(id) = id.filter(|id| kept.remove(id)) {
+            let accepted = Accepted {
+                shares: 1,
+                block: None,
+            };
+            let result = json!({ "Ok": accepted });
+            return vec![json!({ "share": { "id": id, "result": result } })];
+        }
+        vec![message]
+    };
+    let at = net.proxy("miner", between(net.open, Arc::new(change)));
+    let mut miner = net.miner(at, [2; 32]);
+    until(|| {
+        let _ = miner.step();
+        net.pool.info().unwrap().blocks_found >= 3
+    });
+    assert_eq!(net.shares(), 0);
+    let log = std::fs::read_to_string(net.place.0.join("pool").join(LOG_NAME)).unwrap();
+    let named = log.lines().filter_map(|line| match parse(line).unwrap() {
+        Entry::Miner(payee) => Some(payee.0),
+        _ => None,
+    });
+    assert_eq!(named.collect::<Vec<_>>(), [[1; 32]]);
 }
 
 /// Changes one digit of a hexadecimal text.
@@ -1043,8 +1096,7 @@ fn nobody_on_the_way_can_change_the_block_before_a_job() {
 /// A transaction with another signature has the same ID, so only the header's second root shows it.
 #[test]
 fn nobody_on_the_way_can_change_a_signature() {
-    let net = network("signature", Limits::DEFAULT);
-    fill(net.node);
+    let net = busy_network("signature");
     let line = net.plain();
     ask(&line, &Ask::Payee(Hex([9; 32])));
     let first = job(&line);
@@ -1383,8 +1435,7 @@ fn take_blocks(line: &TcpStream, taken: &AtomicUsize) {
 /// new miner from another address still starts in a few seconds.
 #[test]
 fn a_new_miner_gets_its_turn() {
-    let net = network("turns", Limits::DEFAULT);
-    fill(net.node);
+    let net = busy_network("turns");
     let Some(own) = own_address() else { return };
     let listener = TcpListener::bind("0.0.0.0:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -1445,8 +1496,7 @@ fn a_new_miner_gets_its_turn() {
 /// all of them.
 #[test]
 fn nothing_is_asked_for_twice() {
-    let net = network("asked", Limits::DEFAULT);
-    fill(net.node);
+    let net = busy_network("asked");
     let asked = Arc::new(Mutex::new(Vec::new()));
     let old = Mutex::new(BTreeSet::new());
     let (first, count) = (AtomicUsize::new(usize::MAX), asked.clone());
@@ -1500,8 +1550,7 @@ fn nothing_is_asked_for_twice() {
 /// they come from the pool.
 #[test]
 fn transactions_come_from_the_own_node() {
-    let net = network("own", Limits::DEFAULT);
-    fill(net.node);
+    let net = busy_network("own");
     let nobody = listen().0.local_addr().unwrap();
     // It takes the connection and says nothing.
     let (_stuck, silent) = listen();
@@ -1674,8 +1723,12 @@ fn the_key_belongs_to_the_log() {
         assert_eq!(mode & 0o777, 0o600);
     }
     let secret = std::fs::read(&file).unwrap();
-    let key = PoolKey::open(&dir).unwrap();
-    assert!(Remote::new(pool.clone(), key, Limits::DEFAULT).is_ok());
+    let key = || PoolKey::open(&dir).unwrap();
+    // Without a payee for the time before the first share, somebody else could name one.
+    assert!(Remote::new(pool.clone(), key(), Limits::DEFAULT).is_err());
+    pool.pay_first(&[1; 32]).unwrap();
+    assert!(pool.pay_first(&[2; 32]).is_err());
+    assert!(Remote::new(pool.clone(), key(), Limits::DEFAULT).is_ok());
     let other = PoolKey::open(&place.0).unwrap();
     assert!(Remote::new(pool, other, Limits::DEFAULT).is_err());
     assert_ne!(std::fs::read(place.0.join(KEY_NAME)).unwrap(), secret);

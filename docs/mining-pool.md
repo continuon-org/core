@@ -60,7 +60,7 @@ A share counts only for one of the 16 latest jobs, all on the current tip, and o
 
 [OCEAN's TIDES](https://ocean.xyz/docs/tides) also uses a window of eight blocks' worth. There, amounts too small for an output [stay with the pool](https://ocean.xyz/docs/terms) until they are large enough. Here they do not.
 
-Before the first share there is nobody to pay. The first job pays the first miner who asks.
+Before the first share there is nobody to pay. The first job pays the first miner who asks, or whom the operator names. A pool for [miners on other computers](./mining-pool-remote.md) needs such a name, because there anybody could ask first.
 
 ## 4. Payments that do not fit
 

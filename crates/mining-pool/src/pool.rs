@@ -117,7 +117,8 @@ struct State {
     near: BTreeMap<[u8; 16], (Hash32, usize)>,
     /// Shares that were found in the chain as blocks. Their miners can still send them.
     adopted: BTreeSet<(u32, Hash32)>,
-    /// Who asked for work first, also before a new start. Paid while there are no shares.
+    /// Paid while there are no shares: whom the operator has named, or who asked for work first on this
+    /// computer. Miners elsewhere cannot name anybody here, because nothing proves who sent a message.
     first: Option<Hash32>,
     /// The log could not be written, so memory and file may differ.
     broken: bool,
@@ -752,12 +753,30 @@ impl Pool {
         Ok(self.state()?.live.last_key_value().map(|(job, _)| *job))
     }
 
-    /// Somebody on another computer will work for this payee until [`Pool::leave`]. Only the first one
-    /// costs more than a look into memory.
+    /// Whom the blocks pay before the log has its first share. Changes nothing after that.
+    pub fn pay_first(&self, payee: &Hash32) -> Result<(), PoolError> {
+        let mut state = self.state()?;
+        if state.ledger.book().shares() > 0 || state.first == Some(*payee) {
+            return Ok(());
+        }
+        if state.first.is_some() {
+            return Err(PoolError::Other(
+                "the log pays somebody else before its first share, so take another directory",
+            ));
+        }
+        state.first = Some(*payee);
+        Ok(())
+    }
+
+    /// Whether there is somebody whom a block can pay.
+    pub(crate) fn has_payee(&self) -> Result<bool, PoolError> {
+        Ok(self.state()?.first.is_some())
+    }
+
+    /// Somebody on another computer will work for this payee until [`Pool::leave`].
     pub(crate) fn expect(&self, payee: &Hash32) -> Result<(), PoolError> {
         let start = {
             let mut state = self.state()?;
-            state.first.get_or_insert(*payee);
             let near = state.near.entry(miner_id(payee));
             near.or_insert((*payee, 0)).1 += 1;
             state.live.is_empty()

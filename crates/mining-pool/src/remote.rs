@@ -416,12 +416,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Remote {
-    /// `key` must be the one in the first line of the pool's log.
+    /// `key` must be the one in the first line of the pool's log. A pool without a share needs
+    /// [`Pool::pay_first`] before.
     pub fn new(pool: Arc<Pool>, key: PoolKey, limits: Limits) -> Result<Arc<Remote>, PoolError> {
         let (log, named) = pool.name()?;
         if named != Some(key.public()) {
             return Err(PoolError::Other(
                 "the pool's log has another key or none, so miners elsewhere cannot check its jobs",
+            ));
+        }
+        if !pool.has_payee()? {
+            return Err(PoolError::Other(
+                "the operator must name who is paid for blocks before the first share",
             ));
         }
         let welcome = encode(&Answer::Welcome {
@@ -883,6 +889,9 @@ mod tests {
         }
         let ids: Vec<u64> = places.open.keys().copied().collect();
         assert_eq!(ids, [0, 1, 2]);
+        // The pool's own limits also need many sites.
+        let own = Limits::DEFAULT;
+        assert!(own.places > 7 * own.kept_per_site);
     }
 
     /// After a broken connection, a miner is not a stranger. But only one place is kept for its address,

@@ -59,11 +59,12 @@ Each row has a test, in [`tests/remote.rs`](../crates/mining-pool/tests/remote.r
 | Change the block before a job, or say that it was another job | The block must have the ID in the signed job, and both Merkle roots must fit. Which job it was is read from the log | `nobody_on_the_way_can_change_the_block_before_a_job` |
 | Change a signature in a transaction, which leaves its ID as it is | The second Merkle root of the header | `nobody_on_the_way_can_change_a_signature` |
 | Send commands to the miner's terminal inside a text | Only printable ASCII is shown, and at most 200 characters | `a_text_from_the_way_is_harmless` |
+| Name oneself as the payee of a new pool, whose blocks pay one payee until the first share | Only the operator can name that one. The payees that miners elsewhere send only tell the pool whose nonces to expect | `nobody_on_the_way_can_name_who_is_paid`, `the_key_belongs_to_the_log` |
 | Copy a share and send it as one's own | The payee is part of the hashed nonce. For another payee it is another hash, which is worth nothing | `a_stolen_share_pays_its_owner` |
 | Send a share again to have it counted twice, or before its owner does | It counts once, for its owner, whoever sends it. The owner's own message then gets the same answer | the same |
 | Break the connection between a share and its answer | The share is sent again after the next connection, and counts once. If the pool finds it too old by then, the log decides whether it counted | `a_share_survives_a_lost_connection`, `a_share_survives_a_long_break` |
 
-**This is the difference to Stratum V1,** the protocol of most Bitcoin pools, in which the connection and not the work says who is paid. There, whoever controls the line gets the miner's work paid to themselves. That is [well described](https://petsymposium.org/popets/2017/popets-2017-0028.php) and [still happens](https://braiins.com/blog/bitcoin-hashrate-hijacking-unencrypted-stratum-v1). Here that is possible only before a new pool's first share (section 5).
+**This is the difference to Stratum V1,** the protocol of most Bitcoin pools, in which the connection and not the work says who is paid. There, whoever controls the line gets the miner's work paid to themselves. That is [well described](https://petsymposium.org/popets/2017/popets-2017-0028.php) and [still happens](https://braiins.com/blog/bitcoin-hashrate-hijacking-unencrypted-stratum-v1).
 
 **Somebody who connects to the pool:**
 
@@ -97,7 +98,7 @@ Each row has a test, in [`tests/remote.rs`](../crates/mining-pool/tests/remote.r
 ## 5. What stays possible
 
 - **Whoever controls the line can cut it.** The miner then earns nothing until it finds another way, but loses nothing that it has. If they only delay messages, or answer that a share came too late, `mine` can report that the pool refused too many shares, although the pool is honest. If they hold back the newest jobs and also change the pool's word for the latest one, the log ends too early, and `audit` can miss a block in it. `mine` and `audit` therefore say who can be the cause if the pool is on another computer: also somebody on the way if it is about time, refusals or missing answers, and only the pool if it is in what the pool has signed.
-- **Whoever is on the way or comes first can get the reward of a block that is found before the pool's first share.** A new log has nobody to pay yet, so its jobs pay the whole reward to the first payee that anybody names ([section 3 there](./mining-pool.md#3-sharing-the-reward)). The message with the payee is not signed. In a test, somebody between a miner and a new pool changed only this message, and the first block paid them. `mine` and `audit` found no fault, because the rules allow it `[measured in a review]`. With the first share that counts, this ends for good. With real difficulty it needs luck: at the easiest level, one share in 1,024 is also a block. An operator can avoid it by doing the first share itself, on the pool's computer, before it opens the pool to others.
+- **Before a pool's first share, each block pays its whole reward to the payee that the operator has named** when it opened the pool to other computers (section 6). A new log has nobody else to pay ([section 3 there](./mining-pool.md#3-sharing-the-reward)). So whoever keeps all shares of a new pool's only miner back and says that they count makes the miner work for the operator until its `mine` ends. `mine` then reports the missing shares.
 - **A listener sees who is paid, how much work they do, and from which address.** The published log shows the first two anyway. The address is new. Encryption that lasts against quantum computers needs a key exchange with lattices, and the project does not use those in the node ([first testnet, OPEN-1](./p2p-wire.md)). Who wants to hide the address can use a VPN or Tor.
 - **A large flood can still fill the pool's line** before it can refuse anything. Only the operator's network can stop that. Section 3 protects the places, not the bandwidth.
 - **A new miner has little time in a flood.** It gets a place, but keeps it only until enough others have come:
@@ -121,10 +122,10 @@ Each row has a test, in [`tests/remote.rs`](../crates/mining-pool/tests/remote.r
 On the pool's computer, with a [node](./running-a-node.md) on port 19332:
 
 ```bash
-target/release/pqr-pool run /tmp/pqr-pool 19333 19332 0.0.0.0:19335
+target/release/pqr-pool run /tmp/pqr-pool 19333 19332 0.0.0.0:19335 <address>
 ```
 
-It prints the pool's name and address. On the miner's computer, with a node of its own on the same network:
+The last address gets the reward of all blocks before the pool's first share, for example the operator's own. A new pool does not open without one. It prints the pool's name and where it listens. On the miner's computer, with a node of its own on the same network:
 
 ```bash
 target/release/pqr-pool connect /tmp/pqr-far <name>@<host>:19335 19333 19332
