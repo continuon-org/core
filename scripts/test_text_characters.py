@@ -68,11 +68,11 @@ class TextCharacters(unittest.TestCase):
                 self.assertEqual(self.lint({"a": f"one\ntwo {chr(code)}\n".encode()}, git=False), [("a", 2)])
 
     def test_ordinary_text_passes(self) -> None:
-        text = "\ttab, space, é, ∀ x ≤ 2⁶⁴, “quotes”, –, …, 漢字, ✅, ⚠️, ↔️, 1️⃣\n"
+        text = "\ttab, space, é, ∀ x ≤ 2⁶⁴, “quotes”, –, …, 漢字, ✅, ⚠️, ↔️, ℹ️, 1️⃣\n"
         self.assertEqual(self.lint({"a.md": text.encode(), "empty": b""}), [])
 
     def test_an_emoji_sign_only_where_it_makes_an_emoji(self) -> None:
-        for text in ("a\ufe0f", "\u00e9\ufe0f", "1\ufe0f", "+\ufe0f", "\u26a0\ufe0f\ufe0f", "\u26a0\ufe0e", "\u2800\ufe0f", "\ufe0f"):
+        for text in ("a\ufe0f", "\u00e9\ufe0f", "1\ufe0f", "+\ufe0f", "\u2264\ufe0f", "\u2200\ufe0f", "\u20ac\ufe0f", "\u26a0\ufe0f\ufe0f", "\u26a0\ufe0e", "\u2800\ufe0f", "\ufe0f"):
             with self.subTest(ascii(text)):
                 self.assertEqual(self.lint({"a.md": text.encode()}, git=False), [("a.md", 1)])
 
@@ -93,7 +93,14 @@ class TextCharacters(unittest.TestCase):
         ):
             with self.subTest(name=name, text=text):
                 self.assertEqual(self.lint({name: text}), [(name, 1)])
-        self.assertEqual(self.lint({"a.py": b"import x\n\n# coding: text\n", "a.md": b"# Address coding: text\n"}), [])
+        for name, text in (
+            ("a.md", b"# Address coding: text\n"),
+            ("a.py", b"import x\n\n# coding: text\n"),
+            ("a.py", b'VALUE = "# not coding: here"\n'),
+            ("a.py", b'# opened with encoding="utf-8"\n'),
+        ):
+            with self.subTest(name=name, text=text):
+                self.assertEqual(self.lint({name: text}), [])
 
     def test_a_submodule_fails(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -107,14 +114,21 @@ class TextCharacters(unittest.TestCase):
         names = ["Makefile", ".env", ".github/x.yml", "target/a.rs", ".lake/b.lean", "node_modules/c.js", "é.txt", "d.png"]
         self.assertEqual(sorted(self.lint({name: b"\r" for name in names})), sorted((name, 1) for name in names))
 
-    def test_untracked_files_and_links_are_left_out(self) -> None:
+    def test_new_files_are_read_and_ignored_ones_are_not(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td).resolve()
             subprocess.run(["git", "init", "-q", td], check=True)
-            (root / "link").symlink_to("/dev/null")
-            subprocess.run(["git", "-C", td, "add", "link"], check=True)
-            (root / "scratch").write_bytes(b"\r")
-            self.assertEqual(repo_lint.check_text_characters(root), [])
+            (Path(td) / ".gitignore").write_bytes(b"ignored\n")
+            for name in ("new", "ignored"):
+                (Path(td) / name).write_bytes(b"\r")
+            self.assertEqual([f.path for f in repo_lint.check_text_characters(Path(td))], ["new"])
+
+    def test_links(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("link", "link.py"):
+                (Path(td) / name).symlink_to("/dev/null")
+            subprocess.run(["git", "init", "-q", td], check=True)
+            subprocess.run(["git", "-C", td, "add", "."], check=True)
+            self.assertEqual([f.path for f in repo_lint.check_text_characters(Path(td))], ["link.py"])
 
     def test_without_a_git_checkout_only_build_output_is_left_out(self) -> None:
         files = {name: b"\r" for name in ("a.rs", ".env", "target/b.rs", "x/.lake/c.lean")}

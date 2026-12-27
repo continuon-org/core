@@ -2668,16 +2668,19 @@ INVISIBLE_RE = re.compile(
     "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
     "\U000e0000-\U000e0fff]"
 )
-# U+FE0F shows a symbol, or a key such as 1 in a box, as an emoji.
+# U+FE0F shows a symbol (category So or one of these twelve), or a key such as 1 in a box, as an emoji.
+EMOJI_OUTSIDE_SO = "\u203c\u2049\u2139\u2194\u2934\u2935\u25fb\u25fc\u25fd\u25fe\u3030\u303d"
 EMOJI_RE = re.compile("([^\x00-\x7f\u2800])\ufe0f|[0-9#*]\ufe0f\u20e3")
+PYTHON_SUFFIXES = (".py", ".pyi", ".pyw")
 # Python reads such a file in another encoding than every check does (PEP 263).
-PYTHON_CODING_RE = re.compile(r"(?:[^\n]*\n)?[^\n]*#[^\n]*coding[:=]")
+PYTHON_CODING_RE = re.compile(r"(?:[^\n]*\n)?[ \t]*#[^\n]*coding[:=][ \t]*[-\w.]")
 
 
-def _tracked_files(root: Path) -> list[Path]:
-    """Every regular file that git tracks, or without a git checkout every file but build output."""
+def _files_to_read(root: Path) -> list[Path]:
+    """Every file that git tracks or would add, or without a git checkout every file but build output."""
     if os.path.lexists(root / ".git"):
-        listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=True).stdout
+        command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        listed = subprocess.run(command, capture_output=True, check=True).stdout
         paths = {root / os.fsdecode(name) for name in listed.split(b"\0") if name}
     else:
         paths = set()
@@ -2691,7 +2694,7 @@ def _hidden_characters(text: str) -> dict[str, int]:
     """Where each refused character first stands in text."""
 
     def blank_emoji(match: re.Match[str]) -> str:
-        symbol = match.group(1) is None or unicodedata.category(match.group(1)).startswith("S")
+        symbol = match.group(1) is None or unicodedata.category(match.group(1)) == "So" or match.group(1) in EMOJI_OUTSIDE_SO
         return "x" * len(match.group()) if symbol else match.group()
 
     text = EMOJI_RE.sub(blank_emoji, text)
@@ -2700,7 +2703,7 @@ def _hidden_characters(text: str) -> dict[str, int]:
 
 
 def _is_python(rel: str, text: str) -> bool:
-    return rel.endswith((".py", ".pyi", ".pyw")) or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
+    return rel.endswith(PYTHON_SUFFIXES) or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
 
 
 def check_text_characters(files_root: Path) -> list[LintFinding]:
@@ -2710,10 +2713,11 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
     a comment for a check and code for the program. The only control character or space allowed
     in a text file is a tab, a line feed or a plain space. Characters that show nothing or change
     the direction of the text are refused too, and in file names a tab and a line feed as well.
+    CRLF_FILES may have CRLF line ends.
     """
     root = files_root.resolve()
     try:
-        paths = _tracked_files(root)
+        paths = _files_to_read(root)
     except (OSError, subprocess.CalledProcessError) as exc:
         return [LintFinding("TEXT", ".", 0, f"Cannot list the files that git tracks: {exc}")]
     findings: list[LintFinding] = []
@@ -2722,6 +2726,9 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
         if _hidden_characters(rel):
             findings.append(LintFinding("TEXT", ascii(rel), 0, "The file's name contains a hidden character."))
         if path.is_symlink():
+            # The file behind it is judged by its own name, so an encoding declaration could hide there.
+            if rel.endswith(PYTHON_SUFFIXES):
+                findings.append(LintFinding("TEXT", rel, 0, "A Python file must not be a link."))
             continue
         data, read_finding = _read_contained_regular_bytes(root, path, "TEXT")
         if read_finding is not None:
