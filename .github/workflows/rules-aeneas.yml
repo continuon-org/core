@@ -66,8 +66,23 @@ jobs:
           set -euo pipefail
           # HEAD is the pull request merged into main, or the one commit of a queue entry. Its first
           # parent is what it lands on. If the comparison itself fails, the proofs run.
-          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && git diff --quiet --ignore-submodules=none HEAD^1 HEAD -- \
-            crates/core-types lean verification Cargo.toml Cargo.lock crates/Cargo.toml \
+          # Cargo.lock and the list of crates in Cargo.toml are no inputs, because check.sh refuses any
+          # dependency of the core-types library. The rest of Cargo.toml is one, such as the edition.
+          same_build_settings() {
+            python3 -I - <<'PY'
+          import subprocess, tomllib
+          def settings(commit):
+              text = subprocess.run(["git", "cat-file", "blob", f"{commit}:Cargo.toml"],
+                                    check=True, stdout=subprocess.PIPE).stdout.decode()
+              cargo = tomllib.loads(text)
+              del cargo["workspace"]["members"]
+              return repr(cargo)  # 1 == True in Python, but not in Cargo.toml
+          raise SystemExit(settings("HEAD^1") != settings("HEAD"))
+          PY
+          }
+          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] && same_build_settings &&
+            git diff --quiet --ignore-submodules=none HEAD^1 HEAD -- \
+            crates/core-types lean verification crates/Cargo.toml \
             ':(glob)**/.cargo' ':(glob)**/.cargo/**' ':(glob)**/rust-toolchain*' \
             ':(glob)**/.gitattributes' .github/workflows/rules-aeneas.yml \
             scripts/release-toolchain.env scripts/repro_build.sh scripts/test_rules_aeneas_check.py

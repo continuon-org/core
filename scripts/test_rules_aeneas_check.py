@@ -50,6 +50,7 @@ AENEAS = """#!/usr/bin/env bash
 set -e
 while [ "$1" != -dest ]; do shift; done
 mkdir "$2" && cp "$GENERATED" "$2/Generated.lean"
+[ ! -f "${2%/*}/renamed.llbc" ] || cp "${2%/*}/renamed.llbc" "$RENAMED"
 echo "$TRANSLATION" > "$2/translation.json"
 """
 # It writes down each call, does what Axioms.lean does for check.sh, and as a build it tries to change other files.
@@ -57,7 +58,7 @@ LAKE = """#!/usr/bin/env bash
 echo "RAN lake $*" >&2
 case "$*" in
   "build --no-cache +"*) mkdir -p .lake/packages .lake/build ;;
-  "env lean --run Axioms.lean "*) cat "$5" >&2; echo RulesAeneas.x > "$6/names" ;;
+  "env lean --run Axioms.lean "*) cat "$5/started" >&2; echo RulesAeneas.x > "$5/names" ;;
   build*)
     echo "HOME is $HOME" >&2
     grep CapEff /proc/self/status >&2
@@ -89,22 +90,36 @@ NO_SANDBOX=1 exec "${@:2}"
 """
 
 
+def path(*names: str) -> list[dict]:
+    return [{"Ident": [name, 0]} for name in names]
+
+
 def implementation(trait: int, derived: bool = False, src: str = "Normal", local: bool = True) -> dict:
     attributes = [{"Builtin": "AutomaticallyDerived"}] if derived else [{"Unknown": {"path": "inline"}}]
     return {"src": src, "impl_trait": {"id": trait},
-            "item_meta": {"is_local": local, "attr_info": {"attributes": attributes}}}
+            "item_meta": {"name": path("core", "f"), "is_local": local, "attr_info": {"attributes": attributes}}}
 
 
-# What Charon and Aeneas write about a function at a path in check.sh, its loop, and one that it calls.
 TRAITS = ["core::clone::Clone", "core::cmp::Ord", "core::ops::function::Fn", "core_types::codec::Wire",
           "core::ops::drop::Drop", "core::cmp::PartialEq"]
-LLBC = {"translated": {"target_information": [{"key": {"Scalar": "Char"}}],
-                       "trait_decls": [None, *({"def_id": i, "item_meta": {"name": [
-                           {"Ident": [part, 0]} for part in name.split("::")]}} for i, name in enumerate(TRAITS))],
-                       "trait_impls": [None, implementation(0, derived=True), implementation(1), implementation(3),
-                                       implementation(2, src="Builtin"), implementation(0, local=False)],
-                       "fun_decls": [{"def_id": 0, "item_meta": {"started_from": True}},
-                                     {"def_id": 1, "item_meta": {"started_from": False}}, None]}}
+# What Charon and Aeneas write about a function at a path in check.sh, its loop, and one that it calls. In
+# this Rust, everything is called f: the function, its variable, a field, a method and a trait.
+LLBC = {"translated": {
+    "target_information": [{"key": {"Scalar": "Char"}}],
+    "fun_decls": [
+        {"def_id": 0, "item_meta": {"started_from": True, "name": path("core_types", "f", "f")},
+         "body": {"locals": [{"index": 0, "name": None}, {"index": 1, "name": "f"}]}},
+        {"def_id": 1, "item_meta": {"started_from": False, "name": path("core", "f")}, "body": {"name": "f"}}, None],
+    "type_decls": [{"item_meta": {"name": path("core_types", "f", "S")}, "kind": {"Struct": [{"name": "f"}]}}],
+    "trait_decls": [{"def_id": len(TRAITS), "item_meta": {"name": path("core_types", "f")}, "methods": [
+        {"skip_binder": {"name": "f", "item_meta": {"name": path("core_types", "f", "f")}}}]},
+        None, *({"def_id": i, "item_meta": {"name": path(*name.split("::"))}, "methods": []}
+                for i, name in enumerate(TRAITS))],
+    "assoc_item_names": [{}] * len(TRAITS) + [{"types": [], "methods": ["f"], "consts": []}],
+    "global_decls": [],
+    "trait_impls": [None, implementation(0, derived=True), implementation(1), implementation(3),
+                    implementation(2, src="Builtin"), implementation(0, local=False)],
+    "item_names": [{"value": path("core_types", "f", "f")}, {"value": path("core", "f")}]}}
 TRANSLATION = {"functions": [
     {"def_id": 0, "lean_name": "core_types.a.f_loop", "rust_name": "core_types::a::f", "loop": {"id": 0}},
     {"def_id": 0, "lean_name": "core_types.a.f", "rust_name": "core_types::a::f"},
@@ -144,6 +159,7 @@ class Check(unittest.TestCase):
         self.env = dict(os.environ, PATH=f"{self.tools}:{os.environ['PATH']}",
                         REAL_CARGO=shutil.which("cargo"), UNDERSTOOD="",
                         LLBC=json.dumps(LLBC), TRANSLATION=json.dumps(TRANSLATION),
+                        RENAMED=str(self.tmp / "renamed.llbc"),
                         GENERATED=str(REPO_ROOT / PACKAGE / "RulesAeneas" / "Generated.lean"))
 
     def write(self, path: str, text: str, append: bool = False) -> None:
@@ -178,8 +194,8 @@ class Check(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         ran = re.findall(r"^RAN lake (.*)$", result.stdout, re.M)
         self.assertEqual([call.split(" /")[0] for call in ran], [
-            "build --no-cache +RulesAeneas.RustSpec", "env lean --run Axioms.lean", "build --no-cache RulesAeneas",
-            "env leanexport RulesAeneas -- RulesAeneas.x", ran[-1]])
+            "build --no-cache +RulesAeneas.RustSpec", "env lean -R", "env lean --run Axioms.lean",
+            "build --no-cache RulesAeneas", "env leanexport RulesAeneas -- RulesAeneas.x", ran[-1]])
         self.assertRegex(ran[-1], r"^comparator --config=\S+/comparator.json --challenge-from-export=(\S+)/challenge"
                                   r" --solution-from-export=\1/proofs --paranoid$")
         # The function that Charon looked up.
@@ -203,6 +219,30 @@ class Check(unittest.TestCase):
         self.assertIn("\nCapEff:\t0000000000000000\n", result.stdout)
         # That is another folder than the one with the compiled statements.
         self.assertFalse((self.repo / PACKAGE / ".lake/build/x").exists())
+
+    def test_every_name_of_the_rust_is_replaced(self) -> None:
+        self.assertEqual(self.check().returncode, 0)
+        crate = json.loads((self.tmp / "renamed.llbc").read_text(encoding="utf-8"))["translated"]
+        ours, library, _ = crate["fun_decls"]
+        self.assertEqual(library, LLBC["translated"]["fun_decls"][1])
+        self.assertEqual(crate["item_names"][1], {"value": path("core", "f")})
+        method = crate["trait_decls"][0]["methods"][0]["skip_binder"]
+        self.assertEqual(crate["item_names"][0]["value"], ours["item_meta"]["name"])
+        self.assertEqual(crate["assoc_item_names"][-1]["methods"], [method["name"]])
+        self.assertEqual(method["item_meta"]["name"][-1], {"Ident": [method["name"], 0]})
+        module, function = (part["Ident"][0] for part in ours["item_meta"]["name"][1:])
+        self.assertEqual(crate["type_decls"][0]["item_meta"]["name"][1], {"Ident": [module, 0]})
+        names = [module, function, crate["type_decls"][0]["item_meta"]["name"][2]["Ident"][0],
+                 ours["body"]["locals"][1]["name"], crate["type_decls"][0]["kind"]["Struct"][0]["name"]]
+        self.assertEqual(len(set(names)), len(names))
+        for name in names:
+            self.assertRegex(name, r"^(item|name)\d+x$")
+
+    def test_the_rust_may_not_choose_a_name_for_the_translation(self) -> None:
+        self.env["LLBC"] = json.dumps(LLBC).replace('"index": 0, "name": null', '"rename": "ok"')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("may not choose names", result.stdout)
 
     def test_a_drift_of_the_translation_is_refused(self) -> None:
         self.refused(f"{PACKAGE}/RulesAeneas/Generated.lean", "\n-- edited\n", "out of date", append=True)
@@ -256,6 +296,8 @@ class Check(unittest.TestCase):
         # The compilers leave out code that never runs, and it can still decide a type.
         for code, message in [("pub fn f() -> u8 { return 1; f() }\n", "unreachable expression"),
                               ("pub fn f(x: u8) -> u8 { match x { _ => 7, 5 => f(1) } }\n", "unreachable pattern"),
+                              ("pub fn f(x: u8) -> u8 { if let y = x { y } else { f(1) } }\n", "irrefutable `if let` pattern"),
+                              ("pub fn f(x: u8) -> u8 { let y = x else { return f(1) }; y }\n", "unreachable `else` clause"),
                               ("pub fn f<u64>(x: u64) -> u64 { x }\n", "`u64` should have an upper camel case name"),
                               ("fn _1() {}\n", "may not use '_1' like this")]:
             self.refused(f"{CRATE}/src/emission.rs", code, message, append=True)
@@ -475,68 +517,44 @@ impl Shift for u64 { fn funnel_shl(self, _: u64, _: u32) -> u64 { 0 } }
                                 "is locked, but it imports")
 
 
-# Aeneas would write each of these for some Rust. Lean then takes a name for something else.
-HIDING = """module
+# What Aeneas would write for some Rust. ok~1 is ok in Generated.lean and ok1x in Renamed.lean.
+CODE = """module
 public import Aeneas
 @[expose] public section
-open Aeneas Aeneas.Std Result ControlFlow Error
+open Aeneas Aeneas.Std Result
 namespace core_types
-def emission.ok (x : Std.U64) : Std.U64 := x
-def emission.Array.index_usize : Std.U64 := 0#u64
-def Slice.len : Std.U64 := 0#u64
-def emission.read_discriminant : Std.U64 := 0#u64
-def merkle.root : Std.U64 := 0#u64
-def emission.merkle.root : Std.U64 := 0#u64
-structure emission.A where
-  vec : Std.U64
-  root : Std.U64
-def emission.f (alloc : emission.A) : Result Std.U64 := Result.ok alloc.vec
-def emission.g (x : Std.U64) : Result Std.U64 := do
-  let none ← Result.ok x
-  Result.ok none
-def emission.h (merkle : emission.A) : Std.U64 := merkle.root
-def fees.add (x : Std.U64) : Result Std.U64 := Result.ok x
-def emission.i (fees : Std.U64) (x : Std.U64) : Result Std.U64 := fees.add x
-structure emission.B where
-  atoms : Std.U64
-def emission.B.pay (b : emission.B) : Result Std.U64 := Result.ok b.atoms
-@[reducible]
-def emission.C := emission.B
-def costs.pay : Result Std.U64 := Result.ok 0#u64
-def emission.k (costs : emission.C) : Result Std.U64 := costs.pay
-def tips._redArg : Result Std.U64 := Result.ok 0#u64
-def emission.l (_root_ : Std.U64) : Std.U64 := _root_
-def emission.Q : emission.C := { atoms := 1#u64 }
-def emission.Q.atoms : Std.U64 := 0#u64
-def emission.P : emission.B := { atoms := 1#u64 }
-def emission.P.atoms : Std.U64 := 0#u64
-def emission.emission.P.atoms : Std.U64 := 0#u64
-def _root_.RulesAeneas.WireCodec.limit : Std.U64 := 0#u64
-inductive emission.E where
-| a : emission.E
-| b : emission.E
-def emission.E.j (r : core.result.Result emission.E Std.U8) : emission.E := match r with
-  | core.result.Result.Ok a => a
-  | _ => emission.E.b
+def emission~0.ok~1 (x~2 : Std.U64) : Result Std.U64 := Result.ok x~2
+def emission~0.function (x~1 : Std.U64) : Result Std.U64 := ok x~1
+def merkle~3.root~4 : Std.U64 := 1#u64
+structure emission~0.Extra~5 where
+  root~6 : Std.U64
+def emission~0.field (merkle~7 : emission~0.Extra~5) : Std.U64 := merkle~3.root~4
+def emission~0.right_field (merkle~7 : emission~0.Extra~5) : Std.U64 := merkle~7.root~6
+def emission~0.P~8 : emission~0.Extra~5 := { root~6 := 1#u64 }
+def emission~0.P~9.root~10 : Std.U64 := 0#u64
+def emission~0.constant : Std.U64 := emission~0.P~8.root~6
+def merkle~3.level~11 : Std.U64 := 2#u64
+def emission~0.merkle~12.level~13 : Std.U64 := 3#u64
+def emission~0.module : Std.U64 := merkle~3.level~11
+inductive emission~0.Pick~14 where
+| a~15 : emission~0.Pick~14
+| b~16 : emission~0.Pick~14
+def emission~0.Pick~14.pattern (r~17 : core.result.Result emission~0.Pick~14 Std.U8) : emission~0.Pick~14 :=
+  match r~17 with
+  | core.result.Result.Ok a~18 => a~18
+  | _ => emission~0.Pick~14.b~16
+def emission~0.right_pattern (r~17 : core.result.Result Std.U64 Std.U8) : Std.U64 := match r~17 with
+  | core.result.Result.Ok a~18 => a~18
+  | _ => 0#u64
+def _root_~19.limit~20 : Std.U64 := 0#u64
 """
-HIDDEN = """core_types.emission.ok hides ok
-core_types.emission.Array.index_usize hides Array.index_usize
-core_types.Slice.len hides Slice.len
-core_types.emission.read_discriminant hides read_discriminant
-core_types.emission.merkle.root hides merkle.root
-the variable alloc of core_types.emission.f hides alloc
-the variable none of core_types.emission.g hides none
-the variable merkle of core_types.emission.h hides merkle.root
-the variable fees of core_types.emission.i hides fees.add
-the variable costs of core_types.emission.k hides costs.pay
-RulesAeneas.First hides core_types.tips._redArg
-the variable _root_ of core_types.emission.l hides _root_
-core_types.emission.Q.atoms hides the field emission.Q.atoms
-core_types.emission.P.atoms hides the field emission.P.atoms
-core_types.emission.emission.P.atoms hides emission.P.atoms
-core_types.emission.emission.P.atoms hides the field emission.P.atoms
-RulesAeneas.WireCodec.limit is outside core_types
-a pattern in core_types.emission.E.j.match_1 has the variant emission.E.a
+MISREAD = """Lean misreads core_types.emission.function: it takes Aeneas.Std.Result.ok for core_types.emission.ok
+Lean misreads core_types.emission.field: it takes core_types.merkle.root for core_types.emission.Extra.root
+Lean misreads core_types.emission.constant: it takes core_types.emission0x.Extra5x.root6x for core_types.emission.P.root
+Lean misreads core_types.emission.module: it takes core_types.merkle.level for core_types.emission.merkle.level
+Lean misreads core_types.emission.Pick.pattern: it takes core_types.emission.Pick for Unit
+Lean misreads core_types.emission.Pick.pattern.match_1: it takes core_types.emission.Pick for Unit
+core_types._root_.limit is not in Generated.lean under that name, or core_types._root_19x.limit20x is not in Renamed.lean
 """
 
 
@@ -545,11 +563,10 @@ a pattern in core_types.emission.E.j.match_1 has the variant emission.E.a
 class Audit(unittest.TestCase):
     """check.sh passes on the real package, so here Axioms.lean reads one that has only the mistakes."""
 
-    def test_no_name_of_the_rust_hides_another(self) -> None:
-        # The compiler makes a function core_types.tips._redArg for the first module. HIDING has that name too.
-        modules = {"First": "def core_types.tips (x _y : Nat) : Nat := x + 1\n", "Generated": HIDING}
-        found = re.findall(r"^error: (.* (?:hides|has the variant|is outside) .*)$", self.audit(modules), re.M)
-        self.assertEqual(set(found), set(HIDDEN.splitlines()))
+    def test_lean_must_read_the_names_as_aeneas_means_them(self) -> None:
+        output = self.audit({"Generated": re.sub(r"~\d+", "", CODE)}, renamed=re.sub(r"~(\d+)", r"\1x", CODE))
+        found = re.findall(r"^error: (Lean misreads .*|.* is not in .*\.lean)$", output, re.M)
+        self.assertEqual(sorted(found), sorted(MISREAD.splitlines()))
 
     def test_the_rust_may_use_only_models_in_the_list(self) -> None:
         found = self.audit({"Generated": "import Aeneas\nopen Aeneas Aeneas.Std\n"
@@ -585,17 +602,26 @@ class Audit(unittest.TestCase):
             self.assertIn("=== Checking the proofs ===", result.stdout)
             self.assertIn("sorryAx", result.stdout.split("=== Checking the proofs ===")[1])
 
-    def audit(self, modules: dict[str, str], started: str = "") -> str:
+    def audit(self, modules: dict[str, str], started: str = "", renamed: str = "") -> str:
+        modules = {"Generated": ""} | modules
         files = {f"RulesAeneas/{name}": text for name, text in modules.items()}
         files["RulesAeneas/RustSpec"] = "".join(f"import RulesAeneas.{name}\n" for name in modules)
+        files |= {"renamed/Renamed": renamed}
         with tempfile.TemporaryDirectory() as tmp:
             for name, text in files.items():
                 file = Path(tmp) / f"{name}.lean"
                 file.parent.mkdir(exist_ok=True)
                 file.write_text(text, encoding="utf-8")
-                self.lake_env(tmp, "lean", "-R", tmp, "-o", str(file.with_suffix(".olean")), str(file))
+                top = str(file.parent) if name == "renamed/Renamed" else tmp
+                self.lake_env(tmp, "lean", "-R", top, "-o", str(file.with_suffix(".olean")), str(file))
+            for folder, text in {"release/out": modules["Generated"], "renamed": renamed}.items():
+                names = re.findall(r"^(?:def|structure|inductive) (\S+)", text, re.M)
+                items = [{"def_id": i, "lean_name": f"core_types.{name}"} for i, name in enumerate(names)]
+                lists = dict.fromkeys(["types", "globals", "trait_decls", "trait_impls"], []) | {"functions": items}
+                (Path(tmp) / folder).mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / folder / "translation.json").write_text(json.dumps(lists), encoding="utf-8")
             (Path(tmp) / "started").write_text(started, encoding="utf-8")
-            return self.lake_env(tmp, "lean", "--run", "Axioms.lean", f"{tmp}/started", tmp, status=1)
+            return self.lake_env(tmp, "lean", "--run", "Axioms.lean", tmp, status=1)
 
     def lake_env(self, first: str, *command: str, status: int = 0) -> str:
         script = f'LEAN_PATH="{first}:$LEAN_PATH" exec "$@"'

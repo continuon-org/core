@@ -15,8 +15,8 @@ Each `XStmt` is a condition `XFor` applied to the translated function. `Refutati
 wrong function that fails each `XFor`, so none of them holds for every function.
 -/
 
+-- Names from the Rust start with `core_types`, so that no new name there can change what this file says.
 open Aeneas Aeneas.Std Result
-open core_types
 
 namespace RulesAeneas
 
@@ -28,7 +28,7 @@ def limbs : List Std.U64 → Nat
   | a :: t => a.val + 2 ^ 64 * limbs t
 
 /-- The number a Rust `U256` stands for. -/
-def toNat (x : u256.U256) : Nat := limbs x.val
+def toNat (x : core_types.u256.U256) : Nat := limbs x.val
 
 /-- A Rust byte. -/
 def byte (b : Std.U8) : UInt8 := UInt8.ofNat b.val
@@ -43,48 +43,49 @@ def ScheduledSupplyMatchesFor (f : Std.U64 → Result Std.U64) : Prop := ∀ h,
   ∃ r, f h = ok r ∧ r.val = MonetaryInvariants.scheduledSupplyAfter h.val
 
 def ScheduledSupplyMatchesStmt : Prop :=
-  ScheduledSupplyMatchesFor emission.scheduled_supply_after
+  ScheduledSupplyMatchesFor core_types.emission.scheduled_supply_after
 
 /-- `f` always returns, and gives the locked subsidy. -/
 def SubsidyMatchesFor (f : Std.U64 → Result Std.U64) : Prop := ∀ h,
   ∃ r, f h = ok r ∧ r.val = MonetaryInvariants.subsidyAtHeight h.val
 
-def SubsidyMatchesStmt : Prop := SubsidyMatchesFor emission.subsidy_at_height
+def SubsidyMatchesStmt : Prop := SubsidyMatchesFor core_types.emission.subsidy_at_height
 
 /-! ## 256-bit numbers (`u256.rs`, `asert.rs`) -/
 
 /-- `f` is division of natural numbers, and refuses only a zero divisor. -/
-def DivRemMatchesFor (f : u256.U256 → u256.U256 → Result (Option (u256.U256 × u256.U256))) :
-    Prop := ∀ n d, ∃ o, f n d = ok o ∧
+def DivRemMatchesFor (f : core_types.u256.U256 → core_types.u256.U256 →
+    Result (Option (core_types.u256.U256 × core_types.u256.U256))) : Prop := ∀ n d, ∃ o, f n d = ok o ∧
   o.map (fun p => (toNat p.1, toNat p.2)) =
     if toNat d = 0 then none else some (toNat n / toNat d, toNat n % toNat d)
 
-def DivRemMatchesStmt : Prop := DivRemMatchesFor u256.U256.div_rem
+def DivRemMatchesStmt : Prop := DivRemMatchesFor core_types.u256.U256.div_rem
 
 /-- `f` is the locked `compress`. -/
-def CompressMatchesFor (f : u256.U256 → Result Std.U32) : Prop := ∀ t, ∃ n, f t = ok n ∧
+def CompressMatchesFor (f : core_types.u256.U256 → Result Std.U32) : Prop := ∀ t, ∃ n, f t = ok n ∧
   n.val = WireCodec.compress (toNat t)
 
-def CompressMatchesStmt : Prop := CompressMatchesFor asert.compress
+def CompressMatchesStmt : Prop := CompressMatchesFor core_types.asert.compress
 
 /-- `f` accepts exactly the canonical `n_bits`, and its target is the locked `expand`. -/
-def ExpandMatchesFor (f : Std.U32 → Result (Option u256.U256)) : Prop := ∀ n, ∃ o, f n = ok o ∧
+def ExpandMatchesFor (f : Std.U32 → Result (Option core_types.u256.U256)) : Prop := ∀ n, ∃ o,
+  f n = ok o ∧
   o.map toNat = if WireCodec.canonicalNBits n.val then some (WireCodec.expand n.val) else none
 
-def ExpandMatchesStmt : Prop := ExpandMatchesFor asert.expand
+def ExpandMatchesStmt : Prop := ExpandMatchesFor core_types.asert.expand
 
 /-! ## The block header (`codec.rs`) -/
 
 /-- The Rust reader accepts exactly when the locked decoder does. It then returns the same
 value, as far as `R` can tell, and leaves the same bytes unread. -/
 def Agrees {α ρ : Type} (R : α → ρ → Prop) (spec : Option (α × WireCodec.Bytes))
-    (out : core.result.Result ρ codec.CodecError × codec.Reader) : Prop :=
+    (out : core.result.Result ρ core_types.codec.CodecError × core_types.codec.Reader) : Prop :=
   match spec with
   | some (a, rest) => ∃ v r, out = (.Ok v, r) ∧ R a v ∧ bytes r.rest.val = rest
   | none => ∃ e r, out = (.Err e, r)
 
 /-- A Rust header and a header of the specification hold the same fields. -/
-structure SameHeader (h : WireCodec.BlockHeader) (v : codec.BlockHeader) : Prop where
+structure SameHeader (h : WireCodec.BlockHeader) (v : core_types.codec.BlockHeader) : Prop where
   nonce : bytes v.nonce.val = h.nonce.1
   prevHash : bytes v.prev_hash.val = h.prevHash.1
   txMerkleRoot : bytes v.tx_merkle_root.val = h.txMerkleRoot.1
@@ -93,13 +94,14 @@ structure SameHeader (h : WireCodec.BlockHeader) (v : codec.BlockHeader) : Prop 
   nBits : v.n_bits.val = h.nBits.1.1
 
 /-- `f` is the locked header decoder. -/
-def HeaderReadMatchesFor (f : codec.Reader →
-    Result (core.result.Result codec.BlockHeader codec.CodecError × codec.Reader)) : Prop :=
+def HeaderReadMatchesFor (f : core_types.codec.Reader → Result
+    (core.result.Result core_types.codec.BlockHeader core_types.codec.CodecError × core_types.codec.Reader)) :
+    Prop :=
   ∀ r, ∃ out, f r = ok out ∧
     Agrees SameHeader (WireCodec.headerCodec.decode (bytes r.rest.val)) out
 
 def HeaderReadMatchesStmt : Prop :=
-  HeaderReadMatchesFor codec.BlockHeader.Insts.Core_typesCodecWire.read
+  HeaderReadMatchesFor core_types.codec.BlockHeader.Insts.Core_typesCodecWire.read
 
 /-! ## The Merkle root (`merkle.rs`) -/
 
@@ -126,6 +128,6 @@ def MerkleRootMatchesFor (root : ∀ {H L : Type}, HashFn H → core.convert.AsR
           o = none
         else ∃ r, o = some r ∧ bytes r.val = DomainMerkle.root M (leaves.val.map f)
 
-def MerkleRootMatchesStmt : Prop := MerkleRootMatchesFor @merkle.domain_merkle_root
+def MerkleRootMatchesStmt : Prop := MerkleRootMatchesFor @core_types.merkle.domain_merkle_root
 
 end RulesAeneas
