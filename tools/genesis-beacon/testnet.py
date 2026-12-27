@@ -28,6 +28,8 @@ import launch  # noqa: E402
 
 BLOCK_SECS = 120  # wave 2 §3.3.1
 NAME = re.compile(r"testnet-[a-z0-9-]{1,24}")
+OPERATOR = re.compile(r"[a-z0-9-]{1,32}")
+MAX_SAFETY = 1_000_000
 
 
 def compress(target: int) -> int:
@@ -41,8 +43,8 @@ def compress(target: int) -> int:
 
 def first_n_bits(hashrate: int, safety: int) -> int:
     """`GENESIS_NBITS` for this many hashes a second, `safety` times too hard (wave 2 §6.2)."""
-    if hashrate < 1 or safety < 1:
-        raise launch.LaunchError("--hashrate and --safety must be at least 1")
+    if hashrate < 1 or not 1 <= safety <= MAX_SAFETY:
+        raise launch.LaunchError(f"--hashrate must be at least 1, and --safety from 1 to {MAX_SAFETY}")
     target = 2**256 // (hashrate * safety * BLOCK_SECS) - 1
     return compress(min(max(target, 1), launch.MAX_TARGET))
 
@@ -63,20 +65,21 @@ def seed(text: str) -> dict[str, Any]:
         host, port = at.rsplit(":", 1)
         is_v6 = host.startswith("[") and host.endswith("]")
         ip = ipaddress.IPv6Address(host[1:-1]) if is_v6 else ipaddress.IPv4Address(host)
-        if not operator or not re.fullmatch("[0-9]{1,5}", port) or not 0 < int(port) < 65536:
+        if not OPERATOR.fullmatch(operator) or not re.fullmatch("[0-9]{1,5}", port) or not 0 < int(port) < 65536:
             raise ValueError
         if not re.fullmatch("[0-9]{1,10}", asn) or not 0 < int(asn) < 2**32:
             raise ValueError
     except ValueError:
         raise launch.LaunchError(
-            f"{text!r} is no seed: it must be <address:port>=<operator>=<network number>"
+            f"{text!r} is no seed: it must be <address:port>=<operator>=<network number>, "
+            "and the operator up to 32 of a-z, 0-9 and -"
         ) from None
     host = f"[{ip}]" if is_v6 else str(ip)
     return {"address": f"{host}:{int(port)}", "operator": operator, "asn": int(asn)}
 
 
 def make(
-    name: str, opens: int, n_bits: int, seeds: list[dict[str, Any]], seeds_as_of: str | None
+    name: str, opens: int, hashrate: int, safety: int, seeds: list[dict[str, Any]], seeds_as_of: str | None
 ) -> dict[str, Any]:
     """The network file."""
     if not 0 <= opens <= launch.MAX_CONSENSUS_TIMESTAMP:
@@ -86,11 +89,14 @@ def make(
     addresses = [entry["address"] for entry in seeds]
     if len(set(addresses)) != len(addresses):
         raise launch.LaunchError("a seed is there twice")
+    n_bits = first_n_bits(hashrate, safety)
     launch._check_genesis_n_bits(n_bits)
     block = launch.build_genesis_block(opens, n_bits, first_text(name))
     return {
         "name": name,
         "genesis_time": opens,
+        "hashrate": hashrate,
+        "safety": safety,
         "genesis_n_bits": n_bits,
         "genesis_id": launch.expected_genesis_id(block),
         "seeds_as_of": seeds_as_of,
@@ -126,11 +132,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
         hashrate = launch._parse_cli_nonneg_int(args.hashrate, "--hashrate", launch.MAX_UINT64)
-        safety = launch._parse_cli_nonneg_int(args.safety, "--safety", 1_000_000)
+        safety = launch._parse_cli_nonneg_int(args.safety, "--safety", MAX_SAFETY)
         network = make(
             args.name,
             _time(args.opens),
-            first_n_bits(hashrate, safety),
+            hashrate,
+            safety,
             [seed(text) for text in args.seed],
             None if args.seeds_as_of is None else _date(args.seeds_as_of),
         )

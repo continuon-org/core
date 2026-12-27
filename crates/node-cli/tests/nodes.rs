@@ -100,6 +100,8 @@ impl Node {
             let found = lines.find_map(|line| Some(line.strip_prefix(start)?.to_owned()));
             found.unwrap_or_else(|| panic!("the node did not say {start}"))
         };
+        // Two networks can have the same name.
+        assert_eq!(find("Genesis ID: ").len(), 64);
         let rpc = find("Programs on this computer: ").parse().unwrap();
         let address = find("Other nodes: ").parse().ok();
         // Otherwise a full pipe would stop the node.
@@ -588,10 +590,18 @@ fn a_test_network_from_its_file() {
     // The operator's own list takes the place of the one in the file.
     let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
     let path = with_node(&mut file.clone(), nobody.local_addr().unwrap());
+    // A node whose first nodes do not answer is not the first one of the network.
+    let alone = Node::start(&dirs.of("alone"), &["--network", &path, "--private"]);
+    nobody.accept().unwrap();
+    let info = alone.call("getnetworkinfo", json!({}));
+    assert_eq!(info["first_sync_done"], false);
+    drop(alone);
     let seed = first.address.unwrap().to_string();
     let options = ["--network", &path, "--private", "--seed", &seed];
     let third = Node::start(&dirs.of("third"), &options);
     agree(&[&first, &third]);
+    // A node that also asked the one in the file would do so after about two seconds.
+    std::thread::sleep(Duration::from_secs(5));
     nobody.set_nonblocking(true).unwrap();
     assert!(nobody.accept().is_err());
 

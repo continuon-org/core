@@ -19,13 +19,14 @@ ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "crates/node-cli/tests/fixtures"
 
 # The arguments of the two files that the tests of crates/node-cli read.
-# The first is so easy that a test can mine. The seeds are addresses from documentation ranges.
+# The first is so easy that a test can mine. The seeds of the second are documentation addresses, so a node
+# that runs it by mistake calls nobody. The Rust tests put public ones in their place, in memory only.
 EASY = ["--name", "testnet-rehearsal-1", "--opens", "2026-12-01T00:00:00Z", "--hashrate", "1", "--safety", "1"]
 FULL = [
     "--name", "testnet-1", "--opens", "2027-01-20T16:00:00Z", "--hashrate", "3400000000",
-    "--seed", "8.8.1.1:19333=ann=64500", "--seed", "9.9.1.1:19333=bob=64501",
-    "--seed", "11.1.1.1:19333=cleo=64502", "--seed", "12.1.1.1:19333=dan=64503",
-    "--seed", "[2600:1::1]:19333=eve=64504", "--seeds-as-of", "2027-01-13",
+    "--seed", "192.0.2.1:19333=ann=64500", "--seed", "192.0.2.2:19333=bob=64501",
+    "--seed", "198.51.100.1:19333=cleo=64502", "--seed", "203.0.113.1:19333=dan=64503",
+    "--seed", "[2001:db8::1]:19333=eve=64504", "--seeds-as-of", "2027-01-13",
 ]
 
 
@@ -91,11 +92,12 @@ class TestTestnet(unittest.TestCase):
             (changed(EASY, "--opens", "1960-01-01T00:00:00Z"), "not from 0"),
             (changed(EASY, "--hashrate", "0"), "at least 1"),
             (changed(EASY, "--hashrate", "3.4e9"), "integer"),
-            (changed(EASY, "--safety", "0"), "at least 1"),
+            (changed(EASY, "--safety", "0"), "from 1 to"),
+            (changed(EASY, "--safety", "1000001"), "--safety"),
             (EASY + ["--seed", "8.8.1.1:1=ann=5"], "belong together"),
             (EASY + ["--seeds-as-of", "2027-01-13"], "belong together"),
             (changed(FULL, "--seeds-as-of", "2027-1-13"), "no date"),
-            (FULL + ["--seed", "8.8.1.1:19333=fay=9"], "twice"),
+            (FULL + ["--seed", "192.0.2.1:19333=fay=9"], "twice"),
             (EASY[2:], "required"),
         ):
             with self.subTest(args=args):
@@ -106,6 +108,8 @@ class TestTestnet(unittest.TestCase):
             "8.8.1.1:1", "8.8.1.1:1=ann", "8.8.1.1:1==5", "8.8.1.1:0=ann=5", "8.8.1.1:65536=ann=5",
             "8.8.1.1:1=ann=0", "8.8.1.1:1=ann=AS5", "8.8.1.1=ann=5", "example.org:1=ann=5",
             "2600:1::1:1=ann=5", "8.8.1.1:1=ann=5=6", "8.8.1.1:1=ann=4294967296",
+            "8.8.1.1:1=Ann=5", "8.8.1.1:1= =5", "8.8.1.1:1=ann\n=5", "8.8.1.1:1=a\x1b[2J=5",
+            "8.8.1.1:1=" + "a" * 33 + "=5",
         ):
             with self.subTest(seed=text), self.assertRaises(launch.LaunchError):
                 testnet.seed(text)

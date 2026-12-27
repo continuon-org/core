@@ -17,7 +17,7 @@ use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::process::ExitCode;
-use testnet::{Testnet, PUBLIC};
+use testnet::{utc, Testnet, PUBLIC};
 
 /// The release of this program.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -77,7 +77,10 @@ fn network(file: Option<&Path>) -> Result<()> {
     println!("name           {}", testnet.name.as_str());
     println!("genesis ID     {}", encode(&config.expected_genesis_id));
     println!("first text     {}", testnet.name.text());
-    println!("opens          {} (Unix time)", config.genesis_time);
+    let opens = config.genesis_time;
+    println!("opens          {} (Unix time {opens})", utc(opens));
+    println!("hashrate       {} a second, measured", testnet.hashrate);
+    println!("safety         {} times too hard", testnet.safety);
     println!("first n_bits   {:#010x}", config.genesis_n_bits);
     let date = testnet.seeds_as_of.as_deref();
     println!("first nodes    as of {}", date.unwrap_or("(no date)"));

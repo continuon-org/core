@@ -7,7 +7,7 @@
 
 use crate::args::{Choice, Options};
 use crate::link::{Link, Methods, Shared, Store};
-use crate::testnet::{Testnet, PUBLIC};
+use crate::testnet::{utc, Testnet, PUBLIC};
 use crate::{local, Result, VERSION};
 use core_types::codec::{BlockHeader, Reader, Wire};
 use devnet::genesis::REGTEST;
@@ -26,10 +26,11 @@ use node::p2p::message::FULL_HISTORY;
 use node::p2p::network::{Clock, Config};
 use node::p2p::service::Service;
 use node::p2p::storage::{load_headers, Bodies, Storage, StoreAndPool};
-use node::p2p::sync::HeaderSync;
+use node::p2p::sync::{HeaderSync, MAX_FUTURE};
 use node::redb_index::RedbIndex;
 use node::rules::sha3;
 use node::spending::Spending;
+use node_rpc::hex::encode;
 use node_rpc::server::Server;
 use node_rpc::service::Node;
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -127,9 +128,10 @@ pub fn run(options: &Options) -> Result<()> {
     let parts = Parts::open(options, &network)?;
     let (link, chain) = (parts.link, parts.chain);
     say(format_args!(
-        "Test network only: these coins have no value.\nNetwork: {}\n\
+        "Test network only: these coins have no value.\nNetwork: {}\nGenesis ID: {}\n\
          Programs on this computer: {}\nOther nodes: {}",
         network.name,
+        encode(&network.config.expected_genesis_id),
         parts.rpc.address()?,
         match parts.methods.listening {
             Some(address) => address.to_string(),
@@ -139,9 +141,11 @@ pub fn run(options: &Options) -> Result<()> {
     let wait = network.config.genesis_time.saturating_sub(unix_now());
     if wait > 0 {
         say(format_args!(
-            "This network opens in {} h {} min. Nobody can mine before.",
+            "This network opens in {} h {} min, at {}. Nodes accept blocks from {} minutes before.",
             wait / 3_600,
-            wait % 3_600 / 60
+            wait % 3_600 / 60,
+            utc(network.config.genesis_time),
+            MAX_FUTURE / 60
         ));
     }
     if parts.methods.seeds == 0 {
