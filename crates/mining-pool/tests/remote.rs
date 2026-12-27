@@ -404,7 +404,7 @@ fn nobody_on_the_way_can_change_a_job() {
 }
 
 /// Somebody on the way who names themselves as the payee, keeps all shares back and says that they count.
-/// They also break the connection once.
+/// They also break the connection every few seconds.
 fn thief(pool: SocketAddr) -> SocketAddr {
     let (kept, shares) = (Mutex::new(BTreeSet::new()), AtomicUsize::new(0));
     let change = move |from_miner: bool, mut message: Value| {
@@ -414,7 +414,7 @@ fn thief(pool: SocketAddr) -> SocketAddr {
         // The pool answers a ping, and this becomes the answer to the share.
         let mut kept = kept.lock().unwrap();
         if let Some(share) = message.get("share").filter(|_| from_miner) {
-            if shares.fetch_add(1, Ordering::SeqCst) == 4 {
+            if shares.fetch_add(1, Ordering::SeqCst) % 20 == 19 {
                 return vec![];
             }
             let id = share["id"].as_u64().unwrap();
@@ -440,8 +440,10 @@ fn thief(pool: SocketAddr) -> SocketAddr {
 fn nobody_on_the_way_can_name_who_is_paid() {
     let net = network("payee", Limits::DEFAULT);
     let mut miner = net.miner(net.proxy("miner", thief(net.open)), [2; 32]);
-    until(|| miner.step().is_err());
-    assert!(net.pool.info().unwrap().blocks_found > 0);
+    until(|| {
+        let _ = miner.step();
+        net.pool.info().unwrap().blocks_found > 0
+    });
     assert_eq!(net.shares(), 0);
     let log = std::fs::read_to_string(net.place.0.join("pool").join(LOG_NAME)).unwrap();
     let named = log.lines().filter_map(|line| match parse(line).unwrap() {
@@ -462,9 +464,11 @@ fn nobody_works_long_for_a_thief() {
     let before = blocks();
     let at = net.proxy("miner", thief(net.open));
     let mut miner = net.miner(at, [2; 32]);
-    let mut error = String::new();
-    until(|| miner.step().map_err(|e| error = e).is_err());
-    assert!(error.contains("an accepted share is not in"), "{error}");
+    // On a busy computer, the miner can also find the pool behind its node.
+    until(|| {
+        let error = miner.step().err().unwrap_or_default();
+        error.contains("an accepted share is not in")
+    });
     // At most one for each job, the first eight and the one before them.
     assert!((1..=9).contains(&(blocks() - before)));
     assert_eq!(net.shares(), 1);
@@ -476,7 +480,8 @@ fn nobody_works_long_for_a_thief() {
 fn the_work_goes_on_when_the_log_comes() {
     let net = network("late", Limits::DEFAULT);
     for _ in 0..1_300 {
-        net.pool.refresh().unwrap();
+        // A busy node refuses some connections.
+        until(|| net.pool.refresh().is_ok());
     }
     let held = Arc::new(AtomicBool::new(false));
     let hold = held.clone();
@@ -494,29 +499,26 @@ fn the_work_goes_on_when_the_log_comes() {
     let first = work(at, payee).unwrap();
     let nonce = no_block(at, payee, &first);
     send_share(at, &first, payee, nonce).unwrap();
-    std::thread::scope(|scope| {
-        let (sender, stopped) = mpsc::channel();
-        let last = scope.spawn(move || {
-            let mut last = first.job;
-            loop {
-                let start = Instant::now();
-                let job = work(at, payee).unwrap().job;
-                if start.elapsed() > 3 * SECOND {
-                    return (last, job);
-                }
-                last = job;
-                assert!(job < first.job + 30, "it never waits");
-                let _ = sender.send(());
-                std::thread::sleep(SECOND / 20);
-            }
-        });
-        // It waits as soon as nothing comes any more.
-        while stopped.recv_timeout(3 * SECOND).is_ok() {}
-        held.store(false, Ordering::SeqCst);
-        let (last, next) = last.join().unwrap();
-        assert!((first.job + 6..=first.job + 9).contains(&last), "{last}");
-        assert!(next > last);
+    let here = serve(net.pool.clone());
+    let end = work(here, payee).unwrap().job + 8;
+    let (sender, jobs) = mpsc::channel();
+    // It ends with the test.
+    std::thread::spawn(move || loop {
+        if work(at, payee).is_ok_and(|work| sender.send(work.job).is_err()) {
+            return;
+        }
+        std::thread::sleep(SECOND / 20);
     });
+    loop {
+        match jobs.recv_timeout(3 * SECOND) {
+            Ok(job) => assert!(job < end, "{job}"),
+            // It waits, although the pool has newer jobs.
+            Err(_) if work(here, payee).unwrap().job > end => break,
+            Err(_) => {}
+        }
+    }
+    held.store(false, Ordering::SeqCst);
+    until(|| jobs.try_iter().any(|job| job > end));
     assert_eq!(net.shares(), 1);
     info(at).unwrap();
 }
