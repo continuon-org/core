@@ -49,6 +49,7 @@ RULE_LESSONS = {
     "L007": "L007",
     "L010": "L010",
     "L011": "L011",
+    "L012": "L-261225-4v9b",
 }
 
 L001_RE = re.compile(r"\bdebug_assert(?:_eq|_ne)?\s*!")
@@ -122,7 +123,14 @@ JNI_HANDLE_NAMES = frozenset({"h", "app"})
 JNI_EXPORT_RE = re.compile(r"\bextern\b\s*fn\s+([^\s(<]+)")
 JNI_CAST_RE = re.compile(r"\b(?:as\b(?!\s*(?:\*\s*(?:mut|const)\b|jlong\b))\s*\S+|cast_unsigned\b)")
 JNI_REDEFINED_RE = re.compile(r"\b(?:type|struct|enum|union|use\b[^;]*\bas)\s+(JavaTime|jint|jboolean)\b")
+# Renames in a `use` are no casts. The characters leave out `<` and `(`, so `impl Trait + use<'a>` is not taken for one.
+JNI_IMPORT_RE = re.compile(r"\buse\s[\w\s:,{}*$#]*;")
 JAVA_TIME = "crates/aegis-jni/src/java_time.rs"
+# All the code of that file, with single spaces: the one place that reads the sign of a Java time.
+JAVA_TIME_CODE = (
+    "use jni::sys::jlong; #[repr(transparent)] #[derive(Clone, Copy)] pub struct JavaTime(jlong); "
+    "impl JavaTime { pub fn seconds(self) -> Option<u64> { u64::try_from(self.0).ok() } }"
+)
 KOTLIN_NATIVE = "aegis/android/app/src/main/java/org/continuon/aegis/Native.kt"
 
 L005_PATTERNS = [
@@ -1073,8 +1081,12 @@ def _walk_contained_files(
     *,
     suffix: str | None = None,
     prune_dirs: set[str] | None = None,
+    keep_under: str | None = None,
 ) -> tuple[list[Path], list[LintFinding]]:
-    """Walk base_dir without following symlinks, flagging unexpected symlinked dirs or files."""
+    """Walk base_dir without following symlinks, flagging unexpected symlinked dirs or files.
+
+    A directory named in prune_dirs is skipped, unless it lies in one named keep_under.
+    """
     ok, findings = _validate_contained_dir(files_root, base_dir, rule)
     if not ok:
         return [], findings
@@ -1085,8 +1097,9 @@ def _walk_contained_files(
         dirnames.sort()
         kept_dirs: list[str] = []
         cur_dir = Path(dirpath)
+        may_prune = keep_under not in cur_dir.relative_to(base_dir).parts
         for d in dirnames:
-            if d in pruned:
+            if may_prune and d in pruned:
                 continue
             d_path = cur_dir / d
             if d_path.is_symlink():
@@ -2339,8 +2352,23 @@ def _jni_findings(rel: str, text: str) -> tuple[int, list[LintFinding]]:
     """The number of Java exports in one Rust file, and what is wrong with the numbers they take."""
     prod = extract_rust_prod_code(text)
     findings: list[LintFinding] = []
+    if rel == JAVA_TIME:
+        if " ".join(prod.split()) != JAVA_TIME_CODE:
+            findings.append(
+                LintFinding(
+                    "L012",
+                    rel,
+                    0,
+                    "The code that reads the sign of a Java time has changed. If a negative time still gives None in every "
+                    "case, change JAVA_TIME_CODE in scripts/repo_lint.py with it.",
+                )
+            )
+        return 0, findings
+    names_java = re.search(r"jni|java", prod, re.IGNORECASE) is not None
     exports = 0
     for m in JNI_EXPORT_RE.finditer(prod):
+        if not names_java and re.fullmatch(r"\w+", m.group(1)):
+            continue  # A callback for a C library: the file never names Java or JNI.
         exports += 1
         line = _line_number_at(prod, m.start())
         open_idx = _skip_rust_generics(prod, m.end())
@@ -2362,13 +2390,13 @@ def _jni_findings(rel: str, text: str) -> tuple[int, list[LintFinding]]:
                     "which makes the caller check for a negative number, and name a handle h or app.",
                 )
             )
-    if rel != JAVA_TIME:
-        for m in JNI_REDEFINED_RE.finditer(prod):
-            findings.append(
-                LintFinding("L012", rel, _line_number_at(prod, m.start()), f"'{m.group(1)}' may not be defined again outside {JAVA_TIME}.")
-            )
-    if exports or rel == JAVA_TIME:
-        for m in JNI_CAST_RE.finditer(prod):
+    for m in JNI_REDEFINED_RE.finditer(prod):
+        findings.append(
+            LintFinding("L012", rel, _line_number_at(prod, m.start()), f"'{m.group(1)}' may not be defined again outside {JAVA_TIME}.")
+        )
+    if exports:
+        body = JNI_IMPORT_RE.sub(lambda m: re.sub(r"\S", " ", m.group(0)), prod)
+        for m in JNI_CAST_RE.finditer(body):
             findings.append(
                 LintFinding(
                     "L012",
@@ -2397,7 +2425,7 @@ def check_jni_numbers(files_root: Path) -> list[LintFinding]:
     exports = 0
     crates = root / "crates"
     if os.path.lexists(crates):
-        files, walk_findings = _walk_contained_files(root, crates, "L012", suffix=".rs", prune_dirs={"target"})
+        files, walk_findings = _walk_contained_files(root, crates, "L012", suffix=".rs", prune_dirs={"target"}, keep_under="src")
         findings.extend(walk_findings)
         for path in files:
             text, read_finding = _read_contained_regular_text(root, path, "L012")
@@ -3082,13 +3110,14 @@ def check_lessons_register(files_root: Path, code_root: Path = CODE_ROOT) -> lis
             )
             continue
         checks = entry.get("checks")
-        if not isinstance(checks, list) or rule_id not in checks:
+        # A new rule cites this script: CI also runs main's copy, which refuses a rule ID it does not know yet.
+        if not isinstance(checks, list) or not {rule_id, "scripts/repo_lint.py"}.intersection(c for c in checks if isinstance(c, str)):
             findings.append(
                 LintFinding(
                     "L011",
                     f"lessons/entries/{target_lid}.json",
                     0,
-                    f"Lesson '{target_lid}' must include '{rule_id}' in its 'checks' list.",
+                    f"Lesson '{target_lid}' must include '{rule_id}' or 'scripts/repo_lint.py' in its 'checks' list.",
                 )
             )
 
