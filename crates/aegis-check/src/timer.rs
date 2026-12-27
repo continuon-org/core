@@ -15,7 +15,7 @@
 use alloc::vec::Vec;
 
 use crate::rules::{Bytes, Txid};
-use crate::state::{Setting, State};
+use crate::state::{ApprovalRecord, Setting, State, Status};
 
 /// Seconds counted so far, and the count at which each record was made.
 /// A record without a mark reads as made at 0, so one from before the timer
@@ -105,7 +105,18 @@ impl Timer {
     pub(crate) fn note(&mut self, before: &State, after: &State) {
         let n = self.count;
         self.payees = marked(&self.payees, &scripts(before), scripts(after), n);
-        self.approvals = marked(&self.approvals, &txids(before), txids(after), n);
+        // A cancelled payment that is confirmed again is a new record.
+        let again = |a: &&ApprovalRecord| {
+            a.status == Status::Cancelled
+                && after.approval(&a.txid).is_some_and(|b| b.status.live())
+        };
+        let known: Vec<Txid> = before
+            .approvals
+            .iter()
+            .filter(|a| !again(a))
+            .map(|a| a.txid)
+            .collect();
+        self.approvals = marked(&self.approvals, &known, txids(after), n);
         self.loosenings = marked(&self.loosenings, &before.pending, after.pending.clone(), n);
     }
 }

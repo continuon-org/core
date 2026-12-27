@@ -52,6 +52,10 @@ G1_GLOBS = [
     "verification/rules-aeneas/lakefile.*", "verification/rules-aeneas/lake-manifest.json",
     "verification/rules-aeneas/lean-toolchain", "verification/rules-aeneas/check.sh",
     "verification/rules-aeneas/install.sh",
+    # The proof that the Aegis spending limits follow their rules.
+    "verification/aegis-aeneas/*Spec.lean", "verification/aegis-aeneas/Axioms.lean",
+    "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
+    "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
     # What decides if the signature check is proved. No CI job runs it yet, and the statements and the script that it
     # needs are not locked. That comes with the job.
     "verification/slh-verify-aeneas/Axioms.lean",
@@ -73,7 +77,12 @@ AEGIS_GATE_GLOBS = [
     "aegis/android/network-test/*",
     # What decides which code and libraries go into the app, and with which tools.
     "aegis/android/app/build.gradle.kts", "aegis/android/build.sh", "aegis/android/gradle.sh", "aegis/android/build.gradle.kts",
-    "aegis/android/settings.gradle.kts", "aegis/android/gradle.properties", "aegis/android/gradle/verification-metadata.xml", "aegis/android/release-toolchain.env",
+    "aegis/android/settings.gradle.kts", "aegis/android/gradle.properties", "aegis/android/tree-hash.sh",
+    "aegis/android/release-evidence.json", "scripts/aegis_sbom.py", "aegis/android/gradle/verification-metadata.xml", "aegis/android/release-toolchain.env",
+    # The tests that a release must pass.
+    "aegis/android/check-release-signing.sh", "aegis/android/jni-smoke/run.sh", "aegis/android/jni-smoke/build.gradle.kts",
+    "aegis/android/jni-smoke/gradle/verification-metadata.xml", "aegis/android/restart-test/build.sh", "aegis/android/restart-test/ci.sh",
+    "aegis/android/restart-test/run.sh",
 ]
 
 # Paths that put a PR in the §1.7 multi-pass category, besides every G1-locked path except the ledger.

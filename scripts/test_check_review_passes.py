@@ -524,7 +524,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
 
     def test_aegis_release_gate_requires_maintainer_pass(self) -> None:
         for path, needed in (("scripts/aegis_release_gate.py", True), ("aegis/android/security-review.json", True),
-                             ("aegis/android/network-test/drive.py", True), ("scripts/test_aegis_release_gate.py", False),
+                             ("aegis/android/network-test/drive.py", True), ("aegis/android/restart-test/run.sh", True), ("scripts/test_aegis_release_gate.py", False),
                              ("aegis/android/README.md", False)):
             with self.subTest(path=path):
                 result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)

@@ -34,7 +34,8 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from server import Server
+sys.path.append(str(Path(__file__).resolve().parent))  # python3 -I leaves it out
+from server import Server  # noqa: E402
 
 PACKAGE = "org.continuon.aegis"
 ACTIVITY = f"{PACKAGE}/{PACKAGE}.MainActivity"

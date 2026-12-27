@@ -399,13 +399,13 @@ fn read_ids(r: &mut Reader<'_>) -> Result<Vec<Hash32>, CodecError> {
 }
 
 /// How a file with a [`History`] of any version begins.
-pub const FILE_START: &[u8] = b"pqr-wallet-scan ";
+pub const FILE_START: &[u8] = b"continuon-wallet-scan ";
 
 /// The number must change with the format, and with every rule for what a scan finds or how keys are
 /// made. Files with another one are not used.
-const FIRST_LINE: &[u8] = b"pqr-wallet-scan 1\n";
+const FIRST_LINE: &[u8] = b"continuon-wallet-scan 1\n";
 
-const TAG_LABEL: &[u8] = b"PQR-WALLET-SCAN-V1";
+const TAG_LABEL: &[u8] = b"CTN-WALLET-SCAN-V1";
 
 /// Only somebody who knows the seed can make this, and it does not reveal the seed. So a file that
 /// is damaged, changed or from another wallet is noticed.

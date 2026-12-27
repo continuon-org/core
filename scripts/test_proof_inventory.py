@@ -213,7 +213,7 @@ class ProofInventoryTests(unittest.TestCase):
             if fields.get("spec_locked") != "false":
                 stmt = fields["statement_def"]
                 expected_triples.append((fields["symbol"], stmt, declared[stmt]))
-        self.assertEqual(len(expected_triples), 21)
+        self.assertEqual(len(expected_triples), 22)
         self.assertCountEqual([stmt for _, stmt, _ in expected_triples], declared)
 
         axioms_src = read("lean/aegis-checker/Axioms.lean")
@@ -420,12 +420,13 @@ class ProofInventoryTests(unittest.TestCase):
                 "Aegis.Accounting.WaitHoldAndPrecedence",
                 "Aegis.Accounting.RollingAccountingAndLoosening",
                 "Aegis.Accounting.OperationEffects",
+                "Aegis.Accounting.OnChainCounts",
                 "Aegis.Accounting.Protections",
                 "Aegis.Persistence.LedgerDecodingStrictness",
                 "Aegis.Persistence.UnauthenticatedCommitPrefix",
                 "Aegis.Persistence.TwoPhaseVaultCrashAndRollback",
             ]
-            self.assertEqual(len(locked), 21)
+            self.assertEqual(len(locked), 22)
             for name in locked:
                 self.assertIn(
                     f"{name}Stmt: no audited theorem proves ¬ {name}For for another candidate",
@@ -482,13 +483,14 @@ class ProofInventoryTests(unittest.TestCase):
 
             end = "\nend ConsensusRules\n"
             (pkg / "ConsensusRules/UnlistedSpec.lean").write_text(
-                "import Lean\nnamespace ConsensusRules\ndef NewModuleStmt : Prop := 1 = 2\n"
+                "import ConsensusRules.Helper\nnamespace ConsensusRules\ndef NewModuleStmt : Prop := 1 = 2\n"
                 # `addDecl` records no source position (Opus review of #741).
                 "run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl <| .defnDecl {\n"
                 "  name := `ConsensusRules.AddedStmt, levelParams := [], type := .sort .zero,\n"
                 "  value := Lean.mkConst ``True, hints := .abbrev, safety := .safe }\n"
                 "end ConsensusRules\n",
                 encoding="utf-8")
+            (pkg / "ConsensusRules/Helper.lean").write_text("import Lean\n", encoding="utf-8")
             edit("ConsensusRules.lean", ("import ConsensusRules.AsertSpec\n",
                                          "import ConsensusRules.AsertSpec\nimport ConsensusRules.UnlistedSpec\n"))
             edit("ConsensusRules/AsertSpec.lean",
@@ -498,6 +500,8 @@ class ProofInventoryTests(unittest.TestCase):
                        # Names and types that look generated, and a claim hidden behind `id`.
                        "def instUnseen : Nat := 1\ndef _unseen : Nat := 1\ninstance named : Inhabited Nat := ⟨1⟩\n"
                        "def shown : Repr Nat := ⟨fun _ _ => .nil⟩\ndef Demo.repr : Nat := 1\n"
+                       "structure Held where\n  n : Nat\nderiving Repr\n"
+                       "def instReprHeld.decEq (n : Nat) : Prop := n = n + 1\n"
                        "def UnfoldedClaim : id Prop := 1 = 2\ntheorem proved : 1 = 1 := rfl\n"
                        "opaque instDemo.ctorIdx.secret : Nat := 1\n"
                        "opaque hidden : Nat\nunsafe def raw : Nat := 1\n"
@@ -527,6 +531,7 @@ class ProofInventoryTests(unittest.TestCase):
                 "AddedStmt: no source position",
                 "shown: no locked statement mentions it",
                 "Demo.repr: no locked statement mentions it",
+                "instReprHeld.decEq: no locked statement mentions it",
                 "unclaimed: no locked statement mentions it",
                 "unseen: no locked statement mentions it",
                 "instUnseen: no locked statement mentions it",

@@ -5,7 +5,7 @@ use crate::text::{seed_from_text, seed_to_text};
 use core_types::Hash32;
 use zeroize::Zeroizing;
 
-const FIRST_LINE: &str = "pqr-wallet 1";
+const FIRST_LINE: &str = "continuon-wallet 1";
 
 /// A seed and the one chain it signs for.
 ///

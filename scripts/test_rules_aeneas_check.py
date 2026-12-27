@@ -67,8 +67,7 @@ case "$*" in
       for file in "$0" Axioms.lean RulesAeneas.lean .lake/packages/x ../../lean/{wire-codec/,}x .lake/build/x; do
         ! { echo changed >> "$file"; } 2> /dev/null || echo "WROTE $file" >&2
       done
-      # Opened only, never written: a kernel setting, which root could change. BWRAP doesn't confine this.
-      ! { : >> /proc/sys/kernel/core_pattern; } 2> /dev/null || echo "WROTE a kernel setting" >&2
+      grep -q " /proc proc ro" /proc/self/mounts || echo "WROTE /proc, which is not read-only" >&2
     fi ;;
 esac
 """

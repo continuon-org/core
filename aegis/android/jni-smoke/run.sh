@@ -21,7 +21,7 @@ for name in localhost other; do
     -keyalg EC -groupname secp256r1 -validity 2 -dname "CN=$name" -ext "SAN=dns:$name" 2>/dev/null
 done
 "$here/../gradle.sh" --no-daemon -q shippedComponents promisesPath run
-python3 "$here/../../../scripts/check_gradle_licences.py" --shipped build/shipped-components.txt
+python3 -I "$here/../../../scripts/check_gradle_licences.py" --shipped build/shipped-components.txt
 
 # The promise machine (promises/README.md): the known breaks, and random
 # histories, the same ones on every run. Optimised, with overflow checks.

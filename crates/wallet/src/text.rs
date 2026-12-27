@@ -47,15 +47,15 @@ pub struct Address {
 
 fn address_prefix(network: Network) -> &'static str {
     match network {
-        Network::Testnet => "tpqr",
-        Network::Regtest => "rpqr",
+        Network::Testnet => "tctn",
+        Network::Regtest => "rctn",
     }
 }
 
 fn seed_prefix(network: Network) -> &'static str {
     match network {
-        Network::Testnet => "tpqrseed",
-        Network::Regtest => "rpqrseed",
+        Network::Testnet => "tctnseed",
+        Network::Regtest => "rctnseed",
     }
 }
 

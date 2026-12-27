@@ -5,7 +5,7 @@ Builds the `continuon` packages for crates.io and PyPI from the files of this re
 ```sh
 python3 tools/packages/build_packages.py /tmp/packages    # a new folder
 (cd /tmp/packages/rust && cargo publish --dry-run)
-(cd /tmp/packages/python && uv build)
+(export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct); cd /tmp/packages/python && uv build)    # the same file on every build
 ```
 
 | Package | What it is | Made from |

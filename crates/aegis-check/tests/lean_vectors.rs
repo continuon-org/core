@@ -11,7 +11,9 @@ mod support;
 work_harness::count_allocations!();
 
 use aegis_check::psbt::{check_bytes, decode, DecodeResult};
-use aegis_check::rules::{check, findings, Decision, Finding, OutPoint};
+use aegis_check::rules::{
+    check, findings, release_time, CapKind, Decision, Finding, HoldRecord, OutPoint, DAY,
+};
 use serde_json::Value;
 use support::*;
 
@@ -416,4 +418,56 @@ fn an_input_without_evidence_ends_the_taproot_exception() {
             v.name
         );
     }
+}
+
+/// A released hold covers only the limits it lists. In every Lean vector that breaks a payee's
+/// limit, a hold for all the other limits, each at 0, leaves that finding in place.
+#[test]
+fn a_hold_for_other_limits_covers_no_payee_limit() {
+    let mut seen = [0; 3];
+    for v in support::lean_vectors() {
+        let (mut ctx, p) = (v.ctx.clone(), v.psbt.clone());
+        let Some(confirmed_at) = ctx.now.min(ctx.chain.mtp).checked_sub(DAY) else {
+            continue;
+        };
+        ctx.chain.synced_at = ctx.now;
+        ctx.hold = None;
+        for finding in findings(&ctx, &p) {
+            let (kind, name) = match &finding {
+                Finding::PayeeCapExceeded(name) => (0, name),
+                Finding::PayeeDayCapExceeded(name) => (1, name),
+                Finding::PayeeMonthCapExceeded(name) => (2, name),
+                _ => continue,
+            };
+            let mut caps = vec![
+                (CapKind::Payee(name.clone()), 0),
+                (CapKind::PayeeDay(name.clone()), 0),
+                (CapKind::PayeeMonth(name.clone()), 0),
+                (CapKind::Payment, 0),
+                (CapKind::Day, 0),
+                (CapKind::Month, 0),
+                (CapKind::Payee(format!("not {name}")), 0),
+                (CapKind::PayeeDay(format!("not {name}")), 0),
+                (CapKind::PayeeMonth(format!("not {name}")), 0),
+            ];
+            let own = caps.remove(kind);
+            let mut held = ctx.clone();
+            held.hold = Some(HoldRecord {
+                txid: p.txid,
+                confirmed_at,
+                tip_at_confirm: ctx.chain.tip,
+                caps,
+            });
+            assert!(findings(&held, &p).contains(&finding), "{}", v.name);
+            // The time shown for it is a day after a new Confirm on the later clock.
+            let new_confirm = ctx.now.max(ctx.chain.mtp) as u128 + DAY as u128;
+            let shown = release_time(&held, &p, core::slice::from_ref(&finding));
+            assert_eq!(shown, Some(new_confirm), "{}", v.name);
+            // The same hold with this limit covers it, so the hold itself is good.
+            held.hold.as_mut().unwrap().caps.push(own);
+            assert!(!findings(&held, &p).contains(&finding), "{}", v.name);
+            seen[kind] += 1;
+        }
+    }
+    assert!(seen.iter().all(|n| *n > 0), "{seen:?}");
 }

@@ -137,6 +137,12 @@ impl Node {
         self.service.with_headers(|h| h.tree().active())
     }
 
+    /// Whether the node has caught up and has ended its first sync. It ends that a moment later, on the
+    /// same thread, and announces and pushes no block before.
+    fn is_ready(&self) -> bool {
+        self.service.is_synced() && !self.service.with_headers(|h| h.is_first_sync())
+    }
+
     fn is_invalid(&self, id: &Hash32) -> bool {
         self.service.with_headers(|h| h.is_invalid(id))
     }
@@ -304,9 +310,8 @@ fn blocks_reach_every_node() {
     let all = [&first, &second, &third];
     until(&time, &all, || third.tip() == chain.tip());
     for node in [&second, &third] {
-        until(&time, &all, || node.service.is_synced());
+        until(&time, &all, || node.is_ready());
         until(&time, &all, || node.disk.bodies.files() == 0);
-        assert!(!node.service.with_headers(|h| h.is_first_sync()));
         assert_eq!(node.service.last_failure(), None);
         let store = node.store.lock().unwrap();
         let block = store.block(&chain.ids[17]).unwrap();
@@ -737,10 +742,10 @@ fn compact_blocks_reach_every_node() {
         Node::start(&time, &[seed.address], disk)
     };
     let second = with_pool(&pools[0], &first);
-    until(&time, &[&first, &second], || second.service.is_synced());
+    until(&time, &[&first, &second], || second.is_ready());
     let third = with_pool(&pools[1], &second);
     let all = [&first, &second, &third];
-    until(&time, &all, || third.service.is_synced());
+    until(&time, &all, || third.is_ready());
     let received = || third.service.network().received().load(Ordering::Relaxed);
     let mut used = Vec::new();
     for n in 0..4 {
@@ -797,7 +802,7 @@ fn a_push_does_not_wait_for_the_check() {
     for id in ids {
         raw.send(&Message::Block(chain.find(&id).unwrap()));
     }
-    until(&time, &[&node], || node.service.is_synced());
+    until(&time, &[&node], || node.is_ready());
     let (mut pushed_to, mut told) = (Raw::connect(&node), Raw::connect(&node));
     pushed_to.send(&Message::SetRelay(true));
     for peer in [&mut pushed_to, &mut told] {
@@ -853,7 +858,7 @@ fn no_push_before_the_parent_is_checked() {
     for id in ids {
         raw.send(&Message::Block(chain.find(&id).unwrap()));
     }
-    until(&time, &[&node], || node.service.is_synced());
+    until(&time, &[&node], || node.is_ready());
     let mut pushed_to = Raw::connect(&node);
     pushed_to.send(&Message::SetRelay(true));
     pushed_to.send(&Message::Ping(1));
@@ -894,7 +899,7 @@ fn pushed_by_hand(chain: &Blocks, synced: usize, pool: &Arc<TestPool>) -> (Time,
     for id in ids {
         raw.send(&Message::Block(chain.find(&id).unwrap()));
     }
-    until(&time, &[&node], || node.service.is_synced());
+    until(&time, &[&node], || node.is_ready());
     // The first new block is requested, and selects the peer.
     raw.announce(chain, synced + 1);
     let asked = raw.until(chain, |m| matches!(m, Message::GetBlock(_)));
@@ -996,7 +1001,7 @@ fn an_invalid_compact_block() {
     for id in raw.serve_headers(&chain.clone().cut(3)).unwrap() {
         raw.send(&Message::Block(chain.find(&id).unwrap()));
     }
-    until(&time, &[&node], || node.service.is_synced());
+    until(&time, &[&node], || node.is_ready());
     raw.announce(&chain, 4);
     raw.until(&chain, |m| {
         matches!(m, Message::GetBlock(GetBlock::Compact(_)))

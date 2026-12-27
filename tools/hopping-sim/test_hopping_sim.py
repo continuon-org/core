@@ -94,6 +94,18 @@ class TestAsertAndConsensusRules(unittest.TestCase):
                 f"timestamps[{idx}] valid",
             )
 
+    def test_all_lean_header_rows_from_height_1(self) -> None:
+        # Source: vectors/asert_vectors.json ("header_nbits"). Genesis itself has no parent.
+        rows = [row for row in self.vectors["header_nbits"] if row["height"] >= 1]
+        self.assertGreaterEqual(len(rows), 12)
+        for idx, row in enumerate(rows):
+            target = hs.header_target(
+                hs.expand_nbits(row["genesis_n_bits"]),
+                row["height"],
+                row["parent_timestamp"] - row["genesis_timestamp"],
+            )
+            self.assertEqual(hs.compress_target(target) == row["n_bits"], row["valid"], f"header_nbits[{idx}]")
+
     def test_spec_hand_check_anchors_and_comparison_half_lives(self) -> None:
         # Source: rfcs/specs/wave2-tier1-consensus.md section 3.3.1 hand-check anchors:
         #   (2^200, height_delta = 5, time_delta = 600 +/- 3*H) -> 2^203 / 2^197
@@ -572,7 +584,11 @@ class TestReportWiring(unittest.TestCase):
                 parity_difficulty=Fraction(3, 2),
                 join_margin=Fraction(1, 20),
             )
-            self.assertIn(expected, hs.render_full_markdown_report(manifest, results))
+            report = hs.render_full_markdown_report(manifest, results)
+            self.assertIn(expected, report)
+            # The line about days 20 and later has nothing to say in a shorter run.
+            self.assertEqual("Post-settling block spacing (days 20..90)" in report, days == 90)
+            self.assertEqual("Post-settling" in report, days == 90)
 
     def test_table_columns_hold_the_metric_of_their_header(self) -> None:
         self.assertEqual(hs._spread([1.0, 2.0, 6.0]), hs.MetricSpread(3.0, 1.0, 6.0))

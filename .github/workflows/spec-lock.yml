@@ -1,0 +1,81 @@
+name: "G1 from main"
+
+# Runs the G1 spec-lock step as it stands on main, for pull requests and for the merge queue,
+# and posts the result as a commit status on the tested commit. Nothing of the pull request runs:
+# its commits are read as Git objects. If ci-gates.yml does not start, no status is posted, so a
+# rule that requires this status then keeps the pull request out. Keep the name of ci-gates.yml
+# and the one below equal. Tested by scripts/test_spec_lock_workflow.py.
+on:
+  workflow_run:
+    workflows: ["CI Verification Gates (G0-G3)"]
+    types: [requested]
+
+permissions: {}
+
+concurrency:
+  group: spec-lock-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: true
+
+jobs:
+  judge:
+    name: "G1 from main: judge"
+    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Check out main (never the pull request)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Run main's G1 step and post its result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          post() {
+            gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$1" -f description="$2" \
+              -f context="G1: Spec-Lock (main's copy)" -f target_url="$RUN_URL" --silent
+          }
+          # An older success must not outlive a change that this run cannot judge.
+          post pending "Judging the locked files"
+          trap 'post failure "Stopped before a result; see the log"' ERR
+
+          export BASE_SHA PR_LABELS='' QUEUE_REF=''
+          if [ "$EVENT" = merge_group ]; then
+            # The step checks this name and that the entry is one commit on this base.
+            QUEUE_REF="refs/heads/$HEAD_BRANCH"
+            BASE_SHA="${HEAD_BRANCH##*-}"
+          else
+            BASE_SHA=$(git rev-parse HEAD)
+            # A status belongs to a commit, so one commit may carry only one pull request.
+            open=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=main&per_page=100" |
+              jq -cs --arg head "$HEAD_SHA" '[.[][] | select(.head.sha == $head)]')
+            if [ "$(jq length <<< "$open")" != 1 ]; then
+              post failure "Needs exactly one open pull request on this commit"
+              exit 1
+            fi
+            PR_LABELS=$(jq -r '[.[0].labels[].name] | join(",")' <<< "$open")
+          fi
+          git fetch --quiet --no-tags origin "$HEAD_SHA"
+
+          yq -r '.jobs["g1-spec-lock"].steps[-1].run' .github/workflows/ci-gates.yml > "$RUNNER_TEMP/g1.sh"
+          grep -q '^violations=()$' "$RUNNER_TEMP/g1.sh"
+
+          if GITHUB_EVENT_NAME="$EVENT" bash "$RUNNER_TEMP/g1.sh"; then
+            post success "No locked file changed, or a maintainer approved it"
+          else
+            post failure "A locked file changed without spec-lock-approved"
+            exit 1
+          fi
