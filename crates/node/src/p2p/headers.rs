@@ -39,8 +39,9 @@ const MAX_MISSING: u64 = 4_096;
 
 /// The consensus rules that header sync depends on.
 ///
-/// No implementation may be used outside tests before its rules pass `ARCHITECTURE.md` §8(a), as
-/// with [`crate::chain::ChainRules`].
+/// An implementation may be used outside tests only if its rules are admitted under
+/// `ARCHITECTURE.md` §8(a), as with [`crate::chain::ChainRules`]. Those of
+/// [`crate::header_rules`] are, except for the limits on what sync keeps, which are policy.
 pub trait HeaderRules: Send + Sync + 'static {
     /// Work of the chain that ends in `header`, or `None` if the header breaks a rule on top of
     /// `parent`. The local clock plays no part here.

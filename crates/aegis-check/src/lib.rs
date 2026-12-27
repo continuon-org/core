@@ -16,8 +16,8 @@
 //! * [`relay`] writes the canonical PSBT v0 the phone shows the signer in
 //!   Relay mode (§3.1).
 //! * [`summary`] is the summary screen (§6) as data.
-//! * [`address`] encodes and decodes Bech32 and Bech32m addresses, and encodes
-//!   Base58Check ones (decoding them is not built yet).
+//! * [`address`] encodes and decodes Bech32, Bech32m and Base58Check addresses.
+//! * [`payee`] reads a payee's address and name, the only way to enroll one.
 //! * [`backup`] compares a restored spare signer's account with the enrolled
 //!   one and writes the recovery card (§4.5).
 //! * [`time`] combines the phone clock and the synced tip's median time past
@@ -54,6 +54,7 @@ pub mod address;
 pub mod backup;
 pub mod bip32;
 pub mod intake;
+pub mod payee;
 pub mod psbt;
 pub mod receive;
 pub mod relay;

@@ -35,6 +35,7 @@ pub mod cbor;
 pub mod crc32;
 pub mod descriptor;
 pub mod fountain;
+pub mod payee;
 mod scanner;
 pub mod text;
 pub mod ur;

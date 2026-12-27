@@ -16,6 +16,6 @@ As an MCP server, for example with [uv](https://docs.astral.sh/uv/):
 
 - It reads files that came with the package and nothing else. No network, no keys, no other programs.
 - It ran no proof and no test. It repeats what the project's files said when the package was built. `continuon --version` names the commit. For the current state, use a copy of the repository.
-- Continuon is before launch. No coin exists. Anyone who offers one, or asks for a key, is not the project.
+- Continuon is before launch. Its coin (CTN) does not exist yet, and other tokens called CTN are not ours. Anyone who offers one, or asks for a key, is not the project.
 
 Licence: MIT or Apache-2.0.

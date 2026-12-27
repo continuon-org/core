@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use aegis_check::payee::PayeeName;
 use aegis_check::rules::*;
 use aegis_check::state::*;
 use aegis_check::time::Clocks;
@@ -295,7 +296,7 @@ impl Tables {
             "add_payee" => done(st.add_payee(
                 store,
                 &self.accounts[u(&op["account"]) as usize],
-                s(&op["name"]),
+                PayeeName::read(&s(&op["name"])).unwrap(),
                 bytes(&op["script"]),
                 method(&op["method"]),
                 u(&op["cooling_off"]),

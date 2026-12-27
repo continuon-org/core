@@ -1,7 +1,9 @@
 import Lake
 open Lake DSL
 
-package «consensus-rules»
+package «consensus-rules» where
+  -- A misspelt type in a signature is an error, not a new implicit variable.
+  leanOptions := #[⟨`autoImplicit, false⟩]
 
 require «wire-codec» from "../wire-codec"
 require «monetary-invariants» from "../monetary-invariants"
@@ -17,6 +19,10 @@ lean_exe axioms where
 @[default_target]
 lean_exe «export-vectors» where
   root := `ExportVectors
+
+@[default_target]
+lean_exe «export-template-vectors» where
+  root := `ExportTemplateVectors
 
 @[default_target]
 lean_exe «export-chain-vectors» where

@@ -6,9 +6,9 @@ import org.json.JSONObject
 // Create a payment on the phone (phone-verifier.md §3.5). Rust builds the PSBT;
 // it then goes to the same summary, Confirm and hold as a scanned one.
 
-/** An enrolled address to pay, and the amount a scanned request asked for.
+/** An enrolled address to pay, [shown] as Rust writes the payee's name, and the amount a scanned request asked for.
  * [amount] and [rate] keep what the owner typed, for Back. */
-private class Pay(val payee: String, val script: String, val address: String, val sats: Long?) {
+private class Pay(val payee: String, val shown: String, val script: String, val address: String, val sats: Long?) {
     var amount = sats?.toString() ?: ""
     var rate = ""
 }
@@ -27,7 +27,7 @@ internal fun MainActivity.pay(): Unit = page {
                 val r = Aegis.payRequest(s)
                 if (r.optString("result") != "ok") replace { refusedRequest(errorText(r)) }
                 else {
-                    val to = Pay(r.getString("payee"), r.getString("script"), r.getString("address"), if (r.isNull("sats")) null else r.getLong("sats"))
+                    val to = Pay(r.getString("payee"), r.getString("shown"), r.getString("script"), r.getString("address"), if (r.isNull("sats")) null else r.getLong("sats"))
                     replace { amount(to) }
                 }
             })
@@ -45,8 +45,8 @@ internal fun MainActivity.pay(): Unit = page {
             if (!x.getBoolean("usable") || x.isNull("address")) continue
             any = true
             text(x.getString("address"), mono = true, size = 13f)
-            val to = Pay(e.getString("name"), x.getString("script"), x.getString("address"), null)
-            button("Pay ${to.payee}") { go { amount(to) } }
+            val to = Pay(e.getString("name"), e.getString("shown"), x.getString("script"), x.getString("address"), null)
+            button("Pay ${to.shown}") { go { amount(to) } }
         }
     }
     if (!any) text("Your payee book has no address to pay. Add a payee first, in the payee book.")
@@ -58,7 +58,7 @@ private fun MainActivity.refusedRequest(why: String): Unit = page {
 }
 
 private fun MainActivity.amount(to: Pay): Unit = page {
-    title("Pay ${to.payee}")
+    title("Pay ${to.shown}")
     text(to.address, mono = true, bold = true)
     if (to.sats != null) text("The request asks for ${Ui.sats(to.sats)}. Check that this is what you mean to pay.", color = Ui.AMBER)
     val sats = edit("Amount in sats", to.amount, number = true)
@@ -80,7 +80,7 @@ private fun MainActivity.build(ask: JSONObject): Unit = synced(MainActivity.FRES
     val r = Aegis.build(ask)
     when (r.optString("result")) {
         "ok" -> go { summary(unhex(r.getString("psbt")), r.getJSONObject("intended").toString()) }
-        "already" -> go { already(ask, r.getJSONArray("payments")) }
+        "already" -> go { already(ask, r) }
         else -> go { notBuilt(ask, r) }
     }
 }
@@ -88,10 +88,11 @@ private fun MainActivity.build(ask: JSONObject): Unit = synced(MainActivity.FRES
 private fun JSONObject.with(k: String) = JSONObject(toString()).put(k, true)
 
 /** §3.5: an approval in force already pays this payee, or this address, this amount. */
-private fun MainActivity.already(ask: JSONObject, payments: JSONArray): Unit = page {
+private fun MainActivity.already(ask: JSONObject, r: JSONObject): Unit = page {
+    val payments = r.getJSONArray("payments")
     val same = (0 until payments.length()).any { payments.getJSONObject(it).getBoolean("same") }
     title(if (same) "You already approved this payment" else "You already approved a payment like this one")
-    text("${ask.getString("payee")}, ${Ui.sats(ask.getLong("sats"))}. " + (if (same) "If it never reached the network, continue with it instead of paying twice." else "If that payment reached the network, this one pays a second time."), color = Ui.AMBER)
+    text("${r.getString("shown")}, ${Ui.sats(ask.getLong("sats"))}. " + (if (same) "If it never reached the network, continue with it instead of paying twice." else "If that payment reached the network, this one pays a second time."), color = Ui.AMBER)
     earlier(payments)
     for (i in 0 until payments.length()) {
         val p = payments.getJSONObject(i)

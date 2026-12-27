@@ -652,16 +652,21 @@ class MainActivity : Activity() {
         if (code == REQ_SAVE_REPORT) return saveReport(uri)
         val at = epoch
         // Not on the screen's own thread: the file may be large or far away.
+        toast("Reading the file…")
+        val on = shown ?: this
+        val reading = on.note
         Thread {
             val got = runCatching { checkNotNull(contentResolver.openInputStream(uri)).use { PickedFile.read(it) } }
             val bytes = got.getOrNull()
             val psbt = if (code == REQ_OPEN_PSBT && bytes != null) PickedFile.psbt(bytes) else null
             mainExecutor.execute {
+                // It would cover the end of the payment's summary for seconds.
+                reading?.let { (on.window.decorView as ViewGroup).removeView(it) }
                 when {
                     // The owner has gone on to another screen meanwhile.
                     isDestroyed || epoch != at -> {}
                     got.isFailure -> toast("Cannot read that file.")
-                    bytes == null -> toast("That file is too large.")
+                    bytes == null || (code == REQ_OPEN_PSBT && PickedFile.tooLarge(bytes)) -> toast("That file is too large.")
                     code == REQ_OPEN_PSBT -> if (psbt == null) toast("Not a PSBT file.") else synced(FRESH, false) { go { summary(psbt, "") } }
                     code == REQ_OPEN_CHAIN && regtestImport() -> {
                         val err = Aegis.importChain(String(bytes))
@@ -992,28 +997,30 @@ class MainActivity : Activity() {
             val e = p.getJSONObject(i)
             val name = e.getString("name")
             gap()
-            text(name, bold = true)
+            // How Rust writes the name for a screen (§4.2); `name` only finds the payee.
+            val shown = e.getString("shown")
+            text(shown, bold = true)
             val addrs = e.getJSONArray("addresses")
             for (j in 0 until addrs.length()) {
                 val a = addrs.getJSONObject(j)
                 text(if (a.isNull("address")) "(no address)" else a.getString("address"), mono = true, size = 13f)
                 if (!a.getBoolean("usable")) {
-                    text("Unusable: Bitcoin has not activated this address type, so anyone could take coins sent there. Aegis refuses every payment to it. Ask $name for another address.", color = Ui.RED, size = 13f)
+                    text("Unusable: Bitcoin has not activated this address type, so anyone could take coins sent there. Aegis refuses every payment to it. Ask $shown for another address.", color = Ui.RED, size = 13f)
                     continue
                 }
                 val until = a.getLong("cooling_until")
                 if (until > now) text("New: payments wait until at least ${Ui.time(until)}", color = Ui.AMBER, size = 13f)
             }
             text(payeeCaps(e), size = 13f)
-            button("Limits for $name") { go { payeeLimits(name) } }
-            button("Remove $name (needs unlock)") {
-                withAuth("Remove $name", { h, s -> Native.appRemovePayee(h, s, name, Aegis.now()) }) { r ->
+            button("Limits for $shown") { go { payeeLimits(name) } }
+            button("Remove $shown (needs unlock)") {
+                withAuth("Remove $shown", { h, s -> Native.appRemovePayee(h, s, name, Aegis.now()) }) { r ->
                     if (r.optString("result") == "ok") {
                         // Removing a payee cancels its holds: say so, and drop their reminders.
                         val cancelled = r.optJSONArray("cancelled")
                         for (k in 0 until (cancelled?.length() ?: 0)) Reminders.dismiss(this@MainActivity, cancelled!!.getString(k))
                         Reminders.scheduleAll(this@MainActivity)
-                        if ((cancelled?.length() ?: 0) > 0) toast("Removed $name and cancelled ${cancelled!!.length()} held payment(s) to them.")
+                        if ((cancelled?.length() ?: 0) > 0) toast("Removed $shown and cancelled ${cancelled!!.length()} held payment(s) to them.")
                         show { payees() }
                     } else toast(errorText(r))
                 }
@@ -1021,19 +1028,49 @@ class MainActivity : Activity() {
         }
         gap()
         button("Add payee by scanning their QR") {
-            synced(FRESH, true) { go { scan(Purpose.Text { s -> stack.removeLast(); go { addPayee(s, "scanned") } }) } }
+            synced(FRESH, true) {
+                go {
+                    scan(Purpose.Text { s ->
+                        val r = Aegis.readPayee(s, "scanned")
+                        if (r.optString("result") == "ok") replace { addPayee(r, "scanned") } else replace { notAnAddress(errorText(r)) }
+                    })
+                }
+            }
         }
-        button("Add payee by typing") { synced(FRESH, true) { go { addPayee("", "typed") } } }
+        button("Add payee by typing") {
+            synced(FRESH, true) {
+                val typed = Typed()
+                go { typePayee(typed) }
+            }
+        }
     }
 
-    private fun addPayee(address: String, method: String): Unit = page {
+    /** What the owner typed, kept for Back. */
+    private class Typed(var text: String = "")
+
+    private fun typePayee(typed: Typed): Unit = page {
+        title("New payee")
+        val addr = edit("Address", typed.text)
+        button("Read this address") {
+            typed.text = addr.text.toString()
+            val r = Aegis.readPayee(typed.text, "typed")
+            if (r.optString("result") == "ok") go { addPayee(r, "typed") } else toast(errorText(r))
+        }
+    }
+
+    private fun notAnAddress(why: String): Unit = page {
+        title("Cannot add this payee")
+        text(why, color = Ui.RED)
+    }
+
+    /** [to] is what Rust read (§4.2). It is all this screen shows and saves of
+     * the address, so the owner compares the address that is enrolled. */
+    private fun addPayee(to: JSONObject, method: String): Unit = page {
         title("New payee")
         text("A new payee or address can be paid only after a cooling-off period of at least 24 hours. Payments to it before then are held. $PHONE_OFF", color = Ui.AMBER)
+        text(to.getString("grouped"), mono = true, bold = true)
+        text("First and last eight: ${to.getString("first")} … ${to.getString("last")}", mono = true)
         val name = edit("Name (an existing name adds an address to that payee)")
-        val addr = edit("Address", address)
-        // Only the typed path asks for the out-of-band check, so a scanned
-        // address cannot be changed here.
-        addr.isEnabled = method == "typed"
         val hours = edit("Cooling-off in hours (at least 24)", "24", number = true)
         val confirm = if (method == "typed") {
             text("Typed addresses: read the first and last eight characters to the payee by phone or in person, and tick when they match.", size = 13f)
@@ -1042,16 +1079,11 @@ class MainActivity : Activity() {
                 add(it)
             }
         } else null
-        button("Show first and last eight") {
-            val a = addr.text.toString().trim()
-            if (a.length >= 16) toast("${a.take(8)} … ${a.takeLast(8)}")
-        }
         button("Save (needs unlock)") {
             if (confirm != null && !confirm.isChecked) return@button toast("Confirm the address with the payee first.")
             val h = (hours.text.toString().toLongOrNull() ?: 0L).coerceAtLeast(24L)
             val n = name.text.toString()
-            val a = addr.text.toString()
-            unlocked("Add payee $n", { s -> Aegis.addPayee(s, n, a, method, h * 3600) }) { r ->
+            unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
                 if (r.optString("result") == "ok") {
                     Reminders.scheduleAll(this)
                     reset { payees() }

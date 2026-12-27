@@ -123,7 +123,7 @@ fun syncSmoke() {
     check(Endpoint.parse("ssl://[::1]:1")!!.let { it.host == "::1" && Endpoint.parse(it.toString()) == it }, "IPv6 address")
     for (bad in listOf("", "node.example", "http://a:1", "a:0", "a:65536", "a b:1", "a:1/x")) check(Endpoint.parse(bad) == null, "refused endpoint '$bad'")
 
-    val h = Native.appOpen(null, null, 1_000)
+    val h = Native.appOpen(null, null, 1_000, "one")
     val desc = "wpkh([73c5da0a/84h/1h/0h]tpubDCxX2sYFS5bDkSe5GKKYHjBW7tgyN1R3UchpLJvdbf54ohxeGRtd8MbDUe1cguVHe4vnK68DsuD5MXjxi9EXx16rb9EnNsaF5KT99CinaJz)"
     check(JSONObject(Native.appSyncPlan(h)).getString("result") == "error", "no sync before enrollment")
     check(JSONObject(Native.appEnroll(h, Mem(true), desc, "regtest", now)).getString("result") == "ok", "enroll on regtest")
@@ -235,6 +235,8 @@ fun syncSmoke() {
     check(early is IOException && early.message == "Cancelled." && asked.get() == seen, "a link cancelled before it connects never connects")
     val hangup = ElectrumLink.open(Endpoint("127.0.0.1", Listener(null) {}.port, false)) { true }
     check(JSONObject(Native.chainSync(plan, settings, null, now, hangup)).getString("code") == "network", "a closed connection: ${hangup.error}")
+    for (t in listOf(-1L, Long.MIN_VALUE))
+        check(JSONObject(Native.chainSync(plan, settings, null, t, hangup)).getString("error") == "The phone clock is not set.", "no sync at clock $t")
     check(JSONObject(Native.chainSync("{", settings, null, now, hangup)).getString("result") == "error", "bad plan is an error")
     // The exposed-keys view of the synced wallet: the never-spent addresses 0/2, 0/3, 0/6 and
     // 0/13 (past the window of 5 in the Rust tests, inside the 20 here) and the change on 1/0.
