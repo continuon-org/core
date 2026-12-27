@@ -698,13 +698,29 @@ class DisclosureTests(unittest.TestCase):
     def test_other_families_are_fine(self):
         self.assertIsNone(ds.check_disclosures("Assisted-by: Claude Opus 5.5\nCo-Authored-By: GPT-6 <x@y>"))
 
-    def test_refusal_exits_with_the_cannot_count_status(self):
+    def disclosures_exit(self, body, commits, family="meta"):
         with tempfile.TemporaryDirectory() as d:
-            Path(d, "b").write_text("Assisted-by: Llama 4")
-            Path(d, "c").write_text("")
-            r = subprocess.run([sys.executable, "-I", str(Path(ds.__file__)), "disclosures", "meta",
-                                str(Path(d, "b")), str(Path(d, "c"))], capture_output=True, text=True)
-        self.assertEqual(r.returncode, ds.CANNOT_COUNT_EXIT)
+            Path(d, "b").write_text(body)
+            Path(d, "c").write_text(commits)
+            return subprocess.run([sys.executable, "-I", str(Path(ds.__file__)), "disclosures", family,
+                                   str(Path(d, "b")), str(Path(d, "c"))], capture_output=True, text=True).returncode
+
+    def test_refusal_exits_with_the_cannot_count_status(self):
+        self.assertEqual(self.disclosures_exit("Assisted-by: Llama 4", ""), ds.CANNOT_COUNT_EXIT)
+
+    def test_a_commit_subject_is_no_disclosure(self):
+        """#627: "Merge main and fix the DeepSeek findings on #620" followed a trailer, and no run could start."""
+        claude = "Assisted-by: Claude Code (Claude Opus 5.6)"
+        subject = "Merge main and fix the DeepSeek findings on #620\n"
+        for body, commits in (("", f"rfc: a\n\n{claude}\n{subject}"), (claude, subject),
+                              ("", f"rfc: a\n\nAssisted-by:\n- Claude Opus 5.6\n{subject}")):
+            with self.subTest(body=body, commits=commits):
+                self.assertEqual(self.disclosures_exit(body, commits, "deepseek"), 0)
+        # A disclosure in a commit still counts, also below another tool.
+        for commits in ("Assisted-by: DeepSeek V4.1\n", f"{claude}\nCo-Authored-By: DeepSeek <a@b.c>\n",
+                        f"{claude}\n  DeepSeek V4.1\n", f"Assisted-by:\n- Claude Opus 5.6\n- DeepSeek V4.1\n{subject}"):
+            with self.subTest(commits=commits):
+                self.assertEqual(self.disclosures_exit("", commits, "deepseek"), ds.CANNOT_COUNT_EXIT)
 
     def test_meta_authored_pr_is_refused_for_muse_only(self):
         text = "Assisted-by: Muse Ember 1.1"
