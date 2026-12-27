@@ -77,6 +77,10 @@ pub struct Methods {
     pub link: Arc<Link>,
     /// Where other nodes can connect.
     pub listening: Option<SocketAddr>,
+    /// The name of the network.
+    pub network: String,
+    /// How many first nodes it knows.
+    pub seeds: usize,
 }
 
 #[derive(Deserialize)]
@@ -84,7 +88,11 @@ pub struct Methods {
 struct NoParams {}
 
 #[derive(Serialize)]
-struct NetworkInfo {
+struct NetworkInfo<'a> {
+    /// The release of this program.
+    version: &'static str,
+    /// `local`, `rehearsed launch`, or the name of a test network, such as `testnet-1`.
+    network_name: &'a str,
     listening: Option<SocketAddr>,
     connections: usize,
     /// Whether it has looked for the best chain since the start and caught up with it.
@@ -96,11 +104,13 @@ struct NetworkInfo {
     last_failure: Option<String>,
 }
 
-fn info(service: &Service<RealHeaders>, listening: Option<SocketAddr>) -> NetworkInfo {
+fn info<'a>(service: &Service<RealHeaders>, methods: &'a Methods) -> NetworkInfo<'a> {
     let (first_sync_done, best_header_height) =
         service.with_headers(|h| (!h.is_first_sync(), h.tree().best_height()));
     NetworkInfo {
-        listening,
+        version: crate::VERSION,
+        network_name: &methods.network,
+        listening: methods.listening,
         connections: service.network().connections(),
         first_sync_done,
         synced: service.is_synced(),
@@ -115,7 +125,7 @@ impl jsonrpc::Service for Methods {
             return self.node.call(method, params);
         }
         let NoParams {} = params.read()?;
-        let info = self.link.with(|service| info(service, self.listening));
+        let info = self.link.with(|service| info(service, self));
         result(&info.ok_or_else(stopping)?)
     }
 }

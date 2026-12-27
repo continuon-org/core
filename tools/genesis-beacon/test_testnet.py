@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Tests for tools/genesis-beacon/testnet.py."""
+
+from __future__ import annotations
+
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import json
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import launch  # noqa: E402
+import testnet  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "crates/node-cli/tests/fixtures"
+
+# The arguments of the two files that the tests of crates/node-cli read.
+# The first is so easy that a test can mine. The seeds are addresses from documentation ranges.
+EASY = ["--name", "testnet-rehearsal-1", "--opens", "2026-12-01T00:00:00Z", "--hashrate", "1", "--safety", "1"]
+FULL = [
+    "--name", "testnet-1", "--opens", "2027-01-20T16:00:00Z", "--hashrate", "3400000000",
+    "--seed", "8.8.1.1:19333=ann=64500", "--seed", "9.9.1.1:19333=bob=64501",
+    "--seed", "11.1.1.1:19333=cleo=64502", "--seed", "12.1.1.1:19333=dan=64503",
+    "--seed", "[2600:1::1]:19333=eve=64504", "--seeds-as-of", "2027-01-13",
+]
+
+
+def run(args: list[str]) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = testnet.main(args)
+    return code, out.getvalue(), err.getvalue()
+
+
+def changed(args: list[str], name: str, value: str) -> list[str]:
+    at = args.index(name) + 1
+    return args[:at] + [value] + args[at + 1 :]
+
+
+class TestTestnet(unittest.TestCase):
+    def test_the_files_that_the_node_tests_read_are_current(self) -> None:
+        for file, args in (("testnet_easy.json", EASY), ("testnet_full.json", FULL)):
+            code, out, err = run(args)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(out, (FIXTURES / file).read_text(encoding="utf-8"), file)
+
+    def test_compress_agrees_with_the_lean_vectors(self) -> None:
+        rows = json.loads((ROOT / "vectors/asert_vectors.json").read_text(encoding="utf-8"))["compress"]
+        self.assertGreater(len(rows), 10)
+        for row in rows:
+            self.assertEqual(testnet.compress(int(row["target"], 16)), row["n_bits"], row)
+
+    def test_the_first_difficulty(self) -> None:
+        # By hand: 2^30 hashes a second, 2^3 times too hard, 120 s: 2^256 / (2^33 * 120) = 2^220 / 15.
+        # 2^220 / 15 = 0x1111... (55 digits), so 28 bytes that start with 01 11 11.
+        self.assertEqual(testnet.first_n_bits(2**30, 8), 0x1C01_1111)
+        # The easiest one that the formula can give: 2^256 / 120 = 2^253 / 15 = 0x0222... (32 bytes).
+        self.assertEqual(testnet.first_n_bits(1, 1), 0x2002_2222)
+        # Ten times the hashrate and ten times the safety are the same.
+        self.assertEqual(testnet.first_n_bits(34, 100), testnet.first_n_bits(340, 10))
+
+    def test_the_first_text_cannot_be_that_of_a_launch(self) -> None:
+        text = testnet.first_text("testnet-" + "a" * 24)
+        self.assertLessEqual(len(text), 100)
+        for prefix in (launch.MINER_TAG_PREFIX, b"CTN1"):
+            self.assertFalse(text.startswith(prefix))
+
+    def test_every_input_changes_the_id(self) -> None:
+        ids = set()
+        for args in (
+            EASY,
+            changed(EASY, "--name", "testnet-rehearsal-2"),
+            changed(EASY, "--opens", "2026-12-01T00:00:01Z"),
+            changed(EASY, "--hashrate", "1000"),
+        ):
+            ids.add(json.loads(run(args)[1])["genesis_id"])
+        self.assertEqual(len(ids), 4)
+
+    def test_refusals(self) -> None:
+        for args, reason in (
+            (changed(EASY, "--name", "mainnet-1"), "no name"),
+            (changed(EASY, "--name", "testnet-"), "no name"),
+            (changed(EASY, "--name", "testnet-A"), "no name"),
+            (changed(EASY, "--name", "testnet-" + "a" * 25), "no name"),
+            (changed(EASY, "--name", "testnet-1\n"), "no name"),
+            (changed(EASY, "--opens", "2026-12-01"), "no time"),
+            (changed(EASY, "--opens", "1960-01-01T00:00:00Z"), "not from 0"),
+            (changed(EASY, "--hashrate", "0"), "at least 1"),
+            (changed(EASY, "--hashrate", "3.4e9"), "integer"),
+            (changed(EASY, "--safety", "0"), "at least 1"),
+            (EASY + ["--seed", "8.8.1.1:1=ann=5"], "belong together"),
+            (EASY + ["--seeds-as-of", "2027-01-13"], "belong together"),
+            (changed(FULL, "--seeds-as-of", "2027-1-13"), "no date"),
+            (FULL + ["--seed", "8.8.1.1:19333=fay=9"], "twice"),
+            (EASY[2:], "required"),
+        ):
+            with self.subTest(args=args):
+                code, out, err = run(args)
+                self.assertEqual((code, out), (1, ""))
+                self.assertIn(reason, err)
+        for text in (
+            "8.8.1.1:1", "8.8.1.1:1=ann", "8.8.1.1:1==5", "8.8.1.1:0=ann=5", "8.8.1.1:65536=ann=5",
+            "8.8.1.1:1=ann=0", "8.8.1.1:1=ann=AS5", "8.8.1.1=ann=5", "example.org:1=ann=5",
+            "2600:1::1:1=ann=5", "8.8.1.1:1=ann=5=6", "8.8.1.1:1=ann=4294967296",
+        ):
+            with self.subTest(seed=text), self.assertRaises(launch.LaunchError):
+                testnet.seed(text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 //! `rfcs/specs/wave2-tier1-consensus.md` §8.
 
 use core_types::Hash32;
-use node::genesis::{GenesisError, NetworkConfig};
+use node::genesis::{FirstText, GenesisError, NetworkConfig};
 
 /// From the specification, not computed here.
 pub const GENESIS_ID: Hash32 = [
@@ -14,7 +14,7 @@ pub const REGTEST: NetworkConfig = NetworkConfig {
     genesis_time: 0,
     // The easiest target, `2^252`: about every 16th nonce meets it.
     genesis_n_bits: 0x2010_0000,
-    beacon: None,
+    first_text: FirstText::Empty,
     expected_genesis_id: GENESIS_ID,
 };
 

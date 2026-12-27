@@ -382,7 +382,7 @@ impl Watch<'_> {
         let child = Command::new(program)
             .arg("run")
             .arg(self.setup.dir.join("node"))
-            .args(["--rpc-port", &self.setup.node_port.to_string()])
+            .args(["--local", "--rpc-port", &self.setup.node_port.to_string()])
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(errors)

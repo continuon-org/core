@@ -46,7 +46,7 @@ Nobody can mine CTN yet: there is no public network. To practise on a local test
 - `crates/crypto-diff`: Rust differential tests for SHA-256, SHA3-256 and SHAKE256.
 - `crates/wallet`, `crates/wallet-online`: Test wallet for Testnet v0 (keys from one seed, addresses, offline signer) and its commands that use a node (balance, payments, restore); described in `docs/wallet-format.md`.
 - `crates/decoder-fuzz`: Coverage-guided fuzzing of the consensus and peer-to-peer decoders, compared with the Lean specification and a Python decoder.
-- `crates/node-cli`: The program `continuon-node`, a whole node that syncs with others, for tests only; described in `docs/running-a-node.md`.
+- `crates/node-cli`: The program `continuon-node`, a whole node that syncs with others, for tests only; described in `docs/running-a-node.md`. The public test network is not open; `docs/testnet.md` says what comes first.
 - `crates/node-rpc`, `crates/devnet`: Interface of a node (block templates, JSON-RPC) and a local test network for miners and wallets; described in `docs/node-rpc.md`.
 - `crates/mine`: The one command `continuon-mine`, which mines within the limits that the computer's owner has set; described in `crates/mine/SKILL.md`.
 - `crates/mining-pool`: Mining pool for the local test network that pays every block's reward to the miners directly and never holds their coins; described in `docs/mining-pool.md`.

@@ -2,18 +2,25 @@
 //! computer. `docs/running-a-node.md` says how to use it.
 //!
 //! **For tests only.** Testnet v0 has not started, so it runs only the local test network and
-//! rehearsals of a launch. Coins there have no value.
+//! rehearsals (`docs/testnet.md`). Coins there have no value.
 #![forbid(unsafe_code)]
 
 mod args;
 mod link;
 mod run;
+mod testnet;
 
 use args::{Command, USAGE};
+use node_rpc::hex::encode;
 use serde_json::{json, Value};
 use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::process::ExitCode;
+use testnet::{Testnet, PUBLIC};
+
+/// The release of this program.
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -25,6 +32,11 @@ fn main() -> ExitCode {
             Ok(())
         }
         Ok(Command::Run(options)) => run::run(&options),
+        Ok(Command::Network { file }) => network(file.as_deref()),
+        Ok(Command::Version) => {
+            println!("continuon-node {VERSION}");
+            Ok(())
+        }
         Ok(Command::Status { rpc_port }) => status(rpc_port),
         Err(e) => Err(format!("{e}\n\n{USAGE}").into()),
     };
@@ -45,5 +57,35 @@ fn status(port: u16) -> Result<()> {
     let ask = |method| node_rpc::client::call::<Value>(local(port), method, json!({}));
     println!("chain {:#}", ask("getchaininfo")?);
     println!("network {:#}", ask("getnetworkinfo")?);
+    Ok(())
+}
+
+/// Shows a test network, so that people can compare it.
+fn network(file: Option<&Path>) -> Result<()> {
+    let text = match (file, PUBLIC) {
+        (Some(file), _) => {
+            std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?
+        }
+        (None, Some(text)) => text.into(),
+        (None, None) => {
+            println!("The public test network is not open yet.");
+            return Ok(());
+        }
+    };
+    let testnet = Testnet::read(&text)?;
+    let config = &testnet.config;
+    println!("name           {}", testnet.name.as_str());
+    println!("genesis ID     {}", encode(&config.expected_genesis_id));
+    println!("first text     {}", testnet.name.text());
+    println!("opens          {} (Unix time)", config.genesis_time);
+    println!("first n_bits   {:#010x}", config.genesis_n_bits);
+    let date = testnet.seeds_as_of.as_deref();
+    println!("first nodes    as of {}", date.unwrap_or("(no date)"));
+    for seed in testnet.seeds() {
+        println!("  {} {}", seed.addr, seed.operator.unwrap_or_default());
+    }
+    for what in testnet.missing() {
+        println!("not ready for the public, it needs {what}");
+    }
     Ok(())
 }

@@ -102,6 +102,10 @@ cargo run --release -p devnet -- rehearse ready.json ./rehearsal-data
 
 It stops with both IDs if the inputs and `expected_genesis_id` do not fit together. [`node_vectors.py`](./node_vectors.py) writes the blocks that the node's tests must derive too.
 
+## A Test Network
+
+[`testnet.py`](./testnet.py) makes the file of a public test network or of a rehearsal. It uses this tool's encoder, but no beacon and another text in the first block. [`docs/testnet.md`](../../docs/testnet.md) explains it.
+
 ## Running Tests
 
 ```bash

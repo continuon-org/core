@@ -1,0 +1,8 @@
+{
+  "name": "testnet-rehearsal-1",
+  "genesis_time": 1796083200,
+  "genesis_n_bits": 537010722,
+  "genesis_id": "0e2cfc0ba69682577d7f612f37865431390204cb8253e537feb2eccd90887945",
+  "seeds_as_of": null,
+  "seeds": []
+}

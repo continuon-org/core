@@ -54,6 +54,12 @@ impl Drop for Dir {
 fn program(dir: &Path, options: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_continuon-node"));
     command.arg("run").arg(dir).args(options);
+    if !["--network", "--launch"]
+        .iter()
+        .any(|o| options.contains(o))
+    {
+        command.arg("--local");
+    }
     command
 }
 
@@ -126,6 +132,13 @@ impl Node {
 
     /// The error is that of the node, if it refuses the block or has ended.
     fn mine_one(&self, payee: &Hash32) -> Result<Vec<u8>, CallError> {
+        let (block, status) = self.try_block(payee)?;
+        assert_eq!(status, "active");
+        Ok(block)
+    }
+
+    /// Finds a block, and returns it with what the node says about it.
+    fn try_block(&self, payee: &Hash32) -> Result<(Vec<u8>, Value), CallError> {
         #[derive(Deserialize)]
         struct Template {
             target: Hex<Hash32>,
@@ -136,9 +149,8 @@ impl Node {
         let mut block = template.block.0;
         let target = U256::from_be_bytes(&template.target.0);
         assert!(solve(&mut block, &target, 10_000));
-        let answer: Value = call(self.rpc, "submitblock", json!({ "block": Hex(&block[..]) }))?;
-        assert_eq!(answer["status"], "active");
-        Ok(block)
+        let mut answer: Value = call(self.rpc, "submitblock", json!({ "block": Hex(&block[..]) }))?;
+        Ok((block, answer["status"].take()))
     }
 
     /// Ends the node at once, as a power cut of the program would.
@@ -463,7 +475,7 @@ fn a_node_that_cannot_write_a_block_ends() {
     // 512-byte or 1,024-byte units. Without the trap the system would kill the program.
     let limit = "trap '' XFSZ; ulimit -f 800; exec \"$0\" \"$@\"";
     limited.args(["-c", limit, env!("CARGO_BIN_EXE_continuon-node"), "run"]);
-    limited.arg(&dir).args(["--rpc-port", "0"]);
+    limited.arg(&dir).args(["--local", "--rpc-port", "0"]);
     let node = Node::watch(limited);
     // Mines until the node refuses a block or is gone.
     let mined = (0..20_000)
@@ -537,4 +549,149 @@ fn a_rehearsed_launch() {
     assert_eq!(&node.tip(), id);
     assert_eq!(&node.call("getchainspec", json!({}))["genesis_id"], id);
     assert!(node.stop().success());
+}
+
+const EASY: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/testnet_easy.json"
+);
+
+/// Two nodes of a rehearsed test network. They know it from its file alone, and its addresses have the
+/// prefix of a test network.
+#[test]
+fn a_test_network_from_its_file() {
+    let dirs = Dir::new();
+    let network = ["--network", EASY, "--private"];
+    let first = Node::start(&dirs.of("first"), &[&network[..], &LISTEN].concat());
+    first.mine(3, &[1; 32]);
+
+    // The same file with this first node in it. The second node is not told of it otherwise.
+    let file: Value = serde_json::from_str(&std::fs::read_to_string(EASY).unwrap()).unwrap();
+    let with_node = |file: &mut Value, at: SocketAddr| {
+        file["seeds"] = json!([{ "address": at, "operator": "ann", "asn": 1 }]);
+        let path = dirs.of("network.json");
+        std::fs::write(&path, file.to_string()).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let path = with_node(&mut file.clone(), first.address.unwrap());
+    let second = Node::start(&dirs.of("second"), &["--network", &path, "--private"]);
+    agree(&[&first, &second]);
+    assert_eq!(second.height(), 3);
+    let info = second.call("getnetworkinfo", json!({}));
+    assert_eq!(info["network_name"], "testnet-rehearsal-1");
+    assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
+    let spec = second.call("getchainspec", json!({}));
+    assert_eq!(spec["network"], "testnet");
+    assert_eq!(spec["genesis_id"], file["genesis_id"]);
+    assert!(second.stop().success());
+
+    // The operator's own list takes the place of the one in the file.
+    let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
+    let path = with_node(&mut file.clone(), nobody.local_addr().unwrap());
+    let seed = first.address.unwrap().to_string();
+    let options = ["--network", &path, "--private", "--seed", &seed];
+    let third = Node::start(&dirs.of("third"), &options);
+    agree(&[&first, &third]);
+    nobody.set_nonblocking(true).unwrap();
+    assert!(nobody.accept().is_err());
+
+    // A changed file starts no node, and neither does the directory of another network.
+    let mut other = file;
+    other["genesis_time"] = json!(1);
+    std::fs::write(dirs.of("other.json"), other.to_string()).unwrap();
+    let path = dirs.of("other.json");
+    let error = refusal(&dirs.of("new"), &["--network", path.to_str().unwrap()]);
+    assert!(error.contains("but the network expects"), "{error}");
+    assert!(!dirs.of("new").exists());
+    assert!(third.stop().success());
+    let error = refusal(&dirs.of("third"), &["--rpc-port", "0"]);
+    assert!(error.contains("genesis"), "{error}");
+}
+
+/// The first nodes of a new network all find themselves in its list. None may wait for its own answer.
+#[test]
+fn first_nodes_of_a_new_network_start_together() {
+    let dirs = Dir::new();
+    let free = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+    let places = free.map(|free| free.local_addr().unwrap().to_string());
+    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(EASY).unwrap()).unwrap();
+    file["seeds"] = json!([
+        { "address": places[0], "operator": "ann", "asn": 1 },
+        { "address": places[1], "operator": "bob", "asn": 2 },
+    ]);
+    let path = dirs.of("network.json");
+    std::fs::write(&path, file.to_string()).unwrap();
+    let nodes = places.each_ref().map(|at| {
+        let network = ["--network", path.to_str().unwrap(), "--private"];
+        let options = [&network[..], &["--listen", at, "--announce", at]].concat();
+        Node::start(&dirs.of(at), &options)
+    });
+    for node in &nodes {
+        until("the first sync has ended", || {
+            node.call("getnetworkinfo", json!({}))["first_sync_done"] == true
+        });
+    }
+    nodes[0].mine(2, &[1; 32]);
+    agree(&[&nodes[0], &nodes[1]]);
+    nodes[1].mine(1, &[2; 32]);
+    agree(&[&nodes[0], &nodes[1]]);
+    assert_eq!(nodes[0].height(), 3);
+}
+
+/// Without `--private` a test network counts as public. Then only one of two first nodes in the same
+/// address group gets a connection.
+#[test]
+fn a_test_network_is_public_unless_told() {
+    let dirs = Dir::new();
+    let connected = |name: &str, more: &[&str]| {
+        let silent = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        let seeds = silent.each_ref().map(|s| {
+            s.set_nonblocking(true).unwrap();
+            s.local_addr().unwrap().to_string()
+        });
+        let options = ["--network", EASY, "--seed", &seeds[0], "--seed", &seeds[1]];
+        let node = Node::start(&dirs.of(name), &[&options[..], more].concat());
+        std::thread::sleep(Duration::from_secs(5));
+        drop(node);
+        silent.iter().filter(|s| s.accept().is_ok()).count()
+    };
+    let (public, private) = std::thread::scope(|scope| {
+        let public = scope.spawn(|| connected("public", &[]));
+        let private = connected("private", &["--private"]);
+        (public.join().unwrap(), private)
+    });
+    assert_eq!((public, private), (1, 2));
+}
+
+/// The release can come out before the network opens. Until then nodes start, and take no block.
+#[test]
+fn nobody_mines_before_the_opening() {
+    let dirs = Dir::new();
+    let tool = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tools/genesis-beacon/testnet.py"
+    );
+    let made = Command::new("python3")
+        .args([tool, "--name", "testnet-rehearsal-9", "--opens"])
+        .args(["2100-01-01T00:00:00Z", "--hashrate", "1", "--safety", "1"])
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let path = dirs.of("later.json");
+    std::fs::write(&path, made.stdout).unwrap();
+    let options = ["--network", path.to_str().unwrap(), "--private"];
+    let node = Node::start(&dirs.of("node"), &options);
+    assert_eq!(node.try_block(&[1; 32]).unwrap().1, "too_early");
+    assert_eq!(node.height(), 0);
+}
+
+#[test]
+fn without_a_network_nothing_starts() {
+    let dirs = Dir::new();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_continuon-node"));
+    let output = command.arg("run").arg(dirs.of("node")).output().unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("not open yet"), "{error}");
+    assert!(!dirs.of("node").exists());
 }
