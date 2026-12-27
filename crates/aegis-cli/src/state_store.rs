@@ -534,7 +534,8 @@ fn opt_u64(v: &Value, k: &str) -> Result<Option<u64>, CliError> {
 /// The state file's format. Version 2 stores an approval's life as one
 /// status (held, released, voided, mined, on_chain, cancelled); version 1
 /// stored held/released with separate `voided` and `mined` flags and is still
-/// read.
+/// read. A build from before `on_chain` and `cancelled` refuses a file that
+/// has them.
 pub const SCHEMA_VERSION: u64 = 2;
 
 /// Parse [`State`] from JSON produced by [`encode_state_json`].
