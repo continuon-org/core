@@ -70,6 +70,8 @@ class ServerStore(context: Context, private val vault: Vault) {
             .put("doc", Base64.encodeToString(doc, Base64.NO_WRAP))
             .put("sig", Base64.encodeToString(sig, Base64.NO_WRAP))
         write(settings, vault.sealFile(SERVER, o.toString().toByteArray(Charsets.UTF_8)))
+        // Else a power cut can bring the old server back, after the owner was told of the new one.
+        vault.syncFolder()
     }
 
     fun headers(): ByteArray? =

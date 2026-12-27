@@ -6,7 +6,7 @@ use aegis_check::rules::{
     Account, Approval, CapKind, Chain, ChainState, Context, DerivedKey, HoldRecord, Intended,
     KeyOrigin, OutPoint, Paid, Payee, PerChain, Rules, ScriptKind, TxOut,
 };
-use aegis_check::state::{PayeeEntry, MAX_WINDOW};
+use aegis_check::state::{PayeeEntry, CHANGE_WINDOW, MAX_WINDOW};
 use aegis_check::tx::{self, Tx};
 use aegis_qr::account::{
     AccountProgress, AccountScanner, AccountScript, CoinNetwork, EnrolledAccount,
@@ -401,11 +401,11 @@ fn parse_account(network: Network, obj: &Value) -> Result<(Account, Option<Enrol
     let window = match opt_object(obj, "window")? {
         Some(w) => PerChain {
             external: opt_u32(w, "external")?.unwrap_or(20),
-            internal: opt_u32(w, "internal")?.unwrap_or(20),
+            internal: opt_u32(w, "internal")?.unwrap_or(CHANGE_WINDOW),
         },
         _ => PerChain {
             external: 20,
-            internal: 20,
+            internal: CHANGE_WINDOW,
         },
     };
     if window.external > MAX_WINDOW || window.internal > MAX_WINDOW {

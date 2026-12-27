@@ -37,7 +37,7 @@ use aegis_check::rules::{
 use aegis_check::signed::{check_signed_with_history, unsigned_tx, Approved, SignedFinding, SignedNonce};
 use aegis_check::state::{
     ApprovalRecord, Confirmed, Error as StateError, External, Method, PayeeEntry, Setting, State, Status,
-    Store, LOOSEN_DELAY,
+    Store,
 };
 use aegis_check::summary::{summarize, Role, Summary};
 use aegis_check::timer::Timer;
@@ -50,7 +50,7 @@ use std::borrow::Cow;
 use serde_json::{json, Value};
 
 use crate::codec::{
-    self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_latest_seen, ledger_public_keys, ledger_signed_nonces, ledger_timer, network_name,
+    self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_public_keys, ledger_signed_nonces, ledger_timer, network_name,
     txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainInput, Config, EnrollRecord, Extra, R,
 };
 use crate::describe;
@@ -85,6 +85,8 @@ pub trait Sink {
 /// The age in seconds from which a signed return's result calls the history out
 /// of date: `FRESH` in MainActivity.kt, after which the app syncs before the check.
 const HISTORY_FRESH: u64 = 600;
+/// How far past the last used change address a sync looks at least.
+const SCAN_CHANGE: u32 = 20;
 
 /// The longest report of a refused payment (§7.1). The owner reads all of it
 /// before sharing it. The largest transaction Bitcoin relays takes a fifth.
@@ -109,12 +111,6 @@ pub struct App {
     /// The nonce of every signature that passed the check (§5.4 step 6),
     /// oldest first and kept for good, also when another account is enrolled.
     pub signed_nonces: Vec<SignedNonce>,
-    /// The latest time an imported chain snapshot has proved to this phone
-    /// (§3.1), kept for good, also over Start over and another account. No
-    /// record may be dated before it. It is the earlier of the snapshot's
-    /// median time past and the phone clock of its sync, so that a server's
-    /// blocks from the future alone cannot push it past the present.
-    pub latest_seen: u64,
     /// Which start of the phone this is ([`App::sync_age`]).
     boot: String,
     /// The account QR being scanned, for enrollment or the backup check, as
@@ -136,9 +132,6 @@ struct Commit<'a, S: Sink> {
     backup: Option<BackupRecord>,
     public_keys: &'a [Bytes],
     signed_nonces: &'a [SignedNonce],
-    latest_seen: u64,
-    /// The state before this change: what is not in it is a new record.
-    before: &'a State,
     saved: &'a Config,
     saved_bytes: &'a [u8],
     /// The rules' clock of this write, `min(now, mtp)`; 0 for a write made
@@ -151,41 +144,9 @@ struct Commit<'a, S: Sink> {
     ok: bool,
 }
 
-/// Why a [`Commit`] wrote nothing.
-#[derive(Debug)]
-enum SaveError {
-    /// A new record is dated before [`App::latest_seen`], given here.
-    Backdated(u64),
-    Sink(String),
-}
-
-impl From<String> for SaveError {
-    fn from(e: String) -> Self {
-        SaveError::Sink(e)
-    }
-}
-
-/// Whether `next` holds an approval, a payee address or a pending loosening
-/// that `before` does not and that is dated before `seen`. It reads the dates
-/// about to be stored, so no way of making a record can skip it. A payment
-/// confirmed again after a cancel is new, whatever date its old record has.
-fn backdated(before: &State, next: &State, seen: u64) -> bool {
-    let known = |script: &Bytes| before.payees.iter().flat_map(|e| &e.addresses).any(|a| a.script == *script);
-    let recorded = |a: &ApprovalRecord| {
-        let old = before.approvals.iter().find(|b| b.txid == a.txid);
-        old.is_some_and(|b| b.status != Status::Cancelled || !a.status.live())
-    };
-    next.approvals.iter().any(|a| a.confirmed_at < seen && !recorded(a))
-        || next.payees.iter().flat_map(|e| &e.addresses).any(|a| a.added_at < seen && !known(&a.script))
-        || next.pending.iter().any(|p| p.0 < seen.saturating_add(LOOSEN_DELAY) && !before.pending.contains(p))
-}
-
 impl<S: Sink> Store for Commit<'_, S> {
-    type Error = SaveError;
-    fn commit(&mut self, s: &State) -> Result<(), SaveError> {
-        if backdated(self.before, s, self.latest_seen) {
-            return Err(SaveError::Backdated(self.latest_seen));
-        }
+    type Error = String;
+    fn commit(&mut self, s: &State) -> Result<(), String> {
         let cfg = Config::of(self.enroll, s);
         // Not an owner write: the saved config with some of its pending
         // loosenings settled, in order of their due times. Each was
@@ -216,7 +177,7 @@ impl<S: Sink> Store for Commit<'_, S> {
             .filter(|e| s.approvals.iter().any(|a| a.txid == e.txid))
             .cloned()
             .collect();
-        let ledger = ledger_encode(&s.approvals, &s.spent, &s.given_out, &extras, self.backup.as_ref(), self.public_keys, self.signed_nonces, self.latest_seen, s.timer.as_ref());
+        let ledger = ledger_encode(&s.approvals, &s.spent, &s.given_out, &extras, self.backup.as_ref(), self.public_keys, self.signed_nonces, s.timer.as_ref());
         if unchanged {
             self.sink.write(self.saved_bytes, false, &ledger)?;
         } else {
@@ -229,7 +190,7 @@ impl<S: Sink> Store for Commit<'_, S> {
     }
 }
 
-fn state_err(e: StateError<SaveError>, n: Network) -> Value {
+fn state_err(e: StateError<String>, n: Network) -> Value {
     match e {
         StateError::NotApprovable(d, fs) => json!({
             "result": "refused",
@@ -237,13 +198,7 @@ fn state_err(e: StateError<SaveError>, n: Network) -> Value {
             "tampering": fs.iter().any(Finding::is_tampering),
             "findings": fs.iter().map(|f| describe::finding(f, n)).collect::<Vec<_>>(),
         }),
-        StateError::Store(SaveError::Backdated(seen)) => json!({
-            "result": "error",
-            "error": "ClockBehind",
-            "message": describe::clock_behind(seen),
-            "latest_seen": seen,
-        }),
-        StateError::Store(SaveError::Sink(e)) => json!({"result": "error", "error": format!("Not saved: {e:?}")}),
+        StateError::Store(e) => json!({"result": "error", "error": format!("Not saved: {e:?}")}),
         StateError::TooEarly { release_at } => {
             json!({"result": "too_early", "release_at": release_at})
         }
@@ -526,7 +481,6 @@ impl App {
         let backup = ledger.map(ledger_backup).transpose()?.flatten();
         let public_keys = ledger.map(ledger_public_keys).transpose()?.unwrap_or_default();
         let signed_nonces = ledger.map(ledger_signed_nonces).transpose()?.unwrap_or_default();
-        let latest_seen = ledger.map(ledger_latest_seen).transpose()?.unwrap_or_default();
         let enrollment = saved
             .enroll
             .as_ref()
@@ -548,7 +502,6 @@ impl App {
             backup,
             public_keys,
             signed_nonces,
-            latest_seen,
             boot: String::new(),
             backup_scan: AccountScanner::new(),
             backup_text: BbqrDecoder::for_text(),
@@ -613,8 +566,6 @@ impl App {
             backup: self.backup,
             public_keys: &self.public_keys,
             signed_nonces: &self.signed_nonces,
-            latest_seen: self.latest_seen,
-            before: &self.state,
             saved: &self.saved,
             saved_bytes: &self.saved_bytes,
             rule_now,
@@ -640,28 +591,17 @@ impl App {
 
     /// Save without a change to the state, as after the enrollment.
     fn rewrite<S: Sink>(&mut self, sink: &mut S, extras: Vec<Extra>) -> R<()> {
-        self.with_store(sink, 0, extras, |st, c| c.commit(st)).map_err(|e| match e {
-            SaveError::Sink(e) => e,
-            // This write changes no state, so it holds no new record.
-            SaveError::Backdated(_) => "ClockBehind".into(),
-        })
+        self.with_store(sink, 0, extras, |st, c| c.commit(st))
     }
 
     /// Record an imported chain snapshot's spends at once, so the ledger
     /// (rollback-protected by the Vault) keeps them even if an older sealed
-    /// chain copy is put back later. Also record the time the snapshot proves
-    /// ([`App::latest_seen`]). Nothing to record before enrollment.
+    /// chain copy is put back later. Nothing to record before enrollment.
     pub fn observe_chain<S: Sink>(&mut self, sink: &mut S, chain: &ChainInput, now: u64) -> Value {
         if self.enrollment.is_none() {
             return json!({"result": "ok"});
         }
-        let seen = self.latest_seen;
-        // The phone clock of the sync counts, not today's: the snapshot may be
-        // an older one that was not recorded, with the clock moved since.
-        self.latest_seen = seen.max(chain.clock.min(chain.chain.mtp));
-        let r = self.observe(sink, chain, now, self.latest_seen > seen);
-        if let Err(e) = r {
-            self.latest_seen = seen;
+        if let Err(e) = self.observe(sink, chain, now) {
             return e;
         }
         json!({"result": "ok"})
@@ -670,15 +610,14 @@ impl App {
     /// Record the chain's spends of approved inputs (§5.5) before acting on
     /// approvals, so a payment replaced or mined on chain cannot be shown again.
     /// Record the keys it proves to be public (§4.6) as well.
-    /// `later`: there is a new [`App::latest_seen`] to write as well.
-    fn observe<S: Sink>(&mut self, sink: &mut S, chain: &ChainInput, now: u64, later: bool) -> Result<(), Value> {
+    fn observe<S: Sink>(&mut self, sink: &mut S, chain: &ChainInput, now: u64) -> Result<(), Value> {
         let n = self.network();
         let had = self.public_keys.len();
         let known: BTreeSet<Bytes> = self.public_keys.iter().cloned().collect();
         let seen = self.snapshot(chain).iter().flat_map(keys_to_record).filter(|s| !known.contains(s)).collect::<Vec<_>>();
         self.public_keys.extend(seen);
         let keys = self.public_keys.len() > had;
-        if chain.spends.is_empty() && !keys && !later {
+        if chain.spends.is_empty() && !keys {
             return Ok(());
         }
         let extras = self.extras.clone();
@@ -686,7 +625,7 @@ impl App {
         // One write for all, also when no spend is new to the state.
         let r = self.with_store(sink, clock, extras, |st, c| {
             st.observe_spends(c, &chain.spends, clocks)?;
-            if (keys || later) && !c.ok {
+            if keys && !c.ok {
                 c.commit(st).map_err(StateError::Store)?;
             }
             Ok(())
@@ -749,10 +688,13 @@ impl App {
     }
 
     /// The account and window a sync must cover: the active window, and any
-    /// wider one that is waiting to take effect.
+    /// wider one that is waiting to take effect. It looks for change at least
+    /// 20 ahead, further than new change may go, so that it finds the coins of a
+    /// wallet that left a longer gap.
     pub fn sync_plan(&self) -> R<crate::sync::Plan> {
         let e = self.enroll.as_ref().ok_or("Enroll an account first.")?;
         let mut window = self.state.window;
+        window.internal = window.internal.max(SCAN_CHANGE);
         for (_, s) in &self.state.pending {
             match s {
                 Setting::Window(Chain::External, w) => window.external = window.external.max(*w),
@@ -1373,7 +1315,7 @@ impl App {
         intended: Option<Intended>,
         action: Action<'_>,
     ) -> Value {
-        if let Err(v) = self.observe(sink, chain, now, false) {
+        if let Err(v) = self.observe(sink, chain, now) {
             return v;
         }
         self.submit(sink, psbt, chain, now, intended, action)
@@ -1495,7 +1437,7 @@ impl App {
         let Ok(txid) = txid_parse(id) else {
             return hold("Invalid payment ID.");
         };
-        if let Err(v) = self.observe(sink, chain, now, false) {
+        if let Err(v) = self.observe(sink, chain, now) {
             return v;
         }
         // Never shown, and signed all the same: no longer on hold, and why.

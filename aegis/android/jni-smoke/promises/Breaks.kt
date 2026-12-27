@@ -1,7 +1,10 @@
 package promises
 
 import org.continuon.aegis.Aegis
+import org.continuon.aegis.ChainSync
+import org.continuon.aegis.Endpoint
 import org.continuon.aegis.Native
+import org.continuon.aegis.Server
 
 /**
  * The breaks of the promises that this machine can show, each as one short
@@ -256,6 +259,15 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
         }
     }),
 
+    /** #696: change went up to 20 unused addresses ahead, and Electrum looks only 10 ahead when it restores a wallet. */
+    FAR(4, null, {
+        payee()
+        val last = w.highest(1) + 10
+        val far = pay(ALICE, 40_000, Account.at(1, last + 1))
+        must(4, far?.optString("decision") == "REJECT") { "change goes to 1/${last + 1}, and Electrum looks no further than 1/$last: $far" }
+        must(4, pay(ALICE, 40_000, Account.at(1, last))?.optString("result") == "show") { "change to 1/$last is refused" }
+    }),
+
     /**
      * Found in review. A Keystore that fails can answer as if nothing were
      * there. Asked at the wrong moment, a frozen phone then went on without
@@ -295,11 +307,37 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
         } }
     }),
 
-    /** #631: after a sync with the clock far ahead and blocks from the future, an honest server puts nothing right. */
-    CLOCK_AHEAD(8, "no sync with an honest server", {
+    /** The app said that a new server was saved, and a power cut brought the old one back, or none. */
+    SERVER_LOST(7, null, {
+        Aegis.setServer(Aegis.signer(), Server(Endpoint("127.0.0.1", World.port + 1, false), "regtest"))
+        Phone.restart(1)
+        must(7, Aegis.server()?.endpoint?.port == World.port + 1) { "a power cut undoes a server that was saved" }
+    }),
+
+    /**
+     * #631: after a sync with the clock far ahead and blocks from the future, an
+     * honest server put nothing right. The forged blocks have more work here than
+     * the honest chain, so the app says to start over, and the owner does. Then
+     * nothing is left of it: no wait and no limit lasts until that date.
+     */
+    CLOCK_AHEAD(8, null, {
+        payee()
+        limit("day_cap", 100_000)
         Clock.skew = 400 * DAY
         w.lies = Lies(forged = w.forge(20, Clock.wall))
         sync()
+        val bob = byteArrayOf(0, 20) + sha256("Bob".toByteArray()).copyOf(20)
+        add("Bob", Address.of(bob), bob)
+        pay(ALICE, 60_000)
+        Clock.skew = 0
+        w.lies = Lies()
+        w.pass(HOUR)
+        must(8, !sync() && ChainSync.lastError.orEmpty().contains("Start over")) { "the phone does not say how to recover: ${ChainSync.lastError}" }
+        must(8, sync(startOver = true)) { "no sync with an honest server: ${ChainSync.lastError}" }
+        w.pass(26 * HOUR)
+        sync()
+        must(8, pay(ALICE, 61_000)?.optString("result") == "show") { "a payment of yesterday still counts" }
+        must(8, pay(bob, 10_000)?.optString("result") == "show") { "a payee of yesterday still waits" }
         rest()
     });
 

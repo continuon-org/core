@@ -128,6 +128,11 @@ impl Clocks {
         }
     }
 
+    /// [`RuleTime::cannot_be`] on the later clock, for the screens.
+    pub(crate) const fn cannot_be(self, date: u64) -> bool {
+        RuleTime(self.preview()).cannot_be(date)
+    }
+
     /// The phone clock is within `secs` of `synced_at`, the phone-clock time
     /// of the last sync (§5.5). Both readings are phone time, so comparing
     /// them is sound.
@@ -154,8 +159,16 @@ impl RuleTime {
     /// timer has measured `waited` seconds since ([`crate::timer`]): never
     /// before `date`, and never longer ago than it has waited. A deadline
     /// `n` seconds after this one is reached only if both have passed `n`.
+    /// `State::approval_from` leaves out a date from the future.
     pub(crate) fn since(self, date: u64, waited: u64) -> u64 {
         date.max(self.0.saturating_sub(waited))
+    }
+
+    /// `date` lies further ahead than any clock lets a record be dated
+    /// ([`Clocks::date`]). So the phone clock was wrong then, together with
+    /// the chain, or one of them is now.
+    pub(crate) const fn cannot_be(self, date: u64) -> bool {
+        date > self.0.saturating_add(MAX_CLOCK_AHEAD)
     }
 
     /// How far `deadline` is away on this clock.
