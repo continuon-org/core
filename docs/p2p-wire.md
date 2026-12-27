@@ -285,7 +285,7 @@ The receiver:
 
 A sender answers `getblocktxn` for its last 10 blocks, which it keeps in memory (G26). They include a block that it has pushed and not yet validated. For any other block it sends `notfound` of kind `2`. The limit stops a small request from causing a large disk read.
 
-**Pushing.** `setrelay` with mode `1` asks a peer to push `cmpctblock` for each new block without announcing it first. Mode `0`, the state of a new connection, undoes it, and a push that crosses with it is still accepted for 60 s. A push that arrives later counts as an unrequested block, so the node disconnects that peer. While a peer may push, a node sends it no `getblock` with form `1`, and while such a request is outstanding, no `setrelay` with mode `1`. Otherwise a push that crosses with the request could not be told from its answer. It asks with form `0` instead.
+**Pushing.** `setrelay` with mode `1` asks a peer to push `cmpctblock` for each new block without announcing it first. Mode `0`, the state of a new connection, undoes it, and a push that crosses with it is still accepted for 60 s. A push that arrives later counts as an unrequested block, so the node disconnects that peer. The 60 s are shorter than the 94 s that C3 allows for a full block. So a slow peer that was still sending one when it pushed can be disconnected although it broke no rule. While a peer may push, a node sends it no `getblock` with form `1`, and while such a request is outstanding, no `setrelay` with mode `1`. The peer counts as one that may push as soon as such a `setrelay` waits to be sent. Otherwise a push that crosses with the request could not be told from its answer. It asks with form `0` instead.
 
 The receiver:
 

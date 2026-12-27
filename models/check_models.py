@@ -93,13 +93,15 @@ def jobs(name: str, source: str, entry: dict) -> list[tuple[str, str, str | None
     if not proofs + runs or proofs != source.count(PROOF.strip()) or runs != source.count(RUN.split()[0]):
         raise ValueError(f"{name}: write {PROOF.strip()!r} alone on a line, or a line that starts with {RUN!r}, "
                          "and name neither anywhere else")
+    if runs > 1:
+        raise ValueError(f"{name}: one {RUN!r} line for each file, or a mistake would be planted in only one of them")
     mistakes, claims = entry["mistakes"], entry["claims"]
     missing = set(claims) - set(re.findall(r"(?m)^safety \[(\w+)\]", source))
     if missing or not claims:
         raise ValueError(f"{name}: the claims in models.json must be there: {sorted(missing)}")
     flags = set(re.findall(r"(?m)^immutable individual (\w+) : Bool", source))
-    if flags != set(mistakes) or not all(mistakes.values()):
-        raise ValueError(f"{name}: models.json must name each mistake in the file {sorted(flags)} and the clause it breaks")
+    if flags != set(mistakes) or not set(mistakes.values()) <= set(claims):
+        raise ValueError(f"{name}: models.json must name each mistake in the file {sorted(flags)} and the claim it breaks")
     return [(name, with_axiom_list(source) if PROOF in source else source, None),
             *((f"{name} with {flag}", with_mistake(source, flag), clause) for flag, clause in mistakes.items())]
 
