@@ -4264,8 +4264,8 @@ fn a_typed_name_is_compared_in_its_stored_form() {
     }
 }
 
-/// #631: a date from the future that does not count never counts later either,
-/// not when that date comes, and the shown end of a wait is the real one.
+/// #631: a date from the future that does not count never counts later either
+/// while the phone stays on, not when that date comes, and the shown end of a wait is the real one.
 #[test]
 fn a_wrong_date_does_not_come_back() {
     for (hours, end) in [(3, 27), (24, 48), (27, 24), (120, 24)] {

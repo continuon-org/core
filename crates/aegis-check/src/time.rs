@@ -173,8 +173,10 @@ impl RuleTime {
     /// `date` is too late for a record that has waited `waited` seconds on the
     /// timer: by more than [`Clocks::date`] allows and the day that the synced
     /// tip may be old. So the phone clock was wrong then, together with the
-    /// chain, or one of them is now. Both sides grow alike with time, so a date
-    /// that is wrong stays wrong, also when it comes.
+    /// chain, or one of them is now. While the phone is on, both sides grow
+    /// alike, so a date that is wrong stays wrong, also when it comes. Time
+    /// switched off counts on the clock only: then the date can count once more,
+    /// late and never early.
     pub(crate) fn cannot_be(self, date: u64, waited: u64) -> bool {
         u128::from(date) + u128::from(waited)
             > u128::from(self.0) + u128::from(MAX_CLOCK_AHEAD + crate::rules::DAY)
