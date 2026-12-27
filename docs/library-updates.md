@@ -1,6 +1,6 @@
 # Updating libraries and tools
 
-How Continuon updates code it did not write: Rust crates, compilers, GitHub Actions, the Android libraries, and the proof tools (Lean, Mathlib, Charon, Aeneas, Kani).
+How Continuon updates code it did not write: Rust crates, compilers, GitHub Actions, the Android libraries, and the proof tools (Lean, Mathlib, Charon, Aeneas, Kani, Veil).
 
 ## When
 
