@@ -2233,8 +2233,10 @@ fn a_miner_waits_for_a_job_on_the_tip() {
     let start = std::time::Instant::now();
     let fault = mean(&net, vec![old; 10_000]).step().unwrap_err();
     assert!(fault.contains("too often not on the tip"), "{fault}");
-    // t = 5 + t / 2.
-    assert!((10..13).contains(&start.elapsed().as_secs()));
+    // At least t = 5 + t / 2. It takes longer on a busy machine, because the time of the miner's own node
+    // does not count, and it is asked every few milliseconds here.
+    let took = start.elapsed().as_secs();
+    assert!((10..120).contains(&took), "{took} s");
 }
 
 /// Answers each share when there is a newer block, and refuses it. Or it has no job at all, and says

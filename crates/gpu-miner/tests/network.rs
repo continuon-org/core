@@ -1040,6 +1040,55 @@ fn a_pool_whose_answers_never_end_is_left() {
     }
 }
 
+/// Many shares wait while the pool is away for a moment, and none is lost.
+#[test]
+fn waiting_shares_are_sent_when_the_pool_is_back() {
+    let away = Arc::new(AtomicBool::new(true));
+    let flag = away.clone();
+    let (node, _pool, source) = odd_pool("waiting-shares", move |method| {
+        let gone = method == "submitshare" && flag.load(Ordering::SeqCst);
+        gone.then(|| refusal(NOT_READY, "no node")).flatten()
+    });
+    let settings = Settings {
+        speed: 0.0,
+        ..settings(node)
+    };
+    let cpu = Cpu {
+        time: Duration::from_millis(50),
+        no_blocks: true,
+        ..Cpu::new()
+    };
+    let hashes = cpu.hashes.clone();
+    let miner = Running::start(source, cpu, settings);
+    while hashes.load(Ordering::SeqCst) < u64::from(PROBE) + 128 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    away.store(false, Ordering::SeqCst);
+    let accepted = |event: &&Event| matches!(event, Event::Share { accepted: true, .. });
+    let start = Instant::now();
+    while miner.events.lock().unwrap().iter().filter(accepted).count() < 5 {
+        assert!(start.elapsed().as_secs() < 60, "{:?}", miner.events);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let lost = |event: &Event| {
+        matches!(
+            event,
+            Event::Share {
+                accepted: false,
+                ..
+            }
+        )
+    };
+    assert!(
+        !miner.events.lock().unwrap().iter().any(lost),
+        "{:?}",
+        miner.events
+    );
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+}
+
 /// Each call to the pool takes its whole time, and many shares wait.
 #[test]
 fn a_stop_waits_for_one_share_at_most() {
