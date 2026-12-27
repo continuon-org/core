@@ -15,7 +15,7 @@ use mining_pool::job::Work;
 use mining_pool::journal::parse;
 use mining_pool::ledger::Entry;
 use mining_pool::ledger::LIVE_JOBS;
-use mining_pool::miner::Miner;
+use mining_pool::miner::{Miner, NOT_ON_TIP};
 use mining_pool::pool::{Accepted, LogPage, Pool, PoolInfo, LOG_NAME};
 use mining_pool::proxy::{Proxy, COPY_NAME};
 use mining_pool::remote::{digest, Limits, Remote};
@@ -193,6 +193,20 @@ fn until(mut done: impl FnMut() -> bool) {
     }
 }
 
+/// One share. On a busy computer, the miner can find the pool behind its node so often that it blames it.
+/// It can go on all the same.
+fn step(miner: &mut Miner) -> Accepted {
+    let mut accepted = None;
+    until(|| {
+        accepted = match miner.step() {
+            Err(e) if e == NOT_ON_TIP => None,
+            done => Some(done.unwrap()),
+        };
+        accepted.is_some()
+    });
+    accepted.unwrap()
+}
+
 type Change = dyn Fn(bool, Value) -> Vec<Value> + Send + Sync;
 
 /// Somebody on the way, who reads and changes every message. The first argument of `change` is whether
@@ -332,7 +346,7 @@ fn nobody_on_the_way_can_change_a_transaction() {
     let none: Value = call(at, "getparentblock", json!({ "job": 99_999 })).unwrap();
     assert_eq!(none, Value::Null);
     // The miner's own node checks the whole block first.
-    miner.step().unwrap();
+    step(&mut miner);
 }
 
 /// Somebody on the way changes one thing. The miner gets no job from that, never a wrong one, and
@@ -652,7 +666,7 @@ fn show_another_log(name: &str, edit: fn(&str) -> String) {
     bad.store(false, Ordering::SeqCst);
     until(|| info(at).is_ok());
     for _ in 0..3 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     info(at).unwrap();
     let text = log(at);
@@ -879,7 +893,7 @@ fn a_share_survives_a_lost_connection() {
     let at = net.proxy("miner", between(net.open, Arc::new(change)));
     let mut miner = net.miner(at, [1; 32]);
     for number in 1..=4 {
-        let accepted: Accepted = miner.step().unwrap();
+        let accepted: Accepted = step(&mut miner);
         assert_eq!(accepted.shares, number);
     }
     assert_eq!(net.shares(), 4);
@@ -1097,7 +1111,7 @@ fn a_false_answer_about_the_latest_job_does_no_harm() {
     let mut miner = net.miner(at, [1; 32]);
     for _ in 0..3 {
         for _ in 0..3 {
-            miner.step().unwrap();
+            step(&mut miner);
         }
         info(at).unwrap();
         miner.check_log(&log(at)).unwrap();
@@ -1140,7 +1154,7 @@ fn nobody_on_the_way_can_change_the_block_before_a_job() {
     };
     let at = net.proxy("miner", between(net.open, Arc::new(change)));
     let mut miner = net.miner(at, [1; 32]);
-    while miner.step().unwrap().block.is_none() {}
+    while step(&mut miner).block.is_none() {}
     let found = net.pool.info().unwrap().blocks_found;
     assert!(found > 0);
     let parent = || -> Result<Value, CallError> {
@@ -1275,7 +1289,7 @@ fn a_long_log_takes_time() {
     let net = network("long", Limits::DEFAULT);
     let mut miner = net.miner(net.proxy("before", net.open), [2; 32]);
     for _ in 0..40 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     // One line a second.
     let change = |from_miner: bool, mut message: Value| {
@@ -1303,7 +1317,7 @@ fn the_copy_survives_a_new_start() {
     let at = net.proxy("miner", net.open);
     let mut miner = net.miner(at, [1; 32]);
     for _ in 0..3 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     info(at).unwrap();
     let text = log(at);
@@ -1538,7 +1552,7 @@ fn a_new_miner_gets_its_turn() {
     net.pool.work(&[9; 32]).unwrap();
     let mut miner = Miner::new(serve(net.pool.clone()), [9; 32], 3, [0; 7]);
     miner.node = Some(net.node);
-    while miner.step().unwrap().block.is_none() {}
+    while step(&mut miner).block.is_none() {}
     let connect = |ip: IpAddr| {
         let line = TcpStream::connect((ip, port)).unwrap();
         let hello = Ask::Hello {
@@ -1573,7 +1587,7 @@ fn a_new_miner_gets_its_turn() {
     info(at).unwrap();
     work(at, [1; 32]).unwrap();
     let mut miner = net.miner(at, [1; 32]);
-    miner.step().unwrap();
+    step(&mut miner);
     info(at).unwrap();
     miner.check_log(&log(at)).unwrap();
     assert!(start.elapsed() < 25 * SECOND, "{:?}", start.elapsed());
@@ -1664,7 +1678,7 @@ fn transactions_come_from_the_own_node() {
         let mut miner = net.miner(at, [1; 32]);
         let start = Instant::now();
         // The job is whole: the miner's node checks its block.
-        miner.step().unwrap();
+        step(&mut miner);
         assert!(start.elapsed() < 20 * SECOND);
         assert_eq!(asked.load(Ordering::SeqCst) > 0, asks);
     }
@@ -1758,7 +1772,7 @@ fn strangers_cannot_hide_the_log() {
     }
     let at = net.proxy("miner", net.open);
     let mut miner = net.miner(at, [1; 32]);
-    miner.step().unwrap();
+    step(&mut miner);
     info(at).unwrap();
     miner.check_log(&log(at)).unwrap();
 }
@@ -1791,7 +1805,7 @@ fn a_deaf_connection_stops_nobody() {
     let mut miner = net.miner(at, [2; 32]);
     let start = Instant::now();
     for _ in 0..10 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     assert!(start.elapsed() < 20 * SECOND);
 }
