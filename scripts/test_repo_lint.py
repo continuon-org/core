@@ -2006,6 +2006,10 @@ class CargoTests(unittest.TestCase):
         for text, key in (
             ("[package]\nautotests = false", "package.autotests"),
             ("package = { autobins = false }", "package.autobins"),
+            ("[package]\nautolib = false", "package.autolib"),
+            ("[package]\nautoexamples = false", "package.autoexamples"),
+            ("[[example]]\ntest = false", "example.test"),
+            ("[profile.dev.build-override]\noverflow-checks = false", "profile.dev: overflow-checks"),
             ("[lib]\ntest = false", "lib.test"),
             ("[lib]\ndoctest = false", "lib.doctest"),
             ("[[bin]]\ntest = false", "bin.test"),

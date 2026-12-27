@@ -9,5 +9,5 @@
     "scripts/test_repo_lint.py"
   ],
   "coverage": "one",
-  "gap": "The rule reads the manifests only. A deleted test, #[ignore], a cfg that is never set and a weaker assertion are left to the reviews."
+  "gap": "The rule reads the manifests only. A deleted test, a library or program that is read from another path or needs a feature, #[ignore], a cfg that is never set and a weaker assertion are left to the reviews."
 }

@@ -2,14 +2,10 @@ name: "G1 from main"
 
 # Runs the G1 spec-lock step as it stands on main, for pull requests and for the merge queue,
 # and posts the result as a commit status on the tested commit. Nothing of the pull request runs:
-# its commits are read as Git objects. GitHub runs main's copy of this file for both events, whatever
-# the pull request changes. pull_request_target needs an Actions policy that allows it for this file
-# only (Settings > Actions > Policies). The merge queue is reached through ci-gates.yml: keep its
-# name and the one below equal. Tested by scripts/test_spec_lock_workflow.py.
+# its commits are read as Git objects. If ci-gates.yml does not start, no status is posted, so a
+# rule that requires this status then keeps the pull request out. Keep the name of ci-gates.yml
+# and the one below equal. Tested by scripts/test_spec_lock_workflow.py.
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   workflow_run:
     workflows: ["CI Verification Gates (G0-G3)"]
     types: [requested]
@@ -17,13 +13,13 @@ on:
 permissions: {}
 
 concurrency:
-  group: spec-lock-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+  group: spec-lock-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: true
 
 jobs:
   judge:
     name: "G1 from main: judge"
-    if: github.event_name == 'pull_request_target' || github.event.workflow_run.event == 'merge_group'
+    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -41,8 +37,8 @@ jobs:
       - name: Run main's G1 step and post its result
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event.workflow_run.event || 'pull_request' }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash

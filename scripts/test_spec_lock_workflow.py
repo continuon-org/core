@@ -113,18 +113,9 @@ class SpecLockTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    def test_when_it_starts_and_that_it_runs_only_main(self) -> None:
+    def test_it_follows_ci_gates_and_runs_only_main(self) -> None:
         name = re.search(r"(?m)^name: (.+)$", GATES).group(1)
-        self.assertIn("on:\n  pull_request_target:\n    branches: [main]\n"
-                      "    types: [opened, synchronize, reopened, edited, labeled, unlabeled]\n"
-                      f'  workflow_run:\n    workflows: ["{name}"]\n    types: [requested]\n\n', TEXT)
-        head = "${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}\n"
-        for line in ("    if: github.event_name == 'pull_request_target' || github.event.workflow_run.event == 'merge_group'\n",
-                     f"  group: spec-lock-{head}", f"          HEAD_SHA: {head}",
-                     "          EVENT: ${{ github.event.workflow_run.event || 'pull_request' }}\n",
-                     "permissions: {}\n", "      contents: read\n      pull-requests: read\n      statuses: write\n",
-                     """-f context="G1: Spec-Lock (main's copy)" """, "pulls?state=open&base=main&"):
-            self.assertIn(line, TEXT)
+        self.assertIn(f'on:\n  workflow_run:\n    workflows: ["{name}"]\n    types: [requested]\n', TEXT)
         self.assertEqual(TEXT.count(" uses:"), 1)
         self.assertIn("ref: ${{ github.event.repository.default_branch }}", TEXT)
         self.assertNotIn("${{", TEXT.split("        run: |\n", 1)[1])

@@ -2454,7 +2454,7 @@ def check_cargo_tests(files_root: Path) -> list[LintFinding]:
         findings.extend(read_findings)
         if manifest is None:
             continue
-        off = [f"package.{key}" for key in ("autotests", "autobins", "autoexamples")
+        off = [f"package.{key}" for key in ("autotests", "autolib", "autobins", "autoexamples")
                if _toml_table(manifest.get("package")).get(key) is False]
         for kind in ("lib", "bin", "example", "test"):
             tables = manifest.get(kind, [])
