@@ -382,7 +382,7 @@ fn a_store_that_must_be_reopened_answers_nothing() {
 }
 
 /// A full disk usually stops the archive first, because it grows with every block. It then refuses
-/// all further blocks, so there is nothing to mine either, and `pqr-node` sees that it has to start
+/// all further blocks, so there is nothing to mine either, and `continuon-node` sees that it has to start
 /// again.
 #[test]
 fn a_failed_write_of_a_block_asks_for_a_reopen() {

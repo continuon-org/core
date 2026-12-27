@@ -16,7 +16,8 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("pqr-wallet-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("continuon-wallet-{name}-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         Dir(dir)
     }
@@ -282,7 +283,7 @@ fn wrong_arguments_and_files_are_refused() {
     std::fs::write(&largest, "0".repeat(1 << 20)).unwrap();
     let absent = dir.file("absent");
     for (args, input, error) in [
-        (&[][..], "", "pqr-wallet"),
+        (&[][..], "", "continuon-wallet"),
         (&["spend"], "", "no command spend"),
         (
             &["new", &absent, "--genesis", GENESIS],

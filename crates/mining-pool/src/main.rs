@@ -1,4 +1,4 @@
-//! `pqr-pool`: a mining pool for the local test network, a miner for it, and its auditor.
+//! `continuon-pool`: a mining pool for the local test network, a miner for it, and its auditor.
 #![forbid(unsafe_code)]
 
 use mining_pool::audit::{
@@ -29,11 +29,11 @@ use wallet::keys::Network;
 use wallet::text::{coins_text, Address};
 
 const USAGE: &str = "\
-pqr-pool: a mining pool that never holds miners' coins. FOR TESTS ONLY: a prototype for the local
+continuon-pool: a mining pool that never holds miners' coins. FOR TESTS ONLY: a prototype for the local
 test network, whose coins have no value. Pre-launch: no coin exists yet.
 
   run <directory> [port] [node port]
-      Runs a pool that keeps its log in the directory. It needs a running node (pqr-devnet run).
+      Runs a pool that keeps its log in the directory. It needs a running node (continuon-devnet run).
   run <directory> <port> <node port> <host:port> [address]
       The same, and miners on other computers can connect at this host and port. It prints the
       pool's name, which they need. As long as the pool has no share, a block pays its whole reward

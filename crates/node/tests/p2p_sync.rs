@@ -382,7 +382,7 @@ fn a_new_outbound_peer_hears_of_the_tip() {
     let main = chain().grow(4, EASY, 1);
     let mut node = Node::new(0);
     node.own(&main);
-    // As `pqr-node` does at a start with a recent chain, before it has any peer.
+    // As `continuon-node` does at a start with a recent chain, before it has any peer.
     node.sync.first_sync_done();
     assert_eq!(node.sync.take_out().len(), 0);
     node.connect(1, true, ip(1));

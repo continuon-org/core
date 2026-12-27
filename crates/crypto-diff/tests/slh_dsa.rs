@@ -205,7 +205,7 @@ fn cross_signing(scheme_id: u8) {
     // Multiple deterministic keygen seeds per scheme (#85 requirement
     // 4 says seeds, plural); keygen already asserts both
     // implementations agree on (pk, sk) for each seed set.
-    let msg = b"post-quantum-reserve cross-signing";
+    let msg = b"continuon cross-signing";
     let ctx = b"";
     macro_rules! check_seed {
         ($profile:ident, $seed:expr) => {{

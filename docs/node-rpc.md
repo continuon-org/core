@@ -2,7 +2,7 @@
 
 - **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86) slice N3, [#96](https://github.com/continuon-org/core/issues/96), items T1 and T9 to T11 of the [testnet work list](./roadmap.md#testnet-work-list)). Pre-launch: no coin exists yet.
 - **Scope:** how a miner, a wallet or a shop on the same computer talks to a node. None of this is a consensus rule. Nodes talk to each other in another way, the [peer protocol](./p2p-wire.md).
-- **Code:** [`crates/node-rpc`](../crates/node-rpc) is the interface. [`crates/devnet`](../crates/devnet) is a node of the local test network without connections (program `pqr-devnet`), and [`crates/node-cli`](../crates/node-cli) is one that [talks to others](./running-a-node.md) (program `pqr-node`). They check blocks with the node's own rules. Testnet v0 has not started, so they are for tests only.
+- **Code:** [`crates/node-rpc`](../crates/node-rpc) is the interface. [`crates/devnet`](../crates/devnet) is a node of the local test network without connections (program `continuon-devnet`), and [`crates/node-cli`](../crates/node-cli) is one that [talks to others](./running-a-node.md) (program `continuon-node`). They check blocks with the node's own rules. Testnet v0 has not started, so they are for tests only.
 
 ## 1. Requests
 
@@ -71,7 +71,7 @@ A miner tries nonces until the header's `pow_hash` ([Wave 2 §2.2](../rfcs/specs
 
 **Every template has passed the full check of a block, except proof of work, before a miner sees it** (item T1). The node takes the waiting transactions that [pay most](./mempool.md#3-the-order). Each was checked with the same rules when it came. If the check of the whole block still refuses, one of the two is wrong. The node then gives out a block without transactions at once, because mining must go on. At the next call it [finds the transaction to blame](./mempool.md#6-checks), drops it and gives out a block with those before it.
 
-A program that pays several miners at once, such as [`pqr-pool`](./mining-pool.md), puts its own coinbase into the template. It passes the weight of that coinbase as `coinbase_weight`, so that the node leaves room for it: 512 for each output, and the bytes around them. The value is optional and at most 524,488, which is enough for 1,024 outputs. Afterwards both roots in the header must be computed again, and the result passes `checktemplate` before anybody mines on it.
+A program that pays several miners at once, such as [`continuon-pool`](./mining-pool.md), puts its own coinbase into the template. It passes the weight of that coinbase as `coinbase_weight`, so that the node leaves room for it: 512 for each output, and the bytes around them. The value is optional and at most 524,488, which is enough for 1,024 outputs. Afterwards both roots in the header must be computed again, and the result passes `checktemplate` before anybody mines on it.
 
 ### `checktemplate {block}`
 
@@ -128,7 +128,7 @@ Example: at the easiest target, 2^252, a block needs 15 hashes (`floor(2^256 / (
 
 ### `getnetworkinfo`
 
-Only `pqr-node` has this method. It says how the node stands with [other nodes](./running-a-node.md):
+Only `continuon-node` has this method. It says how the node stands with [other nodes](./running-a-node.md):
 
 | Field | Meaning |
 | --- | --- |
@@ -151,21 +151,21 @@ The local network (regtest) has its own genesis block, prefix (`rctn`) and addre
 
 ```sh
 cargo build --release -p devnet -p wallet -p wallet-online
-target/release/pqr-devnet run ./devnet-data            # keeps running; port 19332
+target/release/continuon-devnet run ./devnet-data            # keeps running; port 19332
 
 # In a second terminal:
 genesis=1ce1c3569331b2e18dc02c15bc65163edba6048f3d095e7894cf938d50560ad3
-target/release/pqr-wallet new ./wallet.txt --network regtest --genesis $genesis
-target/release/pqr-wallet address ./wallet.txt         # prints rctn1...
-target/release/pqr-devnet mine rctn1... 720            # now the first coin can be spent
-target/release/pqr-wallet-online balance ./wallet.txt
-target/release/pqr-wallet-online send ./wallet.txt rctn1... 2.5 --out ./payment.txt
-target/release/pqr-devnet mine rctn1... 1              # puts the payment into a block
-target/release/pqr-devnet call getchaininfo
+target/release/continuon-wallet new ./wallet.txt --network regtest --genesis $genesis
+target/release/continuon-wallet address ./wallet.txt         # prints rctn1...
+target/release/continuon-devnet mine rctn1... 720            # now the first coin can be spent
+target/release/continuon-wallet-online balance ./wallet.txt
+target/release/continuon-wallet-online send ./wallet.txt rctn1... 2.5 --out ./payment.txt
+target/release/continuon-devnet mine rctn1... 1              # puts the payment into a block
+target/release/continuon-devnet call getchaininfo
 ```
 
 The [wallet formats](./wallet-format.md#7-a-wallet-with-a-node) describe the wallet's commands.
 
-`pqr-devnet rehearse <answer> <directory>` runs the same node on the genesis block of a rehearsed launch. The answer is what the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node) prints when a launch is ready. The node derives the block itself and stops if it does not have the ID in the answer. Give the wallet that ID.
+`continuon-devnet rehearse <answer> <directory>` runs the same node on the genesis block of a rehearsed launch. The answer is what the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node) prints when a launch is ready. The node derives the block itself and stops if it does not have the ID in the answer. Give the wallet that ID.
 
-`pqr-devnet` is one node without connections. For several nodes use [`pqr-node`](./running-a-node.md), which has the same interface. Deleting the directory starts a new chain. `mine` stops after 10,000 blocks and gives up on a block after 100,000 tries, so it is of no use as a real miner. [`AGENTS.md`](../AGENTS.md) §3 item 5 bans longer proof-of-work runs on hosted computers.
+`continuon-devnet` is one node without connections. For several nodes use [`continuon-node`](./running-a-node.md), which has the same interface. Deleting the directory starts a new chain. `mine` stops after 10,000 blocks and gives up on a block after 100,000 tries, so it is of no use as a real miner. [`AGENTS.md`](../AGENTS.md) §3 item 5 bans longer proof-of-work runs on hosted computers.

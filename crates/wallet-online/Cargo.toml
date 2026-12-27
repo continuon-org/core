@@ -8,7 +8,7 @@ publish = false
 description = "Testnet v0 wallet commands that use a node: balance, new addresses and payments (#96, slice N3 of #86)"
 
 [[bin]]
-name = "pqr-wallet-online"
+name = "continuon-wallet-online"
 path = "src/main.rs"
 
 [dependencies]

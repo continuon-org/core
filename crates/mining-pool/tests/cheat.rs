@@ -689,7 +689,7 @@ fn run(name: &str, policy: Policy, seed: u64, miners: u8, count: usize) -> Outco
             fault = Some(error);
         }
     }
-    let audit = std::process::Command::new(env!("CARGO_BIN_EXE_pqr-pool"))
+    let audit = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-pool"))
         .args(["audit", &at.port().to_string(), &node.port().to_string()])
         .current_dir(&place.0)
         .output()

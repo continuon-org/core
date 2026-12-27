@@ -494,7 +494,7 @@ fn a_signature_is_valid_for_one_scheme_key_and_message() {
             assert!(!signature_valid(scheme, &public, &message, &other));
         }
         // The rules sign with an empty context.
-        assert!(!signature_valid(scheme, &public, &message, &sign(b"PQR")));
+        assert!(!signature_valid(scheme, &public, &message, &sign(b"CTN")));
     }
 }
 

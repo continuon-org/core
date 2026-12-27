@@ -1,4 +1,4 @@
-//! The commands of `pqr-wallet`, and what `pqr-wallet-online` shares with them.
+//! The commands of `continuon-wallet`, and what `continuon-wallet-online` shares with them.
 
 use crate::file::{from_hex, hash_from_hex, to_hex, Wallet};
 use crate::keys::{Branch, KeyPath, Network, Seed};
@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use zeroize::Zeroizing;
 
 pub const USAGE: &str = "\
-pqr-wallet: test wallet for the Continuon testnet. Pre-launch: no coin exists yet.
+continuon-wallet: test wallet for the Continuon testnet. Pre-launch: no coin exists yet.
 
   new <wallet> --network testnet|regtest --genesis <id>
       Makes a wallet file with a new seed.
@@ -151,7 +151,7 @@ fn new(args: &mut Args, output: &mut dyn Write) -> Result<()> {
     create_wallet(args, &wallet, output)?;
     print(
         output,
-        "Write down its recovery text now: pqr-wallet backup <wallet>\n",
+        "Write down its recovery text now: continuon-wallet backup <wallet>\n",
     )
 }
 
