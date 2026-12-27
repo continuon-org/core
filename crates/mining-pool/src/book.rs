@@ -9,6 +9,11 @@ use core_types::Hash32;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+/// No block pays less than this to anybody, whatever a pool promises: 0.00001 CTN, the smallest
+/// coin there will be. It costs more than that to spend a coin,
+/// so nobody loses anything.
+pub const LEAST_OUTPUT: u64 = 1_000;
+
 /// A miner's number in the log, in the order of arrival.
 pub type Miner = u32;
 
@@ -278,12 +283,11 @@ fn in_order(rules: &Rules, claims: &[Claim]) -> (Vec<Claim>, usize) {
 
 /// The outputs of a block that pays `reward`, which is what the claims add up to.
 ///
-/// The outputs always add up to `reward`. If the paid claims are less than that, because others
-/// wait, the rest is an advance to those who are paid. If they are more, because of earlier
-/// advances, each is paid a little less, and the rest stays as credit.
+/// The outputs always add up to `reward`, and none is below [`LEAST_OUTPUT`]. A block with a
+/// smaller reward pays nobody.
 pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> {
     let (order, due) = in_order(rules, claims);
-    if reward == 0 || order.is_empty() {
+    if reward < LEAST_OUTPUT || order.is_empty() {
         return Vec::new();
     }
     let (mut claimed, mut room, mut count) = (0u64, 0u64, 0);
@@ -301,15 +305,30 @@ pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> 
         room = room.saturating_add(claim.advance);
         count += 1;
     }
-    let paid = &order[..count];
+    let mut paid = order[..count].to_vec();
+    loop {
+        let payments = pay(&paid, reward);
+        // Without the smallest one, which waits, the others get more. The last one gets it all.
+        let smallest = (0..paid.len()).rev().min_by_key(|&at| payments[at].1);
+        match smallest {
+            Some(at) if payments[at].1 < LEAST_OUTPUT => paid.remove(at),
+            _ => return payments,
+        };
+    }
+}
+
+/// Splits `reward` between these claims, in their order.
+///
+/// If they are less than `reward`, because others wait, the rest is an advance. If they are more,
+/// because of earlier advances, each is paid a little less, and the rest stays as credit.
+fn pay(paid: &[Claim], reward: u64) -> Vec<(Miner, u64)> {
     let sizes: Vec<_> = paid.iter().map(|c| (c.miner, c.atoms as u64)).collect();
+    let claimed = sizes.iter().map(|(_, atoms)| atoms).sum::<u64>();
     if claimed >= reward {
-        let mut parts = in_proportion(reward, &sizes);
-        parts.retain(|(_, atoms)| *atoms > 0);
-        return parts;
+        return in_proportion(reward, &sizes);
     }
     let mut rooms: Vec<_> = paid.iter().map(|c| (c.miner, c.advance)).collect();
-    if room == 0 {
+    if rooms.iter().all(|(_, room)| *room == 0) {
         rooms.clone_from(&sizes);
     }
     let advances = in_proportion(reward - claimed, &rooms);
