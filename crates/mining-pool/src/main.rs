@@ -15,7 +15,6 @@ use mining_pool::wire::clean;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
 use node_rpc::server::Server;
-use serde::Deserialize;
 use serde_json::json;
 use std::error::Error;
 use std::fs::File;
@@ -207,11 +206,6 @@ fn digest_on(network: &str, address: &str) -> Result<[u8; 32]> {
     Ok(address.locking_digest)
 }
 
-#[derive(Deserialize)]
-struct ChainInfo {
-    tip: Hex<[u8; 32]>,
-}
-
 /// A problem that a missing or a changed answer can cause.
 #[derive(Debug)]
 struct Doubtful(String);
@@ -273,7 +267,6 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
     let mut miner = Miner::new(local(port), payee, Rules::DEFAULT.max_level, machine);
     miner.node = Some(local(node));
     let (mut shares, mut blocks, mut problem) = (0, 0, None);
-    let mut refused = 0;
     for _ in 0..count {
         let late = miner.late;
         match miner.step() {
@@ -283,8 +276,6 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
             }
             // Another miner's block came first. Or the pool only says so, to count less work.
             Err(_) if miner.late > late => {
-                let info: ChainInfo = call(local(node), "getchaininfo", json!({}))?;
-                refused += usize::from(info.tip.0 == miner.parent);
                 if miner.too_many_late() {
                     let message = "the pool refused too many shares of this miner as out of date";
                     problem = Some(Doubtful(message.into()).into());
@@ -310,21 +301,18 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
         miner.waited().as_secs_f64()
     );
     let copy = Copied::get(port, node)?;
-    let unpaid = miner.check_log(&copy.log)?;
+    let refused = miner.check_log(&copy.log)?;
     println!("The pool's log has all of them, and every job.");
     // The same copy. A pool could show this miner another log than the auditors.
     judge(&copy, port, node)?;
-    for block in &unpaid {
-        if miner.in_chain(block)? {
-            let message = "The pool refused a share as out of date, but its block is in the chain.";
-            return Err(Doubtful(message.into()).into());
-        }
+    let (doubtful, complaint) = miner.judge(&refused)?;
+    if let Some(complaint) = complaint {
+        return Err(Doubtful(complaint).into());
     }
-    if refused > 0 {
-        let message = format!(
-            "The pool refused {refused} share(s) as out of date, but your node still had the same tip."
+    if doubtful > 0 {
+        println!(
+            "{doubtful} of the refused shares did not look late from here. So few can be an accident."
         );
-        return Err(Doubtful(message).into());
     }
     problem.map_or(Ok(()), Err)
 }
@@ -430,6 +418,13 @@ fn judge(copy: &Copied, port: u16, node: u16) -> Result<()> {
              hides them, or shows other people another log, or somebody else copied its tag.",
             report.not_in_log.len(),
             report.not_in_log
+        );
+    }
+    if !report.too_new.is_empty() {
+        println!(
+            "Block(s) {:?} of this pool are not in its log. They are so new that its node may not have \
+             them yet. If they are still missing later, the pool hides them.",
+            report.too_new
         );
     }
     if !report.faults.is_empty() {
