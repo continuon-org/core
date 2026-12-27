@@ -1,0 +1,95 @@
+name: Release programs
+
+# Builds the programs that people will download (scripts/release_build.sh) on two machines that differ
+# as in wallet-release-repro.yml, and fails unless every file is the same byte for byte. It shows only the
+# digests. It publishes and uploads nothing: on a public repository, everyone could download an upload.
+# Whoever publishes a release builds it on their own computer and compares it with these digests.
+
+on:
+  pull_request:
+    paths:
+      # Not every change to the code, because this takes long. Raising the node's version and opening a
+      # test network count.
+      - 'crates/node-cli/Cargo.toml'
+      - 'crates/node-cli/testnet.json'
+      - 'scripts/repro_build.sh'
+      - 'scripts/release_build.sh'
+      - 'scripts/release_licences.py'
+      - 'scripts/release-toolchain.env'
+      - '.github/workflows/release-programs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-programs-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first:
+    name: Build the programs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build twice and record the digests
+        id: build
+        run: |
+          set -euo pipefail
+          scripts/release_build.sh "$RUNNER_TEMP/programs"
+          { echo "sums<<END"; cat "$RUNNER_TEMP/programs/SHA256SUMS"; echo END; } >> "$GITHUB_OUTPUT"
+
+  second:
+    name: Build it again on another system
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          path: somewhere/else/pqr-rebuild
+
+      - name: Build twice and record the digests
+        id: build
+        working-directory: somewhere/else/pqr-rebuild
+        env:
+          TZ: Pacific/Kiritimati
+          LC_ALL: C
+        run: |
+          set -euo pipefail
+          umask 077
+          # Another home directory; rustup keeps its own.
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export HOME="$RUNNER_TEMP/other-home"
+          export TMPDIR="$RUNNER_TEMP/another/build folder"
+          mkdir -p "$HOME" "$TMPDIR"
+          scripts/release_build.sh "$RUNNER_TEMP/programs"
+          { echo "sums<<END"; cat "$RUNNER_TEMP/programs/SHA256SUMS"; echo END; } >> "$GITHUB_OUTPUT"
+
+  compare:
+    name: Both sets of programs are identical
+    needs: [first, second]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Compare
+        env:
+          FIRST: ${{ needs.first.outputs.sums }}
+          SECOND: ${{ needs.second.outputs.sums }}
+        run: |
+          set -euo pipefail
+          [ "$(grep -cE '^[0-9a-f]{64}  [A-Za-z.-]+$' <<<"$FIRST")" = 6 ] || { echo "::error::The first build handed over no list of six files."; exit 1; }
+          if [ "$FIRST" != "$SECOND" ]; then
+            echo "::error::The two builds differ."
+            diff <(echo "$FIRST") <(echo "$SECOND") || true
+            exit 1
+          fi
+          printf 'Two separate machines gave the same files:\n\n```\n%s\n```\n' "$FIRST" | tee "$GITHUB_STEP_SUMMARY"

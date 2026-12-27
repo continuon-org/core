@@ -4,7 +4,9 @@
 # releases (#99, #71). It follows aegis/android/build.sh release, which already
 # builds the Aegis APK reproducibly (#217).
 #
-# Usage: scripts/repro_build.sh [package] [binary]     (default: wallet continuon-wallet)
+# Usage: scripts/repro_build.sh [package] [binary] [folder]     (default: wallet continuon-wallet)
+#
+# With a folder, it also puts the program there once both builds are the same.
 #
 # The compiler and target come from scripts/release-toolchain.env, which this
 # script reads as text and never runs. The result is
@@ -15,13 +17,14 @@
 # (not Alpine). It downloads the crates anew on every run.
 #
 # Exit 0 when both builds are byte-identical, 1 when they differ, 2 on an error.
-# It changes nothing in the working tree; the copies live under a temporary
+# It changes no tracked file; the copies live under a temporary
 # directory. The hash holds only for these settings; a plain
 # `cargo build --release` gives a different binary.
 set -euo pipefail
 
 pkg="${1:-wallet}"
 bin="${2:-continuon-wallet}"
+keep_in="${3:-}"
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 die() {
@@ -147,6 +150,9 @@ echo "toolchain: $("$RUSTC" --version) for $RUST_TARGET"
 echo "build a:   $a"
 echo "build b:   $b"
 if [ "$a" = "$b" ]; then
+  if [ -n "$keep_in" ]; then
+    install -m 755 "$work/a/target/$RUST_TARGET/release/$bin" "$keep_in/$bin" || die "cannot write to $keep_in"
+  fi
   echo "identical"
 else
   echo "DIFFERENT" >&2
