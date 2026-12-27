@@ -158,16 +158,24 @@ every written declaration (private ones and instances too) and for none that it
 generates, except the helpers of `deriving` and of `notation`. -/
 def isWritten (env : Environment) (n : Name) : Bool := (declRangeExt.find? env n).isSome
 
-/-- Whether `n` needs no locked statement: a projection, a derived `DecidableEq` or
-`Repr` instance with its helper, or part of a `notation`. -/
+/-- Whether `n` needs no locked statement: a projection, an unnamed `DecidableEq` or
+`Repr` instance, the helper that `deriving` gives it, or part of a `notation`. -/
 def isRoutine (env : Environment) (c : ConstantInfo) : Bool :=
   let head (n : Name) : Option Name := (env.find? n).bind (·.type.getForallBody.getAppFn.constName?)
-  let derived (n : Name) : Bool :=
-    isInstanceName (n.components.getLastD .anonymous).toString &&
-      (head n == some ``DecidableEq || head n == some ``Repr)
-  let helper := ["decEq", "repr"].contains (c.name.components.getLastD .anonymous).toString
-  env.isProjectionFn c.name || derived c.name || (helper && derived c.name.getPrefix) ||
+  let last (n : Name) : String := (n.components.getLastD .anonymous).toString
+  let unnamed (n cls : Name) : Bool := isInstanceName (last n) && head n == some cls
+  env.isProjectionFn c.name || unnamed c.name ``DecidableEq || unnamed c.name ``Repr ||
+    (last c.name == "decEq" && unnamed c.name.getPrefix ``DecidableEq) ||
+    (last c.name == "repr" && unnamed c.name.getPrefix ``Repr) ||
     [``ParserDescr, ``TrailingParserDescr, ``Macro, ``PrettyPrinter.Unexpander].any c.type.isConstOf
+
+/-- `m`, `seen` and every module that `m` imports, directly or through others. -/
+partial def importsOf (env : Environment) (m : Name) (seen : NameSet) : NameSet :=
+  if seen.contains m then seen else
+  match env.getModuleIdx? m with
+  | some i => env.header.moduleData[i.toNat]!.imports.foldl
+      (fun s x => importsOf env x.module s) (seen.insert m)
+  | none => seen.insert m
 
 /-- Whether `c` is a closed proposition, also when its type only unfolds to `Prop`. -/
 def isClosedProp (env : Environment) (c : ConstantInfo) : Bool :=
@@ -220,8 +228,8 @@ def main : IO UInt32 := do
   for specMod in specModules do
     let some idx := env.getModuleIdx? specMod | continue
     -- `Lean.addDecl` adds a definition with no source position, which `isWritten` cannot see.
-    if env.header.moduleData[idx.toNat]!.imports.any (·.module.getRoot == `Lean) then
-      IO.eprintln s!"{specMod}: a spec module cannot import Lean"
+    if (importsOf env specMod {}).toList.any (·.getRoot == `Lean) then
+      IO.eprintln s!"{specMod}: a spec module cannot import Lean, directly or through another module"
       failed := true
     for n in env.header.moduleData[idx.toNat]!.constNames do
       let some c := env.find? n | continue

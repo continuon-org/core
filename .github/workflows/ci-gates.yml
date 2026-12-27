@@ -110,7 +110,8 @@ jobs:
         run: |
           set -euo pipefail
           # Four files at once. A failing file prints all its output, and xargs then fails the step.
-          printf '%s\0' tools/*/test_*.py | xargs -0 -P 4 -n 1 bash -c '
+          # With no file at all, $1 is unset, which fails too.
+          find tools -type f -name 'test_*.py' -print0 | xargs -0 -P 4 -n 1 bash -euo pipefail -c '
             cd "$(dirname "$1")"
             if out=$(python3 -m unittest -v "$(basename "$1" .py)" 2>&1); then
               echo "$1: $(tail -n 1 <<< "$out")"
