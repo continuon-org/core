@@ -1444,15 +1444,16 @@ fn a_miner_counts_refused_shares() {
         refuse: AtomicBool::new(true),
     };
     let at = serve(Arc::new(swapped));
-    // A share that solves a block counts, because the block tells the pool of it.
+    // A share that solves a block counts, because the block tells the pool of it. One refusal is allowed.
     let mut blocks = 3;
-    while blocks == 3 {
+    while blocks >= 2 {
         let before = net.height();
         let (good, said, fault) = run_miner(at, net.node, &net.place.0);
         assert!(said.contains("3 more came too late"), "{said}");
         blocks = net.height() - before;
         let refused = format!("refused {} share(s)", 3 - blocks);
-        assert!(blocks == 3 || !good && fault.contains(&refused), "{fault}");
+        assert_eq!(good, blocks >= 2, "{blocks} blocks: {fault}");
+        assert!(good || fault.contains(&refused), "{fault}");
     }
 }
 
@@ -1755,6 +1756,8 @@ struct Thief {
     at: SocketAddr,
     pool: Arc<Pool>,
     stolen: AtomicU64,
+    /// Only the first share can be stolen.
+    is_first: AtomicBool,
 }
 
 impl Service for Thief {
@@ -1764,7 +1767,7 @@ impl Service for Thief {
             // So the pool does not know whose share a block is.
             params["locking_digest"] = json!(Hex(OPERATOR));
         }
-        if method == "submitshare" {
+        if method == "submitshare" && self.is_first.swap(false, Ordering::SeqCst) {
             let job = json!({ "job": params["job"] });
             let block: Value = call(self.at, "getworkblock", job).unwrap();
             let nonce = params["nonce"].as_str().unwrap();
@@ -1785,11 +1788,12 @@ impl Service for Thief {
 /// The tip has changed when the answer comes, so the refusal looks late. The block tells.
 #[test]
 fn a_refused_share_is_no_block() {
-    // One share of the operator's own is not enough to be paid for all others.
-    for own in [0, 1] {
-        let (good, _, fault) = with_thief(own);
+    // Eight shares are worth one block. More work after the refused share does not change what its block
+    // paid.
+    for (own, count) in [(0, 1), (1, 1), (7, 1), (7, 20)] {
+        let (good, _, fault) = with_thief(own, count);
         let paid = "its block is in the chain. The pool had less than one block's worth";
-        assert!(!good && fault.contains(paid), "{own}: {fault}");
+        assert!(!good && fault.contains(paid), "{own} {count}: {fault}");
     }
 }
 
@@ -1797,33 +1801,39 @@ fn a_refused_share_is_no_block() {
 /// same, so one is allowed where the work of others counts already.
 #[test]
 fn a_refused_share_can_be_a_block() {
-    let (good, said, fault) = with_thief(16);
+    let (good, said, fault) = with_thief(8, 1);
     assert!(
         good && said.contains("1 of the refused shares"),
         "{said} {fault}"
     );
 }
 
-/// What the program says about a stolen block after so many shares of the operator.
-fn with_thief(own: usize) -> (bool, String, String) {
+/// What the program says about so many shares, if the first one was a block and was stolen. The operator
+/// has done some shares before.
+fn with_thief(own: usize, count: usize) -> (bool, String, String) {
     // One share in eight solves a block. The pool does not know the miner by name, or it would credit
     // it.
     for number in 0..200 {
-        let net = network(&format!("thief-{own}-{number}"));
+        let net = network(&format!("thief-{own}-{count}-{number}"));
         let mut operator = net.miner(OPERATOR, 3);
         for _ in 0..own {
             operator.step().unwrap();
         }
+        // After somebody's block, there is a new job, which counts all shares.
+        mine_and_send(net.node);
         net.pool.refresh().unwrap();
         net.pool.work(&OPERATOR).unwrap();
+        let last = parse_all(&net.log()).jobs().last().unwrap().shares;
+        assert_eq!(last, own);
         let thief = Arc::new(Thief {
             node: net.node,
             at: net.at,
             pool: net.pool.clone(),
             stolen: AtomicU64::new(0),
+            is_first: AtomicBool::new(true),
         });
         let at = serve(thief.clone());
-        let said = mine_program(at, net.node, &net.place.0, VICTIM, 1);
+        let said = mine_program(at, net.node, &net.place.0, VICTIM, count);
         if thief.stolen.load(Ordering::SeqCst) > 0 {
             return said;
         }
@@ -2411,6 +2421,32 @@ impl Split {
         });
         heights[0] == heights[1] && tip_of(self.net.node) != tip_of(self.other)
     }
+}
+
+/// The miner's node has a block of the pool, and the pool's node does not have it yet.
+#[test]
+fn a_new_block_can_be_missing() {
+    let split = Split::new("too-new");
+    let block = split.solved([1; 32]).1;
+    assert_eq!(send_to(split.other, &block), "active");
+    let audit = || {
+        let audit = std::process::Command::new(env!("CARGO_BIN_EXE_pqr-pool"))
+            .args(["audit", &split.net.at.port().to_string()])
+            .arg(split.other.port().to_string())
+            .current_dir(&split.net.place.0)
+            .output()
+            .unwrap();
+        let said = String::from_utf8(audit.stdout).unwrap();
+        (
+            audit.status.success(),
+            said.contains("Block(s) [2] of this pool are not in its log"),
+        )
+    };
+    assert_eq!(audit(), (true, true));
+    mine_and_send(split.other);
+    assert_eq!(audit(), (true, true));
+    mine_and_send(split.other);
+    assert_eq!(audit(), (false, false));
 }
 
 /// An honest pool whose node gets some blocks of others before the miner's node.
