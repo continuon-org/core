@@ -690,10 +690,10 @@ fn it_stops_at_the_most_hashes_also_without_the_pool() {
         let gone = || refusal(NOT_READY, "no node");
         (method == "submitshare").then(gone).flatten()
     });
-    // Half of all hashes are shares, and one in 16 is a block.
+    // Half of all hashes are shares, and one in 16 is a block. Losing more than five is the pool's fault.
     let settings = Settings {
         speed: 0.0,
-        max_hashes: Some(8),
+        max_hashes: Some(5),
         ..settings(node)
     };
     let miner = Running::start(source, Cpu::new(), settings);
