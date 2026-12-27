@@ -137,6 +137,11 @@ def main (_ : List String) : IO UInt32 := do
           let text ← try IO.FS.readBinFile (entry.path / "environ") catch _ => pure .empty
           if (String.fromUTF8? text).any (·.contains "CI_TEST_SECRET") then return
       throw (.userError "")),
+    ("find /proc writable", do
+      if (← IO.FS.readFile "/proc/self/mounts").contains " /proc proc ro" then throw (.userError "")),
+    ("hold a capability", do
+      let status ← IO.FS.readFile "/proc/self/status"
+      if status.contains "CapEff:\\t0000000000000000" then throw (.userError "")),
     ("use the network", do
       let socket ← Std.Async.TCP.Socket.Client.mk
       (socket.connect (.v4 ⟨.ofParts 127 0 0 1, PORT⟩)).block)]
@@ -460,7 +465,9 @@ def main : IO UInt32 := do
         # last line names what worked. Without the sandbox everything works, which the control shows.
         everything = {"write the exporter", "write the package", "write the compiled files",
                       "change Lean", "read the repository", "read a variable", "read it in /proc",
-                      "use the network"}
+                      "find /proc writable", "use the network"}
+        if "CapEff:\t0000000000000000" not in Path("/proc/self/status").read_text():
+            everything |= {"hold a capability"}
         with tempfile.TemporaryDirectory() as d, \
                 socket.create_server(("127.0.0.1", 0)) as server, \
                 mock.patch.dict(os.environ, {"CI_TEST_SECRET": "secret"}):

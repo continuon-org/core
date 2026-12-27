@@ -63,7 +63,7 @@ fn a_node_starts_on_the_genesis_block_of_the_launch_tool() {
     });
     let answers = port.map(|port| {
         // Any address of the local test network. A block shows that the chain can go on.
-        let payee = "rpqr1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxlfpl3f";
+        let payee = "rctn1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxg6kf5k";
         let mined = pqr_devnet(&["mine", payee, "1", &port]).output();
         let info = pqr_devnet(&["call", "getchaininfo", "{}", &port]).output();
         (mined, info)

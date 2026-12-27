@@ -36,7 +36,7 @@ and its rules can still change. Pre-launch: no coin exists yet.
       Like run, for the genesis block of a rehearsed launch. The first file holds the answer
       \"ready\" of tools/genesis-beacon/launch.py.
   mine <address> <count> [port]
-      Mines up to 10,000 blocks that pay to the address (rpqr1...).
+      Mines up to 10,000 blocks that pay to the address (rctn1...).
   call <method> [parameters as JSON] [port]
       Calls a method of the node, such as getchaininfo.
 ";

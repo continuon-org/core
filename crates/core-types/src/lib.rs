@@ -1,4 +1,9 @@
-//! Architecture-neutral primitive types and formally verified monetary reference functions.
+//! The candidate consensus rules of Continuon: coin issuance, difficulty, timestamps, block and
+//! transaction encoding, Merkle trees, block weight and spending rules. They are not frozen.
+//!
+//! The caller supplies SHA3-256, BLAKE3 and the SLH-DSA signature check. Tests compare this code
+//! with Lean 4 definitions, and only some functions are proved to match them. The page
+//! `docs/rust-rule-coverage.md` in the project's repository lists which, and what those proofs assume.
 //!
 //! Differential test vectors in `vectors/verified_vectors.json` are generated directly from
 //! `lean/monetary-invariants` (`lake exe export-vectors`) and verified in CI.

@@ -14,8 +14,8 @@
 //! Lean counterpart. They expose `locate`, `classify`, `funding`, per-output
 //! cooling-off end times, per-payee cap totals, each finding's position and the
 //! §5.6 release time for the summary (§6), the Relay rebuild (§3.1) and the
-//! refused-payment report (§7.1). `clocks` and
-//! `synced_within` (before `clock`) name the clock comparisons the Lean rules
+//! refused-payment report (§7.1). `clocks` (in
+//! `limits.rs`) and `synced_within` (before `clock`) name the clock comparisons the Lean rules
 //! write inline; [`crate::time`] holds the only two ways to combine the clocks.
 //! The funding evidence functions (`trusted`, `claimed`, `allTaproot`,
 //! `funding`) sit in a private module. `funding` returns `Established` in
@@ -40,7 +40,8 @@
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use crate::time::{Clocks, RuleTime};
+use crate::limits::{self, clocks, plus};
+use crate::time::RuleTime;
 
 pub type Bytes = Vec<u8>;
 pub type Txid = [u8; 32];
@@ -359,13 +360,15 @@ pub struct Context {
     pub now: u64,
     pub account: Account,
     pub payees: Vec<Payee>,
-    pub rules: Rules,
     pub history: Vec<Approval>,
     pub chain: ChainState,
     /// The intended payment, when the owner entered or scanned one (§5.2).
     pub intended: Option<Intended>,
     /// The timed-hold record, when the owner confirmed a WAIT (§5.6).
     pub hold: Option<HoldRecord>,
+    /// Last, because the translation to Lean (`limits.rs`) reads `rules` in the type of
+    /// any field after it as this field, not as the module.
+    pub rules: Rules,
 }
 
 // ---------------------------------------------------------------- Findings and decision
@@ -569,10 +572,6 @@ fn hold_for<'a>(ctx: &'a Context, p: &Psbt) -> Option<&'a HoldRecord> {
     ctx.hold.as_ref().filter(|h| h.txid == p.txid)
 }
 
-fn clocks(ctx: &Context) -> Clocks {
-    Clocks::new(ctx.now, ctx.chain.mtp)
-}
-
 /// The phone clock is within `secs` of the last sync, on the phone clock.
 fn synced_within(ctx: &Context, secs: u64) -> bool {
     clocks(ctx).synced_within(ctx.chain.synced_at, secs)
@@ -596,12 +595,6 @@ fn hold_findings(ctx: &Context, p: &Psbt) -> Vec<Finding> {
         ),
         None => Vec::new(),
     }
-}
-
-/// A time sum with Lean's exact `Nat` semantics: in `u128` it cannot overflow,
-/// so no comparison flips near `u64::MAX`.
-fn plus(t: u64, d: u64) -> u128 {
-    t as u128 + d as u128
 }
 
 /// Cooling-off lasts at least 24 hours whatever the entry says (§4.2).
@@ -635,27 +628,14 @@ pub fn cap_limit(ctx: &Context, c: &CapKind) -> Option<u64> {
 /// A cap with no limit now is never covered; with no limit its rule raises no
 /// finding to cover.
 fn covers(ctx: &Context, h: &HoldRecord, c: &CapKind) -> bool {
-    h.caps.iter().any(|(k, v)| {
-        k == c
-            && match cap_limit(ctx, c) {
-                Some(l) => l >= *v,
-                None => false,
-            }
-    })
+    limits::covers(&h.caps, cap_limit(ctx, c), |k| k == c)
 }
 
 /// A cap counts as met when the hold record for this exact txid covers it, 24
 /// hours have passed since Confirm on both clocks, and the tip was synced
 /// within the last hour.
 pub fn waived(ctx: &Context, p: &Psbt, c: &CapKind) -> bool {
-    match hold_for(ctx, p) {
-        Some(h) => {
-            covers(ctx, h, c)
-                && synced_within(ctx, 3600)
-                && clock(ctx, p).reached(plus(h.confirmed_at, DAY))
-        }
-        None => false,
-    }
+    limits::waived(ctx, &p.txid, cap_limit(ctx, c), |k| k == c)
 }
 
 // ---------------------------------------------------------------- Address windows (§5.3)
@@ -1407,31 +1387,14 @@ pub fn fee_limit(ctx: &Context, p: &Psbt) -> Amount {
     )
 }
 
-/// Approvals still counted in a window of `len` seconds.
-fn counted<'a>(ctx: &'a Context, p: &'a Psbt, len: u64) -> impl Iterator<Item = &'a Approval> {
-    ctx.history
-        .iter()
-        .filter(move |h| !h.voided && h.txid != p.txid && !clock(ctx, p).reached(plus(h.time, len)))
-}
-
-fn window_total(ctx: &Context, p: &Psbt, len: u64) -> Amount {
-    counted(ctx, p, len).map(|h| h.debit as Amount).sum()
-}
-
 /// Approved in the window to this payee: every earlier payment to one of its
 /// addresses, whatever the payee was called then, and every one made under its
 /// name, whatever the address was. So removing a payee and adding it again, with
 /// another name or another address, keeps what was approved.
 fn payee_window_total(v: &View, e: &Payee, len: u64) -> Amount {
-    counted(v.ctx, v.p, len)
-        .map(|h| {
-            h.paid
-                .iter()
-                .filter(|q| q.payee == e.name || v.on_name(e, &q.script))
-                .map(|q| q.amount as Amount)
-                .sum::<Amount>()
-        })
-        .sum()
+    limits::payee_window_total(v.ctx, &v.p.txid, len, |q| {
+        q.payee == e.name || v.on_name(e, &q.script)
+    })
 }
 
 // `paidTo` (`View::paid_to`): paid in this transaction to the payee's name,
@@ -1461,25 +1424,14 @@ fn owner_only(v: &View) -> bool {
 
 /// The fee cap, then `debitCapFindings`.
 fn cap_findings(v: &View, fee: Amount, fee_cap: Amount, debit: Amount) -> Vec<Finding> {
-    let (ctx, p) = (v.ctx, v.p);
     let mut fs = need(fee <= fee_cap, Finding::FeeOverCap { fee, cap: fee_cap });
     if owner_only(v) {
         return fs;
     }
-    let day24 = window_total(ctx, p, DAY) + debit;
-    let day30 = window_total(ctx, p, 30 * DAY) + debit;
-    fs.extend(need(
-        debit <= ctx.rules.payment_cap as Amount || waived(ctx, p, &CapKind::Payment),
-        Finding::PaymentCapExceeded(debit),
-    ));
-    fs.extend(need(
-        day24 <= ctx.rules.day_cap as Amount || waived(ctx, p, &CapKind::Day),
-        Finding::DayCapExceeded(day24),
-    ));
-    fs.extend(need(
-        day30 <= ctx.rules.month_cap as Amount || waived(ctx, p, &CapKind::Month),
-        Finding::MonthCapExceeded(day30),
-    ));
+    let broken = limits::broken_limits(v.ctx, &v.p.txid, debit);
+    fs.extend(broken.payment.map(Finding::PaymentCapExceeded));
+    fs.extend(broken.day.map(Finding::DayCapExceeded));
+    fs.extend(broken.month.map(Finding::MonthCapExceeded));
     fs
 }
 

@@ -52,6 +52,15 @@ G1_GLOBS = [
     "verification/rules-aeneas/lakefile.*", "verification/rules-aeneas/lake-manifest.json",
     "verification/rules-aeneas/lean-toolchain", "verification/rules-aeneas/check.sh",
     "verification/rules-aeneas/install.sh",
+    # The proof that the Aegis spending limits follow their rules.
+    "verification/aegis-aeneas/*Spec.lean", "verification/aegis-aeneas/Axioms.lean",
+    "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
+    "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
+    # What decides if the signature check is proved. It is not in a CI job yet.
+    "verification/slh-verify-aeneas/Axioms.lean",
+    # The rule proofs are about the programs that these two build. A change here could build other rules, and the
+    # proof job does not run this script (review of #600).
+    "scripts/repro_build.sh", "scripts/release-toolchain.env",
     # What G2 runs to judge a PR. It runs the PR's own copy, which a PR without the label cannot change.
     "scripts/install_lean.sh", "scripts/lean_check.py", "scripts/lean_export.lean",
     "scripts/spec_manifest.py", "scripts/test_axiom_audits.py", "scripts/test_g2_stmt_binding.py",
@@ -67,7 +76,12 @@ AEGIS_GATE_GLOBS = [
     "aegis/android/network-test/*",
     # What decides which code and libraries go into the app, and with which tools.
     "aegis/android/app/build.gradle.kts", "aegis/android/build.sh", "aegis/android/gradle.sh", "aegis/android/build.gradle.kts",
-    "aegis/android/settings.gradle.kts", "aegis/android/gradle.properties", "aegis/android/gradle/verification-metadata.xml", "aegis/android/release-toolchain.env",
+    "aegis/android/settings.gradle.kts", "aegis/android/gradle.properties", "aegis/android/tree-hash.sh",
+    "aegis/android/release-evidence.json", "scripts/aegis_sbom.py", "aegis/android/gradle/verification-metadata.xml", "aegis/android/release-toolchain.env",
+    # The tests that a release must pass.
+    "aegis/android/check-release-signing.sh", "aegis/android/jni-smoke/run.sh", "aegis/android/jni-smoke/build.gradle.kts",
+    "aegis/android/jni-smoke/gradle/verification-metadata.xml", "aegis/android/restart-test/build.sh", "aegis/android/restart-test/ci.sh",
+    "aegis/android/restart-test/run.sh",
 ]
 
 # Paths that put a PR in the §1.7 multi-pass category, besides every G1-locked path except the ledger.

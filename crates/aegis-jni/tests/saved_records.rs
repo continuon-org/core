@@ -108,9 +108,13 @@ fn signed_4() -> Vec<u8> {
 /// Chain data synced at `now`. `spends` are payments whose coins a transaction
 /// with six confirmations spent: the payment itself, or another one.
 fn chain(now: u64, spends: &[(u8, String)]) -> ChainInput {
+    chain_at(now, spends, 6)
+}
+
+fn chain_at(now: u64, spends: &[(u8, String)], confirmations: u64) -> ChainInput {
     let spends: Vec<_> = spends
         .iter()
-        .flat_map(|(n, by)| (0..2).map(move |vout| json!({"txid": txid_display(&funding(*n).txid()), "vout": vout, "by": by, "n": 6})))
+        .flat_map(|(n, by)| (0..2).map(move |vout| json!({"txid": txid_display(&funding(*n).txid()), "vout": vout, "by": by, "n": confirmations})))
         .collect();
     chain_parse(
         &json!({
@@ -152,13 +156,17 @@ fn live() -> Saved {
     pay(&mut app, &mut m, 4, ALICE, 15_000, NOW - 5 * HOUR, "show");
     let r = app.check_signed(&mut m, &id(4, ALICE.1, 15_000), &signed_4(), None, NOW - 5 * HOUR);
     assert_eq!(r["decision"], "MATCH", "{r}");
-    // A new payee, whose payments wait: 5 on hold, 6 cancelled.
+    // A new payee, whose payments wait: 5 on hold, 6 cancelled, and 9 in a
+    // block although the phone never showed it to the signer.
     let t = NOW - 2 * HOUR;
     on(&mut app, t);
     assert_eq!(app.add_payee(&mut m, "Bob", BOB.0, Method::TypedAndConfirmed, DAY, t, t - HOUR, UNUSED)["result"], "ok");
     pay(&mut app, &mut m, 5, BOB, 10_000, t, "held");
     pay(&mut app, &mut m, 6, BOB, 12_000, t, "held");
     assert_eq!(app.cancel(&mut m, &id(6, BOB.1, 12_000), t)["result"], "ok");
+    pay(&mut app, &mut m, 9, BOB, 11_000, t, "held");
+    let r = app.observe_chain(&mut m, &chain_at(t, &[(9, id(9, BOB.1, 11_000))], 1), t);
+    assert_eq!(r["result"], "ok", "{r}");
     rule(&mut app, &mut m, json!({"kind": "fee_rate_cap", "value": 80}), t);
     let r = app.receive(&mut m, Some(&chain(t, &[])), t);
     assert_eq!(r["result"], "ok", "{r}");
@@ -200,7 +208,7 @@ fn snapshot(app: &App) -> String {
 }
 
 /// The sets of files, oldest first (data/saved/README.md).
-const SETS: [&str; 6] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e", "6-sync-age"];
+const SETS: [&str; 7] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e", "6-sync-age", "7-cancelled"];
 
 fn dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/saved")
@@ -281,7 +289,13 @@ fn every_older_versions_records_open_and_every_action_works_on_them() {
         // The records say what they said.
         let v = app.view(NOW, NOW - HOUR);
         let list: Vec<_> = v["approvals"].as_array().unwrap().iter().map(|a| (a["txid"].as_str().unwrap().to_owned(), a["status"].as_str().unwrap())).collect();
-        let want: Vec<_> = ids.iter().cloned().zip(["mined", "voided", "released", "released", "held"]).collect();
+        let mut want: Vec<_> = ids.iter().cloned().zip(["mined", "voided", "released", "released", "held"]).collect();
+        // Since #702 a cancelled payment keeps its record, which is not listed.
+        // Older versions forgot it, and had no word for one in a block.
+        let keeps = name == "7-cancelled";
+        if keeps {
+            want.push((id(9, BOB.1, 11_000), "on_chain"));
+        }
         assert_eq!(list, want, "{name}");
         assert_eq!((&v["payees"][0]["name"], &v["payees"][1]["name"]), (&json!("Alice"), &json!("Bob")), "{name}");
         assert_eq!((&v["rules"]["fee_cap"], &v["rules"]["fee_rate_cap"]), (&json!(40_000), &json!(50)), "{name}");
@@ -298,7 +312,14 @@ fn every_older_versions_records_open_and_every_action_works_on_them() {
         ok(name, &other.cancel(&mut o, held, NOW), "ok");
         let (mut other, mut o, _) = open(&s);
         ok(name, &other.remove_payee(&mut o, "Bob", NOW), "ok");
-        assert_eq!(other.view(NOW, NOW)["approvals"].as_array().unwrap().len(), 4, "{name}");
+        assert_eq!(other.view(NOW, NOW)["approvals"].as_array().unwrap().len(), 4 + usize::from(keeps), "{name}");
+        // The cancelled payment turns up in a block, and counts.
+        let (mut other, mut o, _) = open(&s);
+        let six = id(6, BOB.1, 12_000);
+        ok(name, &other.observe_chain(&mut o, &chain_at(NOW, &[(6, six.clone())], 1), NOW), "ok");
+        let v = other.view(NOW, NOW);
+        let found = v["approvals"].as_array().unwrap().iter().find(|a| a["txid"] == six.as_str());
+        assert_eq!(found.map(|a| &a["status"]), keeps.then_some(&json!("on_chain")), "{name}");
 
         app.tick(up + DAY);
         ok(name, &app.release(&mut m, held, &now, t), "show");

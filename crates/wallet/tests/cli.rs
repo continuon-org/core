@@ -50,7 +50,7 @@ fn a_restored_wallet_has_the_same_addresses() {
         "",
     )
     .unwrap();
-    assert!(made.contains("\nrpqr1"), "{made}");
+    assert!(made.contains("\nrctn1"), "{made}");
 
     let text = run(&["backup", &first], "").unwrap();
     run(&["restore", &second, "--genesis", GENESIS], &text).unwrap();
@@ -250,7 +250,7 @@ Leaves   0.00000003 CTN in total, with 2 payment(s)
     assert_eq!(written, format!("{}\n", to_hex(&signed.encode())));
 }
 
-const PAYEE: &str = "rpqr1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxlfpl3f";
+const PAYEE: &str = "rctn1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxg6kf5k";
 
 #[test]
 fn a_wallet_of_another_chain_refuses_the_request() {
@@ -306,7 +306,7 @@ fn wrong_arguments_and_files_are_refused() {
         ),
         (
             &["restore", &absent, "--genesis", GENESIS],
-            "tpqrseed1qqq",
+            "tctnseed1qqq",
             "typing error",
         ),
         (&["address", &absent], "", "absent"),
@@ -347,7 +347,7 @@ fn wrong_arguments_and_files_are_refused() {
 #[test]
 fn a_changed_wallet_file_is_refused() {
     let seed = vectors("seed")[0][2];
-    let good = format!("pqr-wallet 1\nseed {seed}\ngenesis {GENESIS}\n");
+    let good = format!("continuon-wallet 1\nseed {seed}\ngenesis {GENESIS}\n");
     let wallet = Wallet::from_text(&good).ok().unwrap();
     assert_eq!(wallet.genesis_id, hex(GENESIS));
     assert_eq!(*wallet.to_text().unwrap(), good);

@@ -20,7 +20,7 @@ elif [[ ! -f "$zxing" ]]; then
     curl -fsSL --retry 3 -o "$zxing" https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar
 fi
 # Use only the two runtime jars pinned and allowlisted by the app.
-python3 - "$here/../gradle/verification-metadata.xml" "$stdlib" "$zxing" <<'PY'
+python3 -I - "$here/../gradle/verification-metadata.xml" "$stdlib" "$zxing" <<'PY'
 from hashlib import sha256
 from pathlib import Path
 import sys
@@ -32,7 +32,7 @@ for jar in map(Path, sys.argv[2:]):
         sys.exit(f"Unverified jar: {jar.name}")
 PY
 printf '%s\n' com.google.zxing:core:3.5.3 org.jetbrains.kotlin:kotlin-stdlib:2.0.21 > "$out/shipped.txt"
-python3 scripts/check_gradle_licences.py --shipped "$out/shipped.txt"
+python3 -I scripts/check_gradle_licences.py --shipped "$out/shipped.txt"
 
 AEGIS_RESTART_ASSETS="$out/assets" cargo test --locked -p aegis-jni --test app_flow \
     export_android_restart_fixtures -- --ignored --exact

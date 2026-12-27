@@ -29,6 +29,6 @@ Release notes list the important updates.
 ## Not done yet
 
 - The weekly scans do not cover compilers, Actions or proof tools.
-- The known flaws in build and test libraries, mostly those of the Android build, have no written reason or date yet.
+- A flaw in one library of our tests, `proc-macro-error2`, has no written reason or date yet.
 - The Aegis debug build and its restart test use the newest Android NDK on the CI machine. The release build names an exact one.
 - Solve before any move to Lean 4.38 or later: from 4.38.0-rc1, Lean [no longer includes](https://github.com/leanprover/lean4/pull/16903) two of the five extra checkers that read our proofs again, `lean4lean` and `nanoda`. Lean calls this temporary. Our jobs `G2 replay` and `Rule Code Proofs` then fail until both are back or built by us.

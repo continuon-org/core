@@ -92,10 +92,29 @@ jobs:
           jq empty pr/.well-known/agent-card.json
           echo "All core Markdown, RFC, Ledger, and JSON discovery manifests validated."
 
+      - name: Refuse files that would change how the checks run
+        run: |
+          set -euo pipefail
+          # The settings of Cargo and rustup belong in a workflow, and those of cargo-deny in deny.toml,
+          # which are G1-locked, and a module
+          # with the name of Python's test runner has no use here. Tested by scripts/test_ci_settings.py.
+          git -C pr ls-files -z > "$RUNNER_TEMP/tracked"
+          status=0
+          LC_ALL=C grep -zqiE '(^|/)(\.cargo|\.?deny\.exceptions\.toml|rust-toolchain(\.toml)?|unittest(\.[^/]*)?)(/|$)' "$RUNNER_TEMP/tracked" || status=$?
+          case "$status" in
+            1) ;;
+            0) echo "::error::Not allowed here: a .cargo folder, a rust-toolchain or deny.exceptions.toml file or anything named unittest."
+               exit 1 ;;
+            *) echo "::error::grep failed with status $status."; exit 1 ;;
+          esac
+
       - name: Run trusted-base repo_lint.py against PR tree
         run: |
           set -euo pipefail
           python3 -I base/scripts/repo_lint.py --files pr --verbose
+
+      - name: Run trusted-base check_dependency_zones.py against PR tree
+        run: python3 -I base/scripts/check_dependency_zones.py --root pr
 
       - name: Run PR scripts, repo_lint.py & Python unit tests
         working-directory: pr
@@ -103,16 +122,17 @@ jobs:
           set -euo pipefail
           python3 -I scripts/generate_leaderboard.py --check
           python3 -I scripts/repo_lint.py --verbose
-          python3 -m unittest discover -s scripts -p 'test_*.py' -v
+          python3 -I -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Run the tests under tools/
         working-directory: pr
         run: |
           set -euo pipefail
           # Four files at once. A failing file prints all its output, and xargs then fails the step.
-          printf '%s\0' tools/*/test_*.py | xargs -0 -P 4 -n 1 bash -c '
+          # With no file at all, $1 is unset, which fails too.
+          find tools -type f -name 'test_*.py' -print0 | xargs -0 -P 4 -n 1 bash -euo pipefail -c '
             cd "$(dirname "$1")"
-            if out=$(python3 -m unittest -v "$(basename "$1" .py)" 2>&1); then
+            if out=$(python3 -I -m unittest discover -v -s . -p "$(basename "$1")" 2>&1); then
               echo "$1: $(tail -n 1 <<< "$out")"
             else
               printf "::error file=%s::the tests fail\n%s\n" "$1" "$out"
@@ -127,7 +147,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Run cargo-deny license check
-        if: hashFiles('Cargo.toml') != ''
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check
@@ -137,23 +156,20 @@ jobs:
     name: "G3: Rust Workspace Tests"
     runs-on: ubuntu-latest
     env:
-      RUSTUP_TOOLCHAIN: "1.100.1"
+      RUSTUP_TOOLCHAIN: "1.100.1"  # whatever the repository says
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install the Rust version of the released programs
-        if: hashFiles('Cargo.toml') != ''
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.100.1 # as in scripts/release-toolchain.env
 
       - name: Cache Cargo registry and build
-        if: hashFiles('Cargo.toml') != ''
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Run cargo test --workspace (debug + release)
-        if: hashFiles('Cargo.toml') != ''
         run: |
           cargo test --workspace --locked
           cargo test --workspace --locked --release
@@ -600,7 +616,7 @@ jobs:
           violations=()
           while IFS= LC_ALL=C read -r -d '' file; do
             case "$file" in
-              CONSTITUTION.md|deny.toml|LEDGER.json|INCENTIVES.md|SPEC-MANIFEST.sha256|*.gitattributes|lean/consensus-registry.yaml|.github/workflows/*|lean/*Spec.lean|lean/*/Axioms.lean|lean/*/lakefile.*|lean/*/lake-manifest.json|lean/*/lean-toolchain|lean/CoreLemmas/CoreLemmas.lean|lean/CoreLemmas/CoreLemmas/Basic.lean|verification/rules-aeneas/*Spec.lean|verification/rules-aeneas/Axioms.lean|verification/rules-aeneas/lakefile.*|verification/rules-aeneas/lake-manifest.json|verification/rules-aeneas/lean-toolchain|verification/rules-aeneas/check.sh|verification/rules-aeneas/install.sh|scripts/install_lean.sh|scripts/lean_check.py|scripts/lean_export.lean|scripts/spec_manifest.py|scripts/test_axiom_audits.py|scripts/test_g2_stmt_binding.py|scripts/test_lean_check.py|scripts/test_proof_inventory.py|scripts/test_spec_manifest.py)
+              CONSTITUTION.md|deny.toml|LEDGER.json|INCENTIVES.md|SPEC-MANIFEST.sha256|*.gitattributes|lean/consensus-registry.yaml|.github/workflows/*|lean/*Spec.lean|lean/*/Axioms.lean|lean/*/lakefile.*|lean/*/lake-manifest.json|lean/*/lean-toolchain|lean/CoreLemmas/CoreLemmas.lean|lean/CoreLemmas/CoreLemmas/Basic.lean|verification/rules-aeneas/*Spec.lean|verification/rules-aeneas/Axioms.lean|verification/rules-aeneas/lakefile.*|verification/rules-aeneas/lake-manifest.json|verification/rules-aeneas/lean-toolchain|verification/rules-aeneas/check.sh|verification/rules-aeneas/install.sh|verification/aegis-aeneas/*Spec.lean|verification/aegis-aeneas/Axioms.lean|verification/aegis-aeneas/lakefile.*|verification/aegis-aeneas/lake-manifest.json|verification/aegis-aeneas/lean-toolchain|verification/aegis-aeneas/check.sh|verification/slh-verify-aeneas/Axioms.lean|scripts/repro_build.sh|scripts/release-toolchain.env|scripts/install_lean.sh|scripts/lean_check.py|scripts/lean_export.lean|scripts/spec_manifest.py|scripts/test_axiom_audits.py|scripts/test_g2_stmt_binding.py|scripts/test_lean_check.py|scripts/test_proof_inventory.py|scripts/test_spec_manifest.py)
                 violations+=("$file")
                 ;;
             esac

@@ -10,7 +10,7 @@ use slh_dsa::signature::Keypair;
 use slh_dsa::{ParameterSet, Sha2_128s, Shake128s, Signature, SigningKey, SigningKeyLen};
 use zeroize::Zeroizing;
 
-const KEY_LABEL: &[u8] = b"PQR-WALLET-KEY-V1";
+const KEY_LABEL: &[u8] = b"CTN-WALLET-KEY-V1";
 
 /// A test network. `0x00` stays reserved for Mainnet, which does not exist yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

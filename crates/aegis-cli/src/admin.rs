@@ -362,23 +362,11 @@ fn reconcile_spends_if_any(
     loaded: &LoadedContext,
     chain_res: &ChainOverlayResult,
 ) -> Result<(), CliError> {
-    let Some(ss) = &chain_res.synced_spends else {
-        return Ok(());
-    };
-    let clocks = Clocks::new(loaded.ctx.now, ss.mtp);
-    let res = if existed {
-        st.observe_spends(store, &ss.spends, clocks)
+    if existed {
+        chain_res.observe(st, store, loaded.ctx.now)
     } else {
-        st.observe_spends(&mut NoopStore, &ss.spends, clocks)
-            .map_err(|e| match e {
-                state::Error::Store(ce) => state::Error::Store(ce),
-                _ => state::Error::NotHeld,
-            })
-    };
-    res.map_err(|e| match e {
-        state::Error::Store(ce) => ce,
-        other => CliError::Config(format!("observe_spends error: {other:?}")),
-    })
+        chain_res.observe(st, &mut NoopStore, loaded.ctx.now)
+    }
 }
 
 pub(crate) fn run_add_payee(args: &[String]) -> Result<RunOutput, CliError> {
@@ -1346,29 +1334,16 @@ pub(crate) fn run_show_state(args: &[String]) -> Result<RunOutput, CliError> {
     for (at, s) in &st.pending {
         lines.push(format!("  - effective_at={at} {}", encode_setting(s)));
     }
-    let held_count = st
-        .approvals
-        .iter()
-        .filter(|a| a.status == Status::Held)
-        .count();
-    let released_count = st
-        .approvals
-        .iter()
-        .filter(|a| a.status == Status::Released)
-        .count();
-    let mined_count = st
-        .approvals
-        .iter()
-        .filter(|a| a.status == Status::Mined)
-        .count();
-    let voided_count = st
-        .approvals
-        .iter()
-        .filter(|a| a.status == Status::Voided)
-        .count();
+    let count = |s: Status| st.approvals.iter().filter(|a| a.status == s).count();
     lines.push(format!(
-        "APPROVALS: total={} held={held_count} released={released_count} mined={mined_count} voided={voided_count} spent_tombstones={}",
+        "APPROVALS: total={} held={} released={} mined={} voided={} on_chain={} cancelled={} spent_tombstones={}",
         st.approvals.len(),
+        count(Status::Held),
+        count(Status::Released),
+        count(Status::Mined),
+        count(Status::Voided),
+        count(Status::OnChain),
+        count(Status::Cancelled),
         st.spent.len()
     ));
     let mut text = lines.join("\n");

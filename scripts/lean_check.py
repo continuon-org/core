@@ -398,11 +398,13 @@ def run_sandboxed(command: list[str], lean: str, cwd: Path, binds: list[str],
     """subprocess.run in a bwrap sandbox that sees only system programs, the toolchain and `binds`.
 
     The command gets none of the caller's variables. Neither does bwrap, because the command can read
-    those of bwrap in /proc/1/environ.
+    those of bwrap in /proc/1/environ. /proc is read-only, because a caller that is root could
+    otherwise write to /proc/sys.
     """
     box = ["bwrap", "--unshare-all", "--cap-drop", "ALL", "--die-with-parent", "--new-session",
-           "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", "/usr", "/usr",
-           "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+           "--dev", "/dev", "--proc", "/proc", "--remount-ro", "/proc", "--tmpfs", "/tmp",
+           "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin",
+           "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
            "--ro-bind", lean, lean, *binds, "--chdir", str(cwd)]
     env = {"PATH": f"{lean}/bin:/usr/bin", "HOME": "/tmp", "LAKE_NO_CACHE": "true",
            "LAKE_ARTIFACT_CACHE": "false"} | (env or {})
