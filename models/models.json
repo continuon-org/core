@@ -60,6 +60,86 @@
         "noSecond": "never_stuck",
         "anySecond": "never_stuck"
       }
+    },
+    "Blame.lean": {
+      "sections": {
+        "docs/gpu-miner.md ## 2. What it does": "46d6205011c3f3df0a2a509b748f44ec59ce64c99d8d5d77b8c702fc33c309ad"
+      },
+      "claims": [
+        "honest_not_blamed",
+        "honest_shares_not_blamed",
+        "idle_is_noticed"
+      ],
+      "mistakes": {
+        "noWaits": "idle_is_noticed",
+        "awayIsPools": "honest_not_blamed",
+        "poolBlamesNode": "idle_is_noticed",
+        "pauseUnseen": "honest_not_blamed",
+        "noEnd": "idle_is_noticed",
+        "nodeIsPools": "honest_not_blamed",
+        "ownLost": "honest_not_blamed",
+        "refusedAgain": "honest_not_blamed",
+        "freeEachTime": "idle_is_noticed",
+        "lateIsPools": "honest_shares_not_blamed"
+      },
+      "numbers": {
+        "noWaits": {
+          "hostilePools": "1",
+          "ticks": "10",
+          "tips": "1",
+          "pauses": "0",
+          "patience": "1",
+          "longest": "4"
+        },
+        "awayIsPools": {
+          "ticks": "9",
+          "tips": "1",
+          "pauses": "0"
+        },
+        "poolBlamesNode": {
+          "hostilePools": "1",
+          "ticks": "10",
+          "tips": "1",
+          "pauses": "0",
+          "patience": "1"
+        },
+        "pauseUnseen": {
+          "ticks": "9",
+          "tips": "1"
+        },
+        "noEnd": {
+          "hostilePools": "1",
+          "ticks": "9",
+          "tips": "0",
+          "pauses": "0",
+          "patience": "1"
+        },
+        "nodeIsPools": {
+          "ticks": "9",
+          "pauses": "0"
+        },
+        "ownLost": {
+          "ticks": "9",
+          "tips": "1"
+        },
+        "refusedAgain": {
+          "ticks": "9",
+          "tips": "1",
+          "pauses": "0"
+        },
+        "freeEachTime": {
+          "hostilePools": "1",
+          "ticks": "16",
+          "tips": "0",
+          "pauses": "0",
+          "patience": "0"
+        },
+        "lateIsPools": {
+          "ticks": "9",
+          "tips": "1",
+          "pauses": "0"
+        }
+      }
     }
   }
 }

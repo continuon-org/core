@@ -78,12 +78,22 @@ def with_axiom_list(source: str) -> str:
     return head.replace("public import Veil\n", "public import Veil\nimport Lean\n", 1) + "\n" + LIST_AXIOMS + end + name
 
 
-def with_mistake(source: str, flag: str) -> str:
-    """The model with one mistake planted and without its proof."""
+def with_mistake(source: str, flag: str, numbers: dict[str, str] | None = None) -> str:
+    """The model with one mistake planted and without its proof. With `numbers`, only the first search is left, with these."""
     source = re.sub(r"(?m)^assumption \[no_mistake\].*\n", "", source).replace(PROOF, "")
     source, count = re.subn(rf"(?m)^({re.escape(RUN)}.*\b{flag} := )false\b", r"\1true", source)
     if not count or count != source.count(RUN):
         raise ValueError(f"{flag} := false is not in every line that starts with {RUN!r}")
+    if numbers:
+        first, *others = re.finditer(rf"(?m)^{re.escape(RUN)}.*\n", source)
+        line = first[0]
+        for name, value in numbers.items():
+            line, count = re.subn(rf"\b{name} := \w+", f"{name} := {value}", line)
+            if count != 1:
+                raise ValueError(f"{name} := ... is not in the first line that starts with {RUN!r}")
+        for other in reversed(others):
+            source = source[:other.start()] + source[other.end():]
+        source = source[:first.start()] + line + source[first.end():]
     return source
 
 
@@ -100,8 +110,11 @@ def jobs(name: str, source: str, entry: dict) -> list[tuple[str, str, str | None
     flags = set(re.findall(r"(?m)^immutable individual (\w+) : Bool", source))
     if flags != set(mistakes) or not set(mistakes.values()) <= set(claims):
         raise ValueError(f"{name}: models.json must name each mistake in the file {sorted(flags)} and the claim it breaks")
+    numbers = entry.get("numbers", {})
+    if not set(numbers) <= flags or any(set(changed) & flags for changed in numbers.values()):
+        raise ValueError(f"{name}: numbers in models.json are for a mistake, and set no other one")
     return [(name, with_axiom_list(source) if PROOF in source else source, None),
-            *((f"{name} with {flag}", with_mistake(source, flag), clause) for flag, clause in mistakes.items())]
+            *((f"{name} with {flag}", with_mistake(source, flag, numbers.get(flag)), clause) for flag, clause in mistakes.items())]
 
 
 def problem(source: str, clause: str | None, code: int, output: str) -> str | None:
