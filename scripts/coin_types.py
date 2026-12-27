@@ -60,6 +60,11 @@ def check_key(key: bytes) -> bytes:
     return key
 
 
+def check_signatures(signatures: tuple[bytes, ...], count: int) -> None:
+    need(len(signatures) == count, "number of signatures")
+    need(all(len(s) == SIG for s in signatures), "signature length")
+
+
 # --- 0x01 shared custody -----------------------------------------------------
 
 
@@ -113,7 +118,7 @@ class CustodyWitness(NamedTuple):
         b = self.policy.branches[self.branch]
         need(self.signer_mask & ~b.mask == 0, "signer outside the branch")
         need(self.signer_mask.bit_count() == b.threshold, "number of signers")
-        need(len(self.signatures) == b.threshold, "number of signatures")
+        check_signatures(self.signatures, b.threshold)
         return self
 
     def encode(self) -> bytes:
@@ -149,7 +154,8 @@ def useless_branches(branches: tuple[Branch, ...], keys: int) -> list[int]:
     """Branches a signing device refuses. Nodes do not check this.
 
     A branch is useless if every group of keys that can use it can also use
-    some other branch with an equal or shorter wait.
+    some other branch with an equal or shorter wait. Branches that cover each
+    other are all listed: the user removes one, and the device checks again.
     """
     groups = range(1, 1 << keys)
 
@@ -201,24 +207,27 @@ class SwapWitness(NamedTuple):
     secret: bytes  # 32 bytes for CLAIM, empty otherwise
     signatures: tuple[bytes, ...]
 
-    def encode(self) -> bytes:
+    def check(self) -> SwapWitness:
         need(self.path in (CLAIM, REFUND, JOINT), "path")
         need(len(self.secret) == (32 if self.path == CLAIM else 0), "secret length")
-        need(len(self.signatures) == (2 if self.path == JOINT else 1), "signatures")
+        check_signatures(self.signatures, 2 if self.path == JOINT else 1)
+        return self
+
+    def encode(self) -> bytes:
+        self.check()
         head = b"\x03" + self.terms.params() + bytes([self.path])
         return head + self.secret + b"".join(self.signatures)
 
     def unlock(self, lock: bytes, height: int) -> tuple[int, list[bytes]]:
+        self.check()
         t = self.terms
         need(t.digest() == lock, "locking digest")
         if self.path == CLAIM:
-            need(len(self.secret) == 32, "secret length")
             need(hashlib.sha256(self.secret).digest() == t.hash_lock, "secret")
             return CLAIM, [t.claim_key]
         if self.path == REFUND:
             need(t.refund_height <= height, "refund height")
             return REFUND, [t.refund_key]
-        need(self.path == JOINT, "path")
         return JOINT, [t.claim_key, t.refund_key]
 
 
@@ -229,7 +238,7 @@ def decode_swap(r: Reader) -> SwapWitness:
     need(path in (CLAIM, REFUND, JOINT), "path")
     secret = r.take(32) if path == CLAIM else b""
     count = 2 if path == JOINT else 1
-    return SwapWitness(terms, path, secret, tuple(r.take(SIG) for _ in range(count)))
+    return SwapWitness(terms, path, secret, tuple(r.take(SIG) for _ in range(count))).check()
 
 
 # --- 0x04 payout list (trial) ------------------------------------------------
@@ -255,31 +264,56 @@ class Payout(NamedTuple):
         return sha3(b"\x30\x04" + self.outputs + tail)
 
 
-def payout_unlock(
-    lock: bytes,
-    path: int,
-    sweep_key: bytes,
-    sweep_height: int,
-    height: int,
-    *,
-    swept_outputs: bytes = b"",
-    tx_outputs: list[bytes],
-    inputs: int = 1,
-    min_spend_height: int = 0,
-    min_age: int = 0,
-) -> list[bytes]:
-    """Keys that must have signed. The witness carries a digest only for SWEEP."""
-    if path == UNFOLD:
-        need(inputs == 1 and min_spend_height == 0 and min_age == 0, "unfold shape")
-        committed = outputs_digest(tx_outputs)
-    elif path == OPEN:
-        committed = outputs_digest([])
-    else:
-        need(path == SWEEP, "path")
-        need(sweep_height <= height, "sweep height")
-        committed = swept_outputs
-    need(Payout(committed, sweep_key, sweep_height).digest() == lock, "locking digest")
-    return [sweep_key] if path == SWEEP else []
+class PayoutWitness(NamedTuple):
+    path: int
+    sweep_key: bytes
+    sweep_height: int
+    swept_outputs: bytes = b""  # an outputs_digest for SWEEP, empty otherwise
+    signatures: tuple[bytes, ...] = ()
+
+    def check(self) -> PayoutWitness:
+        need(self.path in (UNFOLD, OPEN, SWEEP), "path")
+        check_key(self.sweep_key)
+        need(0 <= self.sweep_height <= U64, "sweep height")
+        need(len(self.swept_outputs) == (32 if self.path == SWEEP else 0), "swept digest")
+        check_signatures(self.signatures, 1 if self.path == SWEEP else 0)
+        return self
+
+    def encode(self) -> bytes:
+        self.check()
+        head = bytes([4, self.path]) + self.sweep_key + self.sweep_height.to_bytes(8, "little")
+        return head + self.swept_outputs + b"".join(self.signatures)
+
+    def unlock(
+        self,
+        lock: bytes,
+        height: int,
+        *,
+        tx_outputs: list[bytes],
+        inputs: int = 1,
+        min_spend_height: int = 0,
+        min_age: int = 0,
+    ) -> list[bytes]:
+        """Keys that must have signed. Only an unfold is limited to one input."""
+        self.check()
+        committed = self.swept_outputs
+        if self.path == UNFOLD:
+            need(inputs == 1 and min_spend_height == 0 and min_age == 0, "unfold shape")
+            committed = outputs_digest(tx_outputs)
+        elif self.path == OPEN:
+            committed = outputs_digest([])
+        else:
+            need(self.sweep_height <= height, "sweep height")
+        coin = Payout(committed, self.sweep_key, self.sweep_height)
+        need(coin.digest() == lock, "locking digest")
+        return [self.sweep_key] if self.path == SWEEP else []
+
+
+def decode_payout(r: Reader) -> PayoutWitness:
+    path, sweep_key, sweep_height = r.uint(1), r.take(33), r.uint(8)
+    if path != SWEEP:
+        return PayoutWitness(path, sweep_key, sweep_height).check()
+    return PayoutWitness(path, sweep_key, sweep_height, r.take(32), (r.take(SIG),)).check()
 
 
 # --- sizes and limits --------------------------------------------------------

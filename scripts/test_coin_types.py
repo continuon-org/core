@@ -12,6 +12,12 @@ from coin_swap_search import FIRST_DRAFT, JOINT_RULE, find_loss
 
 RFC = Path(__file__).resolve().parents[1] / "rfcs" / "proposals" / "003-coin-types.md"
 S = b"\x99" * ct.SIG
+P = ct.EX_PAYOUT
+PAYOUT_WITNESSES = (
+    ct.PayoutWitness(0, P.sweep_key, P.sweep_height),
+    ct.PayoutWitness(1, P.sweep_key, P.sweep_height),
+    ct.PayoutWitness(2, P.sweep_key, P.sweep_height, P.outputs, (S,)),
+)
 A, B, C = ct.key(1, 0x01), ct.key(1, 0x02), ct.key(2, 0x01)
 
 
@@ -22,7 +28,7 @@ def custody(*branches, keys=(A, B, C)):
 def decode(data):
     r = ct.Reader(data)
     tag = r.uint(1)
-    w = {1: ct.decode_custody, 3: ct.decode_swap}[tag](r)
+    w = {1: ct.decode_custody, 3: ct.decode_swap, 4: ct.decode_payout}[tag](r)
     r.end()
     return w
 
@@ -63,6 +69,9 @@ class Figures(unittest.TestCase):
         for path, secret, n in ((0, b"\x07" * 32, 7996), (1, b"", 7964), (2, b"", 15820)):
             sigs = (S,) * (2 if path == 2 else 1)
             self.assertEqual(len(ct.SwapWitness(ct.EX_SWAP, path, secret, sigs).encode()), n)
+        for witness, n in zip(PAYOUT_WITNESSES, (43, 43, 7_931)):
+            self.assertEqual(len(witness.encode()), n)
+        self.assertEqual((ct.UNFOLD_WITNESS, ct.SWEEP_WITNESS), (43, 7_931))
 
     def test_known_wave2_weights(self):
         self.assertEqual(ct.spend_weight([ct.SINGLE_WITNESS]), 8458)
@@ -216,6 +225,8 @@ class CustodyRules(unittest.TestCase):
         # 2 of 3 next to all three pairs: no single pair covers it, together they do.
         pairs = [(0b011, 2, 0), (0b101, 2, 0), (0b110, 2, 0), (0b111, 2, 0)]
         self.assertIn(3, useless(3, *pairs))
+        # Each pair is also covered by "2 of 3", so all four are listed.
+        self.assertEqual(useless(3, *pairs), [0, 1, 2, 3])
         for pair in pairs[:3]:
             self.assertNotIn(1, useless(3, pair, pairs[3]))
         self.assertEqual(ct.useless_branches(ct.EX_CUSTODY.branches, 4), [])
@@ -274,6 +285,7 @@ class Encoding(unittest.TestCase):
             ct.SwapWitness(ct.EX_SWAP, 0, ct.EX_SECRET, (S,)).encode(),
             ct.SwapWitness(ct.EX_SWAP, 1, b"", (S,)).encode(),
             ct.SwapWitness(ct.EX_SWAP, 2, b"", (S, S)).encode(),
+            *(w.encode() for w in PAYOUT_WITNESSES),
         ]
         rng = random.Random(1)
         for data in samples:
@@ -283,12 +295,64 @@ class Encoding(unittest.TestCase):
                     decode(bad)
             for _ in range(3000):
                 changed = bytearray(data)
-                changed[rng.randrange(1, 210)] = rng.randrange(256)
+                changed[rng.randrange(1, min(210, len(data)))] = rng.randrange(256)
                 try:
                     w = decode(bytes(changed))
                 except ct.Invalid:
                     continue
                 self.assertEqual(w.encode(), changed)
+
+
+    def test_payout_bytes_written_out(self):
+        head = "01" + "e1" * 32 + "400d030000000000"  # sweep key, height 200,000
+        swept = "f4ff877d5e261b07d884664d2fa469ea79f80e44e509c7f379f56e05b951bc6d"
+        rows = ("0400" + head, "0401" + head, "0402" + head + swept + "99" * 7_856)
+        for witness, row in zip(PAYOUT_WITNESSES, rows):
+            self.assertEqual(witness.encode().hex(), row)
+
+    def test_number_and_length_of_signatures(self):
+        """Encoding and unlocking reject the same malformed witnesses."""
+
+        def swap(path, secret=b""):
+            w = ct.SwapWitness(ct.EX_SWAP, path, secret, ())
+            return w, lambda w: w.unlock(ct.EX_SWAP.digest(), 100_000)
+
+        def payout(w, coin):
+            return w, lambda w: w.unlock(coin.digest(), 200_000, tx_outputs=[ct.EX_OUTPUT])
+
+        custody_witness = ct.CustodyWitness(ct.EX_CUSTODY, 0, 0b0101, ())
+        opened = P._replace(outputs=ct.outputs_digest([]))
+        for (witness, unlock), count in (
+            ((custody_witness, lambda w: w.unlock(ct.EX_CUSTODY.digest(), 1, 0)), 2),
+            (swap(0, ct.EX_SECRET), 1),
+            (swap(1), 1),
+            (swap(2), 2),
+            (payout(PAYOUT_WITNESSES[0], P), 0),
+            (payout(PAYOUT_WITNESSES[1], opened), 0),
+            (payout(PAYOUT_WITNESSES[2], P), 1),
+        ):
+            good = (S,) * count
+            unlock(witness._replace(signatures=good))
+            witness._replace(signatures=good).encode()
+            bad = [good + (S,)]
+            if count:
+                bad += [good[1:], good[1:] + (S[1:],), good[1:] + (S + b"\x99",)]
+            for signatures in bad:
+                for use in (unlock, lambda w: w.encode()):
+                    with self.assertRaises(ct.Invalid):
+                        use(witness._replace(signatures=signatures))
+
+    def test_digest_in_the_payout_witness(self):
+        """Only a sweep carries one, and it has 32 bytes."""
+        for witness, digest in (
+            (PAYOUT_WITNESSES[0], P.outputs),
+            (PAYOUT_WITNESSES[1], P.outputs),
+            (PAYOUT_WITNESSES[2], b""),
+            (PAYOUT_WITNESSES[2], P.outputs[1:]),
+            (PAYOUT_WITNESSES[2], P.outputs + b"\0"),
+        ):
+            with self.assertRaises(ct.Invalid):
+                witness._replace(swept_outputs=digest).encode()
 
 
 class SwapSearch(unittest.TestCase):
@@ -308,12 +372,12 @@ class PayoutRules(unittest.TestCase):
         p, out = ct.EX_PAYOUT, ct.EX_OUTPUT
 
         def run(path, height=1, outputs=(out,), lock=p.digest(), **kw):
-            return ct.payout_unlock(
-                lock, path, p.sweep_key, p.sweep_height, height, tx_outputs=list(outputs), **kw
-            )
+            sweep = (p.outputs, (S,)) if path == 2 else ()
+            w = ct.PayoutWitness(path, p.sweep_key, p.sweep_height, *sweep)
+            return w.unlock(lock, height, tx_outputs=list(outputs), **kw)
 
         self.assertEqual(run(0), [])
-        self.assertEqual(run(2, 200_000, (), swept_outputs=p.outputs, inputs=3), [p.sweep_key])
+        self.assertEqual(run(2, 200_000, (), inputs=3), [p.sweep_key])
         empty = p._replace(outputs=ct.outputs_digest([])).digest()
         self.assertEqual(run(1, lock=empty, inputs=5), [])
         two = [out, out[:-1] + b"\xcd"]
@@ -326,7 +390,7 @@ class PayoutRules(unittest.TestCase):
             lambda: run(0, min_age=1),
             lambda: run(0, outputs=(out, out)),
             lambda: run(1),
-            lambda: run(2, 199_999, swept_outputs=p.outputs),
+            lambda: run(2, 199_999),
             lambda: run(3),
         ):
             with self.assertRaises(ct.Invalid):

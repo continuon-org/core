@@ -296,7 +296,7 @@ The witness starts with `0x04 ‖ path(1) ‖ sweep_key(33) ‖ sweep_height(8)`
 | Open | `0x01` | None. No signature | That of an empty list |
 | Sweep | `0x02` | `h ≥ sweep_height`, and `sweep_key` signs with `spend_branch_tag = 0x02` | Given in the witness (32 bytes), followed by the signature |
 
-- **Exactly one input.** Otherwise two coins with the same list could be spent together into one set of outputs, and the value of the second would go to the spender or the miner. The three conditions also make the transaction's `txid` predictable, so later payments can be signed before the tree unfolds.
+- **An unfold has exactly one input.** Otherwise two coins with the same list could be spent together into one set of outputs, and the value of the second would go to the spender or the miner. An open spend and a sweep may have more inputs, because their outputs do not come from a list. The three conditions of the unfold also make the transaction's `txid` predictable, so later payments can be signed before the tree unfolds.
 - **The open path** exists because an unfold cannot add a fee input. The last list can hold a small open coin, and anyone can spend that to pay the fee for both. This needs nodes that relay a parent without a fee together with the child that pays for it, and that relay the small coin. The current [relay rules](../../docs/mempool.md) refuse both. Without such relay, each list must pay its own fee in advance, by holding more than it pays out.
 - **Nodes do not compare the coin's own amount with the list.** The digest covers the amount of every output on the list, but not what the coin holds. If the coin holds less than its list pays out, it can never unfold. If it holds more, the rest is a fee. Wallets must check this.
 
@@ -307,7 +307,7 @@ The digest of the empty list is `eed2545078b627e612d6f58033d7433229902a799af2ca5
 - `outputs_digest = f4ff877d5e261b07d884664d2fa469ea79f80e44e509c7f379f56e05b951bc6d`
 - `locking_digest = 9165eaef9362c78aed126cdb6b68e4def3b35f1d8bd23e01d70737ec5ae5fa8a`
 
-**Must be rejected:** an unfold with two inputs, with another output order, with another output, or with a height or age lock; a sweep one block early; an open spend of a coin whose list is not empty.
+**Must be rejected:** an unknown path number; an unfold or open spend that carries a digest or a signature; a sweep without its digest or with a signature too few or too many; trailing bytes; an unfold with two inputs, with another output order, with another output, or with a height or age lock; a sweep one block early; an open spend of a coin whose list is not empty.
 
 ### 7.3 Known costs
 
@@ -321,7 +321,7 @@ The digest of the empty list is `eed2545078b627e612d6f58033d7433229902a799af2ca5
 1. An independent team runs a payment service on it on the testnet with at least 10,000 test users, and says why trees of pre-signed transactions were not enough.
 2. A forced exit of all users finishes inside the exit window, with the operator switched off and blocks half full. Before that test, the testnet nodes either relay a parent without a fee together with its child, or the lists pay their fees in advance (§7.2).
 3. The worst block of open inputs validates within 500 ms on ordinary hardware. The test starts with a cold disk cache and a coin database of realistic size, because each input is a random read from disk.
-4. The one-input rule is proved in Lean and reviewed by two outsiders. In addition, either one signature for several coins (`#63`) is admitted, or the operator's cost above is shown to be acceptable.
+4. The one-input rule of the unfold is proved in Lean and reviewed by two outsiders. In addition, either one signature for several coins (`#63`) is admitted, or the operator's cost above is shown to be acceptable.
 
 ## 8. Adversarial Threat Model & Trade-Offs
 
@@ -380,7 +380,7 @@ This RFC makes none of these changes. They come in one re-lock. The whole-block 
 | `ValidBlockSpec.lean` | `txMeasure` and `encodedWeight` read one scheme from each witness. They need one per signature. `BlockLimitsStmt` counts witnesses, one per input, so its 264 stays. Its comment calls them signatures, whose limit becomes 265 and needs a statement of its own |
 | `docs/wallet-format.md` §1, §3 | The salt is decided and comes from the policy's `salt_secret` (§4.4), so a seed alone does not recover `0x01` coins |
 | `crates/core-types`, `crates/node`, wallet | Decoder, rules and signing. The stored coin entry already holds what is needed |
-| **Only if `0x04` is kept or tried** | An input without a signature breaks four stated facts: the limit of 264 inputs, the limit of 4,049 new `Spendable` outputs (`SpendableBoundStmt`, `BlockLimitsStmt`; with three open inputs such a block can create 4,095), "every `Spend` has at least one signed input" (wave 2 §4.2), and "at most `80 B` of burn payload per signature" (wave 2 §4.2). `BurnBytesStmt` itself still holds, because it counts witnesses, but its comment and its figure of 21,120 bytes per block do not. The open path also needs the `0x25` digest of an empty list. `CodecSpec.lean` allows that digest only for 1 to 1,024 outputs, so `HashInput.outputs` and the statements about it (`HashInputStmt`, `HashLayoutStmt`) change, or the empty list gets a tag of its own |
+| **Only if `0x04` is kept or tried** | An input without a signature breaks four stated facts: the limit of 264 inputs, the limit of 4,049 new `Spendable` outputs (`SpendableBoundStmt`, `BlockLimitsStmt`; with three open inputs such a block can create 4,095), "every `Spend` has at least one signed input" (wave 2 §4.2), and "at most `80 B` of burn payload per signature" (wave 2 §4.2). `BurnBytesStmt` itself still holds, because it counts witnesses, but its comment and its figure of 21,120 bytes per block do not. The open path also needs the `0x25` digest of an empty list. `CodecSpec.lean` allows that digest only for 1 to 1,024 outputs, so either `HashInput.outputs` allows 0 outputs, which also changes `IdentifiersStmt` and wave 2 §4.4.1, or the empty list gets a tag of its own, which also changes `HashInputStmt` and wave 2 §2.3. `HashLayoutStmt` must state the bytes in both cases |
 
 **Trial on the testnet.** Testnet v0 admits only `0x00`. A later testnet build has to admit `0x01` and `0x03`, with `0x04` behind its own switch.
 
