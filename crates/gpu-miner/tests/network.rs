@@ -1,6 +1,7 @@
 //! The miner on a local test network, through real connections. A slow stand-in on the CPU takes the
 //! place of the card. It hashes at most a fixed number of times, so this is safe on a hosted machine.
 
+use core_types::asert::expand;
 use core_types::codec::{Block, BlockHeader, BoundedVec, Wire};
 use core_types::emission::subsidy_at_height;
 use core_types::weight::W_MAX;
@@ -52,6 +53,8 @@ struct Cpu {
     lie: fn(Vec<u64>) -> Vec<u64>,
     /// The same, but the checks of the card with [`PROBE`] hashes stay right.
     search_lie: fn(Vec<u64>) -> Vec<u64>,
+    /// Leaves out the hits that are blocks, so that the tip stays.
+    no_blocks: bool,
     /// The tip that the last search was on.
     parent: Arc<Mutex<Hash32>>,
     /// How long a search takes at least.
@@ -64,6 +67,7 @@ impl Cpu {
             hashes: Arc::default(),
             lie: |found| found,
             search_lie: |found| found,
+            no_blocks: false,
             parent: Arc::default(),
             time: Duration::ZERO,
         }
@@ -90,8 +94,14 @@ impl Hasher for Cpu {
         if count == PROBE {
             return Ok(found);
         }
-        *self.parent.lock().unwrap() = BlockHeader::decode(header).unwrap().prev_hash;
-        Ok((self.search_lie)(found))
+        let decoded = BlockHeader::decode(header).unwrap();
+        *self.parent.lock().unwrap() = decoded.prev_hash;
+        let mut found = (self.search_lie)(found);
+        if self.no_blocks {
+            let target = expand(decoded.n_bits.get()).unwrap();
+            found.retain(|at| hash_at(header, *at).unwrap() > target);
+        }
+        Ok(found)
     }
 
     fn check(&mut self) -> Result<(), String> {
@@ -1043,7 +1053,12 @@ fn a_stop_waits_for_one_share_at_most() {
         speed: 0.0,
         ..settings(node)
     };
-    let miner = Running::start((source, nonces), Cpu::new(), settings);
+    let cpu = Cpu {
+        time: Duration::from_millis(50),
+        no_blocks: true,
+        ..Cpu::new()
+    };
+    let miner = Running::start((source, nonces), cpu, settings);
     std::thread::sleep(Duration::from_millis(500));
     miner.shared.control(Control::Stop);
     let start = Instant::now();
