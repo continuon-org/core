@@ -1983,12 +1983,13 @@ fn a_log_has_limits() {
     let minute = Duration::from_secs(60);
     let ten = serve(Arc::new(Endless(false)));
     assert_eq!(copy_log(ten, 10, minute).unwrap().len(), 10);
-    let more = copy_log(ten, 9, minute).unwrap_err();
+    let more = copy_log(ten, 9, minute).unwrap_err().to_string();
     assert_eq!(more, "the pool's log has more than 9 bytes");
     let endless = serve(Arc::new(Endless(true)));
-    let more = copy_log(endless, 1_000, minute).unwrap_err();
+    let more = copy_log(endless, 1_000, minute).unwrap_err().to_string();
     assert_eq!(more, "the pool's log has more than 1000 bytes");
-    let late = copy_log(endless, usize::MAX, Duration::from_millis(50)).unwrap_err();
+    let late = copy_log(endless, usize::MAX, Duration::from_millis(50));
+    let late = late.unwrap_err().to_string();
     assert_eq!(late, "the pool's log did not end within 50ms");
 }
 

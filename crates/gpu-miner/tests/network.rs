@@ -7,7 +7,7 @@ use core_types::weight::W_MAX;
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
 use devnet::rules::regtest;
-use gpu_miner::engine::{connect, run, Control, Settings, Shared};
+use gpu_miner::engine::{connect, run, Control, Settings, Shared, LOG_CHECK};
 use gpu_miner::event::{Activity, Event};
 use gpu_miner::hasher::{hash_at, nonce_at, Hasher, Header, PROBE};
 use gpu_miner::source::{self, check_pool, Nonces, Sent, Source};
@@ -26,7 +26,8 @@ use node_rpc::server::Server;
 use node_rpc::service::Node;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
-use std::net::{SocketAddr, TcpListener};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -167,6 +168,7 @@ fn settings(node: SocketAddr) -> Settings {
         paused: false,
         count: None,
         max_hashes: None,
+        log_check: LOG_CHECK,
     }
 }
 
@@ -693,7 +695,10 @@ fn a_pool_that_refuses_two_shares_for_no_reason_is_found_out() {
             assert!(warnings[0].contains("did not look late"), "{warnings:?}");
         } else {
             let fault = checked.unwrap_err();
-            assert!(fault.contains("still had the same tip"), "{fault}");
+            assert!(
+                fault.to_string().contains("still had the same tip"),
+                "{fault}"
+            );
         }
     }
 }
@@ -798,9 +803,131 @@ fn the_pool_is_not_blamed_for_the_own_node() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+    // Now it is away when the log should be checked at the end.
+    away.store(true, Ordering::SeqCst);
     miner.shared.control(Control::Stop);
     let (clean, events) = miner.end();
     assert!(clean, "{events:?}");
+    assert!(warned(&events, "was not checked at the end"), "{events:?}");
+}
+
+fn warned(events: &[Event], about: &str) -> bool {
+    let said =
+        |event: &Event| matches!(event, Event::Warning { message } if message.contains(about));
+    events.iter().any(said)
+}
+
+/// While the miner works, the log is checked when the node and the pool are back. A fault ends the miner.
+#[test]
+fn a_check_of_the_log_waits_for_the_node_and_the_pool() {
+    let state = Arc::new(Mutex::new("node away"));
+    let (real, pool, _) = odd_pool("log-waits", |_| None);
+    let now = state.clone();
+    let node = serve(Arc::new(Between {
+        pool: real,
+        // Only the audit asks for this.
+        change: move |method: &str| {
+            let away = method == "getblock" && *now.lock().unwrap() == "node away";
+            away.then(|| refusal(NOT_READY, "it starts")).flatten()
+        },
+    }));
+    let now = state.clone();
+    let odd = serve(Arc::new(Between {
+        pool: serve(pool),
+        change: move |method: &str| match *now.lock().unwrap() {
+            "pool away" if method == "getlog" => refusal(NOT_READY, "no log"),
+            "faulty" if method == "getlog" => Some(Ok(json!({ "text": "", "next": 0 }))),
+            _ => None,
+        },
+    }));
+    let settings = Settings {
+        log_check: Duration::from_secs(1),
+        ..settings(node)
+    };
+    let source = work(source::pool(odd, node, &address()));
+    let miner = Running::start(source, Cpu::new(), settings);
+    let waits = "has to wait";
+    miner.wait_for(|event| warned(std::slice::from_ref(event), waits));
+    std::thread::sleep(Duration::from_secs(2));
+    *state.lock().unwrap() = "pool away";
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(!miner.thread.is_finished(), "{:?}", miner.events);
+
+    *state.lock().unwrap() = "faulty";
+    let (clean, events) = miner.end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+}
+
+/// A pool that sends the answers to `method` a byte at a time and never ends them, after the first few.
+fn dripping(pool: SocketAddr, method: &'static str, good: u64) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let calls = Arc::new(AtomicU64::new(0));
+    let serve = move |mut miner: TcpStream| -> std::io::Result<()> {
+        let mut request = Vec::new();
+        let mut part = [0; 4096];
+        let whole = |request: &[u8]| {
+            let text = String::from_utf8_lossy(request);
+            let (head, body) = text.split_once("\r\n\r\n")?;
+            let length = head.split_once("Content-Length: ")?.1.lines().next()?;
+            (body.len() == length.parse::<usize>().ok()?).then(|| body.to_owned())
+        };
+        let body = loop {
+            let count = miner.read(&mut part)?;
+            request.extend_from_slice(&part[..count]);
+            if let Some(body) = whole(&request) {
+                break body;
+            }
+        };
+        let slow = body.contains(&format!("\"{method}\""));
+        if slow && calls.fetch_add(1, Ordering::SeqCst) >= good {
+            loop {
+                miner.write_all(b" ")?;
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let mut real = TcpStream::connect(pool)?;
+        real.write_all(&request)?;
+        std::io::copy(&mut real, &mut miner).map(|_| ())
+    };
+    std::thread::spawn(move || {
+        for miner in listener.incoming() {
+            let serve = serve.clone();
+            std::thread::spawn(move || serve(miner.unwrap()));
+        }
+    });
+    at
+}
+
+/// A call without an end would keep the miner from looking at any limit, and from stopping.
+#[test]
+fn a_pool_whose_answers_never_end_is_left() {
+    for (method, stop) in [
+        ("getwork", false),
+        ("submitshare", false),
+        ("getwork", true),
+        ("submitshare", true),
+    ] {
+        let name = format!("drip-{method}-{stop}");
+        let node = node(&format!("{name}-node"));
+        let real = serve(pool(&name, node));
+        let odd = dripping(real, method, 3);
+        let (mut source, nonces) = work(source::pool(odd, node, &address()));
+        if let Source::Pool { miner, .. } = &mut source {
+            miner.answer_time = Duration::from_secs(1);
+        }
+        let miner = Running::start((source, nonces), Cpu::new(), settings(node));
+        if stop {
+            miner.wait_for(|event| matches!(event, Event::Share { accepted: true, .. }));
+            std::thread::sleep(Duration::from_secs(1));
+            miner.shared.control(Control::Stop);
+        }
+        let (clean, events) = miner.end();
+        assert_eq!(clean, stop, "{name}: {events:?}");
+        let fault = (!stop).then_some("pool");
+        assert_eq!(code(&events), fault, "{name}: {events:?}");
+    }
 }
 
 /// Every job is good and on the tip, but comes so late that the card mostly has nothing to do.

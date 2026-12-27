@@ -6,7 +6,7 @@
 
 use crate::event::{Activity, Event};
 use crate::hasher::{hash_at, nonce_at, probe, Hasher};
-use crate::source::{check_pool, Nonces, Sent, Source, Work};
+use crate::source::{check_pool, Nonces, Sent, Source, Work, LONGEST_WAIT};
 use core_types::Hash32;
 use mining_pool::miner::Problem;
 use mining_pool::share::chance;
@@ -61,7 +61,10 @@ const SHARE_WAIT: Duration = Duration::from_secs(2);
 const PROBE_TIME: Duration = Duration::from_secs(60);
 
 /// How often a pool's whole log is checked while the miner works. It is also checked at the end.
-const LOG_CHECK: Duration = Duration::from_secs(6 * 3600);
+pub const LOG_CHECK: Duration = Duration::from_secs(6 * 3600);
+
+/// Between two tries to check it if the node or the pool is away.
+const LOG_RETRY: Duration = Duration::from_secs(5);
 
 /// How often a solved block is sent to a node that does not answer, a second apart.
 const BLOCK_TRIES: u32 = 30;
@@ -80,6 +83,8 @@ pub struct Settings {
     pub count: Option<u64>,
     /// Stops after so many hashes.
     pub max_hashes: Option<u64>,
+    /// Time between two checks of a pool's log, [`LOG_CHECK`].
+    pub log_check: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -347,9 +352,13 @@ pub fn run(
                     say(Event::Warning { message });
                 }
             }
+            // Then nobody can say whether the log is right, and that is not the pool's fault.
+            Err(Problem::NodeAway(reason)) => say(Event::Warning {
+                message: format!("the pool's log was not checked at the end: {reason}"),
+            }),
             Err(problem) => {
                 let first = fault.take().map(|(_, message)| message + "\n");
-                fault = Some(("pool_log", first.unwrap_or_default() + &problem));
+                fault = Some(("pool_log", first.unwrap_or_default() + &problem.to_string()));
             }
         },
         Err(_) => fault = Some(("internal", "a part of the miner failed".into())),
@@ -699,18 +708,55 @@ fn serve_source<'scope>(
             Err(Problem::Wrong(reason)) => shared.fail(code, reason),
         }
 
-        if log_check.elapsed() > LOG_CHECK {
+        if log_check.elapsed() > settings.log_check {
             log_check = Instant::now();
             if let Some(record) = source.record() {
-                scope.spawn(move || match check_pool(&record) {
-                    Ok(warnings) => {
-                        for message in warnings {
-                            say(Event::Warning { message });
-                        }
-                    }
-                    Err(problem) => shared.fail("pool_log", problem),
-                });
+                scope.spawn(move || check_meanwhile(shared, &record, say));
             }
+        }
+    }
+}
+
+/// Checks the pool's log while the miner works. If the miner's node is away, this waits for it. A pool can
+/// be away as long as it can be without a job.
+fn check_meanwhile(
+    shared: &Shared,
+    record: &mining_pool::miner::Miner,
+    say: &(dyn Fn(Event) + Sync),
+) {
+    let mut away: Option<Instant> = None;
+    let mut told = false;
+    loop {
+        let reason = match check_pool(record) {
+            Ok(warnings) => {
+                for message in warnings {
+                    say(Event::Warning { message });
+                }
+                return;
+            }
+            Err(Problem::NodeAway(reason)) => {
+                away = None;
+                reason
+            }
+            Err(Problem::Away(reason))
+                if away.get_or_insert_with(Instant::now).elapsed() <= LONGEST_WAIT =>
+            {
+                reason
+            }
+            Err(problem) => return shared.fail("pool_log", problem.to_string()),
+        };
+        if !std::mem::replace(&mut told, true) {
+            let message = format!("the check of the pool's log has to wait: {reason}");
+            say(Event::Warning { message });
+        }
+        let start = Instant::now();
+        while start.elapsed() < LOG_RETRY {
+            let state = shared.lock();
+            if state.stop || state.done {
+                // It is checked at the end.
+                return;
+            }
+            drop(shared.wait(state, LOG_RETRY));
         }
     }
 }
@@ -907,6 +953,7 @@ mod tests {
             paused: false,
             count: None,
             max_hashes: None,
+            log_check: LOG_CHECK,
         };
         let shared = Shared::new(&settings, Arc::default());
         let ago = |seconds| {

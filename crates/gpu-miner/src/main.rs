@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use core_types::codec::HEADER_BYTES;
-use gpu_miner::engine::{connect, run, Control, Settings, Shared};
+use gpu_miner::engine::{connect, run, Control, Settings, Shared, LOG_CHECK};
 use gpu_miner::event::Event;
 use gpu_miner::source;
 use pow_gpu::{hosted, list_devices, DeviceInfo, Miner};
@@ -247,6 +247,7 @@ fn mine(options: Options) -> Result<bool, Fault> {
         paused: options.control,
         count: options.count,
         max_hashes: options.max_hashes,
+        log_check: LOG_CHECK,
     };
     let shared = Arc::new(Shared::new(&settings, stop));
     if options.control {
@@ -295,6 +296,7 @@ mod tests {
             paused: true,
             count: None,
             max_hashes: None,
+            log_check: LOG_CHECK,
         };
         let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
         assert!(!shared.stopped());

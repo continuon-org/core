@@ -1,6 +1,7 @@
 //! Each limit of the interface at its value and one past it (item T9 of the testnet work list),
 //! through real connections to a server whose only methods are for this test.
 
+use node_rpc::client::{call as ask, call_within, CallError};
 use node_rpc::jsonrpc::{handle, result, Params, RpcError, Service};
 use node_rpc::limits::{
     MAX_BATCH_CALLS, MAX_CONNECTIONS, MAX_HEAD_BYTES, MAX_ID_CHARS, MAX_REQUEST_BYTES,
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -389,4 +390,26 @@ fn a_caller_that_waits_for_permission_gets_it() {
     assert_eq!(&go_on, b"HTTP/1.1 100 Continue\r\n\r\n");
     stream.write_all(body.as_bytes()).unwrap();
     assert_eq!(receive(stream).0, 200);
+}
+
+/// Each byte comes in time, but the answer never ends.
+#[test]
+fn a_caller_does_not_wait_for_ever_for_a_slow_answer() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        while stream.write_all(b" ").is_ok() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let asked = Instant::now();
+    let limit = Duration::from_millis(500);
+    let answer = call_within::<Value>(slow, "echo", json!({}), limit);
+    assert!(matches!(answer, Err(CallError::Connection(_))));
+    let took = asked.elapsed();
+    assert!(took >= limit && took < 10 * limit, "{took:?}");
+
+    let length: usize = ask(start(), "echo", json!({ "text": "ab" })).unwrap();
+    assert_eq!(length, 2);
 }

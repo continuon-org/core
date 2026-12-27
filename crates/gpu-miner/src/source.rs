@@ -10,8 +10,9 @@ use mining_pool::pool::PoolInfo;
 use mining_pool::share::{level_for, nonce, share_target, tail};
 use mining_pool::watch::{digest_on, warnings, Copied};
 use node::rules::sha3;
-use node_rpc::client::call;
+use node_rpc::client::{call, call_within};
 use node_rpc::hex::Hex;
+use node_rpc::limits::TRANSFER_TIMEOUT;
 use serde::Deserialize;
 use serde_json::json;
 use std::net::SocketAddr;
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 const SHARE_TIME: f64 = 10.0;
 
 /// A pool that gives no job for this long is a fault, whatever [`Miner::try_job`] still allows.
-const LONGEST_WAIT: Duration = Duration::from_secs(600);
+pub const LONGEST_WAIT: Duration = Duration::from_secs(600);
 
 /// A block to work on.
 pub struct Work {
@@ -106,7 +107,7 @@ pub fn pool(
     node: SocketAddr,
     address: &str,
 ) -> Result<(Source, Nonces), Problem> {
-    let info = call(pool, "getpoolinfo", json!({}));
+    let info = call_within(pool, "getpoolinfo", json!({}), TRANSFER_TIMEOUT);
     let info: PoolInfo = info.map_err(|e| match Problem::from(e) {
         // The message is the one for a node.
         Problem::Away(e) => Problem::Away(format!("no pool on port {}: {e}", pool.port())),
@@ -310,8 +311,8 @@ impl Work {
 }
 
 /// Copies the pool's log, looks for all jobs and shares of `record` in it, and audits the same copy.
-/// Gives warnings: what an honest pool can cause too.
-pub fn check_pool(record: &Miner) -> Result<Vec<String>, String> {
+/// Gives warnings: what an honest pool can cause too. The pool or the node can also be away.
+pub fn check_pool(record: &Miner) -> Result<Vec<String>, Problem> {
     let node = record.node.ok_or("the audit needs a node")?;
     let check = || -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let copy = Copied::get(record.pool, node)?;
@@ -331,5 +332,8 @@ pub fn check_pool(record: &Miner) -> Result<Vec<String>, String> {
         }
         Ok(warnings)
     };
-    check().map_err(|e| e.to_string())
+    check().map_err(|e| match e.downcast::<Problem>() {
+        Ok(problem) => *problem,
+        Err(e) => Problem::Wrong(e.to_string()),
+    })
 }

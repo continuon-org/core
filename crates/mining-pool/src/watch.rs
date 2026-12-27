@@ -4,6 +4,7 @@
 use crate::audit::{
     audit, chain_height, copy_log, Report, Seen, MISSING, MOST_LOG_BYTES, MOST_LOG_TIME,
 };
+use crate::miner::Problem;
 use crate::pool::PoolInfo;
 use core_types::Hash32;
 use node_rpc::client::call;
@@ -96,9 +97,9 @@ impl Copied {
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e.into()),
         };
-        let height = chain_height(node)?;
+        let height = chain_height(node).map_err(Problem::of_node)?;
         // Before it answers, the pool looks for blocks that a miner sent to the node itself.
-        let info: PoolInfo = call(pool, "getpoolinfo", json!({}))?;
+        let info: PoolInfo = call(pool, "getpoolinfo", json!({})).map_err(Problem::from)?;
         Ok(Self {
             pool,
             node,
@@ -111,7 +112,8 @@ impl Copied {
     }
 
     pub fn audit(&self) -> Result<Report> {
-        Ok(audit(self.info.rules, &self.log, self.node, self.height)?)
+        audit(self.info.rules, &self.log, self.node, self.height)
+            .map_err(|e| Problem::of_node(e).into())
     }
 
     /// The faults that the audit of this copy found, as an error.

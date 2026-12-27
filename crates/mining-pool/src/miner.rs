@@ -15,9 +15,10 @@ use core_types::u256::U256;
 use core_types::weight::W_MAX;
 use core_types::Hash32;
 use node::rules::{blake3, sha3};
-use node_rpc::client::{call, CallError};
+use node_rpc::client::{call, call_within, CallError};
 use node_rpc::hex::Hex;
 use node_rpc::jsonrpc::RpcError;
+use node_rpc::limits::TRANSFER_TIMEOUT;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -143,6 +144,18 @@ impl From<CallError> for Problem {
     }
 }
 
+impl std::error::Error for Problem {}
+
+impl Problem {
+    /// After a call to the miner's own node that has nothing from the pool in it.
+    pub fn of_node(e: CallError) -> Self {
+        match Problem::from(e) {
+            Problem::Away(reason) => Problem::NodeAway(format!("your node: {reason}")),
+            wrong => wrong,
+        }
+    }
+}
+
 impl From<&str> for Problem {
     fn from(reason: &str) -> Self {
         Problem::Wrong(reason.to_owned())
@@ -193,6 +206,8 @@ pub struct Miner {
     pub level: u8,
     /// Different for each machine that works for the same payee.
     pub machine: [u8; 7],
+    /// How long a call to the pool can take.
+    pub answer_time: Duration,
     /// The block that the last job was on.
     pub parent: Hash32,
     counter: u64,
@@ -229,6 +244,7 @@ impl Miner {
             payee,
             level,
             machine,
+            answer_time: TRANSFER_TIMEOUT,
             parent: [0; 32],
             counter: 0,
             log: None,
@@ -251,7 +267,7 @@ impl Miner {
     /// The pool's latest job.
     pub fn work(&self) -> Result<Work, CallError> {
         let params = json!({ "locking_digest": Hex(self.payee) });
-        call(self.pool, "getwork", params)
+        self.ask_pool("getwork", params)
     }
 
     /// Gets a job, finds one share for it and sends it. If the share solves the block, the miner's
@@ -300,7 +316,7 @@ impl Miner {
             "nonce": Hex(nonce),
         });
         let asked = Instant::now();
-        let accepted = call(self.pool, "submitshare", params);
+        let accepted = self.ask_pool("submitshare", params);
         self.answers += asked.elapsed();
         let share = (job.work.job, std::array::from_fn(|i| nonce[16 + i]));
         if let Err(e) = &accepted {
@@ -446,6 +462,11 @@ impl Miner {
         self.without = None;
     }
 
+    /// Asks the pool. Until the call ends, nobody looks at the limits for a pool, so it has to end soon.
+    fn ask_pool<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T, CallError> {
+        call_within(self.pool, method, params, self.answer_time)
+    }
+
     /// Asks the miner's own node.
     fn ask_node<T: DeserializeOwned>(
         &mut self,
@@ -456,10 +477,7 @@ impl Miner {
         let asked = Instant::now();
         let answer = call(node, method, params);
         self.own += asked.elapsed();
-        answer.map_err(|e| match Problem::from(e) {
-            Problem::Away(reason) => Problem::NodeAway(format!("your node: {reason}")),
-            wrong => wrong,
-        })
+        answer.map_err(Problem::of_node)
     }
 
     /// Like [`Miner::ask_node`], with a block that the pool chose. That can be why the node fails or takes
@@ -530,7 +548,7 @@ impl Miner {
         }
         let params = json!({ "job": work.job });
         let asked = Instant::now();
-        let whole: Option<Hex<Vec<u8>>> = call(self.pool, "getworkblock", params)?;
+        let whole: Option<Hex<Vec<u8>>> = self.ask_pool("getworkblock", params)?;
         self.answers += asked.elapsed();
         let Some(whole) = whole else {
             return Ok(None);
@@ -580,7 +598,7 @@ impl Miner {
         }
         let asked = Instant::now();
         let params = json!({ "job": work.job });
-        let parent: Option<ParentBlock> = call(self.pool, "getparentblock", params)?;
+        let parent: Option<ParentBlock> = self.ask_pool("getparentblock", params)?;
         self.answers += asked.elapsed();
         let Some(ParentBlock { block: parent, job }) = parent else {
             return Ok(false);
@@ -624,7 +642,7 @@ impl Miner {
 
     /// Whether the pool refused more shares without a visible reason than it can by accident. `refused` are
     /// those that its log does not have either. Returns their number, and the complaint.
-    pub fn judge(&self, refused: &[Refused]) -> Result<(usize, Option<String>), String> {
+    pub fn judge(&self, refused: &[Refused]) -> Result<(usize, Option<String>), Problem> {
         let mut doubtful = 0;
         let mut complaint = None;
         for share in refused {
@@ -650,13 +668,13 @@ impl Miner {
     }
 
     /// Whether a block is in the chain of the miner's own node. Without a node, nobody can say no.
-    fn in_chain(&self, block: &Hash32) -> Result<bool, String> {
+    fn in_chain(&self, block: &Hash32) -> Result<bool, Problem> {
         let Some(node) = self.node else {
             return Ok(true);
         };
         let params = json!({ "block_id": Hex(*block) });
         let work: Option<IgnoredAny> =
-            call(node, "getworkabove", params).map_err(|e| e.to_string())?;
+            call(node, "getworkabove", params).map_err(Problem::of_node)?;
         Ok(work.is_some())
     }
 
