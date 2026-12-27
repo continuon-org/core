@@ -118,6 +118,15 @@ class Figures(unittest.TestCase):
             ct.policy_code(b"\x42" * 32, 1, ct.EX_CUSTODY),
             h(b"CTN-WALLET-POLICY-V1", "42" * 32 + "01" + rest),
         )
+        self.assertEqual(len(ct.wallet_salt(b"\x42" * 32, 1, 1, 9_999)), 32)
+        for bad in (
+            lambda: ct.wallet_salt(b"\x42" * 31, 1, 0, 7),
+            lambda: ct.wallet_salt(b"\x42" * 32, 1, 2, 7),
+            lambda: ct.wallet_salt(b"\x42" * 32, 1, 0, 10_000),
+            lambda: ct.policy_code(b"\x42" * 33, 1, ct.EX_CUSTODY),
+        ):
+            with self.assertRaises(ct.Invalid):
+                bad()
 
 
 class CustodyRules(unittest.TestCase):
@@ -419,6 +428,10 @@ class PayoutRules(unittest.TestCase):
         for bad in (
             lambda: run(0, outputs=two[::-1], lock=pair),
             lambda: run(0, inputs=2),
+            lambda: run(1, lock=empty, inputs=0),
+            lambda: run(1, lock=empty, inputs=1025),
+            lambda: run(2, 200_000, inputs=0),
+            lambda: run(2, 200_000, inputs=1025),
             lambda: run(0, min_spend_height=1),
             lambda: run(0, min_age=1),
             lambda: run(0, outputs=(out, out)),

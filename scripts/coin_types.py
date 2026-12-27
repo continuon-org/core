@@ -296,6 +296,7 @@ class PayoutWitness(NamedTuple):
     ) -> list[bytes]:
         """Keys that must have signed. Only an unfold is limited to one input."""
         self.check()
+        need(1 <= inputs <= 1024, "number of inputs")
         need(1 <= len(tx_outputs) <= 1024, "number of outputs")
         committed = self.swept_outputs
         if self.path == UNFOLD:
@@ -386,12 +387,15 @@ POLICY_LABEL = "CTN-WALLET-POLICY-V1"
 
 def wallet_salt(salt_secret: bytes, network: int, branch: int, index: int) -> bytes:
     """The salt that every device derives itself (RFC §4.4)."""
+    need(len(salt_secret) == 32, "salt secret")
+    need(branch in (0, 1) and 0 <= index <= 9_999, "address path")
     path = bytes([network, branch]) + index.to_bytes(4, "little")
     return hashlib.shake_256(SALT_LABEL.encode() + salt_secret + path).digest(32)
 
 
 def policy_code(salt_secret: bytes, network: int, policy: Custody) -> bytes:
     """What the screens of all devices must show alike (RFC §6.1)."""
+    need(len(salt_secret) == 32, "salt secret")
     rest = policy.params()[32:]  # keys and branches, without the salt
     return hashlib.shake_256(POLICY_LABEL.encode() + salt_secret + bytes([network]) + rest).digest(32)
 
