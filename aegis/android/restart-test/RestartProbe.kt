@@ -38,14 +38,16 @@ class RestartProbe : Activity() {
     }
 
     /** The waits also run on the phone's running time, which a test cannot move
-     * (§3.1), so put 91,000 seconds onto the saved count. The next step's
-     * process reads it. */
+     * (§3.1), so put a little over a day onto the saved count. The next step's
+     * process reads it. Not the 91,000 seconds that the dates lie back: the step
+     * "cancel" sets the clocks back to those dates, and a count over 26 hours
+     * ahead of the clocks would show the payee's date to be wrong. */
     private fun age() {
         val vault = Vault(this)
         val saved = vault.load()
         val doc = JSONObject(String(checkNotNull(saved.ledger)))
         val timer = doc.getJSONObject("timer")
-        timer.put("count", timer.getLong("count") + 91_000)
+        timer.put("count", timer.getLong("count") + 88_000)
         check(vault.Writer(null).write(checkNotNull(saved.config), false, doc.toString().toByteArray()))
     }
 
