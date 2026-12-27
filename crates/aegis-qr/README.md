@@ -2,7 +2,7 @@
 
 QR transport for the Aegis phone verifier ([`aegis/phone-verifier.md`](../../aegis/phone-verifier.md) §3.1, Relay mode). It turns the text of scanned QR frames into PSBT or transaction bytes, and PSBT bytes into frames for the signer to scan.
 
-It decides nothing about safety. Every payload it returns goes to the checker (`aegis-check`), which parses the bytes itself and decides MATCH, WAIT, HOLD or REJECT. A bug here can make a scan fail, or hand the checker bytes it then refuses. It cannot turn a bad payment into MATCH.
+Its transport decides nothing about safety; `payee` hands addresses to the reader in `aegis-check`. Every payload it returns goes to the checker (`aegis-check`), which parses the bytes itself and decides MATCH, WAIT, HOLD or REJECT. A bug here can make a scan fail, or hand the checker bytes it then refuses. It cannot turn a bad payment into MATCH.
 
 ## Formats
 
@@ -13,6 +13,7 @@ It decides nothing about safety. Every payload it returns goes to the checker (`
 | Bare hex (PSBT or transaction) or Base64 PSBT, one frame | yes | no | signers that show a short signed result as one QR |
 | BC-UR `crypto-account` / `account-descriptor`, `crypto-output` / `output-descriptor`, `crypto-hdkey` / `hdkey` (§4.1 enrollment, via `AccountScanner`) | yes | no | Keystone, Jade, SeedSigner, Passport, Sparrow |
 | BIP 21 `bitcoin:<address>?amount=<btc>&...` payment requests (§5.2, via `bip21::parse_bip21`) | yes | no | payment invoices scanned with the phone camera |
+| A payee's address, bare or in a BIP 21 request (`payee::read_payee`, `payee::read_request`) | yes | no | adding a payee and paying one; the address and script come from `aegis-check` |
 
 This follows the default for spec open question 3 in the v1 build map: BC-UR first, BBQr next. The writer does not produce BBQr `Z`, because a general deflate stream may reference further back than the 1 KiB window (`wbits = 10`) that BBQr receivers allocate.
 

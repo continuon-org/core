@@ -170,6 +170,10 @@ A payee address is enrolled only through a channel the computer does not control
 - typing it on the phone, followed by an out-of-band confirmation of the first and last eight characters with the payee;
 - importing a signed address list from a payee who publishes one (later; needs a key-distribution story).
 
+**Reading the address.** One reader in the Rust core takes the address from what was scanned or typed, for the app and the command line alike. A scan may hold a bare address or a `bitcoin:` link; typed text must be a bare address and nothing else. The phone shows the whole address and its first and last eight characters as the reader returns them, written from the output script, never from the text it was given. The address enrolled is the one shown.
+
+**Names.** A new payee's name has at most 40 characters: letters, digits, spaces and plain punctuation. It may not contain a line break, an invisible or direction-changing character, a symbol, a vertical bar or a colon. It may not read like one of the app's own labels, such as "To yourself" or "Change", nor look the same as another payee's name, counting letters of different scripts that share a shape and the two ways to write an accented letter. A name stored before this rule stays readable, payable and removable. The app shows it in quotation marks after the word "Payee", with its hidden characters written out, and cuts a very long one.
+
 An address derived from the owner's own enrolled account cannot be enrolled as a payee. That covers every index on both chains from 0 to the highest used one plus 1,000, the widest window that can be set (§5.3), not only the window in force. The phone cannot recognise an own address further out than that. If one of a payee's addresses later comes within the derivation bounds, the phone checks and confirms no payment until the owner removes that payee. The payee book is never writable from the computer. A PSBT, a wallet label, a BIP 21 link opened on the computer or a clipboard value cannot add a payee. Every addition requires the phone's device unlock (biometric or PIN) and shows a **new payee** warning. Each new entry, and each address added to an existing entry, starts a cooling-off period of at least 24 hours. The owner may choose a longer one, never a shorter one, and there is no per-entry waiver. A payment to a payee in its cooling-off period gets the timed hold (§5.6): it is released no earlier than the end of that period, and enrolling a payee while a payment to it waits does not shorten the wait. So enrolling is never an instant way around the hold. Removing a payee takes effect at once and cancels any held payment to it. Its caps go with it: a payee added again has none until the owner sets them. What was approved to an address keeps counting towards the caps of any payee that has the address later (§5.2).
 
 The payee book and rules are stored encrypted under a key held in the phone's hardware keystore (Android Keystore, StrongBox where present; iOS Secure Enclave), with user authentication required for every write. This stops another app or a copied backup from quietly adding a payee. It does not stop malware with full control of the phone (§8).
@@ -187,7 +191,7 @@ The payment checks protect outgoing coins. A compromised computer can also show 
 1. The phone derives the lowest external address of the enrolled account that is unused (§5.3), is not reserved, has no known unconfirmed payment, has no public key on record (§4.6) and has not been given out before. It stays inside the receive window and within 20 addresses of the highest one with a confirmed payment, even if the owner has raised the window (§5.3), because other wallets commonly stop looking after 20 unused addresses.
 2. It records the address as given out in durable storage before it shows it, then shows the network, the full address in groups of four and a QR code. If no address is left within that limit, it offers the oldest given-out address that has not been paid, and says so. It never widens the window by itself.
 3. With a Trezor connected, the device shows the same address and the owner compares the two. With a QR signer, the app says how to show receive address N on the signer. Until the owner confirms the comparison, the screen says the address was not checked on the signer.
-4. The screen says when chain data was last synced. With no completed sync, or one more than 24 hours old, it warns that the address may already have been used.
+4. The screen says when chain data was last synced. With no completed sync, or one more than 24 hours old or from before the phone last started, it warns that the address may already have been used.
 
 The payer must get the address from the phone screen or its QR code. If the owner copies it to the computer, or sends it through an account the computer controls, the computer can replace it on the way, and Aegis cannot see that. The screen says so.
 
@@ -296,7 +300,7 @@ The window defaults to 20 on both chains (the receive gap limit and the change w
 
 ### 5.5 Chain state
 
-The checks need chain state in every mode, not only in Gate mode: the used indices that anchor the gap limit and change window, the tip height for the locktime rule, funding outputs when no `NON_WITNESS_UTXO` is supplied, and confirmations for rolling caps. The phone gets it from a chain source the owner chooses (§13 Q4), never from the wallet on the computer. Funding outputs from the chain source come as full previous transactions whose hash the phone checks against the previous txid, never as bare amounts. Where the source is not the owner's own node, block headers and inclusion proofs are checked too. Without a current chain source the phone works offline from the last synced state, refuses any check that needs fresher data (HOLD), and says how old its data is. A nonzero locktime or a block-based relative lock is checked against a tip synced within the last hour. Other checks accept a sync up to 24 hours old. Older data gives HOLD.
+The checks need chain state in every mode, not only in Gate mode: the used indices that anchor the gap limit and change window, the tip height for the locktime rule, funding outputs when no `NON_WITNESS_UTXO` is supplied, and confirmations for rolling caps. The phone gets it from a chain source the owner chooses (§13 Q4), never from the wallet on the computer. Funding outputs from the chain source come as full previous transactions whose hash the phone checks against the previous txid, never as bare amounts. Where the source is not the owner's own node, block headers and inclusion proofs are checked too. Without a current chain source the phone works offline from the last synced state, refuses any check that needs fresher data (HOLD), and says how old its data is. A nonzero locktime or a block-based relative lock is checked against a tip synced within the last hour. Other checks accept a sync up to 24 hours old. Older data gives HOLD. The age is the later of two: by the phone clock, and by the time since the phone started (§3.1), counted from the first request of the sync. So a phone clock that is set back, or was ahead during the sync, does not make old data look new. How long a phone was switched off is not known, so data from before its last start counts as older than 24 hours until the next sync.
 
 ### 5.6 Decision
 
@@ -366,6 +370,8 @@ The addresses in a report still link the owner's coins, and a P2TR address conta
 
 ### 8.1 Attackers considered
 
+This is the only current threat model of Aegis. The [promises](promises.md) say what must hold against these attackers, and which promises are broken today. Layer 1 and the repository have [a model of their own](../docs/threat-model.md).
+
 | Attacker | In scope? |
 | --- | --- |
 | Malware with full control of the computer, including the wallet app and the USB link | Yes. The main case. |
@@ -380,6 +386,10 @@ The addresses in a report still link the owner's coins, and a P2TR address conta
 | Someone who can derive private keys from public keys | No. The app shows which keys are exposed and helps the owner reduce that (§4.6). It makes no claim to stop such an attacker. |
 | An owner who decides to bypass the phone, or who plugs the Trezor into a computer | No. The signer can be fed directly (§3.1, §3.4). |
 | Theft of the seed backup | No. The backup check (§4.5) shows that a backup works, not that it is secret. |
+| A chain source that lies or does not answer | Yes. It can make Aegis wait or refuse, but must not get a payment approved (promise 8). |
+| An older copy of the app's own files, or a save that fails | Yes (promise 7). Restoring the whole phone to an earlier state is not detected. |
+| Someone who holds the unlocked phone | Partly. Changing payees, limits or the server and releasing a held payment need the owner's credential. Confirming a payment within the limits and cancelling one do not, and a signer is still needed to pay. |
+| A false or altered copy of the app | Partly. Anyone can rebuild the published APK and compare it (promise 11). Aegis cannot protect an owner who installs another app that looks like it. |
 
 ### 8.2 Claims, against a fully compromised computer
 

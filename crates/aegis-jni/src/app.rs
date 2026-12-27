@@ -18,16 +18,17 @@ use aegis_chain::exposure::{
 };
 use aegis_chain::payment::{build_payment, BuildError, Payment};
 use aegis_chain::wallet::Snapshot;
-use aegis_check::address::{address, decode_segwit, grouped, Network};
+use aegis_check::address::{address, grouped, Network};
 use aegis_check::backup::{compare, BackupError, Outcome, RecoveryCard};
 use aegis_check::bip32::{p2wpkh_script, Enrollment, Xpub};
 use aegis_check::intake::without_account_xpub;
+use aegis_check::payee::{shown, Destination, PayeeName};
 use aegis_check::psbt::{decode, non_witness_utxos, DecodeResult};
 use aegis_check::relay::rebuild_bytes;
 use aegis_qr::account::{base58check_encode, AccountProgress, AccountScanner, EnrolledAccount};
 use aegis_qr::bbqr::{is_bbqr, BbqrDecoder, BbqrError};
-use aegis_qr::bip21::{is_bip21, parse_bip21};
 use aegis_qr::descriptor::{kind_of, read_account, read_line, supported, Branches, DescriptorError};
+use aegis_qr::payee::{read_payee, read_request};
 use aegis_qr::ur::UrEncoder;
 use aegis_qr::MAX_MESSAGE_LEN;
 use aegis_check::rules::{
@@ -41,7 +42,7 @@ use aegis_check::state::{
 use aegis_check::summary::{summarize, Role, Summary};
 use aegis_check::timer::Timer;
 use aegis_check::time::Clocks;
-use aegis_check::tx::{parse_tx, sha256d, Tx};
+use aegis_check::tx::{parse_tx, Tx};
 use aegis_report::{build_psbt_report, build_signed_report, ChainTip, ReportError, ReportMeta, ReportScope};
 use aegis_trezor::Plan;
 use std::borrow::Cow;
@@ -114,6 +115,8 @@ pub struct App {
     /// median time past and the phone clock of its sync, so that a server's
     /// blocks from the future alone cannot push it past the present.
     pub latest_seen: u64,
+    /// Which start of the phone this is ([`App::sync_age`]).
+    boot: String,
     /// The account QR being scanned, for enrollment or the backup check, as
     /// far as it has been read.
     backup_scan: AccountScanner,
@@ -351,72 +354,6 @@ fn restored_accounts(a: &EnrolledAccount) -> R<Vec<Enrollment>> {
         .collect()
 }
 
-// ---------------------------------------------------------------- Addresses
-
-fn base58check_decode(s: &str) -> Option<Vec<u8>> {
-    const A: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-    let mut bytes: Vec<u8> = Vec::new();
-    for c in s.bytes() {
-        let mut carry = A.iter().position(|&x| x == c)? as u32;
-        for b in bytes.iter_mut() {
-            carry += (*b as u32) * 58;
-            *b = (carry & 0xff) as u8;
-            carry >>= 8;
-        }
-        while carry > 0 {
-            bytes.push((carry & 0xff) as u8);
-            carry >>= 8;
-        }
-    }
-    let zeros = s.bytes().take_while(|&c| c == b'1').count();
-    let mut raw = vec![0u8; zeros];
-    raw.extend(bytes.iter().rev());
-    if raw.len() < 5 {
-        return None;
-    }
-    let (body, check) = raw.split_at(raw.len() - 4);
-    (sha256d(body)[..4] == *check).then(|| body.to_vec())
-}
-
-/// The output script of an address on `network`, or an error the payee screen
-/// shows. The result must encode back to the same address (lower case for
-/// Bech32), so one script has one spelling.
-pub fn address_script(network: Network, addr: &str) -> R<Bytes> {
-    let a = addr.trim();
-    let a = a
-        .strip_prefix("bitcoin:")
-        .or_else(|| a.strip_prefix("BITCOIN:"))
-        .map(|r| r.split('?').next().unwrap_or(r))
-        .unwrap_or(a);
-    let lower = a.to_ascii_lowercase();
-    let bech32_like = lower.starts_with(network.hrp()) && lower[network.hrp().len()..].starts_with('1');
-    if bech32_like && a != lower && a != a.to_ascii_uppercase() {
-        return Err("Mixed-case address.".into());
-    }
-    let script = if let Some(s) = decode_segwit(network.hrp(), &lower) {
-        s
-    } else if let Some(body) = base58check_decode(a) {
-        let (pkh, sh) = if network == Network::Mainnet {
-            (0x00, 0x05)
-        } else {
-            (0x6f, 0xc4)
-        };
-        match body.as_slice() {
-            [v, h @ ..] if *v == pkh && h.len() == 20 => {
-                [&[0x76, 0xa9, 0x14][..], h, &[0x88, 0xac]].concat()
-            }
-            [v, h @ ..] if *v == sh && h.len() == 20 => [&[0xa9, 0x14][..], h, &[0x87]].concat(),
-            _ => return Err("This address is for another network or of an unknown type.".into()),
-        }
-    } else {
-        return Err("Not a valid address for this network.".into());
-    };
-    match address(network, &script) {
-        Some(back) if back == lower || back == a => Ok(script),
-        _ => Err("Not a valid address for this network.".into()),
-    }
-}
-
 // ---------------------------------------------------------------- App
 
 /// One decoded PSBT, or the decision and reason it failed to decode.
@@ -476,7 +413,7 @@ fn summary_json(s: &Summary, relay_error: Option<String>) -> Value {
                 Role::SelfOut(_) => "self",
                 Role::Unknown => "unknown",
             },
-            "name": match &o.role { Role::Payee(n) => Some(n.clone()), _ => None },
+            "name": match &o.role { Role::Payee(n) => Some(shown(n)), _ => None },
             "index": match &o.role { Role::Change(i) | Role::SelfOut(i) => Some(*i), _ => None },
             "sats": o.sats,
             "btc": o.btc,
@@ -506,7 +443,7 @@ fn brief(s: &Summary) -> Vec<BriefLine> {
         .iter()
         .filter_map(|o| {
             let name = match &o.role {
-                Role::Payee(n) => n.clone(),
+                Role::Payee(n) => shown(n),
                 Role::SelfOut(i) => format!("To yourself, receive address {i}"),
                 Role::Change(_) | Role::Unknown => return None,
             };
@@ -538,7 +475,7 @@ fn with_earlier(mut v: Value, st: &State, p: &Psbt, now: u64) -> Value {
         })
         .flat_map(|a| payees.iter().map(move |e| (a, e.name.as_str(), a.paid_to(e))))
         .filter(|(_, _, sats)| *sats > 0)
-        .map(|(a, name, sats)| json!({"name": name, "sats": sats, "confirmed_at": a.confirmed_at}))
+        .map(|(a, name, sats)| json!({"name": shown(name), "sats": sats, "confirmed_at": a.confirmed_at}))
         .collect();
     v
 }
@@ -607,6 +544,7 @@ impl App {
             public_keys,
             signed_nonces,
             latest_seen,
+            boot: String::new(),
             backup_scan: AccountScanner::new(),
             backup_text: BbqrDecoder::for_text(),
             saved,
@@ -615,10 +553,12 @@ impl App {
     }
 
     /// [`App::open`] with the phone's running timer: `uptime` is the seconds
-    /// since the phone started, sleep included. The app always opens this way.
-    /// Without it, as in tests of the clocks alone, no wait reads the timer.
-    pub fn open_at(config: Option<&[u8]>, ledger: Option<&[u8]>, uptime: u64) -> R<App> {
+    /// since the phone started, sleep included, and `boot` tells this start from
+    /// the others; empty if it is not known, and then the age of no sync is. The app always opens this way. Without it, as in tests of the
+    /// clocks alone, no wait and no age reads the timer.
+    pub fn open_at(config: Option<&[u8]>, ledger: Option<&[u8]>, uptime: u64, boot: &str) -> R<App> {
         let mut app = App::open(config, ledger)?;
+        app.boot = boot.into();
         app.state.timer.get_or_insert_with(|| Timer::new(uptime)).advance(uptime);
         Ok(app)
     }
@@ -770,7 +710,23 @@ impl App {
         } else if self.enroll.as_ref().is_some_and(|e| matches!(e.network, Network::Signet | Network::Testnet)) {
             return Err("The chain data was not synced for this account. Sync again.".into());
         }
+        // The phone clock can be set back, or have been ahead at the sync, and
+        // an old snapshot then looks new (§5.5). One of unknown age counts as
+        // older than a day, so that its history still serves.
+        if self.state.timer.is_some() {
+            let age = self.sync_age(&c).unwrap_or(DAY + 1);
+            c.chain.synced_at = c.chain.synced_at.min(now.saturating_sub(age));
+        }
         Ok(c)
+    }
+
+    /// The seconds since the sync began, on the phone's running time, which
+    /// nobody can set. `None` if the phone has started again since: how long it
+    /// was off is not known.
+    fn sync_age(&self, chain: &ChainInput) -> Option<u64> {
+        let (boot, began) = chain.began.as_ref()?;
+        let now = self.state.timer.as_ref()?.uptime;
+        (!boot.is_empty() && *boot == self.boot).then(|| now.checked_sub(*began))?
     }
 
     /// The chain data [`App::receive`] takes, from the app's snapshot or an
@@ -1033,6 +989,7 @@ impl App {
             v["conflicts"] = json!(self.conflicts(&p));
             v
         };
+        let intended = self.by_stored_name(intended);
         let typed = intended.clone();
         let ext = match self.external(chain, now, intended) {
             Ok(e) => e,
@@ -1205,28 +1162,21 @@ impl App {
     /// is a proposal: the owner still enters or confirms it.
     pub fn pay_request(&self, text: &str) -> Value {
         let read = || -> R<Value> {
-            let text = text.trim();
-            let (addr, sats) = if is_bip21(text) {
-                let r = parse_bip21(text).map_err(describe::request_error)?;
-                (r.address, r.amount_sats)
-            } else if text.contains(':') {
-                return Err("This is not a Bitcoin payment request.".into());
-            } else {
-                (text.to_string(), None)
-            };
-            let script = address_script(self.network(), &addr)?;
+            let r = read_request(self.network(), text).map_err(describe::request_error)?;
+            let (script, sats) = (r.to.script().to_vec(), r.sats);
             let Some(payee) = self.state.payees.iter().find(|e| e.addresses.iter().any(|a| a.script == script)) else {
                 return Ok(json!({
                     "result": "not_enrolled",
                     "error": "This address is not in your payee book. Add the payee first. A payment to a new payee waits at least 24 hours.",
-                    "address": address(self.network(), &script).map(|a| grouped(&a)),
+                    "address": r.to.grouped(),
                 }));
             };
             Ok(json!({
                 "result": "ok",
                 "payee": payee.name,
+                "shown": shown(&payee.name),
                 "script": hex(&script),
-                "address": address(self.network(), &script).map(|a| grouped(&a)),
+                "address": r.to.grouped(),
                 "sats": sats,
             }))
         };
@@ -1250,7 +1200,7 @@ impl App {
     /// "fee_rate": "<sat/vB>", "use_committed", "again"}`. Changes nothing.
     ///
     /// The answer is `{"result": "ok", "psbt", "intended"}`, to be checked like
-    /// a scanned one with that instruction; or `{"result": "already",
+    /// a scanned one with that instruction; or `{"result": "already", "shown",
     /// "payments"}` when an approval in force already pays the payee or the
     /// address this amount and `again` is not set, with `same` true only for
     /// one that is this payment; or `{"result": "error", "error",
@@ -1280,7 +1230,7 @@ impl App {
             return error("This address is not in your payee book.");
         };
         let this = [BriefLine {
-            name: intended.payee.clone(),
+            name: shown(&intended.payee),
             sats: intended.amount,
             address: address(self.network(), &script).map(|a| grouped(&a)).unwrap_or_default(),
         }];
@@ -1295,7 +1245,7 @@ impl App {
             for p in &mut already {
                 p["same"] = json!(p["brief"] == json!(brief_json(&this)));
             }
-            return json!({"result": "already", "payments": already});
+            return json!({"result": "already", "shown": shown(&intended.payee), "payments": already});
         }
         let (snapshot, account, st) = match self.for_builder(chain, now) {
             Ok(x) => x,
@@ -1418,6 +1368,18 @@ impl App {
             return v;
         }
         self.submit(sink, psbt, chain, now, intended, action)
+    }
+
+    /// A typed name in the form a new name is stored in, unless a payee has it as typed.
+    fn by_stored_name(&self, intended: Option<Intended>) -> Option<Intended> {
+        intended.map(|mut i| {
+            if !self.state.payees.iter().any(|e| e.name == i.payee) {
+                if let Ok(n) = PayeeName::read(&i.payee) {
+                    i.payee = n.into();
+                }
+            }
+            i
+        })
     }
 
     fn cancel_only(&self, txid: &Txid) -> bool {
@@ -1581,6 +1543,7 @@ impl App {
         if self.cancel_only(&p.txid) {
             return hold("Instruction unavailable. Cancel the held payment.");
         }
+        let intended = self.by_stored_name(intended);
         let ext = match self.external(chain, now, intended) {
             Ok(e) => e,
             Err(e) => return hold(&e),
@@ -1810,6 +1773,18 @@ impl App {
 
     // ------------------------------------------------------------ Payee book and rules
 
+    /// Read a scanned or typed payee address. The screen shows what this
+    /// returns, and [`App::add_payee`] takes `address` from it. Changes nothing.
+    pub fn read_payee(&self, text: &str, method: Method) -> Value {
+        match read_payee(self.network(), text, method) {
+            Ok(to) => {
+                let (first, last) = to.ends();
+                json!({"result": "ok", "address": to.address(), "grouped": to.grouped(), "first": first, "last": last})
+            }
+            Err(e) => json!({"result": "error", "error": describe::request_error(e)}),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add_payee<S: Sink>(
         &mut self,
@@ -1823,22 +1798,27 @@ impl App {
         highest_used: PerChain<Option<u32>>,
     ) -> Value {
         let n = self.network();
-        let (account, script) = match self.account(highest_used, Clocks::new(now, mtp)).and_then(|a| Ok((a, address_script(n, addr)?))) {
+        // Only the bare address, as `read_payee` returned it and the screen
+        // showed it: a link is refused here.
+        let read = || {
+            let account = self.account(highest_used, Clocks::new(now, mtp))?;
+            let to = Destination::read(n, addr).map_err(describe::address_error)?;
+            let name = PayeeName::read(name).map_err(describe::name_error)?;
+            let existing = self.state.payee_named(&name).map_err(|e| describe::name_like(&e.name))?;
+            Ok::<_, String>((account, to.script().to_vec(), existing.map(|e| e.cooling_off), name))
+        };
+        let (account, script, existing, name) = match read() {
             Ok(x) => x,
             Err(e) => return json!({"result": "error", "error": e}),
         };
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            return json!({"result": "error", "error": "Give the payee a name."});
-        }
         let extras = self.extras.clone();
-        let existing = self.state.payees.iter().find(|e| e.name == name).map(|e| e.cooling_off);
         // The cooling-off is the payee's, not the address's: a longer one typed
         // here would be dropped without a word.
         if let Some(hours) = existing.filter(|e| cooling_off > *e).map(|e| e / 3600) {
             return json!({"result": "error", "error": format!(
-                "{name} is already enrolled with a cooling-off of {hours} hours, which a new address uses too. \
-                 Enter {hours} hours, or use another name for a longer one."
+                "{} is already enrolled with a cooling-off of {hours} hours, which a new address uses too. \
+                 Enter {hours} hours, or use another name for a longer one.",
+                name.as_str()
             )});
         }
         // Beyond the window in force too: a later payment or a wider window
@@ -1849,7 +1829,7 @@ impl App {
         let clocks = Clocks::new(now, mtp);
         let r = self.with_store(sink, now.min(mtp), extras, |st, c| {
             if existing.is_some() {
-                st.add_address(c, &account, &name, script.clone(), method, clocks)
+                st.add_address(c, &account, name.as_str(), script.clone(), method, clocks)
             } else {
                 st.add_payee(c, &account, name.clone(), script.clone(), method, cooling_off, clocks)
             }
@@ -1937,6 +1917,7 @@ impl App {
         let mut path = path.iter().fold("m".to_string(), |s, i| format!("{s}/{}'", i - H));
         path.push_str(&format!("/0/{}", r.index));
         let synced_at = chain.map(|c| c.chain.synced_at).filter(|t| *t != 0);
+        let known = self.state.timer.is_none() || chain.is_some_and(|c| self.sync_age(c).is_some());
         json!({
             "result": "ok",
             "network": network_name(n),
@@ -1944,7 +1925,8 @@ impl App {
             "address": a,
             "address_grouped": grouped(&a),
             "given_before": r.given_before,
-            "synced_at": synced_at,
+            // No date to show if only a restart ago is known.
+            "synced_at": synced_at.filter(|_| known),
             "sync_note": describe::receive_sync_note(synced_at, now),
             "day_old_note": describe::DAY_OLD_SYNC,
             "given_before_note": r.given_before.then_some(describe::GIVEN_BEFORE_NOTE),
@@ -1985,9 +1967,16 @@ impl App {
             "timer": if st.waiting() { json!("wait") } else if st.counting() { json!("month") } else { Value::Null },
             "rules": codec::rules_json(&st.rules),
             "window": {"external": st.window.external, "internal": st.window.internal},
-            "pending": st.pending_from(clocks).into_iter().map(|(at, s)| json!({"at": at, "setting": codec::setting_json(s)})).collect::<Vec<_>>(),
+            "pending": st.pending_from(clocks).into_iter().map(|(at, s)| {
+                let mut setting = codec::setting_json(s);
+                if let Some(p) = setting["payee"].as_str().map(shown) {
+                    setting["shown"] = json!(p);
+                }
+                json!({"at": at, "setting": setting})
+            }).collect::<Vec<_>>(),
             "payees": st.payees.iter().map(|e| json!({
                 "name": e.name,
+                "shown": shown(&e.name),
                 "cooling_off": e.cooling_off,
                 "cap": e.cap, "day_cap": e.day_cap, "month_cap": e.month_cap,
                 "addresses": e.addresses.iter().map(|a| json!({

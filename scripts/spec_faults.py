@@ -97,6 +97,8 @@ def lake(package: Path, *args: str) -> tuple[bool, str]:
         raise Unclear(f"{command}: {died[0]}")
     if process.returncode and args[0] == "build" and not re.search(r"error: \S+\.lean:\d+:", log):
         raise Unclear(f"{command}: {(re.findall('error: (.*)', log) or ['no Lean error'])[0]}")
+    if process.returncode and args[0] == "exe" and re.search(r"^error: ", log, re.M):
+        raise Unclear(f"{command}: {re.findall('^error: (.*)', log, re.M)[0]}")
     return process.returncode == 0, out if args[0] == "exe" else log
 
 

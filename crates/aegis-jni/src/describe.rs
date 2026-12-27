@@ -6,6 +6,7 @@ use aegis_chain::payment::{BuildError, MoveError};
 use aegis_check::address::{address, grouped, Network};
 use aegis_check::backup::{path_text, Difference};
 use aegis_check::bip32::Enrollment;
+use aegis_check::payee::{shown, AddressError, NameError, PayeeName, MAX_NAME};
 use aegis_check::psbt::Malformed;
 use aegis_check::rules::{Decision, Finding, OutPoint, ScriptKind, DAY};
 use aegis_check::signed::{Earlier, SignedFinding};
@@ -32,7 +33,7 @@ pub const NO_RECEIVE_ADDRESS: &str = "There is no receive address to show. For e
 pub const NO_RECEIVE_WINDOW: &str = "There is no receive address to show, because the receive window is 0.";
 
 /// Also for an address still on screen a day after its sync.
-pub const DAY_OLD_SYNC: &str = "The last sync was more than 24 hours ago. This address may already have been used.";
+pub const DAY_OLD_SYNC: &str = "The last sync was more than 24 hours ago, or before the phone last started. This address may already have been used.";
 
 /// The warning when chain data is missing or more than 24 hours old (§4.4). A
 /// sync dated after `now` has no known age, so it warns too.
@@ -63,6 +64,7 @@ fn addr(n: Network, script: &[u8]) -> String {
 /// A payee with one of the owner's own addresses (§4.2). Nothing is checked
 /// until it is removed.
 pub fn own_payee(name: &str) -> String {
+    let name = shown(name);
     format!(
         "The payee \u{201c}{name}\u{201d} has an address of your own wallet. Aegis would show money sent there as paid to someone else, so it checks no payment while that payee is there. Remove the payee first."
     )
@@ -71,8 +73,8 @@ pub fn own_payee(name: &str) -> String {
 pub fn finding(f: &Finding, n: Network) -> String {
     use Finding::*;
     match f {
-        IntendedOutputCount(p) => format!("Expected one payment to {p}."),
-        IntendedScriptMismatch(p) => format!("Destination differs from the request for {p}."),
+        IntendedOutputCount(p) => format!("Expected one payment to {}.", shown(p)),
+        IntendedScriptMismatch(p) => format!("Destination differs from the request for {}.", shown(p)),
         HoldNotReleased => "The payment is still on hold.".into(),
         UnsupportedAccount => "This account type is not supported yet.".into(),
         UnsupportedPsbtVersion => "This PSBT version is not supported.".into(),
@@ -98,11 +100,11 @@ pub fn finding(f: &Finding, n: Network) -> String {
         UnknownOutput(s) => format!("Unknown recipient {}: not in your payee book and not your change.", addr(n, s)),
         SelfInPayment(s) => format!("Output {} returns money to a receive address inside a payment.", addr(n, s)),
         SplitChange => "The change is split over more than one output.".into(),
-        PayeeCoolingOff(p) => format!("{p} is a new payee in the cooling-off period."),
+        PayeeCoolingOff(p) => format!("{} is a new payee in the cooling-off period.", shown(p)),
         AmountOutOfRange => "An amount is out of range.".into(),
         OutputsExceedInputs => "The outputs are larger than the inputs.".into(),
         FeeOverCap { fee, cap } => format!("The fee of {fee} sats is above your cap of {cap} sats."),
-        PayeeCapExceeded(p) => format!("The amount to {p} is above that payee's per-payment cap."),
+        PayeeCapExceeded(p) => format!("The amount to {} is above that payee's per-payment cap.", shown(p)),
         PaymentCapExceeded(a) => format!("The total of {a} sats is above your per-payment cap."),
         DayCapExceeded(a) => format!("This payment brings the last 24 hours to {a} sats, above your daily cap."),
         MonthCapExceeded(a) => format!("This payment brings the last 30 days to {a} sats, above your 30-day cap."),
@@ -112,10 +114,10 @@ pub fn finding(f: &Finding, n: Network) -> String {
         RelativeLockAge(o) => format!("The relative lock on input {} cannot be checked against a fresh tip.", op(o)),
         RbfNotAllowed => "The transaction signals replace-by-fee, which you turned off.".into(),
         DustOutput(s) => format!("Output {} is below the dust limit.", addr(n, s)),
-        IntendedAmountMismatch(p) => format!("The amount to {p} is not the amount you entered."),
+        IntendedAmountMismatch(p) => format!("The amount to {} is not the amount you entered.", shown(p)),
         UnintendedPayee(s) => format!("Output {} is not the payee you entered.", addr(n, s)),
-        PayeeDayCapExceeded(p) => format!("Payments to {p} in the last 24 hours are above that payee's daily cap."),
-        PayeeMonthCapExceeded(p) => format!("Payments to {p} in the last 30 days are above that payee's 30-day cap."),
+        PayeeDayCapExceeded(p) => format!("Payments to {} in the last 24 hours are above that payee's daily cap.", shown(p)),
+        PayeeMonthCapExceeded(p) => format!("Payments to {} in the last 30 days are above that payee's 30-day cap.", shown(p)),
     }
 }
 
@@ -306,16 +308,51 @@ pub fn earlier(e: Option<Earlier>, old: bool) -> String {
     s
 }
 
-/// Why a scanned payment request cannot be used.
-pub(crate) fn request_error(e: aegis_qr::bip21::Bip21Error) -> &'static str {
+/// Why a scanned or typed address or payment request cannot be used.
+pub(crate) fn request_error(e: aegis_qr::payee::RequestError) -> &'static str {
     use aegis_qr::bip21::Bip21Error::*;
+    use aegis_qr::payee::RequestError::*;
     match e {
-        UnsupportedRequiredParam => "The request needs something Aegis does not support.",
-        DuplicateParam => "The request has more than one amount, or repeats another field.",
-        InvalidAmount | ZeroAmount | AmountOutOfRange => "The request's amount cannot be read.",
-        EmptyOrInvalidAddress => "Not a valid address in the request.",
-        Size | Syntax | PercentEncoding => "This payment request cannot be read.",
+        Address(e) => address_error(e),
+        OtherLink => "This is not a Bitcoin payment request.",
+        TypedLink => "Type only the address, not a link.",
+        Link(UnsupportedRequiredParam) => "The request needs something Aegis does not support.",
+        Link(DuplicateParam) => "The request has more than one amount, or repeats another field.",
+        Link(InvalidAmount | ZeroAmount | AmountOutOfRange) => "The request's amount cannot be read.",
+        Link(EmptyOrInvalidAddress) => "Not a valid address in the request.",
+        Link(Size | Syntax | PercentEncoding) => "This payment request cannot be read.",
     }
+}
+
+pub(crate) fn address_error(e: AddressError) -> &'static str {
+    match e {
+        AddressError::MixedCase => "Mixed-case address.",
+        AddressError::Invalid => "Not a valid address for this network.",
+    }
+}
+
+/// Why a payee name is refused.
+pub(crate) fn name_error(e: NameError) -> String {
+    match e {
+        NameError::Empty => "Give the payee a name.".into(),
+        NameError::TooLong => format!("A payee name can have at most {MAX_NAME} characters."),
+        NameError::Label => "This name reads like a word of the app itself. Choose another name.".into(),
+        NameError::Character(c) if c.is_ascii_graphic() => format!("A payee name cannot hold \u{201c}{c}\u{201d}."),
+        NameError::Character(c) => format!(
+            "A payee name can hold letters, digits, spaces and plain punctuation. It has the character U+{:04X}, which is not one of these.",
+            c as u32
+        ),
+    }
+}
+
+/// A new name that could be taken for the payee `other`.
+pub(crate) fn name_like(other: &str) -> String {
+    // A name from before the rule cannot be entered again.
+    let same = match PayeeName::read(other).is_ok_and(|n| n.as_str() == other) {
+        true => "Enter that name exactly to add an address to that payee",
+        false => "Remove that payee first",
+    };
+    format!("This name looks like your payee {}. {same}, or choose a name that looks different.", shown(other))
 }
 
 /// `t` as "25 December 2026, 08:10 UTC". Later than the year 9999 reads as its end.
@@ -378,5 +415,28 @@ mod tests {
         ] {
             assert_eq!(utc(t), d);
         }
+    }
+
+    /// A name from before the rule for names, in each text that can hold one.
+    #[test]
+    fn no_text_holds_a_name_as_it_was_stored() {
+        use super::*;
+        let old = || "To yourself\nPaid".to_string();
+        let texts = [
+            Finding::PayeeCoolingOff(old()),
+            Finding::PayeeCapExceeded(old()),
+            Finding::PayeeDayCapExceeded(old()),
+            Finding::PayeeMonthCapExceeded(old()),
+            Finding::IntendedAmountMismatch(old()),
+            Finding::IntendedOutputCount(old()),
+            Finding::IntendedScriptMismatch(old()),
+        ]
+        .map(|f| finding(&f, Network::Mainnet));
+        for t in texts.into_iter().chain([own_payee(&old()), name_like(&old())]) {
+            assert!(t.contains("Payee \"To yourself\\u{a}Paid\""), "{t}");
+        }
+        assert!(name_like("Shop: main").contains("Remove that payee first"));
+        assert!(name_like("Rene\u{301}").contains("Remove that payee first"));
+        assert!(name_like("Shop").contains("Enter that name exactly"));
     }
 }

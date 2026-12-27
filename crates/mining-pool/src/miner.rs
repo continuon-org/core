@@ -26,6 +26,9 @@ use std::time::{Duration, Instant};
 /// the local network blocks come so fast that an honest pool's jobs are often behind for a moment.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// Other blocks come too fast for the pool, or somebody holds its jobs back.
+pub const NOT_ON_TIP: &str = "the pool's jobs are too often not on the tip of your node";
+
 /// Between two questions for a better job.
 const PAUSE: Duration = Duration::from_millis(5);
 
@@ -246,7 +249,7 @@ impl Miner {
             self.idle += asked.elapsed();
             let run = self.started.map_or(Duration::ZERO, |at| at.elapsed());
             if self.idle > PATIENCE + run / 2 {
-                return Err("the pool's jobs are too often not on the tip of your node".into());
+                return Err(NOT_ON_TIP.into());
             }
         }
     }

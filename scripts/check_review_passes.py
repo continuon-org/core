@@ -43,8 +43,8 @@ G1_GLOBS = [
     # of a spec. AxiomCheck.lean stays editable, because Axioms.lean requires every locked theorem in it.
     "lean/*Spec.lean", "lean/*/Axioms.lean", "lean/*/lakefile.*", "lean/*/lake-manifest.json",
     "lean/*/lean-toolchain",
-    # MonetarySpec imports these, and a definition or instance here can change what its 21M cap
-    # statements say. scripts/lean_check.py fails if a locked module imports an unlocked one.
+    # Shared definitions for specs. In a file that a spec imports, a definition or instance can
+    # change what the spec's statements say. scripts/lean_check.py fails if a locked module imports an unlocked one.
     "lean/CoreLemmas/CoreLemmas.lean", "lean/CoreLemmas/CoreLemmas/Basic.lean",
     # The proofs about the Rust rule code (#528), with the scripts that compare the translation and
     # pin its tools.
@@ -65,6 +65,9 @@ AEGIS_GATE_GLOBS = [
     "aegis/android/apk-surface.txt", "aegis/android/accepted-findings.json", "aegis/android/security-review.json",
     "aegis/android/make-candidate.sh", "aegis/android/mobsf.sh", "aegis/android/shipped-crates.sh",
     "aegis/android/network-test/*",
+    # What decides which code and libraries go into the app, and with which tools.
+    "aegis/android/app/build.gradle.kts", "aegis/android/build.sh", "aegis/android/gradle.sh", "aegis/android/build.gradle.kts",
+    "aegis/android/settings.gradle.kts", "aegis/android/gradle.properties", "aegis/android/gradle/verification-metadata.xml", "aegis/android/release-toolchain.env",
 ]
 
 # Paths that put a PR in the §1.7 multi-pass category, besides every G1-locked path except the ledger.

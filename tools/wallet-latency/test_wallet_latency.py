@@ -3,7 +3,7 @@
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, run
 from tempfile import TemporaryDirectory
 
 from delivery import Route, summarize
@@ -11,8 +11,13 @@ from receipt import Observation
 from wallet_latency import Coin, Payment, make_key, output, owner, receive, send, u32
 from concurrent.futures import ThreadPoolExecutor
 
+# The two tests that sign for real need OpenSSL 3.5 or later, which CI has.
+SIGNS = "SLH-DSA-SHA2-128s" in run(["openssl", "list", "-signature-algorithms"], capture_output=True, text=True).stdout
+needs_slh_dsa = unittest.skipUnless(SIGNS, "this OpenSSL has no SLH-DSA")
+
 
 class TestPayment(unittest.TestCase):
+    @needs_slh_dsa
     def test_parallel_inputs_share_key(self):
         with TemporaryDirectory() as tmp, ThreadPoolExecutor(2) as pool:
             root = Path(tmp)
@@ -36,6 +41,7 @@ class TestPayment(unittest.TestCase):
         with self.assertRaises(ValueError):
             Coin(bytes(32), 10000, bytes(32))
 
+    @needs_slh_dsa
     def test_actual_payment_and_mismatch(self):
         with TemporaryDirectory() as tmp, ThreadPoolExecutor(2) as pool:
             root = Path(tmp)

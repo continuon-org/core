@@ -114,7 +114,7 @@ fun main() {
     check(JSONObject(Native.appView(0L, 1_800_000_000, 1_800_000_000)).getString("result") == "error", "closed app handle is an error")
     check(Native.urEncoderNew(ByteArray(4 * 1024 * 1024), 250) == 0L, "PSBT over the transport limit gives no encoder")
 
-    val h = Native.appOpen(null, null, 1_000)
+    val h = Native.appOpen(null, null, 1_000, "one")
     check(h != 0L, "appOpen fresh")
     val desc = "wpkh([73c5da0a/84h/1h/0h]tpubDC8msFGeGuwnKG9Upg7DM2b4DaRqg3CUZa5g8v2SRQ6K4NSkxUgd7HsL2XVWbVm39yBA4LAxysQAm397zwQSQoQgewGiYZqrA9DsP4zbQ1M)"
     val noAuth = Mem(false)
@@ -123,9 +123,16 @@ fun main() {
     check(JSONObject(Native.appEnroll(h, auth, MAINNET, "mainnet", 1_800_000_000)).getString("result") == "error" && auth.last == null, "mainnet refused")
     check(JSONObject(Native.appEnroll(h, auth, desc, "regtest", 1_800_000_000)).getString("result") == "ok", "enroll with auth")
     check(auth.last!!.second, "config flagged changed")
-    val chain = """{"tip":200,"mtp":1800000000,"synced_at":1800000000,"highest_used":{"external":null,"internal":null},"used":[],"utxos":[],"confirmations":[],"txs":[]}"""
+    val chain = """{"tip":200,"mtp":1800000000,"synced_at":1800000000,"began":{"boot":"one","uptime":1000},"highest_used":{"external":null,"internal":null},"used":[],"utxos":[],"confirmations":[],"txs":[]}"""
     check(Native.freshChain(chain, 1_800_003_600) && !Native.freshChain(chain, 1_800_003_601), "fresh chain boundary")
     check(!Native.freshChain("{}", 1_800_000_000), "incomplete chain refused")
+    // F-02: a link's own text is neither shown nor saved.
+    val link = "bitcoin:bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080?x=12345678"
+    val read = JSONObject(Native.appReadPayee(h, link, "scanned"))
+    check(read.getString("address") == "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080" && read.getString("last") == "7kygt080", "a scanned link reads as its address: $read")
+    check(JSONObject(Native.appReadPayee(h, link, "typed")).getString("result") == "error", "a typed link is refused")
+    check(JSONObject(Native.appAddPayee(h, auth, "Alice", link, "scanned", 86400, 1_800_000_000, chain)).getString("result") == "error", "a link is not saved")
+    check(JSONObject(Native.appAddPayee(h, auth, "Alice\nBob", read.getString("address"), "scanned", 86400, 1_800_000_000, chain)).getString("result") == "error", "a name with a line break is refused")
     val r = JSONObject(Native.appAddPayee(h, Mem(true, boom = true), "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, 1_800_000_000, chain))
     check(r.getString("result") == "error", "throwing sink is an error, no crash: $r")
     val added = JSONObject(Native.appAddPayee(h, auth, "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, 1_800_000_000, chain))
@@ -148,6 +155,40 @@ fun main() {
     check(JSONObject(Native.appSetRule(h, noAuth, rule, 1_800_000_000, chain, true)).getString("result") == "error", "rule change refused without auth")
     check(JSONObject(Native.appSetRule(h, auth, rule, 1_800_000_000, chain, true)).getString("result") == "ok", "rule change with auth")
     check(JSONObject(Native.appSetRule(h, auth, "{\"kind\":\"nope\"}", 1_800_000_000, chain, true)).getString("result") == "error", "unknown rule is an error")
+    // A clock before 1970 decides nothing, and stops neither the home screen nor a cancel (#686, F-23).
+    val unset = "The phone clock is not set."
+    val at = 1_800_000_000L
+    check(JSONObject(Native.appSetRule(h, auth, """{"kind":"payment_cap","value":2000000000000}""", at, chain, true)).getLong("effective_at") > at, "a loosening waits")
+    for (t in listOf(-1L, Long.MIN_VALUE)) {
+        check(JSONObject(Native.appView(h, t, at + 10 * 86_400)).getJSONArray("pending").length() == 1, "a loosening still waits at clock $t")
+        check(JSONObject(Native.appCheck(h, psbt, chain, t, "")).toString() == """{"decision":"HOLD","findings":["$unset"]}""", "no check at clock $t")
+        check(JSONObject(Native.appConfirm(h, auth, psbt, chain, t, "", "MATCH")).getString("error") == unset, "no confirm at clock $t")
+        check(JSONObject(Native.appRelease(h, auth, "00".repeat(32), chain, t)).getString("error") == unset, "no release at clock $t")
+        check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, t, chain)).getString("error") == unset, "no payee at clock $t")
+        check(JSONObject(Native.appSetRule(h, auth, rule, t, chain, true)).getString("error") == unset, "no rule at clock $t")
+        check(Native.appLoosens(h, rule, t, chain) && !Native.freshChain(chain, t), "nothing is fresh at clock $t")
+        val f = JSONObject(Native.appBackupFrame(h, auth, desc, t))
+        check(f.getString("state") == "error" && f.getString("error") == unset, "no backup check at clock $t")
+        val id = "00".repeat(32)
+        val trezor = Native.trezorNew()
+        for ((what, answer) in listOf(
+            "appEnroll" to Native.appEnroll(h, auth, desc, "regtest", t),
+            "appRedisplay" to Native.appRedisplay(h, auth, id, chain, t),
+            "appObserve" to Native.appObserve(h, auth, chain, t),
+            "appReceive" to Native.appReceive(h, auth, chain, t),
+            "appExposure" to Native.appExposure(h, chain, t),
+            "appBuild" to Native.appBuild(h, "{}", chain, t),
+            "trezorSign" to Native.trezorSign(trezor, h, auth, id, chain, t),
+            "trezorSave" to Native.trezorSave(trezor, h, auth, t),
+        )) check(JSONObject(answer).getString("error") == unset, "$what refuses clock $t")
+        Native.trezorFree(trezor)
+        for (answer in listOf(Native.appReview(h, id, chain, t), Native.appCheckSigned(h, auth, id, psbt, chain, t)))
+            check(JSONObject(answer).getJSONArray("findings").getString(0) == unset, "no review of a payment at clock $t")
+        check(JSONObject(Native.appRemovePayee(h, auth, "Nobody", t)).getString("error") != unset, "removing a payee reads no clock")
+        check(JSONObject(Native.appCancel(h, auth, "00".repeat(32), t)).getString("error") != unset, "a cancel reads no clock")
+        check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", t, at, chain)).getString("error").contains("cooling-off"), "no cooling-off of $t")
+    }
+    check(JSONObject(Native.appSetRule(h, auth, rule, at, chain, true)).getString("result") == "ok", "the loosening is taken back")
     // The Receive screen: works without a sync, and each call takes the next address.
     check(JSONObject(Native.appReceive(h, Mem(false, boom = true), "", 1_800_000_000)).getString("result") == "error", "an unsaved receive address is an error")
     val first = JSONObject(Native.appReceive(h, auth, "", 1_800_000_000))
@@ -174,13 +215,16 @@ fun main() {
     check(Native.appTick(h, 5_000) && !Native.appTick(h, -1) && !Native.appTick(0, 5_000), "the timer moves on")
     check(JSONObject(Native.appSaveTimer(h, auth)).getBoolean("saved") && JSONObject(String(auth.last!!.third)).getJSONObject("timer").getLong("count") == 4_000L, "the timer is saved")
     Native.appFree(h)
-    val h2 = Native.appOpen(auth.last!!.first, auth.last!!.third, 5_000)
+    val h2 = Native.appOpen(auth.last!!.first, auth.last!!.third, 5_000, "one")
     check(h2 != 0L && JSONObject(Native.appView(h2, 1_800_000_000, 1_800_000_000)).getJSONArray("payees").length() == 1, "reopen from written bytes")
     check(JSONObject(Native.appRemovePayee(h2, noAuth, "Alice", 1_800_000_000)).getString("result") == "error", "remove payee refused without auth")
     check(JSONObject(Native.appRemovePayee(h2, auth, "Alice", 1_800_000_000)).getString("result") == "ok", "remove payee with auth")
     check(JSONObject(Native.appView(h2, 1_800_000_000, 1_800_000_000)).getJSONArray("payees").length() == 0, "view shows payee removed")
     Native.appFree(h2)
-    check(Native.appOpen("{\"v\":9}".toByteArray(), null, 1_000) == 0L && Native.lastError().isNotEmpty(), "bad config refused: ${Native.lastError()}")
+    for (t in listOf(-1L, Long.MIN_VALUE)) {
+        check(Native.appOpen(auth.last!!.first, auth.last!!.third, t, "one") == 0L && Native.lastError().contains("running time"), "a running time of $t is refused")
+    }
+    check(Native.appOpen("{\"v\":9}".toByteArray(), null, 1_000, "one") == 0L && Native.lastError().isNotEmpty(), "bad config refused: ${Native.lastError()}")
     trezorSmoke()
     syncSmoke()
     println("ALL OK")

@@ -34,3 +34,24 @@ import MonetaryInvariants
 #print axioms JointSpend.retained_floor
 #print axioms JointSpend.handover_cases
 #print axioms JointSpend.overlapping_inputs
+-- A wrong candidate fails each locked statement (required by Axioms.lean, L-261216-qzii)
+#print axioms MonetaryInvariants.inequality_fails_conservation
+#print axioms MonetaryInvariants.late_check_fails_supply_cap
+#print axioms MonetaryInvariants.history_only_fails_no_double_spend
+#print axioms MonetaryInvariants.batch_only_fails_no_double_spend
+#print axioms MonetaryInvariants.early_schedule_fails_genesis_zero
+#print axioms MonetaryInvariants.rounding_up_fails_strict_cap
+#print axioms MonetaryInvariants.u64_product_fails_monotone
+#print axioms MonetaryInvariants.skipped_block_fails_telescopes
+#print axioms MonetaryInvariants.total_supply_fails_almost_antitone
+#print axioms MonetaryInvariants.short_year_fails_dyadic
+#print axioms MonetaryInvariants.late_schedule_fails_u64_plateau
+#print axioms MonetaryInvariants.late_schedule_fails_final_plateau
+#print axioms MonetaryInvariants.offset_schedule_fails_quotient_check
+#print axioms MonetaryInvariants.u64_cap_fails_intermediate_width
+#print axioms JointSpend.no_fees_fails_maximum
+#print axioms JointSpend.no_fees_fails_budget
+#print axioms JointSpend.no_fees_fails_retained
+#print axioms MonetaryInvariants.no_direction_fails_completeness
+#print axioms MonetaryInvariants.collision_resistant_exists
+#print axioms MonetaryInvariants.accept_all_fails_binding

@@ -36,26 +36,35 @@ def maximum (spent : List Nat) : List Offer → Nat
       max skip (o.price + o.fee + maximum (spent ++ inputs o) rest)
     else skip
 
-/-- Show both directions. An upper bound alone could overstate exposure. -/
-def MaximumStmt : Prop :=
+/-- `most` is the exact maximum: an upper bound that some selection attains. -/
+def MaximumFor (most : List Nat → List Offer → Nat) : Prop :=
   ∀ (spent : List Nat) (menu : List Offer), spent.Nodup →
-    (∀ picked, Feasible spent menu picked → debit picked ≤ maximum spent menu) ∧
-    (∃ picked, Feasible spent menu picked ∧ debit picked = maximum spent menu)
+    (∀ picked, Feasible spent menu picked → debit picked ≤ most spent menu) ∧
+    (∃ picked, Feasible spent menu picked ∧ debit picked = most spent menu)
+
+/-- Show both directions. An upper bound alone could overstate exposure. -/
+def MaximumStmt : Prop := MaximumFor maximum
+
+/-- Checking `most` against the limit is the same as checking every selection. -/
+def BudgetFor (most : List Nat → List Offer → Nat) : Prop :=
+  ∀ (paid limit : Nat) (spent : List Nat) (old replacement : List Offer), spent.Nodup →
+    (paid + most spent (old ++ replacement) ≤ limit ↔
+      ∀ picked, Feasible spent (old ++ replacement) picked → paid + debit picked ≤ limit)
 
 /-- Paid includes fees already spent from this budget. The input IDs in spent
     cover settlements which consume original outputs in the catalogue. -/
-def BudgetStmt : Prop :=
-  ∀ (paid limit : Nat) (spent : List Nat) (old replacement : List Offer), spent.Nodup →
-    (paid + maximum spent (old ++ replacement) ≤ limit ↔
-      ∀ picked, Feasible spent (old ++ replacement) picked → paid + debit picked ≤ limit)
+def BudgetStmt : Prop := BudgetFor maximum
+
+/-- The floor computed from `most` holds and is attained. -/
+def RetainedFor (most : List Nat → List Offer → Nat) : Prop :=
+  ∀ (reserve paid : Nat) (spent : List Nat) (menu : List Offer), spent.Nodup →
+    paid + most spent menu ≤ reserve →
+    let floor := reserve - (paid + most spent menu)
+    (∀ picked, Feasible spent menu picked → floor + paid + debit picked ≤ reserve) ∧
+    (∃ picked, Feasible spent menu picked ∧ floor + paid + debit picked = reserve)
 
 /-- For a funded catalogue the calculated floor is attainable. Requiring it
     to be funded prevents a negative balance being truncated to zero. -/
-def RetainedStmt : Prop :=
-  ∀ (reserve paid : Nat) (spent : List Nat) (menu : List Offer), spent.Nodup →
-    paid + maximum spent menu ≤ reserve →
-    let floor := reserve - (paid + maximum spent menu)
-    (∀ picked, Feasible spent menu picked → floor + paid + debit picked ≤ reserve) ∧
-    (∃ picked, Feasible spent menu picked ∧ floor + paid + debit picked = reserve)
+def RetainedStmt : Prop := RetainedFor maximum
 
 end JointSpend

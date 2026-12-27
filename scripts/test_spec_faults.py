@@ -136,6 +136,8 @@ class RunnerTests(unittest.TestCase):
         for cause, code in {
             # `lake exe` reports a killed exporter as 128 + the signal, not as a signal.
             "exit code 137": "if verb == 'exe': sys.exit(137)",
+            # The exporters' own checks print no such line; lake does when it cannot start one.
+            "could not start": "if verb == 'exe': sys.exit('error: could not start')",
             "exit code -9": "if target == 'Toy.ToyProofs': os.kill(os.getpid(), 9)",
             "exited with code 137": "if target == 'Toy.ToyProofs': "
                                     "sys.exit('error: Toy/ToyProofs.lean:3:2: x\\nerror: Lean exited with code 137')",
