@@ -1,0 +1,13 @@
+{
+  "id": "L-261227-2dvv",
+  "date": "2026-12-27",
+  "origin": "Review of every step that decides whether something passes, 2026-12-26",
+  "mistake": "One line in a Cargo.toml could switch off the tests of a crate, or the overflow checks that they rely on, and the Rust tests still passed.",
+  "rule": "No Cargo.toml switches off the search for tests, a target's tests or harness, overflow checks or debug assertions, and no test target names features or a path.",
+  "checks": [
+    "scripts/repo_lint.py",
+    "scripts/test_repo_lint.py"
+  ],
+  "coverage": "one",
+  "gap": "The rule reads the manifests only. A deleted test, a library or program that is read from another path or needs a feature, #[ignore], a cfg that is never set and a weaker assertion are left to the reviews."
+}
