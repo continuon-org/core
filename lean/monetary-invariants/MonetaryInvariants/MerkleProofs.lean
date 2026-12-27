@@ -99,4 +99,34 @@ theorem merkle_binding_soundness : MerkleBindingSoundnessStmt := by
   have hEq2 : computeRoot H v2 p2 = root := of_decide_eq_true hV2
   exact computeRoot_binding H hCR p1 p2 v1 v2 hDirs (hEq1.trans hEq2.symm)
 
+/-! ## Refutations (L-261216-qzii) -/
+
+/-- A verifier that always hashes the current node on the left. -/
+theorem no_direction_fails_completeness :
+    ¬ MerkleCompletenessFor (fun H leaf proof root =>
+      decide (proof.foldl (fun cur step => H cur step.2) leaf = root)) := by
+  intro h
+  exact absurd (h (fun a b => 2 * a + b) (.node (.leaf 0) (.leaf 1)) [.right] 1 [(.right, 0)]
+    (by decide)) (by decide)
+
+/-- `CollisionResistant` is satisfiable, so the binding statement is not vacuous. -/
+theorem collision_resistant_exists : CollisionResistant (fun a b => (a + b) * (a + b) + a) := by
+  intro a b c d h
+  simp only at h
+  have hs : a + b = c + d := by
+    rcases Nat.lt_trichotomy (a + b) (c + d) with hlt | heq | hlt
+    · have := Nat.mul_le_mul (Nat.succ_le_of_lt hlt) (Nat.succ_le_of_lt hlt)
+      simp only [Nat.succ_eq_add_one, Nat.add_mul, Nat.mul_add] at this h
+      omega
+    · exact heq
+    · have := Nat.mul_le_mul (Nat.succ_le_of_lt hlt) (Nat.succ_le_of_lt hlt)
+      simp only [Nat.succ_eq_add_one, Nat.add_mul, Nat.mul_add] at this h
+      omega
+  rw [hs] at h
+  omega
+
+theorem accept_all_fails_binding : ¬ MerkleBindingSoundnessFor (fun _ _ _ _ => true) := by
+  intro h
+  exact absurd (h _ 0 1 [] [] 0 collision_resistant_exists rfl rfl rfl) (by decide)
+
 end MonetaryInvariants

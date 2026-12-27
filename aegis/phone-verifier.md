@@ -170,6 +170,10 @@ A payee address is enrolled only through a channel the computer does not control
 - typing it on the phone, followed by an out-of-band confirmation of the first and last eight characters with the payee;
 - importing a signed address list from a payee who publishes one (later; needs a key-distribution story).
 
+**Reading the address.** One reader in the Rust core takes the address from what was scanned or typed, for the app and the command line alike. A scan may hold a bare address or a `bitcoin:` link; typed text must be a bare address and nothing else. The phone shows the whole address and its first and last eight characters as the reader returns them, written from the output script, never from the text it was given. The address enrolled is the one shown.
+
+**Names.** A new payee's name has at most 40 characters: letters, digits, spaces and plain punctuation. It may not contain a line break, an invisible or direction-changing character, a symbol, a vertical bar or a colon. It may not read like one of the app's own labels, such as "To yourself" or "Change", nor look the same as another payee's name, counting letters of different scripts that share a shape and the two ways to write an accented letter. A name stored before this rule stays readable, payable and removable. The app shows it in quotation marks after the word "Payee", with its hidden characters written out, and cuts a very long one.
+
 An address derived from the owner's own enrolled account cannot be enrolled as a payee. That covers every index on both chains from 0 to the highest used one plus 1,000, the widest window that can be set (§5.3), not only the window in force. The phone cannot recognise an own address further out than that. If one of a payee's addresses later comes within the derivation bounds, the phone checks and confirms no payment until the owner removes that payee. The payee book is never writable from the computer. A PSBT, a wallet label, a BIP 21 link opened on the computer or a clipboard value cannot add a payee. Every addition requires the phone's device unlock (biometric or PIN) and shows a **new payee** warning. Each new entry, and each address added to an existing entry, starts a cooling-off period of at least 24 hours. The owner may choose a longer one, never a shorter one, and there is no per-entry waiver. A payment to a payee in its cooling-off period gets the timed hold (§5.6): it is released no earlier than the end of that period, and enrolling a payee while a payment to it waits does not shorten the wait. So enrolling is never an instant way around the hold. Removing a payee takes effect at once and cancels any held payment to it. Its caps go with it: a payee added again has none until the owner sets them. What was approved to an address keeps counting towards the caps of any payee that has the address later (§5.2).
 
 The payee book and rules are stored encrypted under a key held in the phone's hardware keystore (Android Keystore, StrongBox where present; iOS Secure Enclave), with user authentication required for every write. This stops another app or a copied backup from quietly adding a payee. It does not stop malware with full control of the phone (§8).
@@ -366,6 +370,8 @@ The addresses in a report still link the owner's coins, and a P2TR address conta
 
 ### 8.1 Attackers considered
 
+This is the only current threat model of Aegis. The [promises](promises.md) say what must hold against these attackers, and which promises are broken today. Layer 1 and the repository have [a model of their own](../docs/threat-model.md).
+
 | Attacker | In scope? |
 | --- | --- |
 | Malware with full control of the computer, including the wallet app and the USB link | Yes. The main case. |
@@ -380,6 +386,10 @@ The addresses in a report still link the owner's coins, and a P2TR address conta
 | Someone who can derive private keys from public keys | No. The app shows which keys are exposed and helps the owner reduce that (§4.6). It makes no claim to stop such an attacker. |
 | An owner who decides to bypass the phone, or who plugs the Trezor into a computer | No. The signer can be fed directly (§3.1, §3.4). |
 | Theft of the seed backup | No. The backup check (§4.5) shows that a backup works, not that it is secret. |
+| A chain source that lies or does not answer | Yes. It can make Aegis wait or refuse, but must not get a payment approved (promise 8). |
+| An older copy of the app's own files, or a save that fails | Yes (promise 7). Restoring the whole phone to an earlier state is not detected. |
+| Someone who holds the unlocked phone | Partly. Changing payees, limits or the server and releasing a held payment need the owner's credential. Confirming a payment within the limits and cancelling one do not, and a signer is still needed to pay. |
+| A false or altered copy of the app | Partly. Anyone can rebuild the published APK and compare it (promise 11). Aegis cannot protect an owner who installs another app that looks like it. |
 
 ### 8.2 Claims, against a fully compromised computer
 

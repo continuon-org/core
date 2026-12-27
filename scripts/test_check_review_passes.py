@@ -548,7 +548,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
                 with self.subTest(package=package, name=name):
                     self.assertEqual(
                         check_review_passes.matches(f"{package}/{name}", check_review_passes.G1_GLOBS), locked)
-        # MonetarySpec imports these two (Opus review of #598); new lemma files stay open.
+        # A spec may import these two (Opus review of #598); new lemma files stay open.
         for name, locked in (("CoreLemmas.lean", True), ("CoreLemmas/Basic.lean", True),
                              ("CoreLemmas/NewLemmas.lean", False)):
             with self.subTest(name=name):

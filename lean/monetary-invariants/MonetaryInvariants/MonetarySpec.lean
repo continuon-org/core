@@ -1,5 +1,3 @@
-import CoreLemmas
-
 namespace MonetaryInvariants
 
 /-- Architecture-neutral value transition (spent inputs, deterministic block subsidy, newly created outputs). -/
@@ -11,7 +9,7 @@ structure ValueTransition where
 
 /-- Value conservation predicate: total outputs equal total inputs plus deterministic subsidy. -/
 def ValidValueTransition (t : ValueTransition) : Prop :=
-  CoreLemmas.sumAmounts t.outputs = CoreLemmas.sumAmounts t.inputs + t.subsidy
+  t.outputs.sum = t.inputs.sum + t.subsidy
 
 /-- Hard supply cap state transition across blocks. -/
 structure SupplyState where
@@ -33,27 +31,37 @@ structure SpendTransition where
 /-- Valid spend batch: no new spend ID was previously spent and no duplicates appear in the batch. -/
 def ValidSpendBatch (st : SpendTransition) : Prop :=
   (∀ id, id ∈ st.newSpendIds → id ∉ st.spentIds) ∧
-  CoreLemmas.noDuplicates st.newSpendIds
+  st.newSpendIds.Nodup
+
+/-- Every transition `valid` accepts pays out exactly inputs plus subsidy. -/
+def ConservationOfValueFor (valid : ValueTransition → Prop) : Prop :=
+  ∀ (t : ValueTransition),
+    valid t →
+    t.outputs.sum ≤ t.inputs.sum + t.subsidy ∧
+    t.inputs.sum + t.subsidy ≤ t.outputs.sum
 
 /-- Locked Constitutional Statement 1: `conservation_of_value`. -/
-def ConservationOfValueStmt : Prop :=
-  ∀ (t : ValueTransition),
-    ValidValueTransition t →
-    CoreLemmas.sumAmounts t.outputs ≤ CoreLemmas.sumAmounts t.inputs + t.subsidy ∧
-    CoreLemmas.sumAmounts t.inputs + t.subsidy ≤ CoreLemmas.sumAmounts t.outputs
+def ConservationOfValueStmt : Prop := ConservationOfValueFor ValidValueTransition
 
-/-- Locked Constitutional Statement 2: `supply_cap_bound`. -/
-def SupplyCapBoundStmt : Prop :=
+/-- Every step `valid` accepts keeps supply within the cap. -/
+def SupplyCapBoundFor (valid : SupplyState → Prop) : Prop :=
   ∀ (s : SupplyState),
-    ValidEmissionStep s →
+    valid s →
     s.circulatingSupply ≤ s.supplyCap ∧
     s.circulatingSupply + s.nextBlockSubsidy ≤ s.supplyCap
 
-/-- Locked Constitutional Statement 3: `no_double_spend`. -/
-def NoDoubleSpendStmt : Prop :=
+/-- Locked Constitutional Statement 2: `supply_cap_bound`. -/
+def SupplyCapBoundStmt : Prop := SupplyCapBoundFor ValidEmissionStep
+
+/-- No batch `valid` accepts spends an ID twice, in history or in the batch. -/
+def NoDoubleSpendFor (valid : SpendTransition → Prop) : Prop :=
   ∀ (st : SpendTransition) (id : Nat),
-    ValidSpendBatch st →
+    valid st →
     id ∈ st.newSpendIds →
-    id ∉ st.spentIds
+    id ∉ st.spentIds ∧ st.newSpendIds.count id = 1
+
+/-- Locked Constitutional Statement 3: `no_double_spend`. A spent ID is new, and the
+batch spends it once. -/
+def NoDoubleSpendStmt : Prop := NoDoubleSpendFor ValidSpendBatch
 
 end MonetaryInvariants

@@ -717,6 +717,13 @@ theorem padding_stmt : PaddingStmt :=
   fun _ hlen leaves bytes i n' π h hdepth hi =>
     padding_soundness hlen leaves bytes i n' π h hdepth hi
 
+/-- The locked statement `SiblingLengthStmt` holds. -/
+theorem sibling_length_stmt : SiblingLengthStmt := by
+  intro H bytes i n π r s hs hl
+  unfold verify
+  rw [decide_eq_false_iff_not]
+  exact fun h => hl (h.2.2.1 s hs)
+
 /-- A collision elsewhere cannot discharge a singleton opening. Both
 calls must be leaf calls with the actual presented and committed bytes. -/
 theorem singleton_locality (a b : List UInt8)
@@ -1127,6 +1134,19 @@ theorem accept_all_fails_padding : ¬ PaddingFor acceptAll := by
   intro h
   obtain ⟨w, hw⟩ := h tagByteHash tagByteHash_length [[0]] [1] 1 1 [] rfl rfl (by decide)
   exact absurd (openingHit_nil hw) (by decide)
+
+/-- `verify` without the check that every sibling is 32 bytes long. -/
+def noSiblingLengthVerify : Verifier := fun H bytes i n π r =>
+  decide (i < n ∧ π.length = depth n ∧ foldProof H (leafDigest H bytes) i π = r)
+
+/-- It accepts an empty sibling against the root that this sibling gives. -/
+theorem no_sibling_length_check_fails : ¬ SiblingLengthFor noSiblingLengthVerify := by
+  intro h
+  have hf := h tagByteHash [] 0 2 [[]] (foldProof tagByteHash (leafDigest tagByteHash []) 0 [[]]) []
+    (by simp) (by decide)
+  unfold noSiblingLengthVerify at hf
+  rw [decide_eq_false_iff_not] at hf
+  exact hf ⟨by decide, by rw [depth_two]; rfl, rfl⟩
 
 /-- Without the depth check, the honest one-leaf opening is accepted under a
 claimed count of 2, with no collision anywhere. -/
