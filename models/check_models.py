@@ -88,30 +88,35 @@ def with_mistake(source: str, flag: str) -> str:
 
 def jobs(name: str, source: str, mistakes: dict[str, str]) -> list[tuple[str, str, str | None]]:
     """(label, file to run, clause that must fail)"""
-    if PROOF not in source and RUN not in source:
-        raise ValueError(f"{name} checks nothing")
-    flags = set(re.findall(r"(\w+) := false", "".join(re.findall(rf"(?m)^{re.escape(RUN)}.*", source))))
-    if flags != set(mistakes):
-        raise ValueError(f"{name}: the mistakes in the file {sorted(flags)} are not those in models.json")
+    proofs, runs = len(re.findall(rf"(?m)^{PROOF}", source)), len(re.findall(rf"(?m)^{re.escape(RUN)}", source))
+    if not proofs + runs or proofs != source.count(PROOF.strip()) or runs != source.count(RUN.split()[0]):
+        raise ValueError(f"{name}: write {PROOF.strip()!r} alone on a line, or a line that starts with {RUN!r}, "
+                         "and name neither anywhere else")
+    flags = set(re.findall(r"(?m)^immutable individual (\w+) : Bool", source))
+    if flags != set(mistakes) or not all(mistakes.values()):
+        raise ValueError(f"{name}: models.json must name each mistake in the file {sorted(flags)} and the clause it breaks")
     return [(name, with_axiom_list(source) if PROOF in source else source, None),
             *((f"{name} with {flag}", with_mistake(source, flag), clause) for flag, clause in mistakes.items())]
 
 
 def problem(source: str, clause: str | None, code: int, output: str) -> str | None:
     """Why this is not the result that we expect, or None."""
-    if clause:
+    if clause is not None:
         # Lake also fails for a typing mistake. The named clause must be what fails.
         broken = re.search(r"Violation: safety_failure \(violates: (.*?)\)", output)
         return None if code and broken and clause in broken[1].split(", ") else f"{clause} should fail"
     if code or "error:" in output or "sorry" in output:
         return "failed"
-    if RUN in source and "No violation (explored " not in output:
+    if RUN in source and not re.search(r"No violation \(explored [1-9]", output):
         return "the search of all cases did not finish"
     if PROOF in source:
+        for name in re.findall(r"(?m)^safety \[(\w+)\]", source):
+            if not re.search(rf"(?m)^\s+{name} \.\.\. ✅", output):
+                return f"{name} was not proved"
         listed = re.search(r"CHECKED ([1-9]\d*) theorems, axioms: \[(.*?)\]", output, re.S)
         if not listed:
             return "no list of axioms"
-        if extra := set(re.split(r",\s*", listed[2])) - STANDARD_AXIOMS:
+        if extra := set(filter(None, re.split(r",\s*", listed[2]))) - STANDARD_AXIOMS:
             return f"depends on {sorted(extra)}"
     return None
 

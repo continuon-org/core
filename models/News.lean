@@ -3,16 +3,19 @@ module
 public import Veil
 
 /-!
-How news of a better chain spreads. `docs/p2p-wire.md` §7 "Announcing", §7.3, and
+How news of a better chain spreads. `docs/p2p-wire.md` §7 "Announcing", §7.3, §8.3, and
 `crates/node/src/p2p/sync.rs`. Any number of nodes, any connections, which come and go.
 
 Chains are ordered by their work, `zero` is genesis. `best` is the best chain whose headers a node knows, `tip` the best one
 that it has validated. A node `serves` once its first sync is over, and is `behind` while it catches up.
 
 Claim: when nothing is on the way and nobody waits to ask, two connected nodes know equally good chains,
-if both serve and neither is behind.
+if both serve, neither is behind and both have validated every header they know.
 
-Left out: limits that delay or refuse a question (C22, G24), a sync that is replaced by a faster one,
+Simplified: an answer carries the sender's validated chain, in one message. The text answers with its best headers, up to
+2,000 at a time. A node here may ask a peer before its first sync is over.
+
+Left out: limits that delay or refuse a question (C22, G24, G11), the work threshold, restarts, a sync that is replaced by a faster one,
 temporary peers, headers from the future, invalid blocks, dishonest nodes.
 -/
 

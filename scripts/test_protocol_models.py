@@ -15,9 +15,10 @@ sys.path.insert(0, str(ROOT / "models"))
 import check_models as check  # noqa: E402
 
 DOC = "# A\n\n## 1. One\n\nfirst\n\n```\n## not a heading\n```\n\n### 1.1 Sub\n\nsecond\n"
-MODEL = ("module\n\npublic import Veil\n\nassumption [no_mistake] ¬ bad\n#check_invariants\n"
+MODEL = ("module\n\npublic import Veil\n\nimmutable individual bad : Bool\nimmutable individual worse : Bool\n"
+         "safety [kept] true\nassumption [no_mistake] ¬ bad\n#check_invariants\n"
          "#model_check interpreted { n := Fin 2 } { bad := false, worse := false }\nend M\n")
-RESULT = "No violation (explored 5 states)\nCHECKED 4 theorems, axioms: [propext, Quot.sound]"
+RESULT = "  kept ... ✅\nNo violation (explored 5 states)\nCHECKED 4 theorems, axioms: [propext, Quot.sound]"
 
 
 class Sections(unittest.TestCase):
@@ -50,21 +51,29 @@ class Models(unittest.TestCase):
 
     def test_every_mistake_in_a_file_must_be_run(self) -> None:
         self.assertEqual(len(check.jobs("M", MODEL, {"bad": "x", "worse": "x"})), 3)
-        for mistakes in ({"bad": "x"}, {"bad": "x", "worse": "x", "other": "x"}):
+        for mistakes in ({"bad": "x"}, {"bad": "x", "worse": ""}, {"bad": "x", "worse": "x", "other": "x"}):
             with self.assertRaises(ValueError):
                 check.jobs("M", MODEL, mistakes)
+
+    def test_a_check_that_would_not_run_is_refused(self) -> None:
+        for old, new in (("#check_invariants", "-- #check_invariants"), ("#check_invariants", "#check_invariants -- all"),
+                         ("#model_check", "-- #model_check"), ("#model_check interpreted", "#model_check")):
+            with self.subTest(new), self.assertRaises(ValueError):
+                check.jobs("M", MODEL.replace(old, new), {"bad": "x", "worse": "x"})
 
     def test_results(self) -> None:
         self.assertIsNone(check.problem(MODEL, None, 0, RESULT))
         for code, output in ((1, RESULT), (0, ""), (0, RESULT.replace("propext", "sorryAx")),
                              (0, RESULT.replace("propext", "myAxiom")), (0, RESULT.replace("CHECKED 4", "CHECKED 0")),
-                             (0, RESULT.replace("No violation (", "("))):
+                             (0, RESULT.replace("No violation (", "(")), (0, RESULT.replace("explored 5", "explored 0")),
+                             (0, RESULT.replace("kept ... ✅", "kept ... ❌"))):
             self.assertIsNotNone(check.problem(MODEL, None, code, output), output)
 
     def test_a_mistake_must_break_the_named_clause(self) -> None:
         found = "Violation: safety_failure (violates: kept)"
         self.assertIsNone(check.problem(MODEL, "kept", 1, found))
         self.assertIsNone(check.problem(MODEL, "kept", 1, found.replace("kept", "other, kept")))
+        self.assertIsNotNone(check.problem(MODEL, "", 0, RESULT))
         for code, output in ((0, RESULT), (1, "error: unknown identifier"), (1, found.replace("kept", "other")),
                              (1, "Violation: assumption_failure (violates: kept)")):
             self.assertIsNotNone(check.problem(MODEL, "kept", code, output), output)

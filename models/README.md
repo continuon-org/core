@@ -6,13 +6,13 @@ Small models of rules that depend on several computers, on restarts or on the or
 
 | Rule | Model | Proved, for any size | Only searched, in small cases | Assumed or left out |
 | --- | --- | --- | --- | --- |
-| News of a better chain ([`p2p-wire.md`](../docs/p2p-wire.md) §7 "Announcing", §7.3) | [`News.lean`](./News.lean) | When nothing is on the way and nobody waits to ask, two connected honest nodes know equally good chains, if both have ended their first sync and neither is behind | Every order of events for two nodes and three chains. Both planted mistakes are found | How long it takes; limits that delay a question (C22, G24); a sync replaced by a faster one; temporary peers; headers from the future; invalid blocks; dishonest nodes |
+| News of a better chain ([`p2p-wire.md`](../docs/p2p-wire.md) §7 "Announcing", §7.3, §8.3) | [`News.lean`](./News.lean) | When nothing is on the way and nobody waits to ask, two connected honest nodes know equally good chains, if both have ended their first sync, neither is behind and both have validated every header they know | Every order of events for two nodes and three chains. Both planted mistakes are found | How long it takes; limits that delay a question (C22, G24, G11); long answers in several parts; the work threshold; restarts; a sync replaced by a faster one; temporary peers; headers from the future; invalid blocks; dishonest nodes |
 | Pushing compact blocks (§8.1 "Pushing") | [`PushCross.lean`](./PushCross.lean), [`PushRun.lean`](./PushRun.lean) | On one connection, our node never disconnects an honest peer that answers in order, and never takes a push for an answer | Three messages of ours and one push. All four planted mistakes are found, and so is a push that breaks the assumption | **Assumed:** 60 s after `setrelay 0`, the peer has read it and every push that crossed with it has arrived. Without that the claim is false. Left out: several peers, speed, `blocktxn`, dishonest peers |
 
 ## Adding a model
 
 1. Start the file with the section it describes, the claim, the assumptions and what it leaves out.
-2. Plant mistakes: `immutable individual <name> : Bool` constants, each of which breaks one rule. A model that cannot fail shows nothing. If the file also has a proof, `assumption [no_mistake]` on one line excludes them there.
+2. Plant mistakes: `immutable individual <name> : Bool` constants, each of which breaks one rule. The script expects every such constant in `models.json`. A model that cannot fail shows nothing. If the file also has a proof, `assumption [no_mistake]` on one line excludes them there.
 3. End with `#check_invariants` for a proof, `#model_check interpreted` on one line for a search, or both.
 4. Add the file to [`models.json`](./models.json), with its sections and the clause that each mistake must break. Then run `python3 models/check_models.py sections --bless` and add a row above.
 5. If the section is in a new document, add that document to the paths in [`protocol-models.yml`](../.github/workflows/protocol-models.yml).
