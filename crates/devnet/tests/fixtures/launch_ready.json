@@ -8,13 +8,13 @@
   "r_launch": 6925430,
   "drand_randomness": "b9505016198e8736aacf8c2c3f13a275dae837b2bd3ca0f78cb96b9973e990b0",
   "drand_verified": true,
-  "miner_tag": "5051522d4d41494e4e45542d56313a0000000000000000000015069a3fe1191eb4bc041953b98542eabcce9bc86c54b9505016198e8736aacf8c2c3f13a275dae837b2bd3ca0f78cb96b9973e990b0",
+  "miner_tag": "43544e310000000000000000000015069a3fe1191eb4bc041953b98542eabcce9bc86c54b9505016198e8736aacf8c2c3f13a275dae837b2bd3ca0f78cb96b9973e990b0",
   "genesis": {
     "genesis_time": 1713579654,
     "genesis_n_bits": 537919488,
     "btc_hash": "0000000000000000000015069a3fe1191eb4bc041953b98542eabcce9bc86c54",
     "drand_randomness": "b9505016198e8736aacf8c2c3f13a275dae837b2bd3ca0f78cb96b9973e990b0",
-    "expected_genesis_id": "24f1c0715788d5d6b3f589bf45d5b4cfee441a53ef683bab0e00be7c082471ca"
+    "expected_genesis_id": "39ce4f3048104fe46cd482c88f3ec5b4b757a947dbfbf204a8d4bd9930244fe4"
   },
   "reasons": [
     "all 3 Bitcoin node files verified and agree on H_btc=839976 (0000000000000000000015069a3fe1191eb4bc041953b98542eabcce9bc86c54) with >= 6 confirmations (min 6)",

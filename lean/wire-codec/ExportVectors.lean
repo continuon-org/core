@@ -236,7 +236,7 @@ def genesisBlock (tag : Vec UInt8 0 MAX_MINER_TAG) : Block :=
   ⟨genesisHeader txs, txs⟩
 
 def beaconTag (btc drand : Hash32) : Vec UInt8 0 MAX_MINER_TAG :=
-  ⟨[0x50, 0x51, 0x52, 0x2d, 0x4d, 0x41, 0x49, 0x4e, 0x4e, 0x45, 0x54, 0x2d, 0x56, 0x31, 0x3a] ++
+  ⟨[0x43, 0x54, 0x4e, 0x31] ++
     btc.1 ++ drand.1, by simp [btc.2, drand.2, MAX_MINER_TAG]⟩
 
 def G0 : Block := genesisBlock ⟨[], by decide⟩

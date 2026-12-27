@@ -77,16 +77,16 @@ fn published_genesis_values() {
     let g2 = block("G-2");
     assert_eq!(
         hex(g2.get("block_id")),
-        "93db1391ff63342dc7c33da01df3e90c1eef2e74300713542fa6b9cd075f0200"
+        "8ff82e6db092e8aa88d6f8010bceb06cd1a51ac06c4aa1fe6e85db6bf1f47f9d"
     );
     let block_bytes = hex(g2.get("block"));
     assert_eq!(
         &block_bytes[128..256],
-        "0eafd6a945c3ca107586df861ffd3423d6963e27a39af26cd70f00c3409e7449\
-         1ecbd7b226f61316060f9cf2748f441ee76fc325970fba3c763743e366b9bf64"
+        "e11bae927f925f21aaa7a0a66102567c409fd0bc8ae0049feecfbd57f8c98f21\
+         55701e7338d23c99df3ef391c6641c230f5658b85e1e6b42010a968a1bb0b40a"
     );
-    assert!(hex(block("btc_hash_be ascending").get("block_id")).starts_with("7c3c2c6b"));
-    assert!(hex(block("btc_hash_be descending").get("block_id")).starts_with("45689bad"));
+    assert!(hex(block("btc_hash_be ascending").get("block_id")).starts_with("03cf930c"));
+    assert!(hex(block("btc_hash_be descending").get("block_id")).starts_with("54ad0026"));
 
     let mut signed = vectors.get("signed").arr().iter();
     let s1 = signed.find(|r| r.get("name").str() == "S-1").unwrap();

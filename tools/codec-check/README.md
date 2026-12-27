@@ -17,7 +17,7 @@ Written directly from the specification text before inspecting `lean/wire-codec/
 
 2. **Full Vector & Spec `[computed]` Replay (335 checks, one line per value):**
    - Replays every row of [`vectors/codec_vectors.json`](../../vectors/codec_vectors.json): `compact_size` (12), `valid` (26, including truncation and trailing-byte refusal), `boundary` (70), `byte_sweep` (58 ranges = 162,048 single-byte mutations across all 633 byte positions of `header`, `spendable`, `burn`, `coinbase`, `spend`, and `sighash`), `blocks` (6), `roots` (6), `signed` (2), `locks` (2), `pow` (2), and `hashes` (123).
-   - Independently builds and verifies every `[computed]` value in sections 4 and 8 of `wave2-tier1-consensus.md`: `S-1` burn output bytes, totals, five sub-digests, and signature message `M`; block-weight boundary fixtures `W-1`, `W-2`, `W-3`, the 4,050-output minimum weight, and the 264-input `SingleSig` byte/weight bound; and genesis fixtures `G-0`, `G-1`, `G-2`, plus the `btc_hash_be` ascending/descending byte-order sensitivity prefixes (`7c3c2c6b` vs. `45689bad`).
+   - Independently builds and verifies every `[computed]` value in sections 4 and 8 of `wave2-tier1-consensus.md`: `S-1` burn output bytes, totals, five sub-digests, and signature message `M`; block-weight boundary fixtures `W-1`, `W-2`, `W-3`, the 4,050-output minimum weight, and the 264-input `SingleSig` byte/weight bound; and genesis fixtures `G-0`, `G-1`, `G-2`, plus the `btc_hash_be` ascending/descending byte-order sensitivity prefixes (`03cf930c` vs. `54ad0026`).
 
 ## Usage
 

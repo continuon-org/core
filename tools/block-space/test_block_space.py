@@ -111,44 +111,44 @@ class TestPrimitivesAndVectors(unittest.TestCase):
             "e897aaa604754099809389f76229a130cdbd810e49a79e90b172481b39abf3b0",
         )
 
-        # G-2: 79 B Mainnet miner_tag template: 157 + 79 = 236 B
-        g2_tag = b"PQR-MAINNET-V1:" + bytes(range(0x00, 0x20)) + bytes(range(0xA0, 0xC0))
-        self.assertEqual(len(g2_tag), 79)
+        # G-2: 68 B Mainnet miner_tag template: 157 + 68 = 225 B
+        g2_tag = b"CTN1" + bytes(range(0x00, 0x20)) + bytes(range(0xA0, 0xC0))
+        self.assertEqual(len(g2_tag), 68)
         g2_cb = bs.make_coinbase_tx(block_height=0, spendable_count=0, miner_tag=g2_tag)
         g2_blk = bs.make_block_with_roots((g2_cb,), timestamp=0, n_bits=0x2010_0000, compute_merkle=True)
-        self.assertEqual(bs.block_wire_bytes(g2_blk), 236)
+        self.assertEqual(bs.block_wire_bytes(g2_blk), 225)
         self.assertEqual(
             bs.compute_txid(g2_cb.base).hex(),
-            "886d01e6051c83db1d26a95d126a72d7b315b862aaefb725991aa5bcf83a91c4",
+            "17fb6c64fe5b0e54d71bed4cb8b8e3e51cf872e2234c90ffad358191b2a795ea",
         )
         self.assertEqual(
             bs.compute_wtxid(g2_cb).hex(),
-            "e1a09d5adc9f3b8623b137550a583e19edc6b28a0fc949abd4549d12e74c0dd6",
+            "bb8a77d17c046040d38184bf33f7d8ed846006ee94fc6e67460215c7671a8df2",
         )
         self.assertEqual(
             g2_blk.header.tx_merkle_root.hex(),
-            "0eafd6a945c3ca107586df861ffd3423d6963e27a39af26cd70f00c3409e7449",
+            "e11bae927f925f21aaa7a0a66102567c409fd0bc8ae0049feecfbd57f8c98f21",
         )
         self.assertEqual(
             g2_blk.header.witness_commitment_root.hex(),
-            "1ecbd7b226f61316060f9cf2748f441ee76fc325970fba3c763743e366b9bf64",
+            "55701e7338d23c99df3ef391c6641c230f5658b85e1e6b42010a968a1bb0b40a",
         )
         self.assertEqual(
             bs.compute_block_id(g2_blk.header).hex(),
-            "93db1391ff63342dc7c33da01df3e90c1eef2e74300713542fa6b9cd075f0200",
+            "8ff82e6db092e8aa88d6f8010bceb06cd1a51ac06c4aa1fe6e85db6bf1f47f9d",
         )
 
         # §8 byte-order sensitivity check:
-        be_tag = b"PQR-MAINNET-V1:" + bytes(range(0x00, 0x20)) + (b"\x00" * 32)
-        le_tag = b"PQR-MAINNET-V1:" + bytes(reversed(range(0x00, 0x20))) + (b"\x00" * 32)
+        be_tag = b"CTN1" + bytes(range(0x00, 0x20)) + (b"\x00" * 32)
+        le_tag = b"CTN1" + bytes(reversed(range(0x00, 0x20))) + (b"\x00" * 32)
         be_blk = bs.make_block_with_roots(
             (bs.make_coinbase_tx(0, 0, be_tag),), timestamp=0, n_bits=0x2010_0000, compute_merkle=True
         )
         le_blk = bs.make_block_with_roots(
             (bs.make_coinbase_tx(0, 0, le_tag),), timestamp=0, n_bits=0x2010_0000, compute_merkle=True
         )
-        self.assertTrue(bs.compute_block_id(be_blk.header).hex().startswith("7c3c2c6b"))
-        self.assertTrue(bs.compute_block_id(le_blk.header).hex().startswith("45689bad"))
+        self.assertTrue(bs.compute_block_id(be_blk.header).hex().startswith("03cf930c"))
+        self.assertTrue(bs.compute_block_id(le_blk.header).hex().startswith("54ad0026"))
 
     def test_sighash_preimage_228b_lean_vs_227b_wave2_v54(self) -> None:
         # Source: wave2-tier1-consensus.md §4.4.1 Vector `S-1` (227 B) vs PR #427 CodecSpec.lean (228 B).
