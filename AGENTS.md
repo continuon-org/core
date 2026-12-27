@@ -120,6 +120,7 @@ Maintainers do not review PRs with failing CI. Before opening a PR or marking it
 - **Simplest code & surgical diffs:** Touch only linked issue/RFC scope; reuse existing crates/lemmas; no drive-by refactors.
 - **Live state is checked, not assumed:** Verify current PRs, CI status, and `/claim` labels live via tools rather than relying on stale docs.
 - **Independent expected values:** Test expectations must come from Lean specs, NIST KATs, or hand-worked math—never from the code's own formula or blindly regenerated vectors.
+- **Model before code:** A new or changed rule that depends on several computers, on restarts or on the order of events gets a small Veil model before the code ([`models/`](./models/README.md)). It is not needed for a rule that one function decides from its input, nor for wording, a changed number or a refactor. The model checks the design. It never replaces a Lean proof or a test of the Rust.
 
 ---
 

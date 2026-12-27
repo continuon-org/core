@@ -1,0 +1,69 @@
+name: Protocol Models
+# Checks the Veil models of our protocol rules (models/README.md). Not a required check: it runs only
+# when one of these paths changes. A test (scripts/test_protocol_models.py) checks the documents listed.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/protocol-models.yml'
+      - 'docs/p2p-wire.md'
+      - 'models/**'
+      - 'scripts/install_lean.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: protocol-models-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  sections:
+    name: Models still describe the documents
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      models: ${{ steps.models.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: See if the models have to run again
+        id: models
+        run: |
+          set -euo pipefail
+          # HEAD is the pull request merged into main. If the comparison fails, the models run.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
+            models ':!models/README.md' scripts/install_lean.sh .github/workflows/protocol-models.yml
+          then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Compare the described sections
+        run: python3 -I models/check_models.py sections
+
+  run:
+    name: Run the models
+    needs: sections
+    # Also when a section has changed: that says nothing about the model itself.
+    if: ${{ !cancelled() && needs.sections.outputs.models != 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the pinned Lean and build the pinned Veil
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -y -q clang libc++-dev libc++abi-dev
+          scripts/install_lean.sh "$RUNNER_TEMP/lean"
+          # Last, because Lean brings a clang of its own that cannot compile the solver's binding.
+          export PATH="$PATH:$RUNNER_TEMP/lean/bin"
+          commit=$(python3 -I -c 'import json; print(json.load(open("models/models.json"))["veil"])')
+          git init -q "$RUNNER_TEMP/veil"
+          cd "$RUNNER_TEMP/veil"
+          git fetch -q --depth 1 https://github.com/verse-lab/veil "$commit"
+          git checkout -q FETCH_HEAD
+          lake --no-cache build Veil
+      - name: Run the models and their planted mistakes
+        run: PATH="$PATH:$RUNNER_TEMP/lean/bin" python3 -I models/check_models.py run "$RUNNER_TEMP/veil"

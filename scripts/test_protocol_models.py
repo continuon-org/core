@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Tests models/check_models.py without Lean, and that its workflow starts for every document a model describes."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "models"))
+
+import check_models as check  # noqa: E402
+
+DOC = "# A\n\n## 1. One\n\nfirst\n\n```\n## not a heading\n```\n\n### 1.1 Sub\n\nsecond\n"
+MODEL = ("module\n\npublic import Veil\n\nassumption [no_mistake] ¬ bad\n#check_invariants\n"
+         "#model_check interpreted { n := Fin 2 } { bad := false, worse := false }\nend M\n")
+RESULT = "No violation (explored 5 states)\nCHECKED 4 theorems, axioms: [propext, Quot.sound]"
+
+
+class Sections(unittest.TestCase):
+    def changed(self, text: str) -> int:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = {"models": {"M.lean": {"sections": {"a.md ## 1. One": ""}}}}
+            (root / "a.md").write_text(DOC, encoding="utf-8")
+            self.assertEqual(check.changed_sections(config, root, bless=True), [])
+            (root / "a.md").write_text(text, encoding="utf-8")
+            return len(check.changed_sections(config, root))
+
+    def test_only_the_named_section_counts(self) -> None:
+        self.assertEqual(self.changed(DOC), 0)
+        self.assertEqual(self.changed(DOC.replace("second", "other")), 0)
+        self.assertEqual(self.changed(DOC.replace("first", "other")), 1)
+        self.assertEqual(self.changed(DOC.replace("## not a", "## still not a")), 1)
+
+    def test_a_lost_or_doubled_heading_counts(self) -> None:
+        self.assertEqual(self.changed(DOC.replace("1. One", "1. Two")), 1)
+        self.assertEqual(self.changed(DOC + "\n## 1. One\n"), 1)
+
+
+class Models(unittest.TestCase):
+    def test_a_planted_mistake_replaces_the_proof(self) -> None:
+        planted = check.with_mistake(MODEL, "bad")
+        self.assertIn("{ bad := true, worse := false }", planted)
+        self.assertNotIn("no_mistake", planted)
+        self.assertNotIn("#check_invariants", planted)
+
+    def test_every_mistake_in_a_file_must_be_run(self) -> None:
+        self.assertEqual(len(check.jobs("M", MODEL, {"bad": "x", "worse": "x"})), 3)
+        for mistakes in ({"bad": "x"}, {"bad": "x", "worse": "x", "other": "x"}):
+            with self.assertRaises(ValueError):
+                check.jobs("M", MODEL, mistakes)
+
+    def test_results(self) -> None:
+        self.assertIsNone(check.problem(MODEL, None, 0, RESULT))
+        for code, output in ((1, RESULT), (0, ""), (0, RESULT.replace("propext", "sorryAx")),
+                             (0, RESULT.replace("propext", "myAxiom")), (0, RESULT.replace("CHECKED 4", "CHECKED 0")),
+                             (0, RESULT.replace("No violation (", "("))):
+            self.assertIsNotNone(check.problem(MODEL, None, code, output), output)
+
+    def test_a_mistake_must_break_the_named_clause(self) -> None:
+        found = "Violation: safety_failure (violates: kept)"
+        self.assertIsNone(check.problem(MODEL, "kept", 1, found))
+        self.assertIsNone(check.problem(MODEL, "kept", 1, found.replace("kept", "other, kept")))
+        for code, output in ((0, RESULT), (1, "error: unknown identifier"), (1, found.replace("kept", "other")),
+                             (1, "Violation: assumption_failure (violates: kept)")):
+            self.assertIsNotNone(check.problem(MODEL, "kept", code, output), output)
+
+
+class Repository(unittest.TestCase):
+    config = json.loads(check.CONFIG.read_text(encoding="utf-8"))
+
+    def test_every_model_is_listed(self) -> None:
+        files = {path.name for path in check.HERE.glob("*.lean")}
+        self.assertEqual(files, set(self.config["models"]))
+        for name, entry in self.config["models"].items():
+            check.jobs(name, (check.HERE / name).read_text(encoding="utf-8"), entry["mistakes"])
+
+    def test_the_workflow_starts_for_every_described_document(self) -> None:
+        workflow = (ROOT / ".github/workflows/protocol-models.yml").read_text(encoding="utf-8")
+        for entry in self.config["models"].values():
+            for place in entry["sections"]:
+                self.assertIn(f"      - '{place.split(' ', 1)[0]}'\n", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()

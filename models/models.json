@@ -1,0 +1,33 @@
+{
+  "veil": "d880bc9d92c9c53a510c72edae84d88a34c16e5e",
+  "models": {
+    "News.lean": {
+      "sections": {
+        "docs/p2p-wire.md ## 7. Headers": "d80cc61c7612d489b4e012f410409aad0a21c37c9118c1ad31ebc5bf398435fb",
+        "docs/p2p-wire.md ### 7.3 Choices of our node": "dc418cefcfca367d8abae89c65069987b81feaddbd2b331a84cb37b91d293271"
+      },
+      "mistakes": {
+        "dialerSilent": "all_learn",
+        "servingSilent": "all_learn"
+      }
+    },
+    "PushCross.lean": {
+      "sections": {
+        "docs/p2p-wire.md ### 8.1 Compact blocks": "670f1958e2d7839d75e0327dfc31fc125d3241b0cc587ea5d09b035e406a5bd6"
+      },
+      "mistakes": {}
+    },
+    "PushRun.lean": {
+      "sections": {
+        "docs/p2p-wire.md ### 8.1 Compact blocks": "670f1958e2d7839d75e0327dfc31fc125d3241b0cc587ea5d09b035e406a5bd6"
+      },
+      "mistakes": {
+        "lateP": "honest_peer_is_kept",
+        "noGrace": "honest_peer_is_kept",
+        "askWhilePush": "push_and_answer_are_told_apart",
+        "onWhileAsk": "push_and_answer_are_told_apart",
+        "sentOnly": "push_and_answer_are_told_apart"
+      }
+    }
+  }
+}

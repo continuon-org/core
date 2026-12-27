@@ -4,6 +4,8 @@ This page lists what our automatic checks cover, package by package, and where e
 
 [CI](../.github/workflows/ci-gates.yml) checks repository metadata, licenses (G0), locked files (G1), Lean builds and axiom reports (G2), and Rust tests (G3). G2 compares exported samples with committed files. G3 checks Rust results on those samples. Agreement on selected inputs leaves full implementation equivalence open.
 
+A separate job, not a required one, checks [models of protocol rules](../models/README.md) with Veil. They check a design, not our code.
+
 | Package | Evidence and limits | Rust or benchmark checks |
 | --- | --- | --- |
 | [Monetary invariants](../lean/monetary-invariants) | [Ten G1-locked statements](../lean/monetary-invariants/MonetaryInvariants/EmissionSpec.lean) cover the Testnet v0 emission schedule over natural numbers. A [separate proof](../verification/rules-aeneas/README.md) covers the Lean translation of `emission.rs` at every `u64` height (#541). Its statement is G1-locked too. It trusts the translator. The [abstract transition lemmas](../lean/monetary-invariants/MonetaryInvariants/MonetarySpec.lean) assume valid transitions or spend batches. They do not prove node enforcement. Merkle binding assumes an injective compression function. The toy samples do not verify [Rust’s leaf, node and padding tags](../crates/core-types/src/merkle.rs) (`0x00`, `0x01`, `0x02`). | [Rust](../crates/core-types/tests/emission_vectors.rs) checks the [21 emission anchors](../vectors/emission_vectors.json) and a division-free form of the formula at more heights. [Rust](../crates/core-types/src/lib.rs) also checks [toy Merkle samples](../vectors/verified_vectors.json). The three abstract transition lemmas have no corresponding differential vectors. |
