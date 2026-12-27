@@ -43,7 +43,12 @@ object Native {
     @JvmStatic external fun bbqrFrames(data: ByteArray, isPsbt: Boolean, maxChars: Int): String
 
     // Checker and state (aegis-check)
-    @JvmStatic external fun appOpen(config: ByteArray?, ledger: ByteArray?): Long
+    /** [uptime] is the seconds since the phone started, sleep included ([Aegis.uptime]), [boot] which start ([Aegis.boot]). */
+    @JvmStatic external fun appOpen(config: ByteArray?, ledger: ByteArray?, uptime: Long, boot: String): Long
+    /** Bring the waits up to [uptime]. Nobody can set that clock, unlike `now` (§3.1). */
+    @JvmStatic external fun appTick(h: Long, uptime: Long): Boolean
+    /** Save how long the waits have run, so that a restart loses little of it. */
+    @JvmStatic external fun appSaveTimer(h: Long, sink: Sink): String
     @JvmStatic external fun lastError(): String
     @JvmStatic external fun appFree(h: Long)
     @JvmStatic external fun appView(h: Long, now: Long, mtp: Long): String
@@ -57,6 +62,8 @@ object Native {
     @JvmStatic external fun appCheckSigned(h: Long, sink: Sink, txid: String, returned: ByteArray, chain: String, now: Long): String
     @JvmStatic external fun appRedisplay(h: Long, sink: Sink, txid: String, chain: String, now: Long): String
     @JvmStatic external fun appObserve(h: Long, sink: Sink, chain: String, now: Long): String
+    /** `address` of the answer is what [appAddPayee] takes, and nothing else. */
+    @JvmStatic external fun appReadPayee(h: Long, text: String, method: String): String
     @JvmStatic external fun appAddPayee(h: Long, sink: Sink, name: String, address: String, method: String, coolingOff: Long, now: Long, chain: String): String
     @JvmStatic external fun appRemovePayee(h: Long, sink: Sink, name: String, now: Long): String
     @JvmStatic external fun appSetRule(h: Long, sink: Sink, setting: String, now: Long, chain: String, dated: Boolean): String

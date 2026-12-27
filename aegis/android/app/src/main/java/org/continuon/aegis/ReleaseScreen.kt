@@ -30,11 +30,12 @@ private fun MainActivity.held(txid: String): Unit = page {
             saveEvidence(unhex(s.getString("proposal")), s, "tampering")
         }
     }
+    remindersOff(this)
     text("You confirmed this payment ${Ui.time(a.getLong("confirmed_at"))}. Nothing has been shown to the signer.")
     if (decision == "WAIT") {
         text(
             if (s.isNull("release_at")) "This hold does not cover the limit above, so the end of the hold does not release the payment. Cancel it and confirm it again, or wait until it is within the limit."
-            else "On hold until ${Ui.time(s.getLong("release_at"))}. Both the phone clock and the chain must pass it.",
+            else "On hold until at least ${Ui.time(s.getLong("release_at"))}. The phone clock and the chain must pass it. ${MainActivity.PHONE_OFF}",
             color = Ui.AMBER,
         )
     }
@@ -47,6 +48,7 @@ private fun MainActivity.held(txid: String): Unit = page {
     // The unlock comes last, so a page left open releases nothing.
     button("Release (needs unlock)", releasable(s)) { release(txid) }
     button("Cancel payment") { cancel(txid) }
+    if (!s.optBoolean("built")) reportOffer(this@held, s)
 }
 
 /** Whether the summary [s] of a held payment allows its release. */

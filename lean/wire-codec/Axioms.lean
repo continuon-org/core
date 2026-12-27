@@ -17,8 +17,8 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 /-- Each locked statement, the theorem that must prove it, and the G1-locked
 module that must declare it: `(theorem, statement, spec module)`. The theorem's
 kernel type must be exactly the constant `statement`, so an edit to the unlocked
-proof file cannot weaken what is proved (`L-261216-7tvl`). Every `*Stmt` in a
-module named here must have an entry. -/
+proof file cannot weaken what is proved (`L-261216-7tvl`). Every statement in a
+`*Spec` module of this package must have an entry. -/
 def lockedTriples : List (Name × Name × Name) := [
   (`WireCodec.lawful_stmt, `WireCodec.LawfulStmt, `WireCodec.CodecSpec),
   (`WireCodec.bijection_stmt, `WireCodec.BijectionStmt, `WireCodec.CodecSpec),
@@ -33,6 +33,7 @@ def lockedTriples : List (Name × Name × Name) := [
   (`WireCodec.identifiers_stmt, `WireCodec.IdentifiersStmt, `WireCodec.CodecSpec),
   (`WireCodec.domain_root_stmt, `WireCodec.DomainRootStmt, `WireCodec.CodecSpec),
   (`WireCodec.wtxid_binds_stmt, `WireCodec.WtxidBindsStmt, `WireCodec.CodecSpec),
+  (`WireCodec.pow_binds_stmt, `WireCodec.PowBindsStmt, `WireCodec.CodecSpec),
   (`WireCodec.message_binds_stmt, `WireCodec.MessageBindsStmt, `WireCodec.CodecSpec),
   (`WireCodec.roots_bind_stmt, `WireCodec.RootsBindStmt, `WireCodec.CodecSpec)]
 
@@ -40,6 +41,10 @@ def lockedTriples : List (Name × Name × Name) := [
 definition (`LayoutFor wireCodecs`), each with the reason it needs no
 refutation. Empty: every locked statement here has that shape. -/
 def exemptFromRefutation : List (Name × String) := []
+
+/-- Definitions in a locked module that no locked statement mentions, directly or
+through other definitions, each with a reason. Nothing is proved about them. -/
+def unclaimedDefinitions : List (Name × String) := []
 
 /-- The predicate, its universe levels and its one argument, for `P c`. Only a
 single explicit argument counts: with more, a refutation could vary another
@@ -127,6 +132,47 @@ private def stmts : List (Name × Option Expr) :=
   [mkNot (mkApp (cP `P) (cP `broken))]).length == 2
 end SelfTest
 
+/-- Every constant that the constants in `todo` mention, directly or not. -/
+partial def reachable (env : Environment) : List Name → NameSet → NameSet
+  | [], seen => seen
+  | n :: todo, seen =>
+    if seen.contains n then reachable env todo seen
+    else
+      let used := match env.find? n with
+        | some (.inductInfo i) => i.type.getUsedConstants.toList ++ i.ctors
+        | some c => c.type.getUsedConstants.toList ++
+            (c.value? (allowOpaque := true)).elim [] (·.getUsedConstants.toList)
+        | none => []
+      reachable env (used ++ todo) (seen.insert n)
+
+/-- Whether `s` is a name Lean gives an unnamed instance, such as `instDecidableEqCoin`. -/
+def isInstanceName (s : String) : Bool :=
+  match s.toList with
+  | 'i' :: 'n' :: 's' :: 't' :: c :: _ => c.isUpper
+  | _ => false
+
+/-- Whether someone wrote `n` in a source file. Lean records a source position for
+every written declaration (private ones and instances too) and for none that it
+generates, except the helpers of `deriving` and of `notation`. -/
+def isWritten (env : Environment) (n : Name) : Bool := (declRangeExt.find? env n).isSome
+
+/-- Whether `n` needs no locked statement: a projection, a derived `DecidableEq` or
+`Repr` instance with its helper, or part of a `notation`. -/
+def isRoutine (env : Environment) (c : ConstantInfo) : Bool :=
+  let head (n : Name) : Option Name := (env.find? n).bind (·.type.getForallBody.getAppFn.constName?)
+  let derived (n : Name) : Bool :=
+    isInstanceName (n.components.getLastD .anonymous).toString &&
+      (head n == some ``DecidableEq || head n == some ``Repr)
+  let helper := ["decEq", "repr"].contains (c.name.components.getLastD .anonymous).toString
+  env.isProjectionFn c.name || derived c.name || (helper && derived c.name.getPrefix) ||
+    [``ParserDescr, ``TrailingParserDescr, ``Macro, ``PrettyPrinter.Unexpander].any c.type.isConstOf
+
+/-- Whether `c` is a closed proposition, also when its type only unfolds to `Prop`. -/
+def isClosedProp (env : Environment) (c : ConstantInfo) : Bool :=
+  !(c matches .thmInfo _) && match Kernel.whnf env {} c.type with
+    | .ok t => t == .sort .zero
+    | .error _ => false
+
 /-- A pure environment-only monad, so `collectAxioms` runs without elaborating anything. -/
 abbrev EnvM := StateM Environment
 
@@ -160,7 +206,45 @@ def main : IO UInt32 := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := `WireCodec }] {} 0
   let mut failed := false
-  let specModules := (lockedTriples.map (·.2.2)).eraseDups
+  -- Every `*Spec` module that was built, so a new one cannot be left out of the table.
+  let specModules := (lockedTriples.map (·.2.2) ++ env.header.moduleNames.toList.filter fun m =>
+    m.getRoot == `WireCodec && m.toString.endsWith "Spec").eraseDups
+  -- What a spec module may declare: nothing the kernel cannot unfold (`opaque`, `partial`)
+  -- and nothing that runs as other code (`unsafe`, `@[extern]`, `@[implemented_by]`), because
+  -- the proofs or the exported vectors would then be about something else. And every
+  -- definition is mentioned by some locked statement, or listed with a reason.
+  let claimed := reachable env (lockedTriples.map (·.2.1)) {}
+  let mut unclaimed := []
+  for specMod in specModules do
+    let some idx := env.getModuleIdx? specMod | continue
+    -- `Lean.addDecl` adds a definition with no source position, which `isWritten` cannot see.
+    if env.header.moduleData[idx.toNat]!.imports.any (·.module.getRoot == `Lean) then
+      IO.eprintln s!"{specMod}: a spec module cannot import Lean"
+      failed := true
+    for n in env.header.moduleData[idx.toNat]!.constNames do
+      let some c := env.find? n | continue
+      let written := isWritten env n
+      if c matches .thmInfo _ then
+        if written && !env.isProjectionFn n then
+          IO.eprintln s!"{n}: a spec module states claims; prove them in a proof module"
+          failed := true
+        continue
+      if c matches .ctorInfo _ | .recInfo _ then continue
+      let generatedCtorIdx := !written && n.components.any (·.toString == "ctorIdx")
+      if !generatedCtorIdx && (c matches .opaqueInfo _ || c.isUnsafe || isExtern env n
+          || (Compiler.getImplementedBy? env n).isSome) then
+        IO.eprintln s!"{n}: a spec module cannot use opaque, partial, unsafe, @[extern] or @[implemented_by]"
+        failed := true
+      else if written && !claimed.contains n && !isRoutine env c then
+        unclaimed := n :: unclaimed
+  for n in unclaimed do
+    unless unclaimedDefinitions.any (·.1 == n) do
+      IO.eprintln s!"{n}: no locked statement mentions it; add one or list it in unclaimedDefinitions with a reason"
+      failed := true
+  for (n, r) in unclaimedDefinitions do
+    unless unclaimed.contains n && !r.all Char.isWhitespace do
+      IO.eprintln s!"{n}: listed in unclaimedDefinitions without a reason, or a locked statement mentions it"
+      failed := true
   -- Every exemption names a locked statement and gives a reason.
   for (s, r) in exemptFromRefutation do
     unless lockedTriples.any (·.2.1 == s) do
@@ -169,12 +253,14 @@ def main : IO UInt32 := do
     if r.all Char.isWhitespace then
       IO.eprintln s!"{s}: exempt from refutation without a reason"
       failed := true
-  -- Every `*Stmt` in a locked module has an entry, so none can go unproved unnoticed.
+  -- Every closed proposition and every `*Stmt` in a locked module has an entry, so none
+  -- can go unproved unnoticed.
   for specMod in specModules do
     match env.getModuleIdx? specMod with
     | some idx =>
       for n in env.header.moduleData[idx.toNat]!.constNames do
-        if (n.components.getLastD .anonymous).toString.endsWith "Stmt"
+        let closedProp := (env.find? n).any (isClosedProp env)
+        if (closedProp || (n.components.getLastD .anonymous).toString.endsWith "Stmt")
             && !lockedTriples.any (·.2.1 == n) then
           IO.eprintln s!"{n}: declared in {specMod} but missing from lockedTriples"
           failed := true
@@ -194,6 +280,10 @@ def main : IO UInt32 := do
         failed := true
     | _, _ =>
       IO.eprintln s!"{stmt}: not a definition imported from {specMod}"
+      failed := true
+    -- Without source positions the check for unclaimed definitions would pass everything.
+    unless isWritten env stmt do
+      IO.eprintln s!"{stmt}: no source position"
       failed := true
     match env.find? thm with
     | some (.thmInfo ti) =>

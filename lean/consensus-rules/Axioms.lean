@@ -17,14 +17,15 @@ def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 /-- Each locked statement, the theorem that must prove it, and the G1-locked
 module that must declare it: `(theorem, statement, spec module)`. The theorem's
 kernel type must be exactly the constant `statement`, so an edit to the unlocked
-proof file cannot weaken what is proved (`L-261216-7tvl`). Every `*Stmt` in a
-module named here must have an entry. -/
+proof file cannot weaken what is proved (`L-261216-7tvl`). Every statement in a
+`*Spec` module of this package must have an entry. -/
 def lockedTriples : List (Name × Name × Name) := [
   (`ConsensusRules.expand_canonical_range, `ConsensusRules.ExpandCanonicalRangeStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.canonical_injective, `ConsensusRules.CanonicalInjectiveStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.compress_canonical, `ConsensusRules.CompressCanonicalStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.compress_monotone, `ConsensusRules.CompressMonotoneStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.expected_nbits_canonical, `ConsensusRules.ExpectedNBitsCanonicalStmt, `ConsensusRules.AsertSpec),
+  (`ConsensusRules.nbits_valid, `ConsensusRules.NBitsValidStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.asert_range, `ConsensusRules.AsertRangeStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.asert_schedule_fixed_point, `ConsensusRules.AsertScheduleFixedPointStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.asert_half_life, `ConsensusRules.AsertHalfLifeStmt, `ConsensusRules.AsertSpec),
@@ -33,6 +34,8 @@ def lockedTriples : List (Name × Name × Name) := [
   (`ConsensusRules.timestamps_monotone, `ConsensusRules.TimestampsMonotoneStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.template_timestamp_valid, `ConsensusRules.TemplateTimestampValidStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.no_seven_equal_timestamps, `ConsensusRules.NoSevenEqualTimestampsStmt, `ConsensusRules.AsertSpec),
+  (`ConsensusRules.timestamps_iff, `ConsensusRules.TimestampsIffStmt, `ConsensusRules.AsertSpec),
+  (`ConsensusRules.template_timestamp_least, `ConsensusRules.TemplateTimestampLeastStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.digest_big_endian, `ConsensusRules.DigestBigEndianStmt, `ConsensusRules.ChainSpec),
   (`ConsensusRules.digest_bijection, `ConsensusRules.DigestBijectionStmt, `ConsensusRules.ChainSpec),
   (`ConsensusRules.chain_pow_iff, `ConsensusRules.ChainPowIffStmt, `ConsensusRules.ChainSpec),
@@ -50,12 +53,60 @@ def lockedTriples : List (Name × Name × Name) := [
   (`ConsensusRules.fork_choice_iff, `ConsensusRules.ForkChoiceIffStmt, `ConsensusRules.ChainSpec),
   (`ConsensusRules.fork_choice_agreement, `ConsensusRules.ForkChoiceAgreementStmt, `ConsensusRules.ChainSpec),
   (`ConsensusRules.fork_choice_step, `ConsensusRules.ForkChoiceStepStmt, `ConsensusRules.ChainSpec),
-  (`ConsensusRules.fork_from_ancestor, `ConsensusRules.ForkFromAncestorStmt, `ConsensusRules.ChainSpec)]
+  (`ConsensusRules.fork_from_ancestor, `ConsensusRules.ForkFromAncestorStmt, `ConsensusRules.ChainSpec),
+  (`ConsensusRules.Weight.testnet_profile, `ConsensusRules.Weight.TestnetProfileStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.compact_size, `ConsensusRules.Weight.CompactSizeStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.tx_length, `ConsensusRules.Weight.TxLengthStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.tx_measure, `ConsensusRules.Weight.TxMeasureStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.measures_eq, `ConsensusRules.Weight.MeasuresStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.block_length, `ConsensusRules.Weight.BlockLengthStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.framed_block, `ConsensusRules.Weight.FramedBlockStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.block_weight_exact, `ConsensusRules.Weight.BlockWeightExactStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.weight_valid_iff, `ConsensusRules.Weight.WeightValidIffStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.wire_bound, `ConsensusRules.Weight.WireBoundStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.sig_inputs_bound, `ConsensusRules.Weight.SigInputsBoundStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.loose_spendable_bound, `ConsensusRules.Weight.LooseSpendableBoundStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.spendable_bound, `ConsensusRules.Weight.SpendableBoundStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.spendable_overflow, `ConsensusRules.Weight.SpendableOverflowStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.boundary_shapes, `ConsensusRules.Weight.BoundaryShapesStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.boundary_blocks, `ConsensusRules.Weight.BoundaryBlocksStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Spend.spend_exact, `ConsensusRules.Spend.SpendExactStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.block_exact, `ConsensusRules.Spend.BlockExactStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.spend_conserves, `ConsensusRules.Spend.SpendConservesStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.block_conserves, `ConsensusRules.Spend.BlockConservesStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.chain_supply, `ConsensusRules.Spend.ChainSupplyStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.no_double_spend, `ConsensusRules.Spend.NoDoubleSpendStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.input_provenance, `ConsensusRules.Spend.InputProvenanceStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.created_fresh, `ConsensusRules.Spend.CreatedFreshStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.key_binding, `ConsensusRules.Spend.KeyBindingStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.wrong_key_rejects, `ConsensusRules.Spend.WrongKeyRejectsStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.cross_scheme_rejects, `ConsensusRules.Spend.CrossSchemeRejectsStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.measures_exact, `ConsensusRules.Spend.MeasuresStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.set_ops, `ConsensusRules.Spend.SetOpsStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.message_exact, `ConsensusRules.Spend.MessageStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.replay_steps, `ConsensusRules.Spend.ReplayStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.one_burn, `ConsensusRules.Spend.OneBurnStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.burn_bytes, `ConsensusRules.Spend.BurnBytesStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.Spend.maturity, `ConsensusRules.Spend.MaturityStmt, `ConsensusRules.SpendSpec),
+  (`ConsensusRules.ValidBlock.block_exact, `ConsensusRules.ValidBlock.BlockExactStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.genesis_exact, `ConsensusRules.ValidBlock.GenesisExactStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.chain_steps, `ConsensusRules.ValidBlock.ChainStepsStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.chain_parts, `ConsensusRules.ValidBlock.ChainPartsStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.chain_supply, `ConsensusRules.ValidBlock.ChainSupplyStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.block_limits, `ConsensusRules.ValidBlock.BlockLimitsStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.best_chain, `ConsensusRules.ValidBlock.BestChainStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.reorg, `ConsensusRules.ValidBlock.ReorgStmt, `ConsensusRules.ValidBlockSpec)]
 
 /-- Locked statements that are not a locked predicate applied to one locked
 definition (`AsertRangeFor asertNextTarget`), each with the reason it needs no
 refutation. Empty: every locked statement here has that shape. -/
 def exemptFromRefutation : List (Name × String) := []
+
+/-- Definitions in a locked module that no locked statement mentions, directly or
+through other definitions, each with a reason. Nothing is proved about them. -/
+def unclaimedDefinitions : List (Name × String) := [
+  (`ConsensusRules.MIN_NBITS, "encodes MIN_TARGET; used by the proofs and vectors only"),
+  (`ConsensusRules.MAX_NBITS, "encodes MAX_TARGET; used by the proofs and vectors only")]
 
 /-- The predicate, its universe levels and its one argument, for `P c`. Only a
 single explicit argument counts: with more, a refutation could vary another
@@ -143,6 +194,47 @@ private def stmts : List (Name × Option Expr) :=
   [mkNot (mkApp (cP `P) (cP `broken))]).length == 2
 end SelfTest
 
+/-- Every constant that the constants in `todo` mention, directly or not. -/
+partial def reachable (env : Environment) : List Name → NameSet → NameSet
+  | [], seen => seen
+  | n :: todo, seen =>
+    if seen.contains n then reachable env todo seen
+    else
+      let used := match env.find? n with
+        | some (.inductInfo i) => i.type.getUsedConstants.toList ++ i.ctors
+        | some c => c.type.getUsedConstants.toList ++
+            (c.value? (allowOpaque := true)).elim [] (·.getUsedConstants.toList)
+        | none => []
+      reachable env (used ++ todo) (seen.insert n)
+
+/-- Whether `s` is a name Lean gives an unnamed instance, such as `instDecidableEqCoin`. -/
+def isInstanceName (s : String) : Bool :=
+  match s.toList with
+  | 'i' :: 'n' :: 's' :: 't' :: c :: _ => c.isUpper
+  | _ => false
+
+/-- Whether someone wrote `n` in a source file. Lean records a source position for
+every written declaration (private ones and instances too) and for none that it
+generates, except the helpers of `deriving` and of `notation`. -/
+def isWritten (env : Environment) (n : Name) : Bool := (declRangeExt.find? env n).isSome
+
+/-- Whether `n` needs no locked statement: a projection, a derived `DecidableEq` or
+`Repr` instance with its helper, or part of a `notation`. -/
+def isRoutine (env : Environment) (c : ConstantInfo) : Bool :=
+  let head (n : Name) : Option Name := (env.find? n).bind (·.type.getForallBody.getAppFn.constName?)
+  let derived (n : Name) : Bool :=
+    isInstanceName (n.components.getLastD .anonymous).toString &&
+      (head n == some ``DecidableEq || head n == some ``Repr)
+  let helper := ["decEq", "repr"].contains (c.name.components.getLastD .anonymous).toString
+  env.isProjectionFn c.name || derived c.name || (helper && derived c.name.getPrefix) ||
+    [``ParserDescr, ``TrailingParserDescr, ``Macro, ``PrettyPrinter.Unexpander].any c.type.isConstOf
+
+/-- Whether `c` is a closed proposition, also when its type only unfolds to `Prop`. -/
+def isClosedProp (env : Environment) (c : ConstantInfo) : Bool :=
+  !(c matches .thmInfo _) && match Kernel.whnf env {} c.type with
+    | .ok t => t == .sort .zero
+    | .error _ => false
+
 /-- A pure environment-only monad, so `collectAxioms` runs without elaborating anything. -/
 abbrev EnvM := StateM Environment
 
@@ -176,7 +268,45 @@ def main : IO UInt32 := do
   initSearchPath (← findSysroot)
   let env ← importModules #[{ module := `ConsensusRules }] {} 0
   let mut failed := false
-  let specModules := (lockedTriples.map (·.2.2)).eraseDups
+  -- Every `*Spec` module that was built, so a new one cannot be left out of the table.
+  let specModules := (lockedTriples.map (·.2.2) ++ env.header.moduleNames.toList.filter fun m =>
+    m.getRoot == `ConsensusRules && m.toString.endsWith "Spec").eraseDups
+  -- What a spec module may declare: nothing the kernel cannot unfold (`opaque`, `partial`)
+  -- and nothing that runs as other code (`unsafe`, `@[extern]`, `@[implemented_by]`), because
+  -- the proofs or the exported vectors would then be about something else. And every
+  -- definition is mentioned by some locked statement, or listed with a reason.
+  let claimed := reachable env (lockedTriples.map (·.2.1)) {}
+  let mut unclaimed := []
+  for specMod in specModules do
+    let some idx := env.getModuleIdx? specMod | continue
+    -- `Lean.addDecl` adds a definition with no source position, which `isWritten` cannot see.
+    if env.header.moduleData[idx.toNat]!.imports.any (·.module.getRoot == `Lean) then
+      IO.eprintln s!"{specMod}: a spec module cannot import Lean"
+      failed := true
+    for n in env.header.moduleData[idx.toNat]!.constNames do
+      let some c := env.find? n | continue
+      let written := isWritten env n
+      if c matches .thmInfo _ then
+        if written && !env.isProjectionFn n then
+          IO.eprintln s!"{n}: a spec module states claims; prove them in a proof module"
+          failed := true
+        continue
+      if c matches .ctorInfo _ | .recInfo _ then continue
+      let generatedCtorIdx := !written && n.components.any (·.toString == "ctorIdx")
+      if !generatedCtorIdx && (c matches .opaqueInfo _ || c.isUnsafe || isExtern env n
+          || (Compiler.getImplementedBy? env n).isSome) then
+        IO.eprintln s!"{n}: a spec module cannot use opaque, partial, unsafe, @[extern] or @[implemented_by]"
+        failed := true
+      else if written && !claimed.contains n && !isRoutine env c then
+        unclaimed := n :: unclaimed
+  for n in unclaimed do
+    unless unclaimedDefinitions.any (·.1 == n) do
+      IO.eprintln s!"{n}: no locked statement mentions it; add one or list it in unclaimedDefinitions with a reason"
+      failed := true
+  for (n, r) in unclaimedDefinitions do
+    unless unclaimed.contains n && !r.all Char.isWhitespace do
+      IO.eprintln s!"{n}: listed in unclaimedDefinitions without a reason, or a locked statement mentions it"
+      failed := true
   -- Every exemption names a locked statement and gives a reason.
   for (s, r) in exemptFromRefutation do
     unless lockedTriples.any (·.2.1 == s) do
@@ -185,12 +315,14 @@ def main : IO UInt32 := do
     if r.all Char.isWhitespace then
       IO.eprintln s!"{s}: exempt from refutation without a reason"
       failed := true
-  -- Every `*Stmt` in a locked module has an entry, so none can go unproved unnoticed.
+  -- Every closed proposition and every `*Stmt` in a locked module has an entry, so none
+  -- can go unproved unnoticed.
   for specMod in specModules do
     match env.getModuleIdx? specMod with
     | some idx =>
       for n in env.header.moduleData[idx.toNat]!.constNames do
-        if (n.components.getLastD .anonymous).toString.endsWith "Stmt"
+        let closedProp := (env.find? n).any (isClosedProp env)
+        if (closedProp || (n.components.getLastD .anonymous).toString.endsWith "Stmt")
             && !lockedTriples.any (·.2.1 == n) then
           IO.eprintln s!"{n}: declared in {specMod} but missing from lockedTriples"
           failed := true
@@ -210,6 +342,10 @@ def main : IO UInt32 := do
         failed := true
     | _, _ =>
       IO.eprintln s!"{stmt}: not a definition imported from {specMod}"
+      failed := true
+    -- Without source positions the check for unclaimed definitions would pass everything.
+    unless isWritten env stmt do
+      IO.eprintln s!"{stmt}: no source position"
       failed := true
     match env.find? thm with
     | some (.thmInfo ti) =>

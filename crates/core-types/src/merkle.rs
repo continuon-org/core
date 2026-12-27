@@ -32,7 +32,7 @@ where
 ///
 /// **WARNING:** This abstract verifier mirrors `MerkleSpec.lean` (for differential vector tests
 /// only) and performs neither leaf/node domain separation nor tree-depth checks. Consensus code
-/// MUST NOT use it. Use [`verify_domain_merkle_proof`] once it is admitted (ARCHITECTURE.md §8(a)).
+/// MUST NOT use it. Use [`verify_domain_merkle_proof`].
 pub fn verify_merkle_proof<F>(hash: F, leaf: u64, proof: &[ProofStep], expected_root: u64) -> bool
 where
     F: Fn(u64, u64) -> u64,
@@ -135,9 +135,9 @@ where
 /// (e.g. 5 and 8) accept the same proofs. Consensus callers MUST take `leaf_count` from committed
 /// data (e.g. a header or transaction field covered by the signature or PoW), never from the prover.
 ///
-/// Status: prototype, not admitted to consensus. `DomainMerkleSpec.lean` specifies and proves a Lean
-/// model of this function; CI compares the two on test vectors only. Do not call from consensus code
-/// until it is admitted under ARCHITECTURE.md §8(a) (registry entry in `lean/consensus-registry.yaml`).
+/// Status: admitted under ARCHITECTURE.md §8(a) (`lean/consensus-registry.yaml`).
+/// `DomainMerkleSpec.lean` specifies and proves a Lean model of this function; CI compares the two on
+/// test vectors only, which use a toy hash.
 pub fn verify_domain_merkle_proof<H>(
     hash_domain: H,
     leaf_bytes: &[u8],
@@ -170,17 +170,25 @@ where
 }
 
 /// Leaf level of the padded tree: leaf digests followed by [`padding_digest`] up to `2^depth`.
+#[allow(clippy::question_mark)]
 fn padded_leaf_level<H, L>(hash_domain: &H, leaves: &[L]) -> Option<Vec<[u8; 32]>>
 where
     H: Fn(u8, &[u8]) -> [u8; 32],
     L: AsRef<[u8]>,
 {
-    let depth = expected_merkle_depth(leaves.len() as u64)?;
-    let width = 1usize.checked_shl(depth as u32)?;
-    let mut level: Vec<[u8; 32]> = leaves
-        .iter()
-        .map(|leaf| hash_domain(LEAF_DOMAIN_TAG, leaf.as_ref()))
-        .collect();
+    // Written for the Lean proof in `verification/rules-aeneas`: the translator has no model for `?`
+    // on an `Option`, nor for `map` and `collect` on an iterator.
+    let Some(depth) = expected_merkle_depth(leaves.len() as u64) else {
+        return None;
+    };
+    if depth >= usize::BITS as usize {
+        return None;
+    }
+    let width = 1usize << depth;
+    let mut level = Vec::new();
+    for leaf in leaves {
+        level.push(hash_domain(LEAF_DOMAIN_TAG, leaf.as_ref()));
+    }
     level.resize(width, padding_digest(hash_domain));
     Some(level)
 }
@@ -189,31 +197,35 @@ fn next_level<H>(hash_domain: &H, level: &[[u8; 32]]) -> Vec<[u8; 32]>
 where
     H: Fn(u8, &[u8]) -> [u8; 32],
 {
-    level
-        .chunks_exact(2)
-        .map(|pair| hash_internal_node(hash_domain, &pair[0], &pair[1]))
-        .collect()
+    let mut next = Vec::new();
+    for pair in level.chunks_exact(2) {
+        next.push(hash_internal_node(hash_domain, &pair[0], &pair[1]));
+    }
+    next
 }
 
 /// Reference builder: the domain-separated root of `leaves` (`None` for an empty tree).
 ///
-/// Status: prototype, not admitted to consensus (see [`verify_domain_merkle_proof`]).
+/// Status: admitted under ARCHITECTURE.md §8(a) (see [`verify_domain_merkle_proof`]).
+#[allow(clippy::question_mark)] // see the comment in `padded_leaf_level`
 pub fn domain_merkle_root<H, L>(hash_domain: H, leaves: &[L]) -> Option<[u8; 32]>
 where
     H: Fn(u8, &[u8]) -> [u8; 32],
     L: AsRef<[u8]>,
 {
-    let mut level = padded_leaf_level(&hash_domain, leaves)?;
+    let Some(mut level) = padded_leaf_level(&hash_domain, leaves) else {
+        return None;
+    };
     while level.len() > 1 {
         level = next_level(&hash_domain, &level);
     }
-    level.first().copied()
+    Some(level[0]) // The width is a power of two, so exactly one digest is left.
 }
 
 /// Reference builder: the inclusion proof for `leaves[leaf_index]`
 /// (`None` if `leaf_index >= leaves.len()`).
 ///
-/// Status: prototype, not admitted to consensus (see [`verify_domain_merkle_proof`]).
+/// Status: admitted under ARCHITECTURE.md §8(a) (see [`verify_domain_merkle_proof`]).
 pub fn domain_merkle_proof<H, L>(hash_domain: H, leaves: &[L], leaf_index: usize) -> Option<Vec<[u8; 32]>>
 where
     H: Fn(u8, &[u8]) -> [u8; 32],
@@ -466,6 +478,26 @@ mod kani_proofs {
             out[2] = data[0] ^ data[data.len() - 1];
         }
         out
+    }
+
+    /// Bounded: one to four one-byte leaves. The builder gives the tree written out by hand.
+    #[kani::proof]
+    #[kani::unwind(36)]
+    fn domain_root_is_the_padded_tree() {
+        let leaves: [[u8; 1]; 4] = kani::any();
+        let node = |a: [u8; 32], b: [u8; 32]| {
+            let mut data = [0u8; 64];
+            data[..32].copy_from_slice(&a);
+            data[32..].copy_from_slice(&b);
+            stub_hash(NODE_DOMAIN_TAG, &data)
+        };
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| stub_hash(LEAF_DOMAIN_TAG, &leaves[i]));
+        let pad = stub_hash(PADDING_DOMAIN_TAG, &[]);
+        let root = |n: usize| domain_merkle_root(stub_hash, &leaves[..n]);
+        assert!(root(1) == Some(a));
+        assert!(root(2) == Some(node(a, b)));
+        assert!(root(3) == Some(node(node(a, b), node(c, pad))));
+        assert!(root(4) == Some(node(node(a, b), node(c, d))));
     }
 
     #[kani::proof]

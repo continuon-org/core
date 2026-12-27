@@ -30,6 +30,9 @@
 //! [`peak_memory`] measures the other claim a hostile input can break, how
 //! much memory is held at once, for a comparison with a hand-worked bound.
 //!
+//! [`held_by_all`] and [`most_held_by_all`] measure the same for all threads together. They need
+//! [`count_all_threads!`] instead of [`count_allocations!`].
+//!
 //! A test binary that uses the harness must install the allocator once with
 //! [`count_allocations!`]; the harness refuses to run without it, so a
 //! forgotten line cannot turn the allocation half into a silent pass.
@@ -40,7 +43,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::time::Duration;
 #[cfg(not(unix))]
 use std::time::Instant;
@@ -141,6 +144,74 @@ macro_rules! count_allocations {
     };
 }
 
+/// Bytes all threads hold, and the most since [`most_held_by_all`] last reset it.
+static ALL_LIVE: AtomicI64 = AtomicI64::new(0);
+static ALL_PEAK: AtomicI64 = AtomicI64::new(0);
+
+/// A global allocator that forwards to [`CountingAlloc`] and also counts the bytes that all
+/// threads hold together.
+pub struct CountingAllThreads;
+
+fn note_all(change: i64) {
+    let live = ALL_LIVE.fetch_add(change, Ordering::SeqCst) + change;
+    ALL_PEAK.fetch_max(live, Ordering::SeqCst);
+}
+
+// SAFETY: every method forwards its arguments unchanged to `CountingAlloc`, which upholds the
+// `GlobalAlloc` contract; the counting touches only atomics and never allocates.
+unsafe impl GlobalAlloc for CountingAllThreads {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note_all(layout.size() as i64);
+        CountingAlloc.alloc(layout)
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        note_all(layout.size() as i64);
+        CountingAlloc.alloc_zeroed(layout)
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        note_all(-(layout.size() as i64));
+        CountingAlloc.dealloc(ptr, layout)
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        note_all(new_size as i64);
+        note_all(-(layout.size() as i64));
+        CountingAlloc.realloc(ptr, layout, new_size)
+    }
+}
+
+/// Install [`CountingAllThreads`] as this binary's global allocator.
+#[macro_export]
+macro_rules! count_all_threads {
+    () => {
+        #[global_allocator]
+        static WORK_HARNESS_ALLOC: $crate::CountingAllThreads = $crate::CountingAllThreads;
+    };
+}
+
+/// Bytes that all threads hold now. Starts a new measurement for [`most_held_by_all`].
+///
+/// Panics when [`count_all_threads!`] was not used in this binary.
+pub fn held_by_all() -> i64 {
+    let one = std::hint::black_box(Box::new(0u8));
+    let live = ALL_LIVE.load(Ordering::SeqCst);
+    assert!(
+        live > 0,
+        "add work_harness::count_all_threads!(); to this test file"
+    );
+    drop(one);
+    ALL_PEAK.store(live, Ordering::SeqCst);
+    live
+}
+
+/// The most bytes that all threads held at once since the last call of [`held_by_all`]. Only a test
+/// binary with a single test can use it, because tests run at the same time.
+pub fn most_held_by_all() -> i64 {
+    ALL_PEAK.load(Ordering::SeqCst)
+}
+
 fn require_installed() {
     drop(std::hint::black_box(Box::new(0u8)));
     assert!(
@@ -208,13 +279,13 @@ fn thread_cpu_time() -> Duration {
     START.get_or_init(Instant::now).elapsed()
 }
 
-/// The time taken by `reps` back-to-back runs.
-fn window<I>(input: &I, reps: u32, run: &impl Fn(&I)) -> Duration {
-    let t = thread_cpu_time();
+/// The time that `clock` shows for `reps` back-to-back runs.
+fn window<I>(clock: &impl Fn() -> Duration, input: &I, reps: u32, run: &impl Fn(&I)) -> Duration {
+    let t = clock();
     for _ in 0..reps {
         run(input);
     }
-    thread_cpu_time().saturating_sub(t)
+    clock().saturating_sub(t)
 }
 
 fn ratio(big: u64, small: u64) -> f64 {
@@ -239,6 +310,18 @@ fn ratio(big: u64, small: u64) -> f64 {
 /// Panics, naming `what`, when either ratio exceeds [`MAX_RATIO`], or when
 /// [`count_allocations!`] was not used in this binary.
 pub fn assert_near_linear<I>(what: &str, n: usize, build: impl Fn(usize) -> I, run: impl Fn(&I)) {
+    assert_near_linear_by(thread_cpu_time, what, n, build, run);
+}
+
+/// [`assert_near_linear`] with the clock as a parameter, so that a test of the time half can count
+/// steps instead of measuring them.
+fn assert_near_linear_by<I>(
+    clock: impl Fn() -> Duration,
+    what: &str,
+    n: usize,
+    build: impl Fn(usize) -> I,
+    run: impl Fn(&I),
+) {
     assert!(n > 0, "{what}: n must be positive");
     // A warm-up run also proves the allocator is installed: any test workload
     // allocates (the inputs themselves do).
@@ -266,7 +349,7 @@ pub fn assert_near_linear<I>(what: &str, n: usize, build: impl Fn(usize) -> I, r
     // grown: a larger input than the caller chose can outgrow the CPU caches,
     // and the ratio would then measure memory, not the algorithm.
     let mut reps: u32 = 1;
-    while window(&small, SCALE as u32 * reps, &run) < MIN_BASE_TIME && reps < MAX_REPS {
+    while window(&clock, &small, SCALE as u32 * reps, &run) < MIN_BASE_TIME && reps < MAX_REPS {
         reps *= 2;
     }
     let mut last = String::new();
@@ -274,8 +357,8 @@ pub fn assert_near_linear<I>(what: &str, n: usize, build: impl Fn(usize) -> I, r
         // Interleaved, so a burst of load hits both sides alike.
         let (mut ts, mut tb) = (Duration::MAX, Duration::MAX);
         for _ in 0..RUNS {
-            ts = ts.min(window(&small, SCALE as u32 * reps, &run));
-            tb = tb.min(window(&big, reps, &run));
+            ts = ts.min(window(&clock, &small, SCALE as u32 * reps, &run));
+            tb = tb.min(window(&clock, &big, reps, &run));
         }
         let r = if ts >= MIN_MEASURABLE {
             // Per-run time at 8n over per-run time at n.
@@ -302,4 +385,48 @@ pub fn assert_near_linear<I>(what: &str, n: usize, build: impl Fn(usize) -> I, r
         }
     }
     panic!("{last} (in each of {ATTEMPTS} attempts)");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    crate::count_allocations!();
+
+    /// A quadratic loop whose run at `n` is far below the 2 ms window still has its ratio measured
+    /// once runs are batched, so it cannot pass on an absolute bound (DeepSeek's case on #341).
+    ///
+    /// The clock counts comparisons, one nanosecond each. With real time this test once failed in CI:
+    /// at so small a size, what an item costs besides its comparisons brings the ratio near the limit.
+    #[test]
+    fn quadratic_time_with_a_tiny_base_fails() {
+        let steps = Cell::new(0u64);
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            assert_near_linear_by(
+                || Duration::from_nanos(steps.get()),
+                "small pairs",
+                32,
+                |k| (0..k).collect::<Vec<_>>(),
+                |v| {
+                    let dup = v.iter().enumerate().any(|(i, a)| {
+                        v[..i].iter().any(|b| {
+                            steps.set(steps.get() + 1);
+                            a == b
+                        })
+                    });
+                    assert!(!dup);
+                },
+            )
+        }))
+        .expect_err("expected a panic");
+        // By hand: k items take k(k-1)/2 comparisons, so 496 at 32 and 32,640 at 256, which is
+        // 65.8 times as many. 8 * 512 runs are the first batch at n to reach 2 ms.
+        assert_eq!(
+            failure.downcast_ref::<String>().map(String::as_str),
+            Some(
+                "small pairs: time grew 65.8x from n = 32 to 256 (2.031616ms for 4096 runs at n, \
+                 16.71168ms for 512 at 8n); near-linear work grows at most 24x"
+            )
+        );
+    }
 }

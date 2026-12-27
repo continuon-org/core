@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -137,7 +138,7 @@ class LearningTests(unittest.TestCase):
         for body, expected in [("", "failure"), ("Learning: none | Spelling only.", "success"),
                                ("Learning: deferred | Missing issue.", "failure")]:
             gh.body = body
-            result = check_review_passes.evaluate(gh, "post-quantum-reserve/core", 1)
+            result = check_review_passes.evaluate(gh, "continuon-org/core", 1)
             self.assertEqual(result["state"], expected)
             self.assertEqual(bool(result["learning_error"]), expected == "failure")
 
@@ -152,6 +153,7 @@ class LearningTests(unittest.TestCase):
             self.assertEqual(list(check_review_passes.decision_lines(prefix + "\n" + valid)), [])
 
     def test_learning_failure_preserves_review_outcome(self):
+        # Alice's change is Gemini-assisted, so the pass from Codex is the one §1.7 requires.
         class Reviewed(_FakeGitHub):
             def request(self, method, path, body=None):
                 pr = super().request(method, path, body)
@@ -162,9 +164,11 @@ class LearningTests(unittest.TestCase):
                 if path.endswith("/issues/1/comments"):
                     return [{"user": {"login": login}, "html_url": "https://example.org/" + login,
                              "created_at": "2026-12-13T00:00:00Z",
-                             "body": (f"Reviewer: @{login} (human) — non-author\n"
+                             "body": (f"Reviewer: @{login} {who} — non-author\n"
                                       f"Commit Reviewed: {HEAD_SHA}\nVerdict: {verdict}")}
-                            for login, verdict in (("bob", first), ("carol", "APPROVE"))]
+                            for login, who, verdict in (
+                                ("bob", "(human)", first),
+                                ("carol", "via Codex CLI (GPT-6), session codex-0a1b2c3d", "APPROVE"))]
                 return super().pages(path)
 
         for first, summary in (("APPROVE", "2 independent passes on head"),
@@ -176,12 +180,288 @@ class LearningTests(unittest.TestCase):
                 self.assertIn("Learning:", result["description"])
 
 
+class RequiredFamilyTests(unittest.TestCase):
+    """Richard, 2026-12-25: one of the two passes must be Codex or Gemini/Antigravity."""
+
+    MODELS = {
+        "codex": "via Codex CLI (GPT-6), session codex-0a1b2c3d",
+        "gemini": "via Gemini app (Gemini 4 Carbon), session gemini-app-0a1b2c3d",
+        "antigravity": "via Antigravity (Gemini 3.1 Pro), session agy-0a1b2c3d",
+        "antigravity-claude": "via Antigravity (Claude Opus 5.6), session agy-4e5f6a7b",
+        "deepseek": "via OpenRouter (deepseek/deepseek-v4.1-flash), session gen-0a1b2c3d",
+        "muse": "via OpenRouter (meta/muse-ember-1.1), session gen-4e5f6a7b",
+        "human": "(human)",
+        "human2": "(human)",
+        "maintainer": "via Gemini app (Gemini 4 Carbon), session gemini-app-4e5f6a7b",
+        "gemma": "via OpenRouter (google/gemma-3-27b-it), session gen-8c9d0e1f",
+        "gpt-oss": "via Antigravity (GPT-OSS 120B), session agy-8c9d0e1f",
+        "gpt-neox": "via OpenRouter (EleutherAI/gpt-neox-20b), session gen-2a3b4c5d",
+        "maintainer-deepseek": "via OpenRouter (deepseek/deepseek-v4.1-flash), session gen-9a8b7c6d",
+        "maintainer-gemma": "via Antigravity (Gemma 3 27B), session agy-9a8b7c6d",
+        "maintainer-gpt-oss": "via Antigravity (GPT-OSS 120B), session agy-5e4f3a2b",
+        "gpt4all": "via OpenRouter (GPT4All Falcon), session gen-6b7c8d9e",
+        "glm": "via Codex CLI (GLM-5 in Codex CLI), session codex-8c9d0e1f",
+        "falcon": "via Codex CLI (Falcon 3 in Codex CLI), session codex-6b7c8d9e",
+        "codex-cli-glm": "via Codex CLI (Codex CLI running GLM-5), session codex-3b4c5d6e",
+        "gemini-api-gemma": "via Gemini API (Gemini API: Gemma 3 27B), session gem-3b4c5d6e",
+        "gpt-2-7b": "via OpenRouter (GPT-2.7B), session gen-3b4c5d6e",
+        "codex-in-gemini-session": "via Codex CLI (GPT-6), session gemini-app-0a1b2c3d",
+        "gemini-operator": "(human)",
+    }
+    # Reviewers that post from another one's account.
+    ACCOUNTS = {"gemini-operator": "gemini"}
+
+    def count(self, assisted_by, reviewers, files=("AGENTS.md",), codex_app=False, sha=HEAD_SHA, verdict="APPROVE"):
+        """sha and verdict (or its whole line) are those of the last reviewer."""
+        last_line = verdict if "Verdict" in verdict or not verdict else f"Verdict: {verdict}"
+        models = self.MODELS
+        account = {name: "r-" + self.ACCOUNTS.get(name, name) for name in reviewers}
+
+        class Reviewed(_FakeGitHub):
+            def request(self, method, path, body=None):
+                if "/collaborators/r-maintainer" in path:
+                    return {"role_name": "maintain"}
+                data = super().request(method, path, body)
+                if "head" in data:
+                    data["body"] = "Learning: none | Fixture.\n" + assisted_by
+                return data
+
+            def pages(self, path):
+                if path.endswith("/pulls/1/commits"):
+                    return [{"author": {"login": "alice"}, "committer": {"login": "alice"},
+                             "commit": {"message": "chore: test"}}]
+                if path.endswith("/issues/1/comments"):
+                    out = [{"user": {"login": account[name]}, "html_url": "https://example.org/" + name,
+                            "created_at": "2026-12-25T00:00:00Z",
+                            "body": (f"Reviewer: @{account[name]} {models[name]} — non-author\n"
+                                     f"Commit Reviewed: {sha if name == reviewers[-1] else HEAD_SHA}\n"
+                                     f"{last_line if name == reviewers[-1] else 'Verdict: APPROVE'}")}
+                           for name in reviewers]
+                    if codex_app:
+                        state = ('{"code_review":{"commit_sha":"%s","status":"completed",'
+                                 '"has_unresolved_findings":false}}' % HEAD_SHA)
+                        out.append({"user": {"login": check_review_passes.CODEX_BOT, "type": "Bot"},
+                                    "html_url": "https://example.org/codex", "created_at": "2026-12-25T00:00:00Z",
+                                    "body": f"<!-- codex-review-state:v1 {state} -->"})
+                    return out
+                return super().pages(path)
+
+        return check_review_passes.evaluate(Reviewed(list(files)), "org/repo", 1)
+
+    CLAUDE = "Assisted-by: Claude Code (Claude Opus 5.6)"
+    GEMINI = "Assisted-by: Gemini app (Gemini 4 Carbon)"
+    GPT = "Assisted-by: Codex (GPT-6)"
+
+    def test_a_codex_or_gemini_pass_is_enough_beside_any_other(self) -> None:
+        for author, reviewers in ((self.CLAUDE, ("deepseek", "codex")), (self.CLAUDE, ("deepseek", "gemini")),
+                                  (self.CLAUDE, ("muse", "antigravity")), (self.CLAUDE, ("gemini", "codex")),
+                                  (self.CLAUDE, ("human", "gemini")), (self.GEMINI, ("deepseek", "codex")),
+                                  (self.GPT, ("deepseek", "gemini"))):
+            with self.subTest(author=author, reviewers=reviewers):
+                result = self.count(author, reviewers)
+                self.assertEqual((result["state"], len(result["counted"])), ("success", 2))
+        self.assertEqual(self.count(self.CLAUDE, ("deepseek",), codex_app=True)["state"], "success")
+
+    def test_other_families_and_humans_do_not_replace_it(self) -> None:
+        for author, reviewers in ((self.CLAUDE, ("deepseek", "muse")), (self.CLAUDE, ("human", "human2")),
+                                  (self.CLAUDE, ("deepseek", "muse", "human")),
+                                  # Antigravity counts by its model: this is an Anthropic pass.
+                                  (self.GPT, ("deepseek", "antigravity-claude")),
+                                  # A family that helped write the change does not count for it.
+                                  (self.GEMINI, ("deepseek", "muse", "gemini"))):
+            with self.subTest(author=author, reviewers=reviewers):
+                result = self.count(author, reviewers)
+                self.assertGreaterEqual(len(result["counted"]), 2)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+
+    def test_a_gemini_pass_must_itself_count(self) -> None:
+        stale = self.count(self.CLAUDE, ("deepseek", "muse", "gemini"), sha="b" * 40)
+        self.assertEqual((stale["state"], stale["description"]),
+                         ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+        blocked = self.count(self.CLAUDE, ("deepseek", "muse", "gemini"), verdict="REQUEST CHANGES")
+        self.assertEqual((blocked["state"], blocked["description"]), ("failure", "1 pass(es) on head request changes"))
+
+    def test_other_models_of_the_two_families_do_not_replace_it(self) -> None:
+        for name in ("gemma", "gpt-oss", "gpt-neox", "gpt4all", "glm", "falcon", "codex-cli-glm",
+                     "gemini-api-gemma", "gpt-2-7b"):
+            with self.subTest(name=name):
+                result = self.count(self.CLAUDE, ("deepseek", name))
+                self.assertEqual(len(result["counted"]), 2)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+        # An earlier Gemma pass does not take the place of the Gemini one.
+        self.assertEqual(self.count(self.CLAUDE, ("gemma", "deepseek", "gemini"))["state"], "success")
+
+    def test_names_that_codex_and_gemini_passes_use(self) -> None:
+        for name in ("GPT-6", "GPT-6.2 Sol", "gpt-6-codex", "openai/gpt-6", "GPT, version not shown", "ChatGPT 6 Pro",
+                     "Codex", "Codex GitHub App", "Gemini 4 Carbon", "Gemini, version not shown",
+                     "google/gemini-3.1-pro-preview", "Google Gemini 3 Pro", "`gpt-6.2-sol`, `high` reasoning effort",
+                     "**Gemini 3 Pro**", "OpenAI: GPT-6", "GPT\u20116", "GPT-4o",
+                     "_Gemini 3 Pro_", "__GPT-6__", "`GPT`, version not shown",
+                     "gpt-4o-mini", "models/gemini-2.5-pro", "vertex_ai/gemini-3.1-pro", "openrouter/openai/gpt-6"):
+            with self.subTest(name=name):
+                self.MODELS = {**self.MODELS, "named": f"via Some CLI ({name}), session some-0a1b2c3d"}
+                result = self.count(self.CLAUDE, ("deepseek", "named"))
+                self.assertEqual(result["state"], "success", result["description"])
+
+    def test_a_family_that_wrote_the_change_cannot_hide_behind_marks(self) -> None:
+        """GPT on #684: "_Gemini 3 Pro_ in Codex CLI" was filed as OpenAI, yet met the rule as Gemini."""
+        for name in ("_Gemini 3 Pro_ in Codex CLI", "__Gemini 3 Pro__ in Codex CLI", "*Gemini 3 Pro* in Codex CLI",
+                     "Gemini_3_Pro in Codex CLI", "Gem\u0131ni 3 Pro in Codex CLI"):  # (?i) lets a dotless i match
+            with self.subTest(name=name):
+                self.MODELS = {**self.MODELS, "mixed": f"via Codex CLI ({name}), session review-8c9d0e1f"}
+                self.assertEqual(self.count(self.GEMINI, ("deepseek", "mixed"))["state"], "failure")
+        # The same marks in a disclosure do not hide who helped write the change.
+        self.assertEqual(self.count("Assisted-by: Codex CLI (_Gemini 3 Pro_)", ("deepseek", "gemini"))["state"], "failure")
+
+    def named(self, model, session="review-8c9d0e1f"):
+        self.MODELS = {**self.MODELS, "named": f"via Some CLI ({model}), session {session}"}
+        return "named"
+
+    def test_a_version_glued_to_the_name_does_not_hide_the_family(self) -> None:
+        """Opus on #684: "Gemini3 Pro" named no family."""
+        for author, name in ((self.GEMINI, "Codex, Gemini3 Pro"), (self.GEMINI, "Gemini3 Pro"),
+                             (self.GEMINI, "Codex, GeminiPro 3"), (self.GPT, "Gemini, ChatGPT6"),
+                             (self.GPT, "Gemini, Codex6"), (self.GPT, "Gemini, o3pro")):
+            with self.subTest(name=name):
+                self.assertEqual(self.count(author, ("deepseek", self.named(name)))["state"], "failure")
+        for name in ("Gemini3 Pro", "GeminiPro 3", "GPT6", "Codex6", "ChatGPT6"):
+            with self.subTest(name=name):
+                self.assertEqual(self.count(self.CLAUDE, ("deepseek", self.named(name)))["state"], "success")
+        for line, family in (("Antigravity (Gemini3.1 Pro)", "google"), ("Codex (GPT6)", "openai"),
+                             ("Claude5", "anthropic"), ("Qwen4", "alibaba"), ("Grok5", "xai"), ("Kimi3", "moonshot"),
+                             ("DeepSeek5", "deepseek"), ("Llama4", "meta"), ("Mistral4", "mistral")):
+            with self.subTest(line=line):
+                self.assertEqual(check_review_passes.families_in(line), {family})
+        both = self.CLAUDE + ", Antigravity (Gemini3.1 Pro)"
+        self.assertEqual(self.count(both, ("deepseek", "gemini"))["state"], "failure")
+
+    def test_a_harness_in_the_model_field_does_not_meet_the_rule(self) -> None:
+        for name in ("Codex CLI running Falcon 3", "Gemini CLI: Phi-4", "Codex CLI: Hunyuan 3", "Gemini API, Phi-4",
+                     "Codex app, Phi-4", "Codex SDK, Phi-4", "Codex plugin, Phi-4", "Codex harness, Phi-4",
+                     "Codex running Phi-4", "Codex GitHub App running Phi-4",
+                     # These name no harness.
+                     "Codex: GPT-OSS 120B", "Codex: GPT\u2011OSS 120B", "Codex: GLM-5", "Codex: MiniMax M3", "CodexGLM"):
+            with self.subTest(name=name):
+                result = self.count(self.CLAUDE, ("deepseek", self.named(name)))
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+
+    def test_an_objection_blocks_however_its_verdict_is_written(self) -> None:
+        """Opus on #684: "**Verdict:** REQUEST CHANGES" was left out, and the count turned green."""
+        for line in ("**Verdict:** REQUEST CHANGES", "**Verdict: REQUEST CHANGES (blocking)**", "## Verdict: REQUEST CHANGES",
+                     "- Verdict: REQUEST CHANGES", "+ Verdict: REQUEST CHANGES", "1. Verdict: REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES | COMMENT", "Verdict: REQUEST CHANGES (blocking) | Comments: 3 open",
+                     "`Verdict: REQUEST CHANGES`",
+                     "__Verdict__: request changes", "Verdict: `REQUEST CHANGES`", "Verdict: _REQUEST CHANGES_"):
+            with self.subTest(line=line):
+                result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", "1 pass(es) on head request changes"))
+        for line in ("Verdict: CHANGES REQUESTED", "Verdict: REQUEST_CHANGES", "Verdict : REQUEST CHANGES", "",
+                     "> Verdict: REQUEST CHANGES", "- Verdict: APPROVE (last round)\nVerdict: REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES\n`Verdict: APPROVE`",
+                     "Verdict: APPROVE | COMMENT | REQUEST CHANGES", "Verdict: `APPROVE` | `COMMENT` | `REQUEST CHANGES`",
+                     "Verdict: APPROVE / COMMENT / REQUEST CHANGES", "Verdict: COMMENT | REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES (blocking) | Comments: 3 open\n\n- Verdict: APPROVE (last round)",
+                     "Verdict: APPROVE (non-blocking) | COMMENT (minor) | REQUEST CHANGES (blocking)"):
+            with self.subTest(line=line):
+                result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", "1 pass(es) on head request changes or have no readable Verdict line (1)"))
+                self.assertEqual([p["handle"] for p in result["not_counted"]], ["r-muse"])
+                self.assertEqual(len(result["counted"]), 2)
+        # A quoted approval is not the reviewer's own verdict (Opus on #684), nor is a quoted objection.
+        result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"),
+                            verdict="> Verdict: APPROVE\n\nVerdict: REQUEST CHANGES")
+        self.assertEqual(result["description"], "1 pass(es) on head request changes")
+        for line in ("> Verdict: REQUEST CHANGES\n\nVerdict: APPROVE", "Verdict: APPROVE\n**Verdict:** approve",
+                     "Verdict: APPROVE | Comments: none", "**Verdict:** APPROVE", "**Verdict: COMMENT (minor)**"):
+            with self.subTest(line=line):
+                self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini"), verdict=line)["state"], "success")
+        # On an older head it no longer blocks.
+        self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict="", sha="b" * 40)["state"],
+                         "success")
+
+    def test_marks_and_case_do_not_make_another_session(self) -> None:
+        for session in ("`gemini-app-0a1b2c3d`", "**gemini-app-0a1b2c3d**", "GEMINI-APP-0A1B2C3D", "gemini-app-0a1b2c3d,"):
+            with self.subTest(session=session):
+                self.named("DeepSeek V4.1", session)
+                self.assertEqual(self.count(self.CLAUDE, ("gemini", "named"))["description"],
+                                 f"1/2 independent passes on head {HEAD_SHA[:7]}")
+                authoring = self.CLAUDE + "\nWritten in session Gemini-App-0a1b2c3d."
+                self.assertEqual(self.count(authoring, ("codex", "named"))["description"],
+                                 f"1/2 independent passes on head {HEAD_SHA[:7]}")
+
+    def test_a_maintainers_open_model_pass_does_not_hide_the_required_one(self) -> None:
+        """Gemini and DeepSeek on #678: a choice of passes that meets every rule must be found."""
+        gate = ("scripts/public_api.py",)
+        for reviewers, codex_app in ((("maintainer-deepseek", "maintainer-gemma", "gemini"), False),
+                                     (("maintainer-deepseek", "maintainer-gpt-oss"), True),
+                                     # One of the last two must stand for its family, a maintainer's pass for the other.
+                                     (("maintainer-gpt-oss", "maintainer-gemma", "gemini", "codex"), False)):
+            with self.subTest(reviewers=reviewers):
+                result = self.count(self.CLAUDE, reviewers, files=gate, codex_app=codex_app)
+                self.assertEqual(result["state"], "success", result["description"])
+        # No valid choice: the maintainer's only pass and the only Gemini pass are of one family.
+        result = self.count(self.CLAUDE, ("maintainer-gemma", "gemini", "deepseek"), files=gate)
+        self.assertEqual((result["state"], result["description"]),
+                         ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+
+    def test_a_commit_subject_does_not_continue_the_trailer_before_it(self) -> None:
+        class TwoCommits(_FakeGitHub):
+            def pages(self, path):
+                if path.endswith("/commits"):
+                    return [{"commit": {"message": m}} for m in ("fix: a\n\nAssisted-by: Claude Opus 5.6", "Read Mistral names")]
+                return super().pages(path)
+
+        result = check_review_passes.evaluate(TwoCommits(["AGENTS.md"]), "org/repo", 1)
+        self.assertEqual(result["authoring_families"], ["anthropic", "google"])  # google: the PR body
+
+    def test_the_maintainers_pass_stands_for_its_family(self) -> None:
+        """On a gate file, the maintainer's Gemini pass counts, whichever of two came first."""
+        for reviewers in (("gemini", "maintainer", "deepseek"), ("maintainer", "gemini", "deepseek")):
+            with self.subTest(reviewers=reviewers):
+                result = self.count(self.CLAUDE, reviewers, files=("scripts/public_api.py",))
+                self.assertEqual(result["state"], "success", result["description"])
+
+    def test_one_session_or_one_account_is_one_pass(self) -> None:
+        for reviewers in (("gemini", "codex-in-gemini-session"), ("gemini", "gemini-operator")):
+            with self.subTest(reviewers=reviewers):
+                result = self.count(self.CLAUDE, reviewers)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", f"1/2 independent passes on head {HEAD_SHA[:7]}"))
+
+    def test_the_same_session_note_is_put_only_on_a_pass_left_out(self) -> None:
+        """Gemini on #684: a choice that was tried and dropped must leave no note on a counted pass."""
+        self.MODELS = {**self.MODELS,
+                       "maintainer-shared": "via OpenRouter (deepseek/deepseek-v4.1-flash), session shared-0a1b2c3d",
+                       "gemini-shared": "via Gemini app (Gemini 4 Carbon), session shared-0a1b2c3d",
+                       "maintainer-muse": "via OpenRouter (meta/muse-ember-1.1), session gen-5d6e7f8a"}
+        result = self.count(self.CLAUDE, ("maintainer-shared", "gemini-shared", "maintainer-muse"),
+                            files=("scripts/public_api.py",))
+        self.assertEqual(result["state"], "success", result["description"])
+        self.assertEqual([p["problems"] for p in result["counted"]], [[], []])
+        self.assertEqual([(p["handle"], p["problems"]) for p in result["not_counted"]],
+                         [("r-maintainer-shared", ["same session as another counted pass"])])
+
+    def test_no_exemption_when_both_families_helped_write_it(self) -> None:
+        result = self.count(self.GEMINI + "\n" + self.GPT, ("deepseek", "muse", "gemini", "codex"))
+        self.assertEqual(len(result["counted"]), 2)
+        self.assertEqual((result["state"], result["description"]),
+                         ("failure", "OpenAI and Google models both helped write this; the owner decides"))
+
+    def test_other_prs_need_no_pass(self) -> None:
+        self.assertEqual(self.count(self.CLAUDE, (), files=("README.md",))["state"], "success")
+
+
 class CheckReviewPassesCategoryTests(unittest.TestCase):
     def test_domain_merkle_spec_requires_g1_maintainer_review(self) -> None:
         spec = "lean/domain-merkle/DomainMerkle/DomainMerkleSpec.lean"
         for path, locked in ((spec, True), (spec.replace("Spec.", "Proofs."), False)):
             with self.subTest(path=path):
-                result = check_review_passes.evaluate(_FakeGitHub([path]), "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)
                 self.assertEqual(result["touches_g1"], locked)
 
     def test_wire_codec_spec_requires_g1_maintainer_review(self) -> None:
@@ -196,15 +476,23 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 path = f"lean/wire-codec/{name}"
-                result = check_review_passes.evaluate(_FakeGitHub([path]), "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)
                 self.assertEqual(result["touches_g1"], locked)
 
     def test_public_api_checker_requires_maintainer_pass(self) -> None:
         for path, needed in (("scripts/public_api.py", True), ("scripts/test_public_api.py", False)):
             with self.subTest(path=path):
-                result = check_review_passes.evaluate(_FakeGitHub([path]), "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)
                 self.assertFalse(result["touches_g1"])
                 self.assertEqual(result["needs_maintainer"], needed)
+
+    def test_the_script_that_skips_aegis_jobs_requires_maintainer_pass(self) -> None:
+        result = check_review_passes.evaluate(_FakeGitHub(["scripts/aegis_inputs.py"]), "continuon-org/core", 1)
+        self.assertFalse(result["touches_g1"])
+        self.assertTrue(result["in_category"])
+        self.assertTrue(result["needs_maintainer"])
+        rules = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(rules.count("`scripts/aegis_inputs.py`"), 3)
 
     def test_gradle_licence_gate_requires_maintainer_pass(self) -> None:
         # Richard, 2026-12-22: the gate and its exception table need his pass.
@@ -213,7 +501,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
                              ("scripts/test_check_gradle_licences.py", False),
                              ("aegis/android/README.md", False)):
             with self.subTest(path=path):
-                result = check_review_passes.evaluate(_FakeGitHub([path]), "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)
                 self.assertFalse(result["touches_g1"])
                 self.assertEqual(result["in_category"], needed)
                 self.assertEqual(result["needs_maintainer"], needed)
@@ -233,6 +521,25 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         self.assertEqual(result["state"], "failure")
         self.assertIn("maintainer-reviewed gate files: no counted pass from a maintainer", result["description"])
 
+    def test_aegis_release_gate_requires_maintainer_pass(self) -> None:
+        for path, needed in (("scripts/aegis_release_gate.py", True), ("aegis/android/security-review.json", True),
+                             ("aegis/android/network-test/drive.py", True), ("scripts/test_aegis_release_gate.py", False),
+                             ("aegis/android/README.md", False)):
+            with self.subTest(path=path):
+                result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)
+                self.assertFalse(result["touches_g1"])
+                self.assertEqual((result["in_category"], result["needs_maintainer"]), (needed, needed))
+        # Every script and list that the workflow's own steps name is covered, and none is stale.
+        workflow = (REPO_ROOT / ".github/workflows/aegis-release-gate.yml").read_text(encoding="utf-8").split("\njobs:", 1)[1]
+        used = set(re.findall(r"\b(?:scripts|aegis/android)/[\w./-]+\.(?:py|sh)\b", workflow)) - {"aegis/android/gradle.sh"}
+        self.assertGreaterEqual(len(used), 6)
+        for path in used:
+            self.assertTrue(check_review_passes.matches(path, check_review_passes.AEGIS_GATE_GLOBS), path)
+        rules = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8").split("Multi-Pass Review", 1)[1].split("\n8. ", 1)[0]
+        for glob in check_review_passes.AEGIS_GATE_GLOBS:
+            self.assertIn(f"`{glob.removesuffix('*')}`", rules)
+            self.assertTrue(list(REPO_ROOT.glob(glob)), glob)
+
     @staticmethod
     def _licence_gate() -> tuple[str, str, str]:
         workflow = (REPO_ROOT / ".github/workflows/aegis-android.yml").read_text(encoding="utf-8")
@@ -251,7 +558,10 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         self.assertIn('gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq \'[.labels[].name] | join(",")\'', gate)
         self.assertIn("pull-requests: read", gate)
         self.assertIn("cancel-in-progress: true", head)
-        self.assertNotIn("\n    if:", build.split("\n    steps:", 1)[0])
+        # The build may be skipped only when scripts/aegis_inputs.py says the whole pull request
+        # cannot reach an Aegis crate. That compares it with main, so it holds for every push.
+        job = build.split("\n  apk:\n", 1)[1].split("\n    steps:", 1)[0]
+        self.assertEqual(re.findall(r"\n    if: (.*)", job), ["needs.inputs.outputs.run == 'true'"])
         # The gate is its own job, so no PR build script runs beside it.
         self.assertIn("needs: apk", gate)
         self.assertNotIn("aegis/android/", gate.replace("table=aegis/android/gradle-licences.json", ""))
@@ -290,7 +600,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
             subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args],
                            cwd=cwd, check=True, capture_output=True)
 
-        def run(mutate=None, labels="", event="pull_request", ref="refs/pull/1/merge"):
+        def run(mutate=None, labels="", event="pull_request", ref="refs/pull/1/merge", earlier=None, main_after=None):
             with tempfile.TemporaryDirectory() as tmp:
                 ws = Path(tmp, "ws")
                 for rel, text in ((checker, "print('base')\n"), (table, "{}\n"), ("deny.toml", "x\n")):
@@ -302,10 +612,24 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
                 git(ws, "branch", "-M", "main")
                 git(tmp, "clone", "-q", "--bare", str(ws), "origin.git")
                 git(ws, "remote", "add", "origin", str(Path(tmp, "origin.git")))
+                git(ws, "checkout", "-qb", "pr")
+                if earlier:  # a change in an earlier commit of the branch
+                    earlier(ws)
+                    git(ws, "commit", "-qam", "earlier")
+                if main_after:  # main moves on after the branch was made
+                    side = Path(tmp, "side")
+                    git(tmp, "clone", "-q", str(Path(tmp, "origin.git")), "side")
+                    main_after(side)
+                    git(side, "commit", "-qam", "main moves")
+                    git(side, "push", "-q", "origin", "main")
                 if mutate:
                     mutate(ws)
                 git(ws, "add", "-A")
                 git(ws, "commit", "-qm", "pr", "--allow-empty")
+                # What GitHub checks out: a merge commit whose first parent is
+                # main as it was when the ref was made.
+                git(ws, "checkout", "-q", "main")
+                git(ws, "merge", "-q", "--no-ff", "-m", "merge", "pr")
                 env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF=ref, PR_LABELS=labels,
                            DEFAULT_BRANCH="main", RUNNER_TEMP=tmp, GH_TOKEN="")
                 return subprocess.run(["bash", "-c", script], cwd=ws, env=env, capture_output=True).returncode
@@ -338,6 +662,12 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         for name, mutate, labels, expected in cases:
             with self.subTest(case=name):
                 self.assertEqual(run(mutate, labels), expected)
+        # A change in any commit of the branch counts. #345: the copies are compared
+        # with main as fetched now, not HEAD^1: only the main_after cases tell them apart.
+        self.assertEqual(run(edit(table), earlier=edit(checker)), 1)
+        self.assertEqual(run(earlier=edit(checker)), 1)
+        self.assertEqual(run(main_after=edit(checker)), 1)
+        self.assertEqual(run(main_after=edit(checker), labels=approved), 0)
         # A dispatch on main runs its own copies; a label never helps outside a PR.
         self.assertEqual(run(edit(table), event="workflow_dispatch", ref="refs/heads/main"), 0)
         self.assertEqual(run(event="workflow_dispatch", ref="refs/heads/other"), 0)
@@ -351,6 +681,14 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         checkers = set(re.findall(r"\b(?:base|pr)/(scripts/\S+?\.py)\b", g3d))
         self.assertEqual(checkers, {"scripts/public_api.py"})
         self.assertLessEqual(checkers, set(check_review_passes.MAINTAINER_PASS_GLOBS))
+        # #345: and the other way round, every maintainer-pass path is one that
+        # a workflow gate trusts, so a typo or stale path cannot sit there.
+        _, _, gate = self._licence_gate()
+        gate_inputs = set(re.findall(r"^\s*(?:checker|table)=(\S+)$", gate, re.M))
+        inputs = (REPO_ROOT / ".github/workflows/aegis-inputs.yml").read_text(encoding="utf-8")
+        skips = set(re.findall(r"git show HEAD\^1:(\S+)", inputs))
+        self.assertEqual(set(check_review_passes.MAINTAINER_PASS_GLOBS),
+                         checkers | gate_inputs | skips | set(check_review_passes.AEGIS_GATE_GLOBS))
         self.assertIn("public-api-checker-approved", g3d)
         agents = (REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
         section = agents.split("Gate G3d", 1)[1].split("\n---", 1)[0]
@@ -361,6 +699,46 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         for path in checkers:  # §1.7 states the maintainer-pass rule too
             self.assertIn(f"`{path}` lacks a maintainer pass", rules)
             self.assertIn(f"`{path}` also needs a counted maintainer pass", rules)
+
+    def test_every_lean_package_is_locked_without_a_line_of_its_own(self) -> None:
+        # #266: the 21M cap's package had its specs locked, but not the file that binds each
+        # theorem to its statement, nor the files that choose the source root and the Lean release.
+        packages = sorted(path.parent.relative_to(REPO_ROOT).as_posix()
+                          for path in REPO_ROOT.glob("lean/*/lakefile.lean"))
+        self.assertIn("lean/monetary-invariants", packages)
+        for package in (*packages, "lean/a-new-package"):
+            for name, locked in (("Lib/NewSpec.lean", True), ("Axioms.lean", True), ("lakefile.lean", True),
+                                 ("lakefile.toml", True), ("lake-manifest.json", True), ("lean-toolchain", True),
+                                 ("AxiomCheck.lean", False), ("Lib/NewProofs.lean", False)):
+                with self.subTest(package=package, name=name):
+                    self.assertEqual(
+                        check_review_passes.matches(f"{package}/{name}", check_review_passes.G1_GLOBS), locked)
+        # A spec may import these two (Opus review of #598); new lemma files stay open.
+        for name, locked in (("CoreLemmas.lean", True), ("CoreLemmas/Basic.lean", True),
+                             ("CoreLemmas/NewLemmas.lean", False)):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    check_review_passes.matches(f"lean/CoreLemmas/{name}", check_review_passes.G1_GLOBS), locked)
+
+    def test_g2_runs_only_locked_scripts(self) -> None:
+        # G2 runs the PR's own copy, so each script that judges the PR must be G1-locked (L009).
+        workflow = (REPO_ROOT / ".github/workflows/ci-gates.yml").read_text(encoding="utf-8")
+        g2 = workflow.split("  g2-audit-tests:", 1)[1].split("  g1-spec-lock:", 1)[0]
+        ran = set(re.findall(r"(?m)^[^#\n]*?\b(scripts/\w+\.\w+)", g2))
+        self.assertEqual(ran, {"scripts/install_lean.sh", "scripts/lean_check.py", "scripts/spec_manifest.py",
+                               "scripts/test_axiom_audits.py", "scripts/test_g2_stmt_binding.py",
+                               "scripts/test_lean_check.py", "scripts/test_proof_inventory.py",
+                               "scripts/test_spec_manifest.py"})
+        # The other jobs have no Lean, so they skip the tests that need it (#665).
+        need_lean = {f"scripts/{path.name}" for path in (REPO_ROOT / "scripts").glob("test_*.py")
+                     if "LEAN_CHECK_REQUIRE_LAKE" in path.read_text(encoding="utf-8")}
+        self.assertLessEqual(need_lean - {"scripts/test_check_review_passes.py"}, ran)
+        # `unittest discover` and a plain `python3` would also run unlocked files of scripts/. What each
+        # of these imports is tested in test_g2_required.py.
+        for command in re.findall(r"(?m)^[^#\n]*?\b(python.*)", g2):
+            self.assertRegex(command, r"^python3 -I scripts/\w+\.py\b")
+        for path in (*ran, "scripts/lean_export.lean"):  # lean_check.py runs the last one
+            self.assertIn(path, check_review_passes.G1_GLOBS)
 
     def test_aegis_checker_spec_requires_g1_maintainer_review(self) -> None:
         for name, locked in (
@@ -375,7 +753,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 path = f"lean/aegis-checker/{name}"
-                result = check_review_passes.evaluate(_FakeGitHub([path]), "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)
                 self.assertEqual(result["touches_g1"], locked)
                 if locked:
                     self.assertTrue(result["in_category"])
@@ -393,7 +771,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 path = f"lean/consensus-rules/{name}"
-                result = check_review_passes.evaluate(_FakeGitHub([path]), "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(_FakeGitHub([path]), "continuon-org/core", 1)
                 self.assertEqual(result["touches_g1"], locked)
 
     def test_workflow_and_review_checker_lock_the_same_paths(self) -> None:
@@ -414,15 +792,10 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
 
     def test_prose_g1_lists_match_the_checker(self) -> None:
         # #191 added a G1 path to five hand-kept lists; prose lists had no parity check (Muse on f0e336c).
-        per_pkg_suffixes = ("*Spec.lean", "/lakefile.lean", "/Axioms.lean")
-        expected: set[str] = set()
-        for g in check_review_passes.G1_GLOBS:
-            for suf in per_pkg_suffixes:
-                if g.endswith(suf):
-                    expected.add(suf.lstrip("/"))
-                    break
-            else:
-                expected.add(g)
+        # The prose names each governance path and points to G1_GLOBS for the rest.
+        expected = {"G1_GLOBS", "scripts/check_review_passes.py"} | {
+            g for g in check_review_passes.G1_GLOBS
+            if not g.startswith(("lean/*", "lean/CoreLemmas/", "verification/", "scripts/"))}
         sources = {
             "AGENTS.md": r"touch `G1`-locked paths \(([^)]*)\)",
             "REVIEW.md": r"touching `G1`-locked files \(([^)]*)\)",
@@ -434,13 +807,15 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
                 m = re.search(pattern, text)
                 self.assertIsNotNone(m, f"Could not locate the G1 path list in {name}")
                 listed = re.findall(r"`([^`]+)`", m.group(1))
-                self.assertIn("locked `*Spec.lean`", m.group(1))
+                self.assertIn("the Lean files and G2 scripts listed as `G1_GLOBS` in `scripts/check_review_passes.py`", m.group(1))
                 self.assertEqual(sorted(listed), sorted(expected), f"{name} G1 list differs from G1_GLOBS")
 
     def test_newly_covered_skill_lesson_and_lint_paths_require_two_passes_without_label(self) -> None:
         newly_covered_cases = {
             "claude_bridge": "CLAUDE.md",
             "lessons_doc": "LESSONS.md",
+            "security_policy": "SECURITY.md",
+            "mining_pledge": "docs/mining-fairness.md",
             "agents_skill": ".agents/skills/cross-model-review/SKILL.md",
             "claude_skill_mirror": ".claude/skills/cross-model-review",
             "lesson_entry": "lessons/entries/L001.json",
@@ -452,7 +827,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         for label, changed_path in newly_covered_cases.items():
             with self.subTest(family=label, path=changed_path):
                 gh = _FakeGitHub([changed_path])
-                result = check_review_passes.evaluate(gh, "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(gh, "continuon-org/core", 1)
                 self.assertTrue(
                     result["in_category"],
                     f"Expected unlabeled PR touching '{changed_path}' to be classified in §1.7 category",
@@ -464,7 +839,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         for non_cat_path in ("LEDGER.json", "crates/pq-bench/README.md"):
             with self.subTest(path=non_cat_path):
                 gh = _FakeGitHub([non_cat_path])
-                result = check_review_passes.evaluate(gh, "post-quantum-reserve/core", 1)
+                result = check_review_passes.evaluate(gh, "continuon-org/core", 1)
                 self.assertFalse(result["in_category"])
                 self.assertEqual(result["state"], "success")
 
@@ -475,10 +850,13 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
             agents_text,
         )
         self.assertIsNotNone(m, "Could not locate §1.7 'The category covers ...' sentence in AGENTS.md")
-        listed_tokens = re.findall(r"`([^`]+)`", m.group(1))
+        locked, listed = m.group(1).split(", ", 1)
+        self.assertEqual(locked, "every `G1`-locked path except the ledger (listed below)")
+        g1 = [g for g in check_review_passes.G1_GLOBS if g != "LEDGER.json"]
+        listed_tokens = re.findall(r"`([^`]+)`", listed)
         normalized_from_doc = [tok + "*" if tok.endswith("/") else tok for tok in listed_tokens]
         self.assertEqual(
-            sorted(normalized_from_doc),
+            sorted(normalized_from_doc + g1),
             sorted(check_review_passes.CATEGORY_GLOBS),
             "AGENTS.md §1.7 path list and check_review_passes.CATEGORY_GLOBS must stay synchronized",
         )
@@ -486,7 +864,8 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
     def test_explicit_category_paths_exist(self) -> None:
         # A renamed file silently left §1.7 when only the list was compared (Gemini pass on #245).
         for path in check_review_passes.CATEGORY_GLOBS:
-            if not any(ch in path for ch in "*?["):
+            # The manifest is committed at the candidate freeze (#253).
+            if not any(ch in path for ch in "*?[") and path != "SPEC-MANIFEST.sha256":
                 with self.subTest(path=path):
                     self.assertTrue((REPO_ROOT / path).exists(), f"{path} is in CATEGORY_GLOBS but missing")
 
@@ -541,6 +920,53 @@ class DisclosureTests(unittest.TestCase):
             for prefix in ("Assisted-by: ", "- **Assisted-by (Required AI Disclosure):** "):
                 with self.subTest(line=prefix + credit):
                     self.assertEqual(check_review_passes.scan_disclosures(prefix + credit), ({family}, []))
+
+    def test_other_hyphens_and_a_list_below_the_label_are_read(self) -> None:
+        """Opus on #684: the change counted as written by nobody, or by the first of the list only."""
+        scan = check_review_passes.scan_disclosures
+        both = {"anthropic", "google"}
+        for label in ("Assisted\u2011by", "Assisted\u2010by", "Assisted by", "Assisted_by", "Co\u2011Authored\u2011By"):
+            with self.subTest(label=label):
+                self.assertEqual(scan(f"{label}: Gemini 4 Carbon"), ({"google"}, []))
+        self.assertTrue(self.ambiguous("Assisted\u2011by: Antigravity"))
+        claude, gemini = "Claude Code (Claude Opus 5.6)", "Gemini app (Gemini 4 Carbon)"
+        for text in (f"Assisted-by:\n- {claude}\n- {gemini}", f"Assisted-by:\r\n\r\n1. {claude}\r\n2. {gemini}",
+                     f"- **Assisted-by (Required AI Disclosure):**\n  - {claude}\n\n  - {gemini}\n- **Tier:** T1"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), (both, []))
+        self.assertEqual(scan(f"Assisted-by:\n- {claude}\n- Antigravity"), ({"anthropic"}, ["Antigravity"]))
+        # Below a label that has a value, level with a label in a list, or after a line of text (DeepSeek, Opus on #684).
+        for text in (f"- **Assisted-by:** {claude}\n  - {gemini}", f"Assisted-by: {claude}\n  - {gemini}",
+                     f"- **Assisted-by:**\n- {claude}\n- {gemini}", f"Assisted-by: {claude};\n  {gemini}",
+                     f"Assisted-by:\r\n- {claude}\r\nand for the tests\r\n- {gemini}",
+                     f"Assisted-by: {claude}\n- {gemini}: the tests", f"Assisted-by: {claude}\n{gemini} https://example.org",
+                     f"- **Assisted-by:** {claude}\n  - Tests: {gemini}\n- **Tier:** T1"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), (both, []))
+        self.assertEqual(scan(f"Assisted-by: {claude}\n- Codex"), ({"anthropic", "openai"}, []))
+        # A line below may name no model without making a clear disclosure unclear.
+        self.assertEqual(scan(f"Assisted-by: {claude}\n- all tests by hand"), ({"anthropic"}, []))
+        # What follows a disclosure is not part of it: the next field of the PR template, a heading or a new paragraph.
+        for text in (f"- **Assisted-by:**\n\nAssisted-by: {claude}\n\n- **Payout:** `N/A`, not Gemini",
+                     f"Assisted-by: {claude}\n\n- Gemini found this", f"Assisted-by: {claude}\r\n\r\nNot Gemini", f"Assisted-by: {claude}\n## Gemini's findings",
+                     f"Assisted-by: {claude}\nReviewed-by: Gemini", f"The `Assisted-by: {claude}` line\nis not Gemini's", f"Assisted-by:\n- {claude}\n\nGemini found this",
+                     f"- **Assisted-by:**\n  - {claude}\n- **Reviewed by:** Gemini",
+                     "- **Assisted-by:**\n- **Issue:** Claude\n- **Reviewed by:** Gemini"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), ({"anthropic"}, []))
+
+    def test_no_comment_or_description_keeps_the_counter_busy(self) -> None:
+        """65,000 line feeds after "Verdict:" took a minute (Opus on #684)."""
+        header = "Reviewer: @bob via T (GPT-6), session codex-0a1b2c3d — non-author\n"
+        start = time.process_time()
+        for body in (header + "Verdict:" + "\n" * 65000 + "x", "Reviewer: @bob via" + " a (" * 16000,
+                     "Reviewer: @bob via" + " " * 65000 + "x",
+                     "Reviewer: @bob via T (GPT-6), session a" + "." * 65000 + "b — non-author"):
+            check_review_passes.parse_pass(body, "u", "bob", "t")
+        for body in ("\n" * 65000 + "x", "Assisted-by:\n- a\n" * 4000, "Assisted-by: a" + "\n  - a" * 13000):
+            check_review_passes.scan_disclosures(body)
+            check_review_passes.CO_AUTHOR.findall(body)
+        self.assertLess(time.process_time() - start, 5)
 
     def test_antigravity_with_an_unrecognized_model_blocks(self) -> None:
         self.assertTrue(self.ambiguous("Assisted-by: Antigravity (Carbon)"))

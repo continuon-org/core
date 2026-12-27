@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicInteger
 private val here = Executor { it.run() }
 
 private fun use(checkpoint: String, talk: (Socket) -> Unit) {
-    val e = Endpoint("127.0.0.1", Listener(null, talk).port, false)
+    val e = Endpoint("127.0.0.1", Listener(null, talk = talk).port, false)
     Aegis.setServer(Aegis.signer(), Server(e, "regtest", checkpoint, 0))
 }
 
@@ -73,7 +73,7 @@ private fun clockSetBack(dir: File) {
     // BIP 173's P2WPKH and P2WSH programs, encoded for regtest.
     check(payee("Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080").getString("result") == "ok", "a payee an hour after the sync")
     up += 1
-    check(Aegis.chainAge() < 3600, "the phone clock still calls the snapshot new")
+    check(Aegis.chainAge() == 3601L, "the snapshot is as old as the phone's running time says")
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "a payee dated on an old snapshot is refused")
     check(rule("""{"kind":"fee_rate_cap","value":80}""").getString("error").contains("sync from the last hour"), "so is loosening a rule")
     check(Aegis.confirm(ByteArray(1), "", "MATCH").getString("error").contains("sync from the last hour"), "and Confirm")
@@ -92,7 +92,7 @@ private fun clockSetBack(dir: File) {
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "dates nothing")
     check(Aegis.importChain(synced, up - 3600) == null && payee("Bob", BOB).getString("result") == "ok", "one that took just under an hour does")
     up = 5 // the phone restarted
-    check(Aegis.chainUptime() == Long.MAX_VALUE, "a sync from before a restart does not count")
+    check(Aegis.chainUptime() == Long.MAX_VALUE && Aegis.chainAge() == Long.MAX_VALUE, "a sync from before a restart does not count")
 }
 
 /** A backup check's result and the Backup page agree when a write fails. */
@@ -107,12 +107,15 @@ private fun backupFaults(desc: String) {
         Vault.fault = "landed"
         check(Aegis.backupFrame(other).getBoolean("saved"), "a write that landed is saved, whatever was reported")
         check(Aegis.unsavedCheck() == null && !page()!!.getBoolean("passed"), "and the stored record is the one shown")
+        Vault.fault = "unheard"
+        check(Aegis.backupFrame(desc).getBoolean("saved"), "so is one whose answer was lost")
+        check(Aegis.view().getJSONObject("backup").getBoolean("passed"), "and it is what the app goes on with")
     } finally {
         Vault.fault = null
     }
 }
 
-/** An unconfirmed spend that carries its key, imported while the ledger cannot
+/** An unconfirmed signed spend that carries its key, imported while the ledger cannot
  * be written, is still recorded before the next snapshot, without it, replaces
  * it (§4.6). */
 private fun lostRecord() {
@@ -120,10 +123,14 @@ private fun lostRecord() {
     // Receive address 0 of the BIP 84 test account, and its key.
     val script = "0014c0cebcd6c3d3ca8c75dc5ec62ebe55330ef910e2"
     val key = "0330d54fd0dd420a6e5f8d3624f5f3482cae350f79d5f0753bf5beef9c2d91af3c"
+    // Its signature of the spend below: without one that verifies, an unconfirmed
+    // spend proves nothing and records nothing.
+    val signature = "3044022066e5728aedb2612185aa3070a4cdb148a576885b3e664dd2a360687a543829e8" +
+        "0220073aff283459f6bebde0660949c13137802d1f13f5a7c8fa27a9530994b821c301"
     fun outputs(sats: Long) = "01" + le(sats, 8) + "16" + script
     val funding = le(2, 4) + "01" + "11".repeat(32) + le(0, 4) + "00" + "fdffffff" + outputs(60_000) + le(0, 4)
     val txid = hex(hash(unhex(funding)))
-    val spend = le(2, 4) + "0001" + "01" + txid + le(0, 4) + "00" + "fdffffff" + outputs(59_000) + "020130" + "21" + key + le(0, 4)
+    val spend = le(2, 4) + "0001" + "01" + txid + le(0, 4) + "00" + "fdffffff" + outputs(59_000) + "0247" + signature + "21" + key + le(0, 4)
     fun chain(pending: List<String>) = JSONObject().put("tip", 200).put("mtp", Aegis.now() - 3600).put("synced_at", Aegis.now())
         .put("highest_used", JSONObject().put("external", 0).put("internal", JSONObject.NULL))
         .put("used", JSONArray().put(script)).put("utxos", JSONArray()).put("confirmations", JSONArray()).put("spends", JSONArray())
@@ -145,6 +152,7 @@ fun startOverSmoke() {
     // No Android under this test, so no SystemClock.
     Aegis.uptime = { System.nanoTime() / 1_000_000_000 }
     val dir = Files.createTempDirectory("aegis-smoke").toFile()
+    Aegis.boot = { "one" }
     check(Aegis.init(object : ContextWrapper(null) {
         override fun getFilesDir(): File = dir
         override fun getApplicationContext(): Context = this
@@ -154,6 +162,7 @@ fun startOverSmoke() {
 
     backupFaults(desc)
     lostRecord()
+    savedSmoke(dir)
 
     val f = JSONObject(File(System.getProperty("aegis.fixture")).readText())
     // The wallet is older than the checkpoint, so Rust saves the older blocks
@@ -181,12 +190,14 @@ fun startOverSmoke() {
 
     // A connection test to a silent server keeps the worker busy.
     val silent = Listener(null) { Thread.sleep(60_000) }
-    ChainSync.probe(Endpoint("127.0.0.1", silent.port, true), here) {}
+    var probe: String? = null
+    ChainSync.probe(Endpoint("127.0.0.1", silent.port, true), here) { probe = it.exceptionOrNull()?.message }
     val r = sync(true) {
         check(held(), "a start over still waiting its turn holds payments")
         ChainSync.cancel()
     }
     check(!r.ok && r.message == "Cancelled." && held() && blocks.readBytes().contentEquals(before), "a start over stopped before its turn: ${r.message}")
+    check(probe == "Cancelled.", "and the connection test stops too: $probe")
 
     check(sync(true).ok && !held() && !blocks.readBytes().contentEquals(before), "a start over that works replaces the blocks")
 

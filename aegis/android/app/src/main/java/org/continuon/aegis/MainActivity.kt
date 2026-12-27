@@ -2,10 +2,11 @@ package org.continuon.aegis
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.DialogInterface
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG
@@ -14,17 +15,22 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
 import android.view.TextureView
-import android.view.WindowManager
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.Toast
+import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.security.Signature
 
 /**
- * The Aegis debug app: one activity, screens drawn in code.
+ * The Aegis app: one activity, screens drawn in code.
  *
  * Flow (phone-verifier.md §3.1): scan the wallet's unsigned PSBT, read the
  * summary, Confirm or "Not what I intended". On MATCH the phone shows the
@@ -60,9 +66,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         shown = this
-        // Keep the summary and the signing QR out of screenshots and the
-        // recent-apps thumbnail.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        guardWindow(window)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
@@ -75,6 +79,10 @@ class MainActivity : Activity() {
         // A session with a Trezor outlives a turned phone.
         if (TrezorDesk.run != null && Aegis.ready()) go { trezor() }
     }
+
+    private val guard = CoverGuard { toast(CoverGuard.MESSAGE) }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean = guard.pass(ev) { super.dispatchTouchEvent(it) }
 
     /** Unlike the saved state, this is also asked for when the phone was
      * turned while the app was in the background. */
@@ -109,6 +117,8 @@ class MainActivity : Activity() {
         if (epoch == homeEpoch) syncHome()
         // The address's sync may have become a day old meanwhile.
         if (kept != null) show(stack.last())
+        // The owner may have just turned notifications on in the settings.
+        else if (warned && Reminders.on(this)) show(stack.last())
     }
 
     override fun onDestroy() {
@@ -160,6 +170,7 @@ class MainActivity : Activity() {
     private fun show(screen: () -> Unit) {
         stopMedia()
         kept = null
+        warned = false
         epoch++
         screen()
     }
@@ -179,7 +190,55 @@ class MainActivity : Activity() {
         setContentView(ui.scroll())
     }
 
-    internal fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private var note: View? = null
+
+    /** A short message at the bottom of the screen, above the keyboard. Drawn
+     * in the app's own window: the system draws a real toast in another
+     * process, and on Android 11 that counts as covering this app
+     * ([CoverGuard]). It goes to the activity on screen now. */
+    internal fun toast(s: String) = (shown ?: this).say(s)
+
+    private fun say(s: String) {
+        val decor = window.decorView as ViewGroup
+        note?.let { decor.removeView(it) }
+        val ui = Ui(this)
+        val v = TextView(this).apply {
+            text = s
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.rgb(0x32, 0x32, 0x32))
+            setPadding(ui.dp(16), ui.dp(12), ui.dp(16), ui.dp(12))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val below = decor.rootWindowInsets?.getInsets(WindowInsets.Type.ime() or WindowInsets.Type.systemBars())?.bottom ?: 0
+        val at = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        at.setMargins(ui.dp(16), 0, ui.dp(16), below + ui.dp(16))
+        decor.addView(v, at)
+        note = v
+        v.postDelayed({ decor.removeView(v) }, 4_000L + 50 * s.length)
+    }
+
+    /** Every dialog goes through here, so that none lacks [GuardedDialog]'s guards. */
+    private fun dialog(title: String, message: String, yes: String = "OK", no: String? = null, refuse: () -> Unit = {}, ok: () -> Unit = {}) {
+        val d = GuardedDialog(this, message)
+        d.setTitle(title)
+        d.setButton(DialogInterface.BUTTON_POSITIVE, yes) { _, _ -> ok() }
+        if (no != null) d.setButton(DialogInterface.BUTTON_NEGATIVE, no) { _, _ -> refuse() }
+        d.show()
+    }
+
+    /** Whether this screen shows the warning of [remindersOff]. */
+    private var warned = false
+
+    /** On the screens of held payments: without notifications no reminder appears. */
+    internal fun remindersOff(ui: Ui) {
+        if (Reminders.on(this)) return
+        warned = true
+        ui.text("Notifications are off for Aegis, so this phone will not remind you of payments on hold. The hold itself still works. Open Payments and holds to check it or cancel.", color = Ui.RED)
+        ui.button("Turn on notifications") {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
 
     /** The owner-facing text of a bridge error: its explanation when it has one
      * (ClockAhead), else the error itself. */
@@ -188,6 +247,15 @@ class MainActivity : Activity() {
         r.has("error") && !r.isNull("error") -> r.getString("error")
         else -> fallback
     }
+
+    /** Why a record was not saved. A refusal over the date (§3.1) says what to
+     * do about it, which is too long for a toast. */
+    private fun notSaved(r: JSONObject, fallback: String = "Refused.") =
+        if (r.optString("error") == "ClockBehind") (shown ?: this).dialog(
+            "Check the date and the server",
+            errorText(r) + "\n\nThe recorded time in this phone's time zone: " + Ui.date(r.getLong("latest_seen")) + ".",
+        )
+        else toast(errorText(r, fallback))
 
     private fun fatal(msg: String): Unit = page {
         title("Aegis cannot start")
@@ -206,7 +274,8 @@ class MainActivity : Activity() {
      * Run [then] once the chain data is at most [maxAge] seconds old. If the
      * sync fails, [then] still runs on the older data unless [must] is set:
      * the checker itself HOLDs when the data is too old. Without a server
-     * nothing is synced, so [must] then stops, except on regtest (imports).
+     * nothing is synced, so [must] then stops, except on regtest in the debug build
+     * (imports).
      * With [must] the age is not read from the phone clock, which anyone
      * holding the phone can set.
      */
@@ -214,7 +283,7 @@ class MainActivity : Activity() {
         if (!startOver && (if (must) Aegis.chainUptime() else Aegis.chainAge()) <= maxAge) return then()
         if (Aegis.server() == null) {
             // Never set, or the stored settings no longer open.
-            if (must && network() != "regtest") toast("Set the Electrum server first, on the Chain and server screen.")
+            if (must && !regtestImport()) toast("Set the Electrum server first, on the Chain and server screen.")
             else then()
             return
         }
@@ -304,11 +373,16 @@ class MainActivity : Activity() {
         syncHome()
     }
 
+    /** Only the debug build takes an imported regtest chain file ([regtestImport]). */
+    private val debugBuild get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    private fun regtestImport() = debugBuild && network() == "regtest"
+
     private fun homePage(): Unit = page {
         val v = Aegis.view()
         val now = Aegis.now()
-        title("Aegis (debug build)")
-        text("Debug build for test networks. Not for real funds.", color = Ui.AMBER)
+        title(if (debugBuild) "Aegis (debug build)" else "Aegis")
+        text("This build is for test networks. Not for real funds.", color = Ui.AMBER)
         if (!Aegis.ready()) {
             text("HOLD. No signing QR can be released. Recovery requires the latest intact ledger, a chain sync made now and owner authentication.", color = Ui.RED)
             button("Sync the chain") { go { chain() } }
@@ -350,6 +424,7 @@ class MainActivity : Activity() {
         button("Receive") { go { receive() } }
         button("Exposed keys") { exposed() }
         button("Payments and holds") { go { approvals() } }
+        button("Refused payments") { go { refusals() } }
         button("Payee book") { go { payees() } }
         button("Rules") { go { rules() } }
         button("Chain and server") { go { chain() } }
@@ -397,13 +472,13 @@ class MainActivity : Activity() {
         button("Read it from a Trezor (USB)") { go { trezorEnroll() } }
         text("Or scan the account from your signer (its xpub export), or paste its descriptor with the key origin, for example wpkh([fingerprint/84h/0h/0h]xpub…).")
         val desc = edit("wpkh([…/84h/0h/0h]xpub…)", initial, lines = 3)
-        // Debug build: no real funds.
-        val net = edit("Network: testnet, signet or regtest (no mainnet in this debug build)", "regtest")
+        // No real funds yet, in either build type.
+        val net = edit("Network: testnet, signet or regtest (no mainnet in this build)", "regtest")
         button("Scan account QR") { go { scan(Purpose.Account) } }
         button("Save (needs unlock)") {
             val d = desc.text.toString()
             val n = net.text.toString().trim()
-            if (n == "mainnet") return@button toast("This debug build is for test networks only.")
+            if (n == "mainnet") return@button toast("This build is for test networks only.")
             withAuth("Enroll account", { h, s -> Native.appEnroll(h, s, d, n, Aegis.now()) }) { r ->
                 if (r.optString("result") == "ok") resetHome() else toast(errorText(r))
             }
@@ -574,24 +649,33 @@ class MainActivity : Activity() {
         val uri = data?.data ?: return
         if (result != RESULT_OK) return
         if (code == REQ_SAVE_CARD) return saveCard(uri)
-        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return
-        when (code) {
-            REQ_OPEN_PSBT -> {
-                // A binary PSBT file, or its Base64 text.
-                val psbt = if (bytes.size >= 5 && String(bytes, 0, 5, Charsets.ISO_8859_1) == "psbt\u00ff") bytes else {
-                    val s = Native.scannerNew()
-                    val r = JSONObject(Native.scannerReceive(s, String(bytes).trim()))
-                    Native.scannerFree(s)
-                    if (r.optString("state") == "complete" && r.optString("kind") == "psbt") unhex(r.getString("hex")) else null
+        if (code == REQ_SAVE_REPORT) return saveReport(uri)
+        val at = epoch
+        // Not on the screen's own thread: the file may be large or far away.
+        toast("Reading the file…")
+        val on = shown ?: this
+        val reading = on.note
+        Thread {
+            val got = runCatching { checkNotNull(contentResolver.openInputStream(uri)).use { PickedFile.read(it) } }
+            val bytes = got.getOrNull()
+            val psbt = if (code == REQ_OPEN_PSBT && bytes != null) PickedFile.psbt(bytes) else null
+            mainExecutor.execute {
+                // It would cover the end of the payment's summary for seconds.
+                reading?.let { (on.window.decorView as ViewGroup).removeView(it) }
+                when {
+                    // The owner has gone on to another screen meanwhile.
+                    isDestroyed || epoch != at -> {}
+                    got.isFailure -> toast("Cannot read that file.")
+                    bytes == null || (code == REQ_OPEN_PSBT && PickedFile.tooLarge(bytes)) -> toast("That file is too large.")
+                    code == REQ_OPEN_PSBT -> if (psbt == null) toast("Not a PSBT file.") else synced(FRESH, false) { go { summary(psbt, "") } }
+                    code == REQ_OPEN_CHAIN && regtestImport() -> {
+                        val err = Aegis.importChain(String(bytes))
+                        toast(err ?: "Chain state imported.")
+                        show { chain() }
+                    }
                 }
-                if (psbt == null) toast("Not a PSBT file.") else synced(FRESH, false) { go { summary(psbt, "") } }
             }
-            REQ_OPEN_CHAIN -> {
-                val err = Aegis.importChain(String(bytes))
-                toast(err ?: "Chain state imported.")
-                show { chain() }
-            }
-        }
+        }.start()
     }
 
     // ------------------------------------------------------------ Summary (§6)
@@ -617,7 +701,7 @@ class MainActivity : Activity() {
         }
         paid(s)
         if (!s.isNull("release_time")) {
-            text("If you confirm, the payment is held until ${Ui.time(s.getLong("release_time"))}. You can cancel it any time before then.", color = Ui.AMBER)
+            text("If you confirm, the payment is held until at least ${Ui.time(s.getLong("release_time"))}. You can cancel it any time before then.", color = Ui.AMBER)
         }
         details(s)
         gap()
@@ -658,13 +742,14 @@ class MainActivity : Activity() {
                 else -> synced(Aegis.DATED, true) { confirm(psbt, intended, decision) }
             }
         }
+        if (!built) reportOffer(this@MainActivity, s)
         button("Not what I intended") { if (built) resetHome() else notIntended(psbt, s) }
     }
 
     /** Built on this phone (§3.5): the instruction came with the payment from
      * Rust, or says it is a move (§4.6), and no computer took part. Another
      * amount is another payment. */
-    private fun built(intended: String) = intended.isNotEmpty() && JSONObject(intended).let { it.optBoolean("built") || it.has("move") }
+    private fun built(intended: String) = intended.isNotEmpty() && JSONObject(intended).let { it.optBoolean("built") || it.opt("move").let { m -> m == true || m is String } }
 
     private fun intendedField(intended: String, k: String): String =
         if (intended.isEmpty()) "" else JSONObject(intended).opt(k)?.toString() ?: ""
@@ -677,15 +762,21 @@ class MainActivity : Activity() {
                 stack.removeLast()
                 go { summary(psbt, intended) }
             }
-            "show" -> reset { relay(r.getString("txid"), unhex(r.getString("relay_psbt"))) }
+            "show" -> {
+                Reminders.scheduleAll(this) // it counts for the limits from now on
+                reset { relay(r.getString("txid"), unhex(r.getString("relay_psbt"))) }
+            }
             "held" -> {
                 val txid = r.getString("txid")
                 Reminders.notify(this, txid)
                 Reminders.scheduleAll(this)
                 reset { held(txid) }
             }
-            "refused" -> if (built(intended)) replace { summary(psbt, intended) } else refused(r, psbt)
-            else -> toast(errorText(r, "Not confirmed."))
+            "refused" -> if (built(intended)) replace { summary(psbt, intended) } else {
+                if (intended.isNotEmpty()) r.put("intended", JSONObject(intended))
+                refused(r, psbt)
+            }
+            else -> notSaved(r, "Not confirmed.")
         }
     }
 
@@ -693,36 +784,32 @@ class MainActivity : Activity() {
         val reasons = r.optJSONArray("findings")?.join(" ") ?: errorText(r)
         if (r.optBoolean("built") && r.optBoolean("tampering")) {
             // §3.5: no computer took part. It may have reached the network already.
-            AlertDialog.Builder(this).setTitle("Payment refused")
-                .setMessage("Something changed since this phone built the payment, such as a payee you removed or a new address of yours that your wallet used since. If your signer already signed it, check whether it reached the network before you pay again.\n$reasons").setPositiveButton("OK", null).show()
+            dialog("Payment refused", "Something changed since this phone built the payment, such as a payee you removed or a new address of yours that your wallet used since. If your signer already signed it, check whether it reached the network before you pay again.\n$reasons")
         } else if (r.optBoolean("tampering")) {
             saveEvidence(proposal ?: unhex(r.getString("proposal")), r, "tampering")
-            AlertDialog.Builder(this).setTitle("Payment refused")
-                .setMessage("$TAMPERING\n$reasons").setPositiveButton("OK", null).show()
+            dialog("Payment refused", "$TAMPERING\n$reasons\nA record is under \"Refused payments\" on the home screen.")
         } else if (r.optBoolean("shared_change")) {
             // §5.3: another approved payment used the change address. Too long for a toast.
-            AlertDialog.Builder(this).setTitle("Payment refused")
-                .setMessage(reasons).setPositiveButton("OK", null).show()
+            dialog("Payment refused", reasons)
         } else {
             toast("${r.optString("decision")}: $reasons")
         }
     }
 
     private fun notIntended(psbt: ByteArray, s: JSONObject) {
-        AlertDialog.Builder(this)
-            .setTitle("Discard this payment?")
-            .setMessage("Nothing was reserved or shown to the signer. If you did not ask the computer for this payment, treat the computer as compromised and do not approve anything on the hardware wallet for it.")
-            .setPositiveButton("Discard, computer may be compromised") { _, _ ->
-                saveEvidence(psbt, s, "not-intended-compromised"); resetHome()
-            }
-            .setNegativeButton("Discard") { _, _ -> saveEvidence(psbt, s, "not-intended"); resetHome() }
-            .show()
+        dialog(
+            "Discard this payment?",
+            "Nothing was reserved or shown to the signer. If you did not ask the computer for this payment, treat the computer as compromised and do not approve anything on the hardware wallet for it.",
+            "Discard, computer may be compromised",
+            "Discard",
+            refuse = { saveEvidence(psbt, s, "not-intended"); resetHome() },
+        ) { saveEvidence(psbt, s, "not-intended-compromised"); resetHome() }
     }
 
     /** §7 step 4: keep the rejected bytes and the reason, for export. */
     internal fun saveEvidence(psbt: ByteArray, s: JSONObject, why: String) {
-        val f = File(Aegis.evidence, "${Aegis.now()}-$why.json")
-        f.writeText(JSONObject().put("time", Aegis.now()).put("why", why).put("psbt", hex(psbt)).put("summary", s).toString(2))
+        val kept = runCatching { Aegis.keep(why, JSONObject().put("why", why).put("psbt", hex(psbt)).put("summary", s)) }
+        if (kept.isFailure) toast("No record was kept: ${kept.exceptionOrNull()?.message}")
     }
 
     private fun held(txid: String): Unit = page {
@@ -732,7 +819,8 @@ class MainActivity : Activity() {
             text("This payment is no longer held.")
             return@page
         }
-        text("Nothing has been shown to the signer. The phone will remind you before ${Ui.time(a.getLong("release_at"))}.")
+        text("Nothing has been shown to the signer. The hold ends ${Ui.time(a.getLong("release_at"))} at the earliest." + (if (Reminders.on(this@MainActivity)) " The phone will remind you before then." else "") + " $PHONE_OFF")
+        remindersOff(this)
         text("Scammers often push for urgent payments. If anyone is rushing you, cancel.", color = Ui.AMBER)
         button("Cancel payment") { cancel(txid) }
         button("Home") { resetHome() }
@@ -792,14 +880,14 @@ class MainActivity : Activity() {
         findings(r)
         if (r.optBoolean("tampering")) {
             text(TAMPERING, color = Ui.RED)
-            saveEvidence(returned, r, "signed-return")
+            saveEvidence(returned, r.put("txid", txid), "signed-return")
         }
         if (decision != "MATCH" || r.isNull("tx")) {
             text(r.optString("advice", "Do not broadcast it."), color = Ui.RED)
+            reportOffer(this@MainActivity, r)
             return@page
         }
         text(r.getString("history_note"), color = if (r.getBoolean("history_gap")) Ui.AMBER else Color.BLACK)
-        if (!r.isNull("unsaved_note")) text(r.getString("unsaved_note"), color = Ui.RED)
         val tx = r.getString("tx")
         if (r.optBoolean("built")) sendOffer(this, txid, returned)
         else text("Aegis sends only payments it created. Hand the transaction back to your wallet to send it.")
@@ -828,6 +916,7 @@ class MainActivity : Activity() {
         }
         val a = view.getJSONArray("approvals")
         if (a.length() == 0) text("No approved payments in the last 30 days.")
+        if ((0 until a.length()).any { a.getJSONObject(it).getString("status") == "held" }) remindersOff(this)
         for (i in 0 until a.length()) {
             val p = a.getJSONObject(i)
             val txid = p.getString("txid")
@@ -838,7 +927,7 @@ class MainActivity : Activity() {
             text("${debit}confirmed ${Ui.time(p.getLong("confirmed_at"))}", size = 13f)
             if (p.getString("status") == "held") {
                 val release = p.getLong("release_at")
-                text("On hold until ${Ui.time(release)}", color = Ui.AMBER)
+                text("On hold until at least ${Ui.time(release)}", color = Ui.AMBER)
                 button("Cancel payment") { cancel(txid) }
                 val blocked = p.optBoolean("cancel_only")
                 if (blocked) text("Instruction unavailable. Cancel this hold to free its reservation.", color = Ui.RED)
@@ -868,7 +957,7 @@ class MainActivity : Activity() {
                     Reminders.dismiss(this, txid) // no longer on hold
                     reset { relay(txid, unhex(r.getString("relay_psbt"))) }
                 }
-                "too_early" -> toast("Not yet: on hold until ${Ui.time(r.getLong("release_at"))}. Both the phone clock and the chain must pass it.")
+                "too_early" -> toast("Not yet: on hold until at least ${Ui.time(r.getLong("release_at"))}. $PHONE_OFF")
                 "refused" -> { refused(r); refreshApprovals() }
                 else -> { toast(r.optString("error", r.toString())); refreshApprovals() }
             }
@@ -908,28 +997,30 @@ class MainActivity : Activity() {
             val e = p.getJSONObject(i)
             val name = e.getString("name")
             gap()
-            text(name, bold = true)
+            // How Rust writes the name for a screen (§4.2); `name` only finds the payee.
+            val shown = e.getString("shown")
+            text(shown, bold = true)
             val addrs = e.getJSONArray("addresses")
             for (j in 0 until addrs.length()) {
                 val a = addrs.getJSONObject(j)
                 text(if (a.isNull("address")) "(no address)" else a.getString("address"), mono = true, size = 13f)
                 if (!a.getBoolean("usable")) {
-                    text("Unusable: Bitcoin has not activated this address type, so anyone could take coins sent there. Aegis refuses every payment to it. Ask $name for another address.", color = Ui.RED, size = 13f)
+                    text("Unusable: Bitcoin has not activated this address type, so anyone could take coins sent there. Aegis refuses every payment to it. Ask $shown for another address.", color = Ui.RED, size = 13f)
                     continue
                 }
                 val until = a.getLong("cooling_until")
-                if (until > now) text("New: payments wait until ${Ui.time(until)}", color = Ui.AMBER, size = 13f)
+                if (until > now) text("New: payments wait until at least ${Ui.time(until)}", color = Ui.AMBER, size = 13f)
             }
             text(payeeCaps(e), size = 13f)
-            button("Limits for $name") { go { payeeLimits(name) } }
-            button("Remove $name (needs unlock)") {
-                withAuth("Remove $name", { h, s -> Native.appRemovePayee(h, s, name, Aegis.now()) }) { r ->
+            button("Limits for $shown") { go { payeeLimits(name) } }
+            button("Remove $shown (needs unlock)") {
+                withAuth("Remove $shown", { h, s -> Native.appRemovePayee(h, s, name, Aegis.now()) }) { r ->
                     if (r.optString("result") == "ok") {
                         // Removing a payee cancels its holds: say so, and drop their reminders.
                         val cancelled = r.optJSONArray("cancelled")
                         for (k in 0 until (cancelled?.length() ?: 0)) Reminders.dismiss(this@MainActivity, cancelled!!.getString(k))
                         Reminders.scheduleAll(this@MainActivity)
-                        if ((cancelled?.length() ?: 0) > 0) toast("Removed $name and cancelled ${cancelled!!.length()} held payment(s) to them.")
+                        if ((cancelled?.length() ?: 0) > 0) toast("Removed $shown and cancelled ${cancelled!!.length()} held payment(s) to them.")
                         show { payees() }
                     } else toast(errorText(r))
                 }
@@ -937,19 +1028,49 @@ class MainActivity : Activity() {
         }
         gap()
         button("Add payee by scanning their QR") {
-            synced(FRESH, true) { go { scan(Purpose.Text { s -> stack.removeLast(); go { addPayee(s, "scanned") } }) } }
+            synced(FRESH, true) {
+                go {
+                    scan(Purpose.Text { s ->
+                        val r = Aegis.readPayee(s, "scanned")
+                        if (r.optString("result") == "ok") replace { addPayee(r, "scanned") } else replace { notAnAddress(errorText(r)) }
+                    })
+                }
+            }
         }
-        button("Add payee by typing") { synced(FRESH, true) { go { addPayee("", "typed") } } }
+        button("Add payee by typing") {
+            synced(FRESH, true) {
+                val typed = Typed()
+                go { typePayee(typed) }
+            }
+        }
     }
 
-    private fun addPayee(address: String, method: String): Unit = page {
+    /** What the owner typed, kept for Back. */
+    private class Typed(var text: String = "")
+
+    private fun typePayee(typed: Typed): Unit = page {
         title("New payee")
-        text("A new payee or address can be paid only after a cooling-off period of at least 24 hours. Payments to it before then are held.", color = Ui.AMBER)
+        val addr = edit("Address", typed.text)
+        button("Read this address") {
+            typed.text = addr.text.toString()
+            val r = Aegis.readPayee(typed.text, "typed")
+            if (r.optString("result") == "ok") go { addPayee(r, "typed") } else toast(errorText(r))
+        }
+    }
+
+    private fun notAnAddress(why: String): Unit = page {
+        title("Cannot add this payee")
+        text(why, color = Ui.RED)
+    }
+
+    /** [to] is what Rust read (§4.2). It is all this screen shows and saves of
+     * the address, so the owner compares the address that is enrolled. */
+    private fun addPayee(to: JSONObject, method: String): Unit = page {
+        title("New payee")
+        text("A new payee or address can be paid only after a cooling-off period of at least 24 hours. Payments to it before then are held. $PHONE_OFF", color = Ui.AMBER)
+        text(to.getString("grouped"), mono = true, bold = true)
+        text("First and last eight: ${to.getString("first")} … ${to.getString("last")}", mono = true)
         val name = edit("Name (an existing name adds an address to that payee)")
-        val addr = edit("Address", address)
-        // Only the typed path asks for the out-of-band check, so a scanned
-        // address cannot be changed here.
-        addr.isEnabled = method == "typed"
         val hours = edit("Cooling-off in hours (at least 24)", "24", number = true)
         val confirm = if (method == "typed") {
             text("Typed addresses: read the first and last eight characters to the payee by phone or in person, and tick when they match.", size = 13f)
@@ -958,17 +1079,15 @@ class MainActivity : Activity() {
                 add(it)
             }
         } else null
-        button("Show first and last eight") {
-            val a = addr.text.toString().trim()
-            if (a.length >= 16) toast("${a.take(8)} … ${a.takeLast(8)}")
-        }
         button("Save (needs unlock)") {
             if (confirm != null && !confirm.isChecked) return@button toast("Confirm the address with the payee first.")
             val h = (hours.text.toString().toLongOrNull() ?: 0L).coerceAtLeast(24L)
             val n = name.text.toString()
-            val a = addr.text.toString()
-            unlocked("Add payee $n", { s -> Aegis.addPayee(s, n, a, method, h * 3600) }) { r ->
-                if (r.optString("result") == "ok") reset { payees() } else toast(errorText(r))
+            unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
+                if (r.optString("result") == "ok") {
+                    Reminders.scheduleAll(this)
+                    reset { payees() }
+                } else notSaved(r)
             }
         }
     }
@@ -983,7 +1102,7 @@ class MainActivity : Activity() {
         }
         val r = v.getJSONObject("rules")
         title("Rules")
-        text("Tightening applies at once. Loosening needs a chain sync from the last hour and takes effect after 24 hours.", size = 13f)
+        text("Tightening applies at once. Loosening needs a chain sync from the last hour and takes effect after 24 hours. $PHONE_OFF", size = 13f)
         for ((k, label) in CAPS) {
             text(label, bold = true)
             val e = edit(label, r.getLong(k).toString(), number = true)
@@ -1016,10 +1135,11 @@ class MainActivity : Activity() {
         unlocked("Change a rule", { a -> Aegis.setRule(a, setting) }) { r ->
             if (r.optString("result") == "ok") {
                 val at = r.getLong("effective_at")
-                toast(if (at > Aegis.now()) "Takes effect ${Ui.time(at)}." else "Applied.")
+                if (at > Aegis.now()) Reminders.scheduleAll(this)
+                toast(if (at > Aegis.now()) "Takes effect ${Ui.time(at)} at the earliest." else "Applied.")
                 show { back() }
             } else {
-                toast(errorText(r))
+                notSaved(r)
             }
         }
     }
@@ -1050,7 +1170,7 @@ class MainActivity : Activity() {
         }
         button(if (s == null) "Set a server" else "Change the server") { go { server(s) } }
         text("Aegis checks the proof of work of every block after its checkpoint, and that each confirmed payment is in a block. A server can still leave payments out, and it learns your addresses. Your own server avoids both.", size = 13f)
-        if (network() != "regtest") return@page
+        if (!regtestImport()) return@page
         gap()
         text("Regtest only", bold = true)
         text("Without a server, you can import a chain-state JSON (format in aegis/android/README.md). It is trusted as it is.", size = 13f)
@@ -1108,7 +1228,9 @@ class MainActivity : Activity() {
                     when {
                         unknown != null -> ask(
                             "Is this your server's certificate?",
-                            "No authority this phone knows vouches for ${e.host}. That is normal for a server you run. Compare this SHA-256 fingerprint with the one on your server, and accept only if they are the same:\n\n" +
+                            "This phone cannot tell whether it reached ${e.host}: no authority it knows vouches for this certificate and this name. That is normal only for a server you run with a certificate you made.\n\n" +
+                                "If this is a public server, or it connected before without this question, someone may be intercepting the connection. Then choose Cancel.\n\n" +
+                                "Accept only if this SHA-256 fingerprint is the same as the one you read on the server itself:\n\n" +
                                 unknown.chunked(4).joinToString(" "),
                             "Same, accept it",
                         ) { save(e.copy(pin = unknown)) }
@@ -1125,10 +1247,7 @@ class MainActivity : Activity() {
     }
 
     private fun ask(title: String, message: String, yes: String, ok: () -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setMessage(message)
-            .setPositiveButton(yes) { _, _ -> ok() }
-            .setNegativeButton("Cancel", null)
-            .show()
+        dialog(title, message, yes, "Cancel", ok = ok)
     }
 
     private fun saveServer(s: Server) {
@@ -1151,6 +1270,8 @@ class MainActivity : Activity() {
     companion object {
         /** The activity the owner sees: a new one after the phone is turned. */
         private var shown: MainActivity? = null
+        /** Every wait also runs on the time since the phone started (§3.1). */
+        internal const val PHONE_OFF = "Time while the phone is switched off does not count."
         internal const val TAMPERING = "Do not approve this payment on the signer. Treat the computer as compromised."
         /** The wallet-wide caps of the Rules screen: setting and label. */
         internal val CAPS = listOf(
@@ -1171,5 +1292,6 @@ class MainActivity : Activity() {
         private const val REQ_OPEN_PSBT = 3
         private const val REQ_OPEN_CHAIN = 4
         internal const val REQ_SAVE_CARD = 5
+        internal const val REQ_SAVE_REPORT = 6
     }
 }

@@ -162,6 +162,13 @@ object ChainSync {
         link?.cancel()
     }
 
+    /** Lets [cancel] stop a link of the job that began at [at]. */
+    private fun track(at: Int) = { l: ElectrumLink ->
+        link = l
+        // cancel() counts first and then looks for a link, so one of the two sees the other.
+        if (stops.get() != at) l.cancel()
+    }
+
     private fun run(at: Int, startOver: Boolean): Result {
         val job = Aegis.syncJob(startOver)
         // Taken before the first request, so the age is never understated.
@@ -170,13 +177,8 @@ object ChainSync {
         var why: String? = null
         // Starting over, the new blocks are kept here until the sync succeeds.
         var fresh: ByteArray? = null
-        val started = { l: ElectrumLink ->
-            link = l
-            // cancel() counts first and then looks for a link, so one of the two sees the other.
-            if (stops.get() != at) l.cancel()
-        }
         val r = try {
-            val l = ElectrumLink.open(job.server.endpoint, started = started) {
+            val l = ElectrumLink.open(job.server.endpoint, started = track(at)) {
                 if (startOver) { fresh = it; true } else Aegis.saveHeaders(it)
             }
             JSONObject(Native.chainSync(job.plan, job.server.json().toString(), job.headers, now, l))
@@ -198,16 +200,18 @@ object ChainSync {
      * [Native.chainBroadcast]. It takes its turn after a running sync. */
     fun send(tx: ByteArray, main: Executor, done: (JSONObject) -> Unit) = worker.execute {
         busy = true
+        var code = "unsent"
         val r = try {
             val job = Aegis.syncJob(true)
             val l = ElectrumLink.open(job.server.endpoint) { false }
+            code = "unknown"
             try {
                 JSONObject(Native.chainBroadcast(job.plan, job.server.json().toString(), tx, l))
             } finally {
                 l.close()
             }
         } catch (e: Exception) {
-            JSONObject().put("result", "error").put("code", "unsent").put("error", e.message ?: e.javaClass.simpleName)
+            JSONObject().put("result", "error").put("code", code).put("error", e.message ?: e.javaClass.simpleName)
         }
         busy = false
         main.execute { done(r) }
@@ -217,11 +221,15 @@ object ChainSync {
 
     /** Connect as saving [e] would. The result is the fingerprint the owner
      * must accept, null if none is needed, or an error. */
-    fun probe(e: Endpoint, main: Executor, done: (kotlin.Result<String?>) -> Unit) = worker.execute {
-        val r = runCatching {
-            if (e.tls) ElectrumLink.unknownCertificate(e)
-            else { ElectrumLink.open(e) { false }.close(); null }
+    fun probe(e: Endpoint, main: Executor, done: (kotlin.Result<String?>) -> Unit) {
+        val at = stops.get()
+        worker.execute {
+            val r = runCatching {
+                if (e.tls) ElectrumLink.unknownCertificate(e, started = track(at))
+                else { ElectrumLink.open(e, started = track(at)) { false }.close(); null }
+            }
+            link = null
+            main.execute { done(r) }
         }
-        main.execute { done(r) }
     }
 }

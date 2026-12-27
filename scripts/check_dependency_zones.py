@@ -5,9 +5,10 @@ Reads the Cargo manifests and `Cargo.lock` with `tomllib` (Python 3.11+) and nev
 
   - Zone 1 (`crates/core-types`): no dependencies of any kind, no build script, no `[patch]` or
     `[replace]` entry touching it, and `#![forbid(unsafe_code)]` at the top of `src/lib.rs`.
-  - Zone 2 (`crates/crypto-diff`, and `crates/node` if present): every direct dependency must be in
-    `Cargo.lock`, and nothing in the crate's full `Cargo.lock` closure may match the banned AI /
-    MCP / A2A / LLM / evaluator names. Prints each crate's number of transitive dependencies.
+  - Zone 2 (`crates/crypto-diff`, and the node, its interface, the local test network and the
+    wallets if present): every direct dependency must be in `Cargo.lock`, and nothing in the
+    crate's full `Cargo.lock` closure may match the banned AI / MCP / A2A / LLM / evaluator names.
+    Prints each crate's number of transitive dependencies.
   - No Cargo config file anywhere in the repository. One can replace sources, or pass
     `--cap-lints=allow`, which switches `forbid(unsafe_code)` off.
 
@@ -35,6 +36,10 @@ ZONE1_DIR, ZONE1_NAME = "crates/core-types", "core-types"
 ZONE2_CRATES = (
     ("crates/crypto-diff", "crypto-diff", True),
     ("crates/node", "node", False),
+    ("crates/node-rpc", "node-rpc", False),
+    ("crates/devnet", "devnet", False),
+    ("crates/wallet", "wallet", False),
+    ("crates/wallet-online", "wallet-online", False),
 )
 
 DEP_TABLE_KEYS = ("dependencies", "dev-dependencies", "build-dependencies")
@@ -180,7 +185,8 @@ def read_text(root: Path, rel_path: str) -> str:
         raise FirewallError(f"missing required file {show(rel_path)}")
     if path.resolve() != path:
         raise FirewallError(f"{show(rel_path)} must not be a symlink or lie behind one")
-    return path.read_text(encoding="utf-8")
+    # From the bytes: read_text() ends a line at a lone carriage return, and Rust does not (#733).
+    return path.read_bytes().decode("utf-8")
 
 
 def load_toml(root: Path, rel_path: str) -> dict:
@@ -195,7 +201,8 @@ def forbids_unsafe_code(source: str) -> bool:
     pos = 0
     while True:
         forbid = FORBID_RE.match(source, pos)
-        if forbid and "unsafe_code" in re.split(r"[\s,]+", forbid.group(1)):
+        # Only a comma ends a name: Rust reads `clippy:: unsafe_code` as one name, of another lint.
+        if forbid and "unsafe_code" in (name.strip() for name in forbid.group(1).split(",")):
             return True
         preamble = LIB_PREAMBLE_RE.match(source, pos)
         if preamble is None:

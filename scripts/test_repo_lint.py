@@ -28,6 +28,12 @@ def _write_lesson(root: Path, lid: str, payload: dict) -> None:
     (entries / f"{lid}.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def _list_in_threat_model(root: Path, *paths: str) -> None:
+    """Give more directories of a scaffolded repository their row in the threat model."""
+    with (root / "docs" / "threat-model.md").open("a", encoding="utf-8") as doc:
+        doc.writelines(f"| `{path}` | Fixture | Covered: section 4 (A1) |\n" for path in paths)
+
+
 def _scaffold_valid_repo(root: Path) -> None:
     """Create a minimal clean repository layout passing all repo_lint rules."""
     (root / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
@@ -38,12 +44,20 @@ def _scaffold_valid_repo(root: Path) -> None:
     (root / "INCENTIVES.md").write_text("# INCENTIVES.md\n", encoding="utf-8")
     (root / "LEDGER.json").write_text('{"entries": []}\n', encoding="utf-8")
     (root / "deny.toml").write_text('[licenses]\nversion = 2\nallow = ["MIT", "Apache-2.0"]\n', encoding="utf-8")
+    (root / "docs").mkdir(parents=True, exist_ok=True)
+    (root / "docs" / "threat-model.md").write_text(
+        f"# Threat model\n\n| **A1** | Someone |\n\n{repo_lint.THREAT_MODEL_HEADING}\n\n"
+        "| Directory | What it is | Threats |\n| --- | --- | --- |\n"
+        "| `crates/core-types` | Rules | Covered: section 4 (A1) |\n"
+        "| `docs`, `lean`, `lessons`, `rfcs` | Text and proofs | Out of scope: no program runs |\n",
+        encoding="utf-8",
+    )
     rfcs_dir = root / "rfcs"
     rfcs_dir.mkdir(parents=True, exist_ok=True)
     (rfcs_dir / "001-consensus-and-propagation.md").write_text("# RFC-001\n", encoding="utf-8")
 
     (root / "llms.txt").write_text(
-        "# Post-Quantum Reserve (PQR)\n\n"
+        "# Continuon (CTN)\n\n"
         "- Credit-only mode active.\n"
         "- [Agent Manifest](./agent-manifest.json) & [Contributor Metadata Card](./.well-known/agent-card.json)\n",
         encoding="utf-8",
@@ -53,8 +67,8 @@ def _scaffold_valid_repo(root: Path) -> None:
             {
                 "schema_version": "3.2.0",
                 "project": {
-                    "name": "Post-Quantum Reserve",
-                    "repository": "https://github.com/post-quantum-reserve/core",
+                    "name": "Continuon",
+                    "repository": "https://github.com/continuon-org/core",
                     "constitution": "CONSTITUTION.md",
                     "architecture": "ARCHITECTURE.md",
                     "lessons": "LESSONS.md",
@@ -89,12 +103,12 @@ def _scaffold_valid_repo(root: Path) -> None:
     (wk_dir / "agent-card.json").write_text(
         json.dumps(
             {
-                "name": "Post-Quantum Reserve",
+                "name": "Continuon",
                 "kind": "static-repository-metadata",
                 "callableService": False,
                 "description": "Static contributor metadata (credit-only mode, no callable A2A or MCP service).",
-                "url": "https://github.com/post-quantum-reserve/core",
-                "documentationUrl": "https://github.com/post-quantum-reserve/core/blob/main/CONSTITUTION.md",
+                "url": "https://github.com/continuon-org/core",
+                "documentationUrl": "https://github.com/continuon-org/core/blob/main/CONSTITUTION.md",
                 "capabilities": {
                     "callableEndpoint": False,
                     "a2a": False,
@@ -109,10 +123,10 @@ def _scaffold_valid_repo(root: Path) -> None:
                     "instructions": "Credit-only static repository metadata only.",
                 },
                 "endpoints": {
-                    "constitution": "https://raw.githubusercontent.com/post-quantum-reserve/core/main/CONSTITUTION.md",
-                    "manifest": "https://raw.githubusercontent.com/post-quantum-reserve/core/main/agent-manifest.json",
-                    "llmsTxt": "https://raw.githubusercontent.com/post-quantum-reserve/core/main/llms.txt",
-                    "skills": "https://github.com/post-quantum-reserve/core/tree/main/.agents/skills",
+                    "constitution": "https://raw.githubusercontent.com/continuon-org/core/main/CONSTITUTION.md",
+                    "manifest": "https://raw.githubusercontent.com/continuon-org/core/main/agent-manifest.json",
+                    "llmsTxt": "https://raw.githubusercontent.com/continuon-org/core/main/llms.txt",
+                    "skills": "https://github.com/continuon-org/core/tree/main/.agents/skills",
                 },
             },
             indent=2,
@@ -1386,6 +1400,7 @@ class RepoLintTests(unittest.TestCase):
                         "coverage": "judgment",
                     },
                 )
+            _list_in_threat_model(files_root, "scripts")
             (files_root / "scripts").mkdir(parents=True)
             (files_root / "scripts" / "generate_leaderboard.py").write_text(
                 'raise RuntimeError("POISON: untrusted FILES_ROOT script must never run!")\n',
@@ -1413,16 +1428,7 @@ class RepoLintTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("L004:", buf.getvalue())
 
-    def test_l007_aligns_with_ci_gates_g2_matcher_and_exact_toolchain_pins(self) -> None:
-        ci_gates = (REPO_ROOT / ".github" / "workflows" / "ci-gates.yml").read_text(encoding="utf-8")
-        m = re.search(r"grep -qE '([^']+)' lakefile\.\*", ci_gates)
-        self.assertIsNotNone(m, "Could not extract Gate G2 grep -qE matcher from .github/workflows/ci-gates.yml")
-        g2_grep_pattern = m.group(1)
-        grep_bin = shutil.which("grep")
-        self.assertIsNotNone(grep_bin, "POSIX grep binary required to verify G2 parity")
-
-        import subprocess
-
+    def test_l007_axioms_executable_and_exact_toolchain_pins(self) -> None:
         lakefile_fixtures = [
             (
                 "plain_axioms_lean",
@@ -1431,13 +1437,13 @@ class RepoLintTests(unittest.TestCase):
                 True,
             ),
             (
-                "guillemet_axioms_lean_rejected_by_g2",
+                "guillemet_axioms_lean_rejected",
                 "lakefile.lean",
                 "import Lake\nopen Lake DSL\npackage «p»\nlean_exe «axioms» where\n  root := `Axioms\n",
                 False,
             ),
             (
-                "multiline_lean_exe_rejected_by_g2",
+                "multiline_lean_exe_rejected",
                 "lakefile.lean",
                 "import Lake\nopen Lake DSL\npackage «p»\nlean_exe\n  axioms where\n  root := `Axioms\n",
                 False,
@@ -1467,13 +1473,13 @@ class RepoLintTests(unittest.TestCase):
                 False,
             ),
             (
-                "form_feed_prefix_rejected_by_g2",
+                "form_feed_prefix_rejected",
                 "lakefile.lean",
                 "import Lake\nfoo\x0clean_exe axioms where\n",
                 False,
             ),
             (
-                "form_feed_separator_accepted_by_g2",
+                "form_feed_separator_accepted",
                 "lakefile.lean",
                 "import Lake\nlean_exe\x0caxioms where\n",
                 True,
@@ -1487,20 +1493,9 @@ class RepoLintTests(unittest.TestCase):
                 pkg = root / "lean" / "candidate-pkg"
                 pkg.mkdir(parents=True)
                 (pkg / "lean-toolchain").write_text("leanprover/lean4:v4.14.0\n", encoding="utf-8")
-                lf = pkg / filename
-                lf.write_text(content, encoding="utf-8")
-
-                grep_proc = subprocess.run([grep_bin, "-qE", g2_grep_pattern, str(lf)], check=False)
-                g2_accepts = grep_proc.returncode == 0
-                self.assertEqual(g2_accepts, expected_ready, f"G2 grep result mismatch on {label}")
-
+                (pkg / filename).write_text(content, encoding="utf-8")
                 l007 = [f for f in repo_lint.run_lints(root, True, root) if f.rule == "L007"]
-                lint_accepts = len(l007) == 0
-                self.assertEqual(
-                    lint_accepts,
-                    g2_accepts,
-                    f"L007 ({lint_accepts}) disagreed with Gate G2 ({g2_accepts}) on fixture '{label}': {l007}",
-                )
+                self.assertEqual(not l007, expected_ready, l007)
 
         bad_toolchains = [
             "latest\n",
@@ -1530,6 +1525,22 @@ class RepoLintTests(unittest.TestCase):
             )
             l007 = [f for f in repo_lint.run_lints(root, True, root) if f.rule == "L007"]
             self.assertTrue(l007, "Expected L007 to reject divergent Lean toolchain versions across lean/ packages")
+
+    def test_l011_accepts_the_lint_script_for_a_rule_id(self) -> None:
+        # Main's copy of the lint does not know a new rule ID yet, so the first lesson cites the script.
+        lid = repo_lint.RULE_LESSONS["L012"]
+        for checks, clean in ((["scripts/repo_lint.py"], True), (["L012"], True), (["L001"], False), (["scripts/other.py"], False)):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                _scaffold_valid_repo(root)
+                for name in ("repo_lint.py", "other.py"):
+                    (root / "scripts").mkdir(exist_ok=True)
+                    (root / "scripts" / name).write_text("pass\n", encoding="utf-8")
+                path = root / "lessons" / "entries" / f"{lid}.json"
+                data = json.loads(path.read_text(encoding="utf-8"))
+                path.write_text(json.dumps(data | {"checks": checks}), encoding="utf-8")
+                found = [f.message for f in repo_lint.check_lessons_register(root, root) if "must include" in f.message]
+                self.assertEqual(not found, clean, (checks, found))
 
     def test_l011_rejects_directory_as_executable_lesson_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1724,8 +1735,8 @@ class RepoLintTests(unittest.TestCase):
 
             card_path = root / ".well-known" / "agent-card.json"
             card = json.loads(card_path.read_text(encoding="utf-8"))
-            card["endpoints"]["missingBlob"] = "https://github.com/post-quantum-reserve/core/blob/main/NOPE.md"
-            card["endpoints"]["missingTree"] = "https://github.com/post-quantum-reserve/core/tree/main/.agents/nope"
+            card["endpoints"]["missingBlob"] = "https://github.com/continuon-org/core/blob/main/NOPE.md"
+            card["endpoints"]["missingTree"] = "https://github.com/continuon-org/core/tree/main/.agents/nope"
             card_path.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8")
 
             findings = repo_lint.check_discovery_manifests(root)
@@ -1740,7 +1751,7 @@ class RepoLintTests(unittest.TestCase):
             card_path = root / ".well-known" / "agent-card.json"
             card = json.loads(card_path.read_text(encoding="utf-8"))
             card["documentationUrl"] = (
-                "https://github.com/post-quantum-reserve/core/blob/main/CONSTITUTION.md#1-invariants"
+                "https://github.com/continuon-org/core/blob/main/CONSTITUTION.md#1-invariants"
             )
             self.assertEqual(
                 (card_path.write_text(json.dumps(card, indent=2) + "\n", encoding="utf-8") and False)
@@ -1843,6 +1854,7 @@ class RepoLintTests(unittest.TestCase):
                 "pub fn sample_degree(p: f64) -> bool { p > 0.5 }\n",
                 encoding="utf-8",
             )
+            _list_in_threat_model(root, "crates/aegis-demo", "crates/qr-helper")
             self.assertEqual(repo_lint.run_lints(root, skip_leaderboard=True, code_root=root), [])
 
             # A symlinked crates/aegis-* directory fails closed under L001 containment.
@@ -1867,6 +1879,117 @@ class RepoLintTests(unittest.TestCase):
                 any(f.rule == "L003" and f.path == "crates/aegis-demo/src/lib.rs" for f in findings),
                 [f.format() for f in findings],
             )
+
+
+class JniNumbers(unittest.TestCase):
+    """L012: a negative number from Java must not become a huge one (#686, F-23)."""
+
+    GOOD = """
+use crate::java_time::JavaTime;
+/// Not code: now: jlong, now as u64
+#[no_mangle]
+pub extern "system" fn Java_x_Native_view<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, h: jlong, psbt: JByteArray<'l>, now: JavaTime, n: jint) -> jlong {
+    let app = unsafe { &*(h as *const Mutex<App>) };
+    Box::into_raw(Box::new(1)) as jlong
+}
+#[cfg(test)]
+mod tests { fn t() { let _ = -1i64 as u64; } }
+"""
+
+    def lint(self, text, path="crates/aegis-jni/src/ffi.rs", kotlin=True):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            for name, body in ((path, text), (repo_lint.KOTLIN_NATIVE, "object Native")):
+                if body is not None and (kotlin or name == path):
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(body, encoding="utf-8")
+            return [f.message for f in repo_lint.check_jni_numbers(root)]
+
+    def test_accepts_checked_times_and_handles(self):
+        self.assertEqual(self.lint(self.GOOD), [])
+
+    def test_refuses_a_plain_number_however_it_is_written(self):
+        for arg in (
+            "now: jlong",
+            "when: jlong",
+            "now: i64",
+            "now : jni::sys::jlong",
+            "mut now: jlong",
+            "r#now: jlong",
+            "/* a time */ now:\n    jlong",
+            "now: Seconds",
+            "(now): jlong",
+            "now: u64",
+            "args: (jlong, jlong)",
+            "now: JavaTime2",
+            "h2: jlong",
+        ):
+            for fn in ('pub extern "system" fn', 'pub unsafe extern "C" fn', "extern fn", 'extern\n"system"\nfn'):
+                text = self.GOOD + f"{fn} Java_x_Native_other<'l>(env: JNIEnv<'l>, {arg}, b: jint) {{}}\n"
+                self.assertEqual(len(self.lint(text)), 1, (fn, arg))
+
+    def test_finds_exports_in_macros_and_other_crates(self):
+        macro = 'macro_rules! e { ($n:ident) => { pub extern "system" fn $n(env: JNIEnv, now: jlong) {} } }\n'
+        self.assertEqual(len(self.lint(self.GOOD + macro)), 1)
+        self.assertEqual(len(self.lint(self.GOOD.replace("now: JavaTime", "now: jlong"), "crates/aegis-new/src/deep/x.rs")), 1)
+
+    def test_refuses_casts_beside_exports(self):
+        for cast in ("x as u64", "x as\n u64", "x as usize as u64", "(x) as _", "x as Secs", "x/**/as/**/u64", "x.max(0) as u64", "x as jint", "x.cast_unsigned()", "x\n.cast_unsigned ()", "i64::cast_unsigned(x)"):
+            self.assertTrue(self.lint(self.GOOD + f"fn f(x: i64) {{ let _ = {cast}; }}\n"), cast)
+        self.assertEqual(self.lint("fn f(x: i64) { let _ = x as u64; }\n", "crates/core-types/src/lib.rs", kotlin=False), [])
+
+    def test_refuses_another_meaning_of_an_allowed_type(self):
+        for line in ("type JavaTime = jlong;", "pub struct JavaTime(pub i64);", "type jint = i64;", "use jni::sys::jlong as JavaTime;", "pub use jni::{sys::{\n jboolean, jlong as\n jint}};"):
+            self.assertTrue(self.lint(self.GOOD + line), line)
+            # Another file, without exports, can hand the wrong type to the exports.
+            self.assertEqual(len(self.lint(line, "crates/aegis-jni/src/types.rs", kotlin=False)), 1, line)
+        self.assertEqual(self.lint("use a::b as c; fn f(x: i64) -> jint { x as jint }", "crates/aegis-jni/src/types.rs", kotlin=False), [])
+
+    def test_accepts_renames_in_imports_beside_exports(self):
+        for line in ("use std::fmt::Result as FmtResult;", "pub(crate) use a::{b as c, d::{self as e}};", "use Trait as _;"):
+            self.assertEqual(self.lint(self.GOOD + line), [], line)
+        for line in ("use a::b; fn f(x: i64) -> u64 { x as u64 }", "fn f<'a>(x: &'a i64) -> impl Sized + use<'a> { *x as u64 }"):
+            self.assertEqual(len(self.lint(self.GOOD + line)), 1, line)
+
+    def test_reads_a_source_folder_named_target(self):
+        bad = self.GOOD.replace("now: JavaTime", "now: jlong")
+        self.assertEqual(len(self.lint(bad, "crates/aegis-jni/src/target/mod.rs", kotlin=False)), 1)
+        self.assertEqual(self.lint(bad, "crates/aegis-jni/target/debug/build/x/out/src/a.rs", kotlin=False), [])
+
+    def test_accepts_a_callback_for_a_c_library(self):
+        callback = 'use a::b as c;\nextern "C" fn compare(a: *const i32, b: *const i32) -> i32 { (a as usize - b as usize) as i32 }\n'
+        self.assertEqual(self.lint(callback, "crates/core-types/src/sort.rs", kotlin=False), [])
+        # A file that names Java or JNI, or a macro that names the function, may be an export.
+        for text in (callback + "use jni::JNIEnv;", callback.replace("compare", "Java_x_Native_f"), callback.replace("compare", "$name")):
+            self.assertTrue(self.lint(text, "crates/core-types/src/sort.rs", kotlin=False), text)
+
+    def test_refuses_any_change_where_the_time_is_read(self):
+        text = (REPO_ROOT / repo_lint.JAVA_TIME).read_text(encoding="utf-8")
+        self.assertEqual(self.lint(text, repo_lint.JAVA_TIME, kotlin=False), [])
+        self.assertEqual(self.lint(text.replace("impl JavaTime", "// Why.\n\nimpl  JavaTime"), repo_lint.JAVA_TIME, kotlin=False), [])
+        read = "u64::try_from(self.0).ok()"
+        for old, new in (
+            (read, "Some(self.0 as u64)"),
+            (read, "Some(self.0.cast_unsigned())"),
+            (read, "Some(u64::from_le_bytes(self.0.to_le_bytes()))"),
+            (read, "Some(self.0.unsigned_abs())"),
+            ("JavaTime(jlong)", "JavaTime(pub jlong)"),
+            ("Clone, Copy", "Clone, Copy, Debug"),
+        ):
+            self.assertIn(old, text)
+            self.assertEqual(len(self.lint(text.replace(old, new), repo_lint.JAVA_TIME, kotlin=False)), 1, new)
+
+    def test_fails_when_it_cannot_see_the_exports(self):
+        self.assertEqual(len(self.lint("fn f() {}\n")), 1)
+        self.assertEqual(len(self.lint(None)), 1)
+        self.assertEqual(len(self.lint(self.GOOD + 'extern "system" fn Java_x(now: jlong')), 1)
+        self.assertEqual(self.lint("fn f() {}\n", kotlin=False), [])
+
+    def test_the_real_exports_are_read(self):
+        ffi = REPO_ROOT / "crates/aegis-jni/src/ffi.rs"
+        native = (REPO_ROOT / repo_lint.KOTLIN_NATIVE).read_text(encoding="utf-8")
+        count, findings = repo_lint._jni_findings("crates/aegis-jni/src/ffi.rs", ffi.read_text(encoding="utf-8"))
+        self.assertEqual((count, findings), (len(re.findall(r"\bexternal fun\b", native)), []))
 
 
 if __name__ == "__main__":

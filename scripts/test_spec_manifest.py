@@ -6,6 +6,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -13,13 +14,20 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import spec_manifest as sm
+# As in lean_check.py: nothing unlocked in this folder may run here.
+with tempfile.TemporaryDirectory() as alone:
+    Path(alone, "spec_manifest.py").symlink_to(Path(__file__).resolve().with_name("spec_manifest.py"))
+    sys.path.insert(0, alone)
+    import spec_manifest as sm
+    sys.path.remove(alone)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SPEC = "lean/pkg/Pkg/DemoSpec.lean"
 EMISSION = "lean/pkg/Pkg/EmissionSpec.lean"
 TOOLCHAIN = (REPO_ROOT / "lean/monetary-invariants/lean-toolchain").read_text(encoding="utf-8")
+# The registry's vector files, which hold only concrete consensus values (wave 2 §6.1(e)). The Merkle,
+# spending and whole-block files use a toy hash, and template_vectors.json holds node behaviour.
+CONSENSUS_VECTORS = [f"vectors/{name}_vectors.json" for name in ("asert", "chain", "codec", "emission", "weight")]
 
 # SHA-256("abc"), FIPS 180-4 example (NIST "SHA256.pdf" worked example).
 ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -78,9 +86,9 @@ def base_files() -> dict[str, str]:
     return {
         "CONSTITUTION.md": "abc",
         sm.WAVE2: ANCHOR_TABLE,
-        "rfcs/001-consensus-and-propagation.md": "one\n",
-        "rfcs/002-proof-of-work.md": "two\r\n",
-        "rfcs/003-pq-cryptography-and-privacy.md": "three\n",
+        "rfcs/001-consensus-and-propagation.md": "not a member\n",
+        "rfcs/002-proof-of-work.md": "not a member\n",
+        "rfcs/003-pq-cryptography-and-privacy.md": "not a member\n",
         "rfcs/004-contributor-incentives-and-launch.md": "not a member\n",
         sm.REGISTRY: registry([SPEC]),
         sm.FORMALIZATION: formalization({"lean/pkg": [SPEC, EMISSION]}),
@@ -90,6 +98,17 @@ def base_files() -> dict[str, str]:
         SPEC: "def demo : Nat := 1\n",
         "lean/pkg/Pkg/DemoProofs.lean": "import Pkg.DemoSpec\ntheorem demo_eq : demo = 1 := rfl\n",
     }
+
+
+def specs_that_wave2_names(text: str) -> list[str]:
+    """The specs in the sentence of §6.1 about the registry. An item in another form is an error, so
+    that a new one is never skipped."""
+    sentence = re.search(r"the registry must list the spec of every rule in this file: (.*?), and any", text)
+    assert sentence, "wave 2 §6.1 has no list of specs"
+    items = re.split(r", | and ", sentence[1])
+    for item in items:
+        assert re.fullmatch(r"`\w+Spec`", item), f"wave 2 §6.1 names {item}, which is not a spec name in backticks"
+    return [item.strip("`") for item in items]
 
 
 class ManifestCase(unittest.TestCase):
@@ -158,8 +177,7 @@ class WithoutLean(ManifestCase):
         self.commit()
         members = [
             "vectors/a.json", "vectors/B.json", "CONSTITUTION.md", SPEC,
-            "rfcs/specs/wave2-tier1-consensus.md", "rfcs/001-consensus-and-propagation.md",
-            "rfcs/002-proof-of-work.md", "rfcs/003-pq-cryptography-and-privacy.md",
+            "rfcs/specs/wave2-tier1-consensus.md",
             "lean/consensus-registry.yaml", "lean/pkg/lakefile.lean", "lean/pkg/lean-toolchain",
             "lean/pkg/lake-manifest.json",
         ]
@@ -225,13 +243,57 @@ class WithoutLean(ManifestCase):
 
     def test_missing_fixed_member_fails(self) -> None:
         for path in ("CONSTITUTION.md", "rfcs/specs/wave2-tier1-consensus.md",
-                     "rfcs/001-consensus-and-propagation.md", "rfcs/002-proof-of-work.md",
-                     "rfcs/003-pq-cryptography-and-privacy.md", "lean/consensus-registry.yaml"):
+                     "lean/consensus-registry.yaml"):
             with self.subTest(path):
                 self.commit()
                 self.git("rm", "-q", path)
                 self.git("commit", "-q", "-m", "remove")
                 self.assert_fails(f'"{path}" is not a file in the commit tree')
+
+    # `check`, as CI runs it
+
+    def check(self) -> tuple[int, bytes, str]:
+        return self.run_cli("check", "--commit", "HEAD")
+
+    def test_check_passes_while_nothing_is_admitted(self) -> None:
+        self.files[sm.REGISTRY] = registry([])
+        self.commit()
+        code, out, err = self.check()
+        self.assertEqual((code, out), (0, b""), err)
+        self.assertIn("nothing to generate", err)
+        # Only an empty registry is excused, not a broken one or another file that cannot be read.
+        for path, text, reason in (
+            (sm.REGISTRY, "consensus_vector_files: []\n", "consensus_spec_files is missing"),
+            (sm.REGISTRY, registry([], ["vectors/demo.json"]), "lists vector files but no spec"),
+            (sm.FORMALIZATION, "packages\n", "exactly one 'packages:' line"),
+            (sm.CI_GATES, "jobs:\n", "exactly one g1-spec-lock job"),
+            (sm.WAVE2, "## 5. Emission\n", "cannot find the §5 emission anchor table"),
+        ):
+            with self.subTest(reason):
+                self.files = {**base_files(), sm.REGISTRY: registry([]), path: text}
+                self.commit()
+                self.assert_fails(reason, "check", "--commit", "HEAD")
+
+    def test_check_generates_until_a_manifest_is_committed_and_then_verifies_it(self) -> None:
+        self.commit()
+        manifest = self.generate()[1]
+        self.assertEqual(self.check()[:2], (0, manifest))
+        self.files[sm.MANIFEST] = manifest.decode()
+        self.commit()
+        code, out, err = self.check()
+        self.assertEqual((code, out), (0, b""), err)
+        self.assertIn("verified", err)
+        self.files["CONSTITUTION.md"] = "abd"
+        self.commit()
+        self.assert_fails('wrong hash: "CONSTITUTION.md"', "check", "--commit", "HEAD")
+        # Emptying the registry does not excuse a committed manifest.
+        self.files[sm.REGISTRY] = registry([])
+        self.commit()
+        self.assert_fails("consensus_spec_files is empty", "check", "--commit", "HEAD")
+
+    def test_check_reports_an_unknown_commit(self) -> None:
+        self.commit()
+        self.assert_fails("no such object", "check", "--commit", "missing")
 
     # Registry list
 
@@ -242,13 +304,28 @@ class WithoutLean(ManifestCase):
             self.assert_fails("consensus_spec_files is empty")
         self.lean.assert_not_called()
 
-    def test_registry_on_main_parses_or_is_empty(self) -> None:
-        text = (REPO_ROOT / sm.REGISTRY).read_text(encoding="utf-8")
-        if "consensus_spec_files: []" in text:
-            with self.assertRaisesRegex(sm.ManifestError, "consensus_spec_files is empty"):
-                sm.parse_registry(text)
-        else:
-            self.assertTrue(sm.parse_registry(text)["consensus_spec_files"])
+    def test_registry_on_main_parses(self) -> None:
+        parsed = sm.parse_registry((REPO_ROOT / sm.REGISTRY).read_text(encoding="utf-8"))
+        self.assertEqual(set(parsed), {"consensus_spec_files", "consensus_vector_files"})
+
+    def test_registry_lists_the_specs_that_wave2_names(self) -> None:
+        """The first of the two checks that §6.1 leaves to the people who check the manifest, and the
+        vector files: a changed list has to change here too."""
+        named = specs_that_wave2_names((REPO_ROOT / sm.WAVE2).read_text(encoding="utf-8"))
+        listed = sm.parse_registry((REPO_ROOT / sm.REGISTRY).read_text(encoding="utf-8"))
+        self.assertEqual(sorted(named), sorted(Path(path).stem for path in listed["consensus_spec_files"]))
+        self.assertEqual(listed["consensus_vector_files"], CONSENSUS_VECTORS)
+
+    def test_every_name_in_the_wave2_sentence_is_read(self) -> None:
+        text = (REPO_ROOT / sm.WAVE2).read_text(encoding="utf-8")
+        last = " and `ValidBlockSpec`, and any"
+        self.assertEqual(text.count(last), 1)
+        added = text.replace(last, ", `ValidBlockSpec` and `SwapSpec`, and any")
+        self.assertEqual(specs_that_wave2_names(added), specs_that_wave2_names(text) + ["SwapSpec"])
+        for name in ("`SwapSpec.lean`", "`ConsensusRules.SwapSpec`", "SwapSpec", "`Swap`"):
+            for changed in (f", `ValidBlockSpec` and {name}, and any", f", {name} and `ValidBlockSpec`, and any"):
+                with self.subTest(changed=changed), self.assertRaisesRegex(AssertionError, re.escape(name)):
+                    specs_that_wave2_names(text.replace(last, changed))
 
     def test_missing_spec_list_fails(self) -> None:
         self.files[sm.REGISTRY] = "consensus_vector_files: []\n"
@@ -573,6 +650,20 @@ class WithLean(ManifestCase):
             self.skipTest("lake not on PATH")
         super().setUp()
 
+    def test_every_finished_consensus_spec_can_be_admitted(self) -> None:
+        """A locked spec can wait for its admission. Rehearse it, so that nothing else blocks it then."""
+        listed = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-files", "-z", "CONSTITUTION.md", "rfcs", "lean", "vectors", sm.CI_GATES],
+            check=True, capture_output=True, text=True).stdout.split("\0")[:-1]
+        self.files = {path: (REPO_ROOT / path).read_bytes().decode() for path in listed}
+        specs = sorted(path for path in sm.parse_locked_specs(self.files[sm.FORMALIZATION])
+                       if path.startswith(("lean/consensus-rules/", "lean/wire-codec/", "lean/domain-merkle/"))
+                       or path.endswith("/EmissionSpec.lean"))
+        self.assertLessEqual(set(sm.parse_registry(self.files[sm.REGISTRY])["consensus_spec_files"]), set(specs))
+        self.files[sm.REGISTRY] = registry(specs, CONSENSUS_VECTORS)
+        self.commit()
+        self.assertLessEqual({*sm.FIXED_MEMBERS, *specs, *CONSENSUS_VECTORS}, set(self.paths()))
+
     def add_top_package(self, imports: str) -> None:
         """A second package `top` whose spec is the listed one; `pkg` becomes its dependency."""
         top = "lean/top/Top/MainSpec.lean"
@@ -599,9 +690,6 @@ class WithLean(ManifestCase):
             "lean/top/Top/MainSpec.lean",
             "lean/top/lakefile.lean",
             "lean/top/lean-toolchain",
-            "rfcs/001-consensus-and-propagation.md",
-            "rfcs/002-proof-of-work.md",
-            "rfcs/003-pq-cryptography-and-privacy.md",
             "rfcs/specs/wave2-tier1-consensus.md",
         ])
         self.assertEqual(self.generate(), first)

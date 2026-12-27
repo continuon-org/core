@@ -5,6 +5,7 @@
 
 use aegis_check::address::{decode_address, Network};
 use aegis_check::bip32::{Enrollment, Xpub};
+use aegis_check::payee::PayeeName;
 use aegis_check::rules::*;
 use aegis_check::state::{Confirmed, External, Method, State, Store};
 use aegis_check::time::Clocks;
@@ -461,7 +462,7 @@ impl Payment {
         st.add_payee(
             &mut Mem,
             &account,
-            "payee".into(),
+            PayeeName::read("payee").unwrap(),
             self.payee.clone(),
             Method::Scanned,
             86_400,

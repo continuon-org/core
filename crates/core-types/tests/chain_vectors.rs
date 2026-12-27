@@ -1,13 +1,14 @@
 //! Rust↔Lean differential vector replay for proof of work, chain work and fork choice
 //! (`#114`, `vectors/chain_vectors.json` emitted from `ChainSpec.lean`).
 //!
-//! `block_work` and `chains` replay `core_types::chainwork`. This crate has no proof-of-work or
-//! fork-choice function, and `crates/node` leaves both to its `ChainRules` interface, which only
-//! tests implement. The other two tables therefore cover only the parts such rules would use: `pow` checks big-endian `U256` reading, its order and `expand`, with the comparison
-//! written in this test, and `forks` checks that the order of `ChainWork` picks the chains Lean
-//! allows.
+//! `block_work` and `chains` replay `core_types::chainwork`, and `pow` replays
+//! `core_types::block::pow_valid`. `pow_chains` applies it to whole chains, where only genesis is
+//! exempt. `forks` checks that `core_types::chain_rules::outworks`, which the node asks whether a
+//! chain is better, picks the chains Lean allows.
 
 use core_types::asert::expand;
+use core_types::block::pow_valid;
+use core_types::chain_rules::outworks;
 use core_types::chainwork::{block_work, ChainWork};
 use core_types::u256::U256;
 
@@ -277,13 +278,29 @@ fn lean_pow_vectors_match_rust() {
     let rows = doc.get("pow").as_arr();
     assert_eq!(rows.len(), 99, "expected exactly 99 pow rows");
     for (idx, row) in rows.iter().enumerate() {
-        let digest = U256::from_be_bytes(&parse_digest(row.get("digest").as_str()));
-        let target = expand(row.get("n_bits").as_u32()).expect("canonical n_bits");
+        let digest = parse_digest(row.get("digest").as_str());
         assert_eq!(
-            digest <= target,
+            pow_valid(&digest, row.get("n_bits").as_u32()),
             row.get("valid").as_bool(),
             "pow row {idx}"
         );
+    }
+}
+
+#[test]
+fn lean_pow_chain_vectors_match_rust() {
+    let doc = document();
+    let rows = doc.get("pow_chains").as_arr();
+    assert_eq!(rows.len(), 5, "expected exactly 5 pow_chains rows");
+    for (idx, row) in rows.iter().enumerate() {
+        let n_bits = n_bits_list(row.get("n_bits"));
+        let digests = row.get("digests").as_arr();
+        assert_eq!(n_bits.len(), digests.len(), "pow_chains row {idx}");
+        let mut headers = n_bits.iter().zip(digests);
+        // Genesis must exist and is exempt; every later header must meet its own target.
+        let valid = headers.next().is_some()
+            && headers.all(|(&n, d)| pow_valid(&parse_digest(d.as_str()), n));
+        assert_eq!(valid, row.get("valid").as_bool(), "pow_chains row {idx}");
     }
 }
 
@@ -316,8 +333,8 @@ fn lean_fork_vectors_match_rust_work_order() {
             .iter()
             .map(|c| *work_by_height(&n_bits_list(c)).last().unwrap())
             .collect();
-        let best = *tips.iter().max().unwrap();
-        let actual: Vec<bool> = tips.iter().map(|w| *w == best).collect();
+        let beaten = |w| tips.iter().any(|other| outworks(other, w));
+        let actual: Vec<bool> = tips.iter().map(|w| !beaten(w)).collect();
         let allowed: Vec<bool> = row
             .get("allowed")
             .as_arr()

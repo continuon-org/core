@@ -21,12 +21,14 @@ use std::fmt::{self, Write};
 use aegis_chain::wallet::{Snapshot, UsedScript, WalletTx};
 use aegis_check::address::Network;
 use aegis_check::rules::{
-    Amount, Bytes, CapKind, Chain, ChainState, HoldRecord, OutPoint, PerChain, Rules, TxOut, Txid,
+    Amount, Bytes, CapKind, Chain, ChainState, HoldRecord, OutPoint, Paid, PerChain, Rules, TxOut,
+    Txid,
 };
 use aegis_check::signed::{Approved, SignedNonce};
 use aegis_check::state::{
     ApprovalRecord, Method, PayeeAddress, PayeeEntry, Setting, State, Status,
 };
+use aegis_check::timer::Timer;
 use aegis_check::tx::{parse_tx, Tx};
 use serde_json::{json, Map, Value};
 
@@ -507,7 +509,7 @@ fn approval_json(a: &ApprovalRecord, cancel_only: bool) -> Value {
         "txid": txid_display(&a.txid),
         "confirmed_at": a.confirmed_at,
         "debit": a.debit,
-        "paid": a.paid.iter().map(|(n, s)| json!([n, s])).collect::<Vec<_>>(),
+        "paid": a.paid.iter().map(|q| json!([q.payee, hex(&q.script), q.amount])).collect::<Vec<_>>(),
         "reserved": a.reserved.iter().map(|s| hex(s)).collect::<Vec<_>>(),
         "inputs": a.inputs.iter().map(outpoint_json).collect::<Vec<_>>(),
         "status": status_name(a.status),
@@ -544,6 +546,37 @@ fn stored_intent(o: &Map<String, Value>) -> R<Option<aegis_check::rules::Intende
     }))
 }
 
+/// `[name, script, sats]`. Test builds before scripts were kept wrote
+/// `[name, sats]`; [`paid_outputs`] finds their scripts.
+fn paid_parse(v: &Value) -> R<Paid> {
+    let (payee, script, amount) = match v.as_array().map(Vec::as_slice) {
+        Some([Value::String(n), Value::String(s), a]) => (n, unhex(s)?, a),
+        Some([Value::String(n), a]) => (n, Vec::new(), a),
+        _ => return Err("paid: expected [name, script, sats]".into()),
+    };
+    Ok(Paid {
+        payee: payee.clone(),
+        script,
+        amount: amount.as_u64().ok_or("paid: bad amount")?,
+    })
+}
+
+/// The outputs of `p` that paid a payee, for a record without their scripts. An
+/// approved output is the owner's, which the record reserves, or a payee's, and
+/// `brief` lists the payees' ones in the same order, among the owner's.
+fn paid_outputs(a: &ApprovalRecord, brief: &[BriefLine], p: &aegis_check::rules::Psbt) -> Vec<Paid> {
+    let mut lines = brief.iter().filter(|b| a.paid.iter().any(|q| q.payee == b.name));
+    p.outputs
+        .iter()
+        .map(|o| &o.txout)
+        .filter(|t| !a.reserved.contains(&t.script))
+        .filter_map(|t| {
+            let line = lines.find(|b| b.sats == t.value)?;
+            Some(Paid { payee: line.name.clone(), script: t.script.clone(), amount: t.value })
+        })
+        .collect()
+}
+
 fn approval_parse(v: &Value, extra: &mut Extra, version: u64) -> R<ApprovalRecord> {
     let o = obj(v, "approval")?;
     let mut a = ApprovalRecord {
@@ -552,13 +585,7 @@ fn approval_parse(v: &Value, extra: &mut Extra, version: u64) -> R<ApprovalRecor
         debit: u64_of(o, "debit")?,
         paid: arr_of(o, "paid")?
             .iter()
-            .map(|p| match p.as_array().map(Vec::as_slice) {
-                Some([Value::String(n), s]) => s
-                    .as_u64()
-                    .map(|s| (n.clone(), s))
-                    .ok_or_else(|| "paid: bad amount".to_string()),
-                _ => Err("paid: expected [name, sats]".into()),
-            })
+            .map(paid_parse)
             .collect::<R<_>>()?,
         reserved: arr_of(o, "reserved")?
             .iter()
@@ -622,12 +649,17 @@ fn approval_parse(v: &Value, extra: &mut Extra, version: u64) -> R<ApprovalRecor
         Status::Mined if unexposed => {}
         Status::Mined => verified_exposure()?,
     }
+    a.restore_scripts(paid_outputs(&a, &extra.brief, &p));
+    // Written before names were stored as they are shown (§4.2).
+    for b in extra.brief.iter_mut().filter(|b| a.paid.iter().any(|q| q.payee == b.name)) {
+        b.name = aegis_check::payee::shown(&b.name);
+    }
     // Only an authenticated explicit null means no instruction. An unreadable
     // or stale binding must not prevent cancelling a demonstrably held record.
     match stored_intent(o) {
         Ok(None) => {}
         Ok(Some(i))
-            if a.paid.as_slice() == [(i.payee.clone(), i.amount)]
+            if matches!(a.paid.as_slice(), [q] if q.payee == i.payee && q.amount == i.amount)
                 && i.script.as_ref().is_none_or(|s| {
                     p.outputs
                         .iter()
@@ -769,16 +801,20 @@ pub fn ledger_backup(b: &[u8]) -> R<Option<BackupRecord>> {
 
 /// The ledger's list of addresses whose public key is known to be public
 /// (§4.6), oldest first. A ledger written before the list existed has no such
-/// field and reads as empty; the next sync fills it again.
+/// field and reads as empty; the next sync fills it again. The same goes for
+/// the older field `public_keys`, which is ignored and no longer written: a
+/// server could fill it with addresses that were never spent from, which took
+/// them out of use for good, and nothing in it tells the false ones from the
+/// true ones.
 pub fn ledger_public_keys(b: &[u8]) -> R<Vec<Bytes>> {
     let v: Value = serde_json::from_slice(b).map_err(|e| format!("ledger: {e}"))?;
     let o = obj(&v, "ledger")?;
-    if !o.contains_key("public_keys") {
+    if !o.contains_key("proven_keys") {
         return Ok(Vec::new());
     }
-    let keys = scripts_of(o, "public_keys")?;
+    let keys = scripts_of(o, "proven_keys")?;
     if keys.iter().collect::<std::collections::BTreeSet<_>>().len() != keys.len() {
-        return Err("duplicate public_keys script".into());
+        return Err("duplicate proven_keys script".into());
     }
     Ok(keys)
 }
@@ -808,6 +844,19 @@ pub fn ledger_signed_nonces(b: &[u8]) -> R<Vec<SignedNonce>> {
     Ok(list)
 }
 
+/// The latest time a chain snapshot proved to this phone (§3.1). A ledger
+/// written before it was kept has no such field and reads as 0; the next sync
+/// fills it.
+pub fn ledger_latest_seen(b: &[u8]) -> R<u64> {
+    let v: Value = serde_json::from_slice(b).map_err(|e| format!("ledger: {e}"))?;
+    let o = obj(&v, "ledger")?;
+    if !o.contains_key("latest_seen") {
+        return Ok(0);
+    }
+    u64_of(o, "latest_seen")
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn ledger_encode(
     approvals: &[ApprovalRecord],
     spent: &[Txid],
@@ -816,8 +865,10 @@ pub fn ledger_encode(
     backup: Option<&BackupRecord>,
     public_keys: &[Bytes],
     signed_nonces: &[SignedNonce],
+    latest_seen: u64,
+    timer: Option<&Timer>,
 ) -> Vec<u8> {
-    json!({
+    let mut v = json!({
         "v": LEDGER_VERSION,
         "approvals": approvals.iter().map(|a| {
             let blocked = extras.iter().any(|x| x.txid == a.txid && x.cancel_only);
@@ -827,11 +878,54 @@ pub fn ledger_encode(
         "given_out": given_out.iter().map(|s| hex(s)).collect::<Vec<_>>(),
         "extras": extras.iter().map(extra_json).collect::<Vec<_>>(),
         "backup": backup.map(backup_json),
-        "public_keys": public_keys.iter().map(|s| hex(s)).collect::<Vec<_>>(),
+        "proven_keys": public_keys.iter().map(|s| hex(s)).collect::<Vec<_>>(),
         "signed_nonces": signed_nonces.iter().map(|n| hex(&[n.nonce, n.digest].concat())).collect::<Vec<_>>(),
+        "latest_seen": latest_seen,
+    });
+    if let Some(t) = timer {
+        v["timer"] = timer_json(t);
+    }
+    v.to_string().into_bytes()
+}
+
+fn timer_json(t: &Timer) -> Value {
+    json!({
+        "count": t.count,
+        "uptime": t.uptime,
+        "payees": t.payees.iter().map(|(s, n)| json!({"script": hex(s), "at": n})).collect::<Vec<_>>(),
+        "approvals": t.approvals.iter().map(|(x, n)| json!({"txid": txid_display(x), "at": n})).collect::<Vec<_>>(),
+        "loosenings": t.loosenings.iter()
+            .map(|((due, s), n)| json!({"due": due, "setting": setting_json(s), "at": n})).collect::<Vec<_>>(),
     })
-    .to_string()
-    .into_bytes()
+}
+
+/// The phone's running timer (§3.1). A ledger written before it was kept has no
+/// such field, and every record in it waits its full length once more.
+pub fn ledger_timer(b: &[u8]) -> R<Option<Timer>> {
+    let v: Value = serde_json::from_slice(b).map_err(|e| format!("ledger: {e}"))?;
+    let Some(t) = obj(&v, "ledger")?.get("timer") else {
+        return Ok(None);
+    };
+    let t = obj(t, "timer")?;
+    let count = u64_of(t, "count")?;
+    let at = |o| match u64_of(o, "at")? {
+        n if n <= count => Ok(n),
+        _ => Err("timer: a record from after the count".to_string()),
+    };
+    let list = |k| arr_of(t, k)?.iter().map(|x| obj(x, "timer")).collect::<R<Vec<_>>>();
+    Ok(Some(Timer {
+        count,
+        uptime: u64_of(t, "uptime")?,
+        payees: list("payees")?.into_iter().map(|o| Ok((unhex(str_of(o, "script")?)?, at(o)?))).collect::<R<_>>()?,
+        approvals: list("approvals")?.into_iter().map(|o| Ok((txid_parse(str_of(o, "txid")?)?, at(o)?))).collect::<R<_>>()?,
+        loosenings: list("loosenings")?
+            .into_iter()
+            .map(|o| {
+                let s = setting_parse(o.get("setting").ok_or("timer: no setting")?)?;
+                Ok(((u64_of(o, "due")?, s), at(o)?))
+            })
+            .collect::<R<_>>()?,
+    }))
 }
 
 /// Approvals, txids of forgotten voided or mined approvals, scripts given out
@@ -908,15 +1002,23 @@ pub fn ledger_decode(b: &[u8]) -> R<Ledger> {
 ///  "confirmations": [{"txid": "…", "vout": 0, "n": 3}], "txs": ["0200…"],
 ///  "spends": [{"txid": "…", "vout": 0, "by": "…", "n": 6}],
 ///  "unconfirmed": ["0014…"],
-///  "wallet": {"paths": [[0, 1]], "heights": [198], "pending": ["0200…"]}}
+///  "wallet": {"paths": [[0, 1]], "heights": [198], "pending": ["0200…"]},
+///  "block": {"hash": "…", "time": 1800000300}}
 /// ```
 ///
-/// Txids are in display order. `spends` and `unconfirmed` may be omitted (none
+/// Txids and the block hash are in display order. `spends` and `unconfirmed` may be omitted (none
 /// seen; but see [`chain_parse_origin`]). `txs` are full transactions; each is
 /// used only where it hashes to an input's previous txid (§5.5).
 #[derive(Clone, Debug)]
 pub struct ChainInput {
     pub chain: ChainState,
+    /// The phone clock at the sync, as stored. `chain.synced_at` reads as 0 in
+    /// a snapshot no check may use; this still says when it was made, for the
+    /// time it proves (§3.1).
+    pub clock: u64,
+    /// Which start of the phone the sync was in, and the seconds since that
+    /// start when it began (`began`). The app adds it when it stores a snapshot.
+    pub began: Option<(String, u64)>,
     /// Spends of the owner's coins the chain source saw: (outpoint, spending
     /// txid, confirmations). They void or settle approvals (§5.2, §5.3).
     pub spends: Vec<(OutPoint, Txid, u64)>,
@@ -929,6 +1031,9 @@ pub struct ChainInput {
     /// What else the wallet's history takes ([`ChainInput::snapshot`]). `None`
     /// in an import without it and in a snapshot of an older build.
     pub wallet: Option<WalletPart>,
+    /// Hash and time of the block at `chain.tip`, for a report of a refused
+    /// payment (§7.1). No check reads it. `None` like `wallet`.
+    pub block: Option<([u8; 32], u64)>,
 }
 
 /// The rest of the wallet's history as the last sync found it. It says which
@@ -1068,7 +1173,8 @@ fn hex_text(w: &mut impl Write, b: &[u8]) -> fmt::Result {
 }
 
 /// The chain JSON of [`chain_parse`] for a snapshot of the app's chain source,
-/// with what the checks read from it (`chain`, `spends`). `None` if it would be
+/// with what the checks read from it (`chain`, `spends`) and the time of its
+/// tip's block. `None` if it would be
 /// longer than `max` bytes, found without holding more than that of it. Keys
 /// are in the order `serde_json` writes them.
 pub fn chain_encode(
@@ -1076,10 +1182,11 @@ pub fn chain_encode(
     chain: &ChainState,
     spends: &[(OutPoint, Txid, u64)],
     origin: &ChainOrigin,
+    tip_time: u64,
     max: usize,
 ) -> Option<String> {
     let mut w = Capped { text: String::new(), max };
-    chain_write(&mut w, s, chain, spends, origin).ok()?;
+    chain_write(&mut w, s, chain, spends, origin, tip_time).ok()?;
     Some(w.text)
 }
 
@@ -1089,6 +1196,7 @@ fn chain_write(
     chain: &ChainState,
     spends: &[(OutPoint, Txid, u64)],
     origin: &ChainOrigin,
+    tip_time: u64,
 ) -> fmt::Result {
     // Confirmed ones only, for the checks: an unconfirmed one costs a server
     // nothing to make up, and a coin it funds needs its previous transaction in
@@ -1098,7 +1206,7 @@ fn chain_write(
     let point = |o: &OutPoint| format!(r#""txid":"{}","vout":{}"#, txid_display(&o.txid), o.vout);
     let index = |i: Option<u32>| i.map_or("null".to_string(), |i| i.to_string());
 
-    w.write_str(r#"{"confirmations":"#)?;
+    write!(w, r#"{{"block":{{"hash":"{}","time":{tip_time}}},"confirmations":"#, txid_display(&s.tip_hash))?;
     list(w, &chain.confirmations, |w, (o, n)| write!(w, r#"{{"n":{n},{}}}"#, point(o)))?;
     let h = s.highest_used;
     write!(w, r#","highest_used":{{"external":{},"internal":{}}}"#, index(h.external), index(h.internal))?;
@@ -1164,6 +1272,14 @@ fn chain_value(v: &Value) -> R<ChainInput> {
     let o = obj(v, "chain")?;
     let hu = obj(field(o, "highest_used")?, "highest_used")?;
     let c = ChainInput {
+        clock: u64_of(o, "synced_at")?,
+        began: match o.get("began") {
+            None => None,
+            Some(b) => {
+                let b = obj(b, "began")?;
+                Some((str_of(b, "boot")?.to_string(), u64_of(b, "uptime")?))
+            }
+        },
         chain: ChainState {
             tip: u64_of(o, "tip")?,
             synced_at: u64_of(o, "synced_at")?,
@@ -1202,6 +1318,13 @@ fn chain_value(v: &Value) -> R<ChainInput> {
             Vec::new()
         },
         wallet: o.get("wallet").map(WalletPart::parse).transpose()?,
+        block: match o.get("block") {
+            None => None,
+            Some(b) => {
+                let b = obj(b, "block")?;
+                Some((txid_parse(str_of(b, "hash")?)?, u64_of(b, "time")?))
+            }
+        },
     };
     if let Some(w) = &c.wallet {
         if w.paths.len() != c.chain.used.len() + c.unconfirmed.len() || w.heights.len() != c.txs.len() {

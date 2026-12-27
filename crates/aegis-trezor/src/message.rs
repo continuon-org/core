@@ -194,9 +194,9 @@ pub(crate) fn failure(body: &[u8]) -> Result<Failure, BodyError> {
 
 const MAX_TEXT: usize = 200;
 
-/// Device text the app may show: at most [`MAX_TEXT`] characters, with control,
+/// Text from a device or a server that the app may show: at most [`MAX_TEXT`] characters, with control,
 /// zero-width and direction-changing characters replaced.
-pub(crate) fn plain(b: &[u8]) -> String {
+pub fn plain(b: &[u8]) -> String {
     // Four bytes hold any character, so this cut loses none that are kept.
     let b = &b[..b.len().min(4 * MAX_TEXT)];
     String::from_utf8_lossy(b)
@@ -298,14 +298,20 @@ pub(crate) fn tx_request(body: &[u8]) -> Result<TxRequest, BodyError> {
     let details = Fields::parse(f.bytes(2)?.unwrap_or_default())?;
     let results = Fields::parse(f.bytes(3)?.unwrap_or_default())?;
     let (index, prev_txid) = (details.int(1)?, details.bytes(2)?);
-    // The one field each kind of request cannot do without.
+    // The one field each kind of request cannot do without, and what brief §4
+    // says it never has.
     match kind {
         0 | 1 => {
             need(1, index)?;
         }
         2 => {
             need(2, prev_txid)?;
+            if index.is_some() {
+                return Err(BodyError::Range(1));
+            }
         }
+        // A field that the brief does not list is skipped: newer firmware adds some.
+        3 if index.is_some() || prev_txid.is_some() => return Err(BodyError::Range(2)),
         _ => {}
     }
     let signed = match (results.int(1)?, results.bytes(2)?) {

@@ -53,11 +53,11 @@ use aegis_check::address::{address, Network};
 use aegis_check::backup::path_text;
 use aegis_check::psbt::{Malformed, Map};
 use aegis_check::rules::{
-    cooling_off_ends, dust_limit, input_funding, located_findings, output_roles, owner_keys,
-    payee_totals, release_time, script_kind, Amount, Chain, Context, Decision, Derivation,
-    DerivedKey, Finding, Funding, FundingSource, GlobalKey, Input, InputKey, OutPoint, Output,
-    OutputKey, OutputRole, Payee, PayeeTotals, Place, PrevTx, Psbt, Rules, ScriptKind, TxOut, DAY,
-    MAX_MONEY,
+    cooling_off_ends, dust_limit, input_funding, is_shared_change, located_findings, output_roles,
+    owner_keys, payee_totals, release_time, script_kind, Amount, Chain, Context, Decision,
+    Derivation, DerivedKey, Finding, Funding, FundingSource, GlobalKey, Input, InputKey, OutPoint,
+    Output, OutputKey, OutputRole, Payee, PayeeTotals, Place, PrevTx, Psbt, Rules, ScriptKind,
+    TxOut, DAY, MAX_MONEY,
 };
 use aegis_check::signed::{unsigned_tx, Approved, SignedFinding};
 use aegis_check::state::MAX_WINDOW;
@@ -425,7 +425,7 @@ fn address_or_script(network: Network, script: &[u8]) -> String {
 /// A hostile payment can hold hundreds of thousands of outputs or unknown keys,
 /// and the app builds the report at the refusal, so the report must stay small
 /// whatever the payment. `findings` keeps the first finding of every failed rule,
-/// and `inputs` and `outputs` keep those a listed finding names. The earliest
+/// and the first of that rule that points to tampering, and `inputs` and `outputs` keep those a listed finding names. The earliest
 /// others fill each list up to `MAX_LISTED`. Otherwise a payment could fill the
 /// lists with harmless entries and push out the reason it was refused. The
 /// report gives the number left out (`findings_omitted`, `inputs_omitted`,
@@ -445,11 +445,46 @@ fn listed(total: usize, wanted: impl Iterator<Item = usize>) -> BTreeSet<usize> 
     shown
 }
 
-/// The index of the first finding of each failed rule.
-fn first_of_each_rule(tags: impl Iterator<Item = &'static str>) -> impl Iterator<Item = usize> {
+/// The index of the first finding of each failed rule, and of each rule's first
+/// that points to tampering.
+fn first_of_each_rule(
+    tags: impl Iterator<Item = (&'static str, bool)>,
+) -> impl Iterator<Item = usize> {
     let mut seen = BTreeSet::new();
     tags.enumerate()
         .filter_map(move |(i, tag)| seen.insert(tag).then_some(i))
+}
+
+fn is_tampering(ctx: &Context, psbt: &Psbt, f: &Finding) -> bool {
+    f.is_tampering() && !is_shared_change(ctx, psbt, f)
+}
+
+/// Every finding, where the rules count change to an address that another
+/// approved payment has used since (§5.3) as leaving the wallet. The caps are
+/// judged as if that change were still the owner's, as the app shows them.
+fn findings_with_own_change(ctx: &Context, psbt: &Psbt) -> Vec<(Place, Finding)> {
+    let mut located = located_findings(ctx, psbt);
+    let shared = |s: &[u8]| is_shared_change(ctx, psbt, &Finding::UnknownOutput(s.to_vec()));
+    if !psbt.outputs.iter().any(|o| shared(&o.txout.script)) {
+        return located;
+    }
+    let is_cap = |f: &Finding| {
+        matches!(
+            f,
+            Finding::PaymentCapExceeded(_)
+                | Finding::DayCapExceeded(_)
+                | Finding::MonthCapExceeded(_)
+        )
+    };
+    let mut own = ctx.clone();
+    own.chain.used.retain(|s| !shared(s));
+    located.retain(|(_, f)| !is_cap(f));
+    located.extend(
+        located_findings(&own, psbt)
+            .into_iter()
+            .filter(|(_, f)| is_cap(f)),
+    );
+    located
 }
 
 /// Build a shareable JSON report for a payment refused before signing (§7.1).
@@ -467,7 +502,7 @@ pub fn build_psbt_report(
     scope: ReportScope<'_>,
 ) -> Result<String, ReportError> {
     let summary = summarize(ctx, psbt, meta.network);
-    let located = located_findings(ctx, psbt);
+    let located = findings_with_own_change(ctx, psbt);
     if summary.decision == Decision::Matched || located.is_empty() {
         return Err(ReportError::NotRefused);
     }
@@ -503,7 +538,11 @@ pub fn build_psbt_report(
 
     let shown = listed(
         located.len(),
-        first_of_each_rule(located.iter().map(|(_, f)| finding_rule_tag(f))),
+        first_of_each_rule(
+            located
+                .iter()
+                .map(|(_, f)| (finding_rule_tag(f), is_tampering(ctx, psbt, f))),
+        ),
     );
     let shown_findings = || shown.iter().filter_map(|&i| located.get(i));
     let shown_inputs = listed(
@@ -607,7 +646,7 @@ pub fn build_signed_report(
 
     let shown = listed(
         findings.len(),
-        first_of_each_rule(findings.iter().map(signed_finding_rule_tag)),
+        first_of_each_rule(findings.iter().map(|f| (signed_finding_rule_tag(f), true))),
     );
     let shown_findings = || shown.iter().filter_map(|&i| findings.get(i));
     let shown_inputs = listed(
@@ -1225,7 +1264,8 @@ fn render_psbt_finding(place: Place, finding: &Finding, lk: &PreSignLookups<'_>)
     let mut fields = vec![
         ("rule", Node::str(rule)),
         ("severity", Node::str(decision_name(finding.severity()))),
-        ("tampering", Node::Bool(finding.is_tampering())),
+        // Two payments approved here may share a change address (§5.3).
+        ("tampering", Node::Bool(is_tampering(ctx, psbt, finding))),
     ];
 
     // Exhaustive match with no wildcard and no Debug output.
@@ -1700,10 +1740,14 @@ fn render_psbt_finding(place: Place, finding: &Finding, lk: &PreSignLookups<'_>)
                 .filter_map(|&i| psbt.outputs.get(i))
                 .map(|o| Node::Str(address_or_script(lk.network, &o.txout.script)))
                 .collect();
+            // An address that the payment does not pay is only in the owner's
+            // payee book, which the default report leaves out.
+            let in_payment = |s: &&Vec<u8>| psbt.outputs.iter().any(|o| &o.txout.script == *s);
             let expected = ctx
                 .intended
                 .as_ref()
                 .and_then(|i| i.script.as_ref())
+                .filter(|s| lk.with_account || in_payment(s))
                 .map(|s| Node::Str(address_or_script(lk.network, s)))
                 .unwrap_or(Node::Null);
             push_expected_actual(&mut fields, expected, Node::Array(actual_addrs));

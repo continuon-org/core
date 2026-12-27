@@ -3,11 +3,21 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import sys
+import tempfile
 import unittest
 
-import spec_manifest
-
 ROOT = Path(__file__).resolve().parents[1]
+
+# As in lean_check.py: nothing unlocked in this folder may run here.
+with tempfile.TemporaryDirectory() as alone:
+    for script in ("lean_check.py", "spec_manifest.py"):
+        Path(alone, script).symlink_to(Path(__file__).resolve().with_name(script))
+    sys.path.insert(0, alone)
+    import lean_check
+    import spec_manifest
+    sys.path.remove(alone)
 
 
 def read(path):
@@ -40,6 +50,11 @@ def vector_files(header):
     files = [re.search(r"(?m)^    verified_vectors_file: (\S+)$", header)[1]]
     extra = re.search(r"(?m)^    extra_vector_files:\n((?:      - \S+\n)+)", header)
     return files + (re.findall(r"- (\S+)", extra[1]) if extra else [])
+
+
+def copy_lean_tree(tmp):
+    """Copy `lean/` without build output, so packages find their `../<package>` dependencies."""
+    return Path(shutil.copytree(ROOT / "lean", Path(tmp) / "lean", ignore=shutil.ignore_patterns(".lake")))
 
 
 class ProofInventoryTests(unittest.TestCase):
@@ -107,8 +122,6 @@ class ProofInventoryTests(unittest.TestCase):
         spec = read("lean/monetary-invariants/MonetaryInvariants/EmissionSpec.lean")
         self.assertRegex(spec, r"(?m)^def MAX_SUPPLY_CAP : Nat := 2100000000000000$")
         self.assertRegex(spec, r"(?m)^def FRONTIER_PERIOD_BLOCKS : Nat := 2629800$")
-        self.assertIn("diff -u vectors/emission_vectors.json",
-                      read(".github/workflows/ci-gates.yml"))
 
     def test_published_emission_scope(self):
         self.assertIn("emission_target_alignment: testnet_v0_schedule",
@@ -200,7 +213,7 @@ class ProofInventoryTests(unittest.TestCase):
             if fields.get("spec_locked") != "false":
                 stmt = fields["statement_def"]
                 expected_triples.append((fields["symbol"], stmt, declared[stmt]))
-        self.assertEqual(len(expected_triples), 20)
+        self.assertEqual(len(expected_triples), 21)
         self.assertCountEqual([stmt for _, stmt, _ in expected_triples], declared)
 
         axioms_src = read("lean/aegis-checker/Axioms.lean")
@@ -220,16 +233,6 @@ class ProofInventoryTests(unittest.TestCase):
         )
         self.assertEqual(re.findall(triple, commented_sample), expected_triples)
         self.assertIn("def exemptFromRefutation : List (Name × String) := []", axioms_code)
-
-        workflow = read(".github/workflows/ci-gates.yml")
-        for exe, vec_file in (
-            ("export-vectors", "vectors/aegis_checker_vectors.json"),
-            ("export-inputs", "vectors/aegis_checker_inputs.json"),
-            ("export-lifecycle-traces", "vectors/aegis_lifecycle_traces.json"),
-        ):
-            self.assertIn(f"lake exe {exe}", workflow)
-            self.assertIn(f"diff -u {vec_file}", workflow)
-        self.assertIn("lean/aegis-checker/*Spec.lean|lean/aegis-checker/lakefile.lean|lean/aegis-checker/Axioms.lean", workflow)
 
     def test_aegis_checker_axioms_rejects_weakened_theorem_type(self):
         import shutil
@@ -281,13 +284,21 @@ class ProofInventoryTests(unittest.TestCase):
                 audit.stderr,
             )
 
+    def test_every_vector_file_of_the_inventory_is_compared_in_ci(self):
+        listed = {}
+        for package in read("lean/formalization.yaml").split("\npackages:\n")[1].split("  - name: ")[1:]:
+            header = package.split("\n      - id: ")[0]
+            files = {*vector_files(header), *re.findall(r"(?m)^    verified_\w+_file: (\S+)$", header)}
+            listed[package.splitlines()[0]] = {path.removeprefix("vectors/") for path in files}
+        self.assertEqual(listed, {name: set(files.values()) for name, files in lean_check.VECTORS.items()})
+
     def test_vector_files_reads_the_extra_list(self):
         header = "    verified_vectors_file: vectors/a.json\n"
         self.assertEqual(vector_files(header), ["vectors/a.json"])
         header += "    extra_vector_files:\n      - vectors/b.json\n      - vectors/c.json\n    scopes:\n"
         self.assertEqual(vector_files(header), ["vectors/a.json", "vectors/b.json", "vectors/c.json"])
 
-    def test_consensus_rules_locked_triples_and_ci_vector_diff(self):
+    def test_consensus_rules_locked_triples(self):
         # test_g2_stmt_binding.py checks that each statement is bound to the file that declares it.
         section = package_section("consensus-rules")
         expected = locked_pairs(section)
@@ -296,24 +307,14 @@ class ProofInventoryTests(unittest.TestCase):
         self.assertEqual([(thm, stmt) for thm, stmt, _ in bound], expected)
         specs = re.findall(r"- lean/consensus-rules/(\S+Spec)\.lean", section)
         self.assertEqual({module for _, _, module in bound}, {path.replace("/", ".") for path in specs})
-        workflow = read(".github/workflows/ci-gates.yml")
-        for path in vector_files(section):
-            self.assertIn(f"diff -u {path}", workflow)
-        self.assertIn("lean/consensus-rules/*Spec.lean|lean/consensus-rules/lakefile.lean|"
-                      "lean/consensus-rules/Axioms.lean", workflow)
 
-    def test_wire_codec_locked_triples_and_ci_vector_diff(self):
+    def test_wire_codec_locked_triples(self):
         section = package_section("wire-codec")
         expected = locked_pairs(section)
-        self.assertEqual(len(expected), 15)
+        self.assertEqual(len(expected), 16)  # 16th: PowBindsStmt (wave2 v5.7)
         bound = axioms_triples("lean/wire-codec/Axioms.lean")
         self.assertEqual([(thm, stmt) for thm, stmt, _ in bound], expected)
         self.assertEqual({module for _, _, module in bound}, {"WireCodec.CodecSpec"})
-        workflow = read(".github/workflows/ci-gates.yml")
-        for path in vector_files(section):
-            self.assertIn(f"diff -u {path}", workflow)
-        self.assertIn("lean/wire-codec/*Spec.lean|lean/wire-codec/lakefile.lean|"
-                      "lean/wire-codec/Axioms.lean", workflow)
 
     def test_consensus_rules_axioms_rejects_weakened_theorem_type(self):
         import shutil
@@ -327,8 +328,7 @@ class ProofInventoryTests(unittest.TestCase):
             self.skipTest("lake not on PATH")
 
         with tempfile.TemporaryDirectory() as tmp:
-            dst_pkg = Path(tmp) / "consensus-rules"
-            shutil.copytree(ROOT / "lean/consensus-rules", dst_pkg, ignore=shutil.ignore_patterns(".lake"))
+            dst_pkg = copy_lean_tree(tmp) / "consensus-rules"
             proofs = dst_pkg / "ConsensusRules/AsertProofs.lean"
             original = proofs.read_text(encoding="utf-8")
             header = re.compile(r"(?m)^theorem\s+asert_time_monotone\s*:\s*AsertTimeMonotoneStmt\s*:=")
@@ -409,6 +409,7 @@ class ProofInventoryTests(unittest.TestCase):
                 "Aegis.Checker.Waiver",
                 "Aegis.Checker.MatchOutputs",
                 "Aegis.Checker.MatchAmounts",
+                "Aegis.Checker.MatchAddressCaps",
                 "Aegis.Checker.MatchSilentFields",
                 "Aegis.Checker.MatchPayeeAmounts",
                 "Aegis.Approval.InitialGate",
@@ -424,7 +425,7 @@ class ProofInventoryTests(unittest.TestCase):
                 "Aegis.Persistence.UnauthenticatedCommitPrefix",
                 "Aegis.Persistence.TwoPhaseVaultCrashAndRollback",
             ]
-            self.assertEqual(len(locked), 20)
+            self.assertEqual(len(locked), 21)
             for name in locked:
                 self.assertIn(
                     f"{name}Stmt: no audited theorem proves ¬ {name}For for another candidate",
@@ -444,8 +445,7 @@ class ProofInventoryTests(unittest.TestCase):
             self.skipTest("lake not on PATH")
 
         with tempfile.TemporaryDirectory() as tmp:
-            pkg = Path(tmp) / "consensus-rules"
-            shutil.copytree(ROOT / "lean/consensus-rules", pkg, ignore=shutil.ignore_patterns(".lake"))
+            pkg = copy_lean_tree(tmp) / "consensus-rules"
 
             def audit():
                 build = subprocess.run([lake, "build"], cwd=pkg, capture_output=True, text=True, check=False)
@@ -468,14 +468,85 @@ class ProofInventoryTests(unittest.TestCase):
             self.assertEqual(result.stderr.count("no audited theorem proves"), len(locked), result.stderr)
             check.write_text(original, encoding="utf-8")
 
-            # A locked statement with no entry in Axioms.lean is reported, not ignored.
-            spec = pkg / "ConsensusRules/AsertSpec.lean"
-            text = spec.read_text(encoding="utf-8")
-            self.assertEqual(text.count("\nend ConsensusRules\n"), 1)
-            spec.write_text(text.replace("\nend ConsensusRules\n",
-                                         "\ndef UnlistedStmt : Prop := 1 = 2\n\nend ConsensusRules\n"),
-                            encoding="utf-8")
+            # One tree with several mistakes, each of which must be reported. The first three are
+            # locked statements with no entry in Axioms.lean: one in a new spec module, and two in
+            # a listed one, of which one is not named *Stmt. The last has an entry, but it is
+            # declared in the unlocked proof file, with an unlocked predicate.
+            def edit(path, *replacements):
+                file = pkg / path
+                text = file.read_text(encoding="utf-8")
+                for old, new in replacements:
+                    self.assertEqual(text.count(old), 1, old)
+                    text = text.replace(old, new)
+                file.write_text(text, encoding="utf-8")
+
+            end = "\nend ConsensusRules\n"
+            (pkg / "ConsensusRules/UnlistedSpec.lean").write_text(
+                "import Lean\nnamespace ConsensusRules\ndef NewModuleStmt : Prop := 1 = 2\n"
+                # `addDecl` records no source position (Opus review of #741).
+                "run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl <| .defnDecl {\n"
+                "  name := `ConsensusRules.AddedStmt, levelParams := [], type := .sort .zero,\n"
+                "  value := Lean.mkConst ``True, hints := .abbrev, safety := .safe }\n"
+                "end ConsensusRules\n",
+                encoding="utf-8")
+            edit("ConsensusRules.lean", ("import ConsensusRules.AsertSpec\n",
+                                         "import ConsensusRules.AsertSpec\nimport ConsensusRules.UnlistedSpec\n"))
+            edit("ConsensusRules/AsertSpec.lean",
+                 (end, "\ndef UnlistedStmt : Prop := 1 = 2\ndef UnlistedClaim : Prop := 1 = 2\n"
+                       "structure UnlistedStructure : Prop where\n  wrong : 1 = 2\n"
+                       "def unclaimed : Nat := 1\nprivate def unseen : Nat := 1\ndef noReason : Nat := 1\n"
+                       # Names and types that look generated, and a claim hidden behind `id`.
+                       "def instUnseen : Nat := 1\ndef _unseen : Nat := 1\ninstance named : Inhabited Nat := ⟨1⟩\n"
+                       "def shown : Repr Nat := ⟨fun _ _ => .nil⟩\ndef Demo.repr : Nat := 1\n"
+                       "def UnfoldedClaim : id Prop := 1 = 2\ntheorem proved : 1 = 1 := rfl\n"
+                       "opaque instDemo.ctorIdx.secret : Nat := 1\n"
+                       "opaque hidden : Nat\nunsafe def raw : Nat := 1\n"
+                       "partial def looping (n : Nat) : Nat := looping n\n"
+                       "@[extern \"other\"] def foreign (n : Nat) : Nat := n\n"
+                       "@[implemented_by unclaimed] def replaced : Nat := 2\n" + end))
+            edit("ConsensusRules/AsertProofs.lean",
+                 (end, "\ndef WeakFor (f : Nat → Nat) : Prop := f 0 = compress 0\n"
+                       "def WeakStmt : Prop := WeakFor compress\ntheorem weak : WeakStmt := rfl\n" + end))
+            edit("AxiomCheck.lean", ("import ConsensusRules\n",
+                                     "import ConsensusRules\n#print axioms ConsensusRules.weak\n"))
+            edit("Axioms.lean", ("def lockedTriples : List (Name × Name × Name) := [\n",
+                                 "def lockedTriples : List (Name × Name × Name) := [\n"
+                                 "  (`ConsensusRules.weak, `ConsensusRules.WeakStmt, `ConsensusRules.AsertSpec),\n"
+                                 "  (`ConsensusRules.added, `ConsensusRules.AddedStmt, `ConsensusRules.UnlistedSpec),\n"),
+                 ("def unclaimedDefinitions : List (Name × String) := [\n",
+                  "def unclaimedDefinitions : List (Name × String) := [\n"
+                  "  (`ConsensusRules.noReason, \" \"),\n  (`ConsensusRules.compress, \"stale\"),\n"))
             result = audit()
-            self.assertNotEqual(result.returncode, 0, "accepted an unlisted locked statement")
-            self.assertIn("ConsensusRules.UnlistedStmt: declared in ConsensusRules.AsertSpec but missing "
-                          "from lockedTriples", result.stderr)
+            self.assertNotEqual(result.returncode, 0, "accepted unlisted or unlocked statements")
+            for message in (
+                "NewModuleStmt: declared in ConsensusRules.UnlistedSpec but missing from lockedTriples",
+                "UnlistedStmt: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
+                "UnlistedClaim: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
+                "UnlistedStructure: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
+                "UnlistedSpec: a spec module cannot import Lean",
+                "AddedStmt: no source position",
+                "shown: no locked statement mentions it",
+                "Demo.repr: no locked statement mentions it",
+                "unclaimed: no locked statement mentions it",
+                "unseen: no locked statement mentions it",
+                "instUnseen: no locked statement mentions it",
+                "_unseen: no locked statement mentions it",
+                "named: no locked statement mentions it",
+                "UnfoldedClaim: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
+                "proved: a spec module states claims",
+                "instDemo.ctorIdx.secret: a spec module cannot use",
+                "noReason: listed in unclaimedDefinitions without a reason",
+                "compress: listed in unclaimedDefinitions without a reason, or a locked statement mentions it",
+                "hidden: a spec module cannot use",
+                "raw: a spec module cannot use",
+                "looping: a spec module cannot use",
+                "foreign: a spec module cannot use",
+                "replaced: a spec module cannot use",
+                "WeakStmt: not declared in ConsensusRules.AsertSpec",
+                "WeakStmt: not a locked predicate applied to one locked definition",
+            ):
+                self.assertIn(f"ConsensusRules.{message}", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

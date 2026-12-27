@@ -150,8 +150,8 @@ fn add_payee_cooling_off_clocks_bip21_and_reject_over_hold_boundaries() {
     let (bob_addr, bob_script) = synthetic_regtest_p2wpkh(0x11);
     let (carol_addr, _carol_script) = synthetic_regtest_p2wpkh(0x22);
 
-    // 1. Empty or control-character payee names exit 1 (CLI usage error) without creating state.json.
-    for bad_name in ["", "bob\nDECISION: MATCH", "bob\x1b[31m"] {
+    // 1. Names that §4.2 refuses exit 1 (CLI usage error) without creating state.json.
+    for bad_name in ["", "bob\n", "To yourself", "Change:", "b\u{202e}ob", "bob\nDECISION: MATCH", "bob\x1b[31m"] {
         let (code, out, err) = run_cli(&[
             "add-payee",
             "--context",
@@ -327,6 +327,28 @@ fn add_payee_cooling_off_clocks_bip21_and_reject_over_hold_boundaries() {
     assert_eq!(doc["added_at"], json!(base_mtp));
     assert_eq!(doc["cooling_off_ends_at"], json!(base_mtp + DAY));
     assert_eq!(doc["script"], json!(hex_encode(&bob_script)));
+
+    // A name that looks like his exits 1 and saves nothing, for a new payee
+    // and for another address of his. An old name that the rule refuses cannot
+    // be given again, so the advice is another one.
+    let saved = fs::read(&state_path).expect("state");
+    let old = String::from_utf8(saved.clone()).expect("utf-8").replace("\"bob\"", "\"bob:\"");
+    for (state, advice) in [
+        (saved.clone(), "payee bob; use that name exactly or"),
+        (old.into_bytes(), "payee Payee \"bob:\"; remove that payee first or"),
+    ] {
+        fs::write(&state_path, &state).expect("write");
+        for command in ["add-payee", "add-payee-address"] {
+            let (code, _, err) = run_cli(&[
+                command, "--context", ctx_s, "--state", st_s, "--name", "B0b",
+                "--address", &carol_addr, "--method", "scanned", "--now", &behind_now,
+            ]);
+            assert_eq!(code, 1, "{command}: {err}");
+            assert!(err.contains(advice), "{err}");
+            assert_eq!(fs::read(&state_path).expect("state"), state);
+        }
+    }
+    fs::write(&state_path, &saved).expect("write");
 
     // Exact `MAX_CLOCK_AHEAD` edge (`now = base_mtp + 7_200`) succeeds for Carol.
     let ahead_exact = (base_mtp + MAX_CLOCK_AHEAD).to_string();
@@ -846,25 +868,46 @@ fn set_rule_tightening_offline_delayed_loosening_remove_payee_and_window_collisi
         "own_script"
     );
 
-    // Conversely, enroll owner external index `45` (outside window 30), then attempt
-    // to widen `external_window=50`: `set-rule` must REJECT (`own_script`) instead of
-    // queueing a poisoning window widening!
+    // #559: an own address outside every window in force or pending is refused too,
+    // up to index 999 on a chain without history.
+    for (chain, index) in [
+        (Chain::External, 45),
+        (Chain::External, 999),
+        (Chain::Internal, 20),
+        (Chain::Internal, 999),
+    ] {
+        let own = enrollment.derive(chain, index).expect("own key");
+        let own_addr = encode_script_address(Network::Regtest, &own.script).expect("own address");
+        for args in [
+            vec!["add-payee", "--name", "far_self"],
+            vec!["add-payee-address", "--name", "payee"],
+        ] {
+            let mut args = args;
+            args.extend(["--context", ctx_s, "--state", st_s, "--address", &own_addr]);
+            args.extend(["--method", "scanned", "--json"]);
+            let (code, out_json, err) = run_cli(&args);
+            assert_eq!(code, 4, "{chain:?} {index}: {err}");
+            assert_eq!(
+                serde_json::from_str::<Value>(&out_json).expect("json")["reason"],
+                "own_script"
+            );
+        }
+    }
+
+    // A state from an older version can hold owner external index `45` (outside
+    // window 30) as a payee: widening `external_window=50` must then REJECT
+    // (`own_script`) instead of queueing a poisoning window widening!
     let own_ext_45 = enrollment.derive(Chain::External, 45).expect("0/45");
-    let own_addr_45 = encode_script_address(Network::Regtest, &own_ext_45.script).expect("addr 45");
-    let (code, _, err) = run_cli(&[
-        "add-payee",
-        "--context",
-        ctx_s,
-        "--state",
-        st_s,
-        "--name",
-        "far_index_45",
-        "--address",
-        &own_addr_45,
-        "--method",
-        "scanned",
-    ]);
-    assert_eq!(code, 0, "index 45 is outside window 30: {err}");
+    let mut old: Value =
+        serde_json::from_slice(&std::fs::read(st_s).expect("read state")).expect("state json");
+    let payees = old["payees"].as_array_mut().expect("payees");
+    let mut far = payees[0].clone();
+    far["name"] = json!("far_index_45");
+    let first = far["addresses"][0].clone();
+    far["addresses"] = json!([first]);
+    far["addresses"][0]["script"] = json!(hex_encode(&own_ext_45.script));
+    payees.push(far);
+    std::fs::write(st_s, serde_json::to_vec(&old).expect("state")).expect("write state");
 
     let (code, out_json, _) = run_cli(&[
         "set-rule",
@@ -1488,7 +1531,7 @@ fn add_payee_and_add_payee_address_enforce_standard_types_before_stale_chain() {
             assert_eq!(code, 4);
             assert_eq!(serde_json::from_str::<Value>(&out).unwrap()["reason"], "non_standard_script");
             assert_eq!(fs::read(&state_path).unwrap(), saved);
-            for target in ["p2wpkh", "unknown"] {
+            for target in ["p2wpkh", "nobody"] {
                 let (code, out, _) = run_cli(&[
                     "add-payee-address", "--context", ctx_s, "--state", st_s, "--name", target,
                     "--address", bad, "--method", "scanned", "--now", now_v, "--json",

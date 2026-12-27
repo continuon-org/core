@@ -29,68 +29,105 @@ import urllib.request
 STATUS_CONTEXT = "AGENTS 1.7: Review Passes"
 API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 
-# Paths that put a PR in the §1.7 multi-pass category. Consensus-rule changes in
-# crates/ cannot be detected from paths; maintainers add the `multi-pass-review` label.
+# G1-locked paths (must match the G1 job in .github/workflows/ci-gates.yml).
+G1_GLOBS = [
+    "CONSTITUTION.md", "deny.toml", "LEDGER.json", "INCENTIVES.md", ".github/workflows/*",
+    # Once this is committed, no file of the frozen specification can change without a G1 change.
+    "SPEC-MANIFEST.sha256", "lean/consensus-registry.yaml",
+    # Git rewrites files at checkout as these say, for example with working-tree-encoding=ASCII//TRANSLIT.
+    # So CI could run and compile another text than the diff of a locked file shows (Claude review of #598).
+    "*.gitattributes",
+    # Every Lean package under lean/, present or future. Axioms.lean binds each locked theorem to its
+    # *Stmt, so unlocked it could be weakened together with a proof file. The other three decide which
+    # file supplies a module and which Lean checks it: a srcDir change could swap in an unlocked copy
+    # of a spec. AxiomCheck.lean stays editable, because Axioms.lean requires every locked theorem in it.
+    "lean/*Spec.lean", "lean/*/Axioms.lean", "lean/*/lakefile.*", "lean/*/lake-manifest.json",
+    "lean/*/lean-toolchain",
+    # Shared definitions for specs. In a file that a spec imports, a definition or instance can
+    # change what the spec's statements say. scripts/lean_check.py fails if a locked module imports an unlocked one.
+    "lean/CoreLemmas/CoreLemmas.lean", "lean/CoreLemmas/CoreLemmas/Basic.lean",
+    # The proofs about the Rust rule code (#528), with the scripts that compare the translation and
+    # pin its tools.
+    "verification/rules-aeneas/*Spec.lean", "verification/rules-aeneas/Axioms.lean",
+    "verification/rules-aeneas/lakefile.*", "verification/rules-aeneas/lake-manifest.json",
+    "verification/rules-aeneas/lean-toolchain", "verification/rules-aeneas/check.sh",
+    "verification/rules-aeneas/install.sh",
+    # What G2 runs to judge a PR. It runs the PR's own copy, which a PR without the label cannot change.
+    "scripts/install_lean.sh", "scripts/lean_check.py", "scripts/lean_export.lean",
+    "scripts/spec_manifest.py", "scripts/test_axiom_audits.py", "scripts/test_g2_stmt_binding.py",
+    "scripts/test_lean_check.py", "scripts/test_proof_inventory.py", "scripts/test_spec_manifest.py",
+]
+
+# What the Aegis release gate trusts: its checks, and the lists that say what a
+# person has reviewed (aegis/android/README.md, "Safety gate").
+AEGIS_GATE_GLOBS = [
+    "scripts/aegis_apk_surface.py", "scripts/aegis_release_gate.py", "scripts/verify_aegis_apk.py",
+    "aegis/android/apk-surface.txt", "aegis/android/accepted-findings.json", "aegis/android/security-review.json",
+    "aegis/android/make-candidate.sh", "aegis/android/mobsf.sh", "aegis/android/shipped-crates.sh",
+    "aegis/android/network-test/*",
+    # What decides which code and libraries go into the app, and with which tools.
+    "aegis/android/app/build.gradle.kts", "aegis/android/build.sh", "aegis/android/gradle.sh", "aegis/android/build.gradle.kts",
+    "aegis/android/settings.gradle.kts", "aegis/android/gradle.properties", "aegis/android/gradle/verification-metadata.xml", "aegis/android/release-toolchain.env",
+]
+
+# Paths that put a PR in the §1.7 multi-pass category, besides every G1-locked path except the ledger.
+# Consensus-rule changes in crates/ cannot be detected from paths; maintainers add the
+# `multi-pass-review` label.
 CATEGORY_GLOBS = [
-    "ARCHITECTURE.md", "CONSTITUTION.md", "INCENTIVES.md", "deny.toml", "AGENTS.md",
-    "CLAUDE.md", "REVIEW.md", "LESSONS.md", "CONTRIBUTING.md", ".github/workflows/*",
+    *AEGIS_GATE_GLOBS,
+    "ARCHITECTURE.md", "AGENTS.md", "CLAUDE.md", "REVIEW.md", "LESSONS.md", "CONTRIBUTING.md",
+    "SECURITY.md", "docs/mining-fairness.md",
     ".agents/skills/*", ".claude/skills/*", "lessons/*", "scripts/repo_lint.py",
     "scripts/lesson_id.py", "scripts/check_review_passes.py", "scripts/check_learning_rollout.py",
     "scripts/review_package.py", "scripts/openrouter_review.py", "scripts/public_api.py",
+    "scripts/aegis_inputs.py",
     "scripts/check_gradle_licences.py", "aegis/android/gradle-licences.json", "rfcs/*",
-    "*Spec.lean", "lean/*/Axiom*.lean", "lean/*/lakefile.lean", "lean/consensus-registry.yaml",
+    "*Spec.lean", "lean/*/Axiom*.lean",
+    *(glob for glob in G1_GLOBS if glob != "LEDGER.json"),
 ]
 CATEGORY_LABEL = "multi-pass-review"
-
-# G1-locked paths (must match the G1 job in .github/workflows/ci-gates.yml).
-# Extending package-wide *Spec.lean, lakefile.lean, and Axioms.lean G1 locks
-# to the older G2 packages is tracked on #266.
-G1_GLOBS = [
-    "CONSTITUTION.md", "deny.toml", "LEDGER.json", "INCENTIVES.md", "lean/consensus-registry.yaml",
-    ".github/workflows/*",
-    "lean/monetary-invariants/MonetaryInvariants/*Spec.lean",
-    "lean/mersenne31/Mersenne31/*Spec.lean",
-    "lean/domain-merkle/DomainMerkle/*Spec.lean",
-    # Package-wide, plus the lakefile: Lake decides which file supplies the module
-    # AegisChecker.RulesSpec, so a srcDir change could otherwise swap in an unlocked copy.
-    "lean/aegis-checker/*Spec.lean",
-    "lean/aegis-checker/lakefile.lean",
-    # Axioms.lean is what binds each locked theorem's type to its *Stmt; unlocked, it could
-    # be weakened together with RulesProofs.lean. AxiomCheck.lean stays editable: Axioms.lean
-    # itself requires every locked theorem to be listed there.
-    "lean/aegis-checker/Axioms.lean",
-    # Same package-wide lock for the #114 consensus-rule specs (lean/consensus-rules).
-    "lean/consensus-rules/*Spec.lean",
-    "lean/consensus-rules/lakefile.lean",
-    "lean/consensus-rules/Axioms.lean",
-    # And for the wire codec (lean/wire-codec, #87).
-    "lean/wire-codec/*Spec.lean",
-    "lean/wire-codec/lakefile.lean",
-    "lean/wire-codec/Axioms.lean",
-]
 
 # Not G1-locked, but a PR that touches these needs a counted maintainer pass on its
 # head too: CI runs main's copy of the public-API checker and of the Android Gradle
 # licence checker, and the maintainer labels that run a PR's own copy are not bound
 # to a commit (AGENTS.md §2 G3d for the first, §1.7 for the second). The Gradle licence table is where build-only
 # licence exceptions are granted, so the maintainer reviews every change to it.
+# The Aegis release gate runs the PR's own copies, so for it this pass is the only check.
+# scripts/aegis_inputs.py decides whether the Aegis gates run at all; CI runs main's copy.
 MAINTAINER_PASS_GLOBS = [
+    *AEGIS_GATE_GLOBS,
     "scripts/public_api.py", "scripts/check_gradle_licences.py", "aegis/android/gradle-licences.json",
+    "scripts/aegis_inputs.py",
 ]
 
 # Model family is decided by the model, never by the harness: Antigravity, OpenCode
 # and Cursor can all run models from several vendors.
+# No \b after a name: a version may be glued to it ("Gemini3 Pro", "GeminiPro").
 FAMILY_PATTERNS = [
-    ("anthropic", r"\b(claude|opus|sonnet|haiku|fable)\b"),
-    ("openai", r"\b(gpt[-\w.]*|chatgpt|codex|o[1-9](-mini|-pro)?)\b"),
-    ("google", r"\b(gemini|gemma)\b"),
-    ("xai", r"\bgrok\b"),
-    ("deepseek", r"\bdeepseek\b"),
-    ("moonshot", r"\bkimi\b"),
-    ("alibaba", r"\bqwen\b"),
-    ("meta", r"\b(llama|muse)\b"),
-    ("mistral", r"\b(mistral|devstral|codestral)\b"),
+    ("anthropic", r"\b(claude|opus|sonnet|haiku|fable)"),
+    ("openai", r"\b(gpt|chatgpt|codex|o[1-9])"),
+    ("google", r"\b(gemini|gemma)"),
+    ("xai", r"\bgrok"),
+    ("deepseek", r"\bdeepseek"),
+    ("moonshot", r"\bkimi"),
+    ("alibaba", r"\bqwen"),
+    ("meta", r"\b(llama|muse)"),
+    ("mistral", r"\b(mistral|devstral|codestral)"),
 ]
+
+# One counted pass must come from one of these families: Codex, or Gemini in any
+# harness (AGENTS.md §1.7). When both helped write a change no pass can meet this,
+# and the count stays red: an exemption would let a stray disclosure line lift the rule.
+REQUIRED_FAMILIES = {"openai", "google"}
+# FAMILY_PATTERNS match broadly, which is safe for disclosures but not here: Gemma, GPT-OSS
+# (which Antigravity also offers), GPT-NeoX or "GLM-5 in Codex CLI" are neither Codex nor Gemini.
+# The name must come first, but vendor or API prefixes are fine. A harness in the model field
+# ("Codex CLI running Falcon 3", "Gemini API: Phi-4") hides which model ran, so it does not count.
+REQUIRED_MODEL = re.compile(
+    r"(?i)(?!.*(?:\bgemma|(?:\b|gpt)oss(?![a-z])|\bglm|\bminimax))"
+    r"(?!.*\b(?:cli|api|app|sdk|plugin|harness|running)\b(?<!codex github app))"
+    r"(?:(?:openai|google|models|vertex ai|google-vertex|azure|github-copilot|openrouter)[/: ]+)*"
+    r"(?:(?:gemini(?:pro|flash)?|codex|chatgpt)(?![a-z])|gpt(?:[- ]?\d+(?:\.\d+)*o?(?!\.?\w)|(?=,|$)))")
 
 AI_LINE = re.compile(
     r"^Reviewer:\s*@(?P<handle>[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)\s+via\s+(?P<harness>.+?)\s+"
@@ -100,18 +137,30 @@ HUMAN_LINE = re.compile(
     r"^Reviewer:\s*@(?P<handle>[A-Za-z0-9][A-Za-z0-9-]*)\s+\(human\)\s+[—–-]+\s+(?P<tail>.+)$"
 )
 SHA_LINE = re.compile(r"(?im)^Commit Reviewed:\s*`?([0-9a-f]{40})`?\s*$")
-VERDICT_LINE = re.compile(r"(?im)^Verdict:\s*\**\s*(APPROVE|COMMENT|REQUEST CHANGES)")
+# Markdown marks around the label or the verdict are fine, except ">": a quoted verdict is not the
+# reviewer's own. One class for blanks and marks
+# after the colon: "\s*\**\s*" took a minute on a comment of 65,000 line feeds.
+# The template's "APPROVE | COMMENT | REQUEST CHANGES" is no verdict; an objection always is one.
+VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`+\-\d.)]*Verdict[*_`]*:[\s*_`]*(REQUEST CHANGES|(?:APPROVE|COMMENT)"
+                          r"(?!.*[|/][ \t*_`]*(?:APPROVE|COMMENT|REQUEST CHANGES)(?![a-z])))")
 # Disclosure lines match anywhere on a line, in any Markdown form (list, heading,
 # quote, table). Over-matching prose only excludes more families, which is the
 # safe direction; anchoring kept missing valid forms.
-DISCLOSURE = re.compile(r"(?im)(assisted-by|co-authored-by)[^:\n]*:\**\s*(.+)$")
+# The label's hyphens may be non-breaking ones, spaces or underscores.
+HYPHEN = r"[-\u2010\u2011 _]"
+LABEL = rf"(assisted{HYPHEN}by|co{HYPHEN}authored{HYPHEN}by)"
+DISCLOSURE = re.compile(rf"(?im){LABEL}[^:\n]*:\**\s*(.+)$")
+LIST_ITEM = re.compile(r"([ \t>]*)(?:[-*+]|\d+[.)])[ \t]+(.+)")
 NO_DISCLOSURE = re.compile(r"(?i)^[`*\s]*(none|n/a|null)\b")
 # A harness-only line blocks AI passes only where it is the line's own field (after
 # list, quote, heading, table or emphasis markup; never inside backticks), so prose
 # that quotes one, such as "`Assisted-by: Antigravity` hides the family", does not
 # block a PR.
-DISCLOSURE_FIELD = re.compile(r"(?i)^[\s>*#+\-|_\[\]xX\d.)]*(assisted-by|co-authored-by)")
-CO_AUTHOR = re.compile(r"(?im)^\s*co-authored-by:\s*(.+)$")
+DISCLOSURE_FIELD = re.compile(rf"(?i)^[\s>*#+\-|_\[\]xX\d.)]*{LABEL}")
+# What ends the lines that belong to a disclosure: a blank line, a heading or another field ("Name: ...").
+NEW_BLOCK = re.compile(r"[ \t>]*(?:$|#)")
+OTHER_FIELD = re.compile(r"[\s>*+\-|_`\d.)]*[A-Za-z][^:]*:")
+CO_AUTHOR = re.compile(rf"(?im)^[ \t]*co{HYPHEN}authored{HYPHEN}by:\s*(.+)$")
 NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*)@users\.noreply\.github\.com>")
 # GitHub App reviewers whose identity GitHub itself vouches for ("[bot]" logins
 # cannot be taken by user accounts). Their passes need no Reviewer: header.
@@ -120,8 +169,14 @@ CODEX_STATE = re.compile(r"<!--\s*codex-review-state:v1\s+(.+?)\s*-->", re.S)
 NON_AUTHOR_ACCOUNTS = {"web-flow", "github-actions[bot]"}
 
 
+def plain(text: str) -> str:
+    """text without Markdown marks ("_" is a word character, so "_Gemini_" would hide a family from \\b),
+    with plain hyphens."""
+    return " ".join(re.sub(r"[`*_]", " ", re.sub(r"[\u2010\u2011]", "-", text)).split()).replace(" ,", ",")
+
+
 def families_in(text: str) -> set[str]:
-    lower = text.lower()
+    lower = plain(text).lower()
     return {fam for fam, pat in FAMILY_PATTERNS if re.search(pat, lower)}
 
 
@@ -170,19 +225,56 @@ class GitHub:
             page += 1
 
 
+def list_below(text: str, m: re.Match) -> list[str]:
+    """The further items when a DISCLOSURE match has an empty label with a list below it."""
+    label, first = (LIST_ITEM.match(text, text.rfind("\n", 0, at) + 1) for at in (m.start(), m.start(2)))
+    # An item level with the label is the next field of the PR template, not a disclosure.
+    if not first or label and len(first[1]) <= len(label[1]):
+        return []
+    items, end = [], m.end()
+    while True:
+        blank = re.compile(r"\s*\n").match(text, end)
+        item = blank and LIST_ITEM.match(text, blank.end())
+        if not item or len(item[1]) < len(first[1]):
+            return items
+        items.append(item[2])
+        end = item.end()
+
+
+def lines_below(text: str, start: int, end: int) -> list[str]:
+    """The lines right below a disclosure (from start to end) that are still part of it."""
+    def indent(at: int) -> int:
+        return re.compile(r"[ \t>]*").match(text, at).end() - at
+
+    level, out = indent(start), []
+    while (at := text.find("\n", end) + 1):
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        line = text[at:end].rstrip()
+        # A level line with a colon is the next field, unless a model stands before the colon.
+        field = OTHER_FIELD.match(line) if indent(at) <= level else None
+        if NEW_BLOCK.match(line) or field and not families_in(field[0]):
+            break
+        out.append(line)
+    return out
+
+
 def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
     """Return the model families disclosed in text, and its harness-only Assisted-by lines."""
     families: set[str] = set()
     ambiguous: list[str] = []
     for m in DISCLOSURE.finditer(text):
-        fams = families_in(m.group(2))
-        families |= fams
+        values = [m.group(2), *list_below(text, m)]
+        families |= set().union(*map(families_in, values))
         # An Assisted-by line that names only a harness (Antigravity, Cursor, ...)
         # hides which family wrote the change: no AI pass can be checked against it.
-        line = text[text.rfind("\n", 0, m.start()) + 1:m.end()]
-        if (m.group(1).lower() == "assisted-by" and not fams
-                and DISCLOSURE_FIELD.match(line) and not NO_DISCLOSURE.match(m.group(2))):
-            ambiguous.append(m.group(2).strip())
+        start = text.rfind("\n", 0, m.start()) + 1
+        if not DISCLOSURE_FIELD.match(text[start:m.end()]):
+            continue
+        # Lines below only add families: prose there must not make a clear disclosure unclear.
+        families |= families_in(" ; ".join(lines_below(text, start, m.end())))
+        if m.group(1).lower().startswith("assisted"):
+            ambiguous += [v.strip() for v in values if not families_in(v) and not NO_DISCLOSURE.match(v)]
     return families, ambiguous
 
 
@@ -190,10 +282,11 @@ def parse_pass(body: str, url: str, poster: str, at: str) -> Pass | None:
     lines = [ln.strip() for ln in (body or "").splitlines() if ln.strip()]
     if not lines or not lines[0].startswith("Reviewer:"):
         return None
-    first = lines[0]
+    first = " ".join(lines[0].split())  # a long run of blanks would keep AI_LINE busy
     m = AI_LINE.match(first)
     if m:
-        p = Pass(url, poster, at, "ai", m["handle"], model=m["model"].strip(), session=m["session"])
+        session = re.search(r"[^\W_](?:.*[^\W_])?", m["session"])  # without Markdown marks or a comma around it
+        p = Pass(url, poster, at, "ai", m["handle"], model=plain(m["model"]), session=session[0] if session else "")
         fams = families_in(p.model)
         if len(fams) == 1:
             p.family = fams.pop()
@@ -210,8 +303,9 @@ def parse_pass(body: str, url: str, poster: str, at: str) -> Pass | None:
         p = Pass(url, poster, at, "human", m["handle"])
     sha = SHA_LINE.search(body)
     p.sha = sha.group(1).lower() if sha else ""
-    verdict = VERDICT_LINE.search(body)
-    p.verdict = verdict.group(1).upper() if verdict else ""
+    # Lines that disagree leave the verdict unreadable, which blocks: the first may only repeat an older one.
+    verdicts = {v.upper() for v in VERDICT_LINE.findall(body)}
+    p.verdict = verdicts.pop() if len(verdicts) == 1 else ""
     if p.handle.lower() != poster.lower():
         p.problems.append(f"handle @{p.handle} is not the posting account @{poster}")
     return p
@@ -356,7 +450,7 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         for role in ("author", "committer"):
             if c.get(role) and c[role].get("login"):
                 authors.add(c[role]["login"].lower())
-        authoring_text += "\n" + c["commit"]["message"]
+        authoring_text += "\n\n" + c["commit"]["message"]  # apart, or a subject would continue a trailer
     # Human co-authors: GitHub noreply addresses name the login; otherwise the
     # whole trailer is kept so a handle appearing in it is excluded too.
     co_author_lines = [m.group(1).lower() for m in CO_AUTHOR.finditer(authoring_text)]
@@ -409,8 +503,6 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
     for p in passes:
         if p.sha != head:
             p.problems.append("Commit Reviewed is not the current head" if p.sha else "no Commit Reviewed SHA")
-        if not p.verdict:
-            p.problems.append("no Verdict line")
         if p.kind == "human" and (p.handle.lower() in authors or any(
                 re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln) for ln in co_author_lines)):
             p.problems.append("a PR author cannot give a human pass on their own change")
@@ -420,7 +512,7 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                                   "name the model so AI passes can be checked")
             if p.family and p.family in authoring_families:
                 p.problems.append(f"{p.family} models helped write this change (Assisted-by / Co-Authored-By)")
-            if p.session and p.session in authoring_text:
+            if p.session and p.session.lower() in authoring_text.lower():
                 p.problems.append("session id appears in the PR body or commits, so it is an authoring session")
             if p.poster.lower() in authors and not is_maintainer(p.poster):
                 p.problems.append("only maintainers may post AI passes on their own PRs")
@@ -435,38 +527,53 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
 
     # Every standing blocking verdict holds, whichever family or account gave it.
     # A dismissed GitHub review still blocks; it never counts as a positive pass.
-    blocking = [p for p in standing if p.verdict == "REQUEST CHANGES"]
+    # A pass whose verdict cannot be read blocks too: it may be an objection.
+    blocking = [p for p in standing if p.verdict in ("REQUEST CHANGES", "")]
+    unreadable = [p for p in standing if not p.verdict]
+    for p in unreadable:
+        p.problems.append("no readable Verdict line, so it blocks until its account corrects it or posts a new pass")
     if (head in codex_security_blocks and "openai" not in authoring_families
             and not any(p.poster == CODEX_BOT for p in blocking)):
         blocking.append(Pass("", CODEX_BOT, "", "ai", CODEX_BOT, model="Codex security review",
                              family="openai", sha=head, verdict="REQUEST CHANGES"))
     for p in standing:
-        if p.dismissed and p.verdict != "REQUEST CHANGES":
+        if p.dismissed and p.verdict in ("APPROVE", "COMMENT"):
             p.problems.append("GitHub review was dismissed")
-    standing = [p for p in standing if not p.dismissed]
-    if needs_maintainer:
-        # Prefer a maintainer's pass as the family's representative, so the G1
-        # maintainer requirement is met whenever some valid selection meets it.
-        standing.sort(key=lambda p: (not is_maintainer(p.poster), p.at))
+    standing = [p for p in standing if p.verdict and not p.dismissed]
+
+    def names_required_model(p: Pass) -> bool:
+        # The name found must be of the family that the authoring check used (GPT review of #684).
+        m = REQUIRED_MODEL.match(p.model)
+        return bool(m) and p.family in REQUIRED_FAMILIES and families_in(m[0]) == {p.family}
 
     # Counting: one pass per model family and one per review session (AI), one per
     # account (human); a human pass does not add to an AI pass from the same account.
-    counted: list[Pass] = []
-    families: set[str] = set()
-    sessions: set[str] = set()
-    for p in standing:
-        if p.kind != "ai":
-            continue
-        if p.family in families:
-            continue
-        if p.session in sessions:
-            p.problems.append("same session as another counted pass")
-            continue
-        families.add(p.family)
-        sessions.add(p.session)
-        counted.append(p)
-    ai_handles = {p.handle.lower() for p in counted}
-    counted += [p for p in standing if p.kind == "human" and p.handle.lower() not in ai_handles]
+    # A maintainer's pass is preferred as its family's representative.
+    def select(first: Pass | None) -> tuple[list[Pass], list[Pass]]:
+        chosen: list[Pass] = []
+        same_session: list[Pass] = []
+        for p in sorted(standing, key=lambda p: (p is not first, needs_maintainer and not is_maintainer(p.poster),
+                                                 not names_required_model(p), p.at)):
+            if p.kind != "ai" or p.family in {c.family for c in chosen}:
+                continue
+            if p.session.lower() in {c.session.lower() for c in chosen}:
+                same_session.append(p)
+                continue
+            chosen.append(p)
+        ai_handles = {p.handle.lower() for p in chosen}
+        chosen += [p for p in standing if p.kind == "human" and p.handle.lower() not in ai_handles]
+        return chosen, same_session
+
+    def meets_all(chosen: list[Pass]) -> bool:
+        return (len(chosen) >= 2 and any(map(names_required_model, chosen))
+                and (not needs_maintainer or any(is_maintainer(p.poster) for p in chosen)))
+
+    # A maintainer's Gemma pass must not hide the Codex or Gemini pass that the rule asks for, so
+    # try each such pass as its family's representative: any valid choice is found (review of #678).
+    options = [select(first) for first in (None, *filter(names_required_model, standing))]
+    counted, same_session = next((o for o in options if meets_all(o[0])), options[0])
+    for p in same_session:
+        p.problems.append("same session as another counted pass")
 
     maintainers = {p.poster for p in counted if needs_maintainer and is_maintainer(p.poster)}
 
@@ -474,11 +581,19 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         state, desc = "success", "Not a §1.7 multi-pass PR"
     elif blocking:
         state, desc = "failure", f"{len(blocking)} pass(es) on head request changes"
+        if unreadable:
+            desc += f" or have no readable Verdict line ({len(unreadable)})"
     elif len(counted) < 2:
         state, desc = "failure", f"{len(counted)}/2 independent passes on head {head[:7]}"
     elif needs_maintainer and not maintainers:
         where = "G1-locked paths" if touches_g1 else "maintainer-reviewed gate files"
         state, desc = "failure", f"{where}: no counted pass from a maintainer"
+    elif not any(map(names_required_model, counted)):
+        state = "failure"
+        if REQUIRED_FAMILIES <= authoring_families:
+            desc = "OpenAI and Google models both helped write this; the owner decides"
+        else:
+            desc = f"No counted Codex or Gemini pass on head {head[:7]}"
     else:
         state, desc = "success", f"{len(counted)} independent passes on head {head[:7]}"
 

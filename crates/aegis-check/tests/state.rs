@@ -9,6 +9,7 @@
 
 mod support;
 
+use aegis_check::payee::PayeeName;
 use aegis_check::rules::*;
 use aegis_check::state::*;
 use aegis_check::time::Clocks;
@@ -146,7 +147,14 @@ fn match_records_debit_payee_amount_and_change_before_the_qr() {
     assert_eq!(shown(b.state.confirm(&mut store, b.ext(NOW), &p)), p.txid);
     let a = b.state.approval(&p.txid).unwrap();
     assert_eq!(a.debit, 51_000);
-    assert_eq!(a.paid, vec![("payee".to_string(), 50_000)]);
+    assert_eq!(
+        a.paid,
+        vec![Paid {
+            payee: "payee".into(),
+            script: p.outputs[0].txout.script.clone(),
+            amount: 50_000,
+        }]
+    );
     assert_eq!(a.reserved, vec![p.outputs[1].txout.script.clone()]);
     assert_eq!(a.status, Status::Released);
     assert_eq!(a.hold, None);
@@ -494,6 +502,20 @@ fn cancel_needs_no_unlock_and_frees_the_caps() {
 }
 
 #[test]
+fn a_new_name_is_not_what_stands_for_an_old_one() {
+    for old in ["Change", "Rene\u{301}"] {
+        let mut b = base();
+        b.state.payees[0].name = old.into();
+        let shown = aegis_check::payee::shown(old);
+        assert!(shown.starts_with("Payee \""), "{shown}");
+        let new = PayeeName::read(&shown).unwrap();
+        assert_eq!(b.state.payee_named(&new).unwrap_err().name, old);
+        let other = PayeeName::read("Carol").unwrap();
+        assert_eq!(b.state.payee_named(&other), Ok(None));
+    }
+}
+
+#[test]
 fn a_new_payee_waits_out_its_cooling_off() {
     let mut b = base();
     let mut s = Mem::default();
@@ -503,7 +525,7 @@ fn a_new_payee_waits_out_its_cooling_off() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::TypedAndConfirmed,
             86_400,
@@ -582,7 +604,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             own,
             Method::Scanned,
             86_400,
@@ -594,7 +616,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             taken,
             Method::Scanned,
             86_400,
@@ -606,7 +628,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "payee".into(),
+            PayeeName::read("payee").unwrap(),
             bob.clone(),
             Method::Scanned,
             86_400,
@@ -618,7 +640,7 @@ fn enrollment_refuses_owner_scripts_duplicates_and_short_cooling_off() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             bob.clone(),
             Method::Scanned,
             86_399,
@@ -650,6 +672,89 @@ fn removing_a_payee_cancels_its_held_payments() {
         "released stays counted"
     );
     assert!(b.state.payees.is_empty());
+}
+
+/// §5.2: what was approved to an address counts towards the limits of the payee
+/// that has the address now. 50,000 was approved at `NOW`; the payee is removed
+/// and its address added again, so 50,000 more makes 100,000 in 30 days.
+#[test]
+fn a_payee_added_again_keeps_what_was_approved_to_its_address() {
+    for name in ["payee", "tea house"] {
+        for (cap, over) in [(99_999, true), (100_000, false)] {
+            let mut b = base();
+            let mut s = Mem::default();
+            let (script, account) = (b.payee_script(), b.ctx.account.clone());
+            shown(b.state.confirm(&mut s, b.ext(NOW), &b.psbt));
+            assert_eq!(b.state.remove_payee(&mut s, "payee"), Ok(vec![]));
+            let at = Clocks::new(NOW, NOW);
+            let bytes = support::hex(&script);
+            b.state
+                .add_payee(
+                    &mut s,
+                    &account,
+                    PayeeName::read(name).unwrap(),
+                    bytes,
+                    Method::Scanned,
+                    DAY,
+                    at,
+                )
+                .unwrap();
+            b.state
+                .set(&mut s, Setting::PayeeMonthCap(name.into(), Some(cap)), at)
+                .unwrap();
+            let q = b.tx(0xe1, 1, &script);
+            let expect = match over {
+                true => vec![Finding::PayeeMonthCapExceeded(name.into())],
+                false => vec![],
+            };
+            assert_eq!(b.check(NOW + DAY, &q).1, expect, "{name} {cap}");
+            // The first payment leaves the window 30 days after its approval.
+            assert_eq!(b.check(NOW + 30 * DAY, &q).1, vec![], "{name} {cap}");
+        }
+    }
+}
+
+/// The name counts too: a payee removed and added again at another address
+/// does not start at zero.
+#[test]
+fn a_payee_added_again_at_another_address_keeps_its_total() {
+    let mut b = base();
+    let mut s = Mem::default();
+    let account = b.ctx.account.clone();
+    shown(b.state.confirm(&mut s, b.ext(NOW), &b.psbt));
+    b.state.remove_payee(&mut s, "payee").unwrap();
+    let at = Clocks::new(NOW, NOW);
+    for name in ["payee", "bob"] {
+        let mut b = Base {
+            state: b.state.clone(),
+            ctx: b.ctx.clone(),
+            psbt: b.psbt.clone(),
+        };
+        b.state
+            .add_payee(
+                &mut s,
+                &account,
+                PayeeName::read(name).unwrap(),
+                support::hex(BOB),
+                Method::Scanned,
+                DAY,
+                at,
+            )
+            .unwrap();
+        b.state
+            .set(
+                &mut s,
+                Setting::PayeeMonthCap(name.into(), Some(99_999)),
+                at,
+            )
+            .unwrap();
+        // Bob shares neither the name nor the address.
+        let expect = match name {
+            "payee" => vec![Finding::PayeeMonthCapExceeded(name.into())],
+            _ => vec![],
+        };
+        assert_eq!(b.check(NOW + DAY, &b.tx(0xe2, 1, BOB)).1, expect, "{name}");
+    }
 }
 
 #[test]
@@ -795,7 +900,7 @@ fn enrolling_does_not_bring_a_pending_loosening_forward() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             86_400,
@@ -840,7 +945,7 @@ fn owner_scripts_are_refused_within_the_state_window() {
         b.state.add_payee(
             &mut s,
             &account,
-            "x".into(),
+            PayeeName::read("x").unwrap(),
             k22,
             Method::Scanned,
             86_400,
@@ -938,7 +1043,7 @@ fn every_transition_writes_before_it_changes_or_releases() {
     let r = st.add_payee(
         &mut Broken,
         &account,
-        "bob".into(),
+        PayeeName::read("bob").unwrap(),
         bob.clone(),
         Method::Scanned,
         86_400,
@@ -1024,7 +1129,7 @@ fn a_cooling_off_loosened_during_the_hold_applies_once_in_effect() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             month,
@@ -1201,7 +1306,7 @@ fn a_phone_clock_set_back_cannot_backdate_a_new_payee() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::TypedAndConfirmed,
             86_400,
@@ -1446,7 +1551,7 @@ fn a_phone_clock_far_ahead_of_the_chain_dates_nothing() {
         b.state.add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             86_400,
@@ -1470,7 +1575,7 @@ fn a_phone_clock_far_ahead_of_the_chain_dates_nothing() {
         .add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             support::hex(BOB),
             Method::Scanned,
             86_400,
@@ -1494,7 +1599,7 @@ fn a_phone_clock_far_ahead_of_the_chain_dates_nothing() {
         b.state.add_payee(
             &mut s,
             &account,
-            "bob".into(),
+            PayeeName::read("bob").unwrap(),
             carol.clone(),
             Method::Scanned,
             86_400,

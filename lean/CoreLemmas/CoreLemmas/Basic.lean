@@ -5,11 +5,6 @@ def sumAmounts : List Nat → Nat
   | [] => 0
   | v :: vs => v + sumAmounts vs
 
-/-- Pure list duplicate-freeness predicate without external library imports. -/
-def noDuplicates : List Nat → Prop
-  | [] => True
-  | x :: xs => x ∉ xs ∧ noDuplicates xs
-
 theorem sumAmounts_nil : sumAmounts [] = 0 := rfl
 
 theorem sumAmounts_cons (v : Nat) (vs : List Nat) :
@@ -20,5 +15,11 @@ theorem sumAmounts_append (xs ys : List Nat) :
   induction xs with
   | nil => simp [sumAmounts]
   | cons x xs ih => simp [sumAmounts, ih, Nat.add_assoc]
+
+/-- The same sum as the standard library's, which `MonetarySpec` uses. -/
+theorem sumAmounts_eq_sum (xs : List Nat) : sumAmounts xs = xs.sum := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [sumAmounts, ih]
 
 end CoreLemmas

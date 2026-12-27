@@ -26,6 +26,7 @@
 use crate::cbor::{CborError, Reader, MAJOR_ARRAY, MAJOR_MAP, MAJOR_TAG, MAJOR_UNSIGNED};
 use crate::ur::{self, Ur, UrDecoder, UrError};
 use crate::MAX_FRAME_LEN;
+use aegis_check::bip32::hash160;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -781,8 +782,9 @@ fn read_hdkey_map(r: &mut Reader<'_>) -> Result<HdKey, AccountError> {
     if key_data[0] == 0x00 {
         return Err(AccountError::PrivateKey);
     }
-    // 33 bytes that parse are a 0x02/0x03 prefix and an x on the curve.
-    if k256::PublicKey::from_sec1_bytes(&key_data).is_err() {
+    // A 0x02/0x03 prefix and an x on the curve. `from_sec1_bytes` alone also
+    // takes 0x05, which is no BIP 32 key.
+    if !matches!(key_data[0], 0x02 | 0x03) || k256::PublicKey::from_sec1_bytes(&key_data).is_err() {
         return Err(AccountError::InvalidPublicKey);
     }
 
@@ -1459,6 +1461,20 @@ fn build_enrolled_descriptor(
             ]
         );
         if !valid_children {
+            return Err(AccountError::InvalidPath);
+        }
+        // The template starts at this key. BCR-2020-007 can also be read as
+        // the master key's fingerprint and the depth counted from it. We take
+        // only this reading, so that no other key's addresses get through; no
+        // recorded export writes either field.
+        let own = &hash160(&hdkey.key_data)[..4];
+        if children.source_fingerprint.is_some_and(|fp| fp != own) {
+            return Err(AccountError::FingerprintMismatch);
+        }
+        if children
+            .depth
+            .is_some_and(|d| usize::from(d) != children.components.len())
+        {
             return Err(AccountError::InvalidPath);
         }
     }

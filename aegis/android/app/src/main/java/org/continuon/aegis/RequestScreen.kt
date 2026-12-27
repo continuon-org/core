@@ -37,7 +37,7 @@ private fun MainActivity.notEnrolled(psbt: ByteArray, r: JSONObject): Unit = pag
 /** The request [r] as read, for the owner to confirm its amount. */
 private fun MainActivity.request(psbt: ByteArray, r: JSONObject): Unit = page {
     val payee = r.getString("payee")
-    title("Request to pay $payee")
+    title("Request to pay ${r.getString("shown")}")
     text(r.getString("address"), mono = true, bold = true)
     text(
         if (r.isNull("sats")) "The request names no amount. Enter the one you mean to pay."
@@ -49,8 +49,8 @@ private fun MainActivity.request(psbt: ByteArray, r: JSONObject): Unit = page {
         val n = sats.text.toString().trim().toLongOrNull()
         if (n == null || n <= 0) return@button toast("Enter a whole, positive amount in sats.")
         // This page and the summary it came from.
-        // `address` and `asked` are only for [requested]; Rust checks the script.
-        val i = JSONObject().put("payee", payee).put("sats", n).put("script", r.getString("script")).put("address", r.getString("address"))
+        // `shown`, `address` and `asked` are only for [requested]; Rust checks the script.
+        val i = JSONObject().put("payee", payee).put("shown", r.getString("shown")).put("sats", n).put("script", r.getString("script")).put("address", r.getString("address"))
         if (!r.isNull("sats")) i.put("asked", r.getLong("sats"))
         replace(2) { summary(psbt, i.toString()) }
     }
@@ -60,7 +60,7 @@ private fun MainActivity.request(psbt: ByteArray, r: JSONObject): Unit = page {
 internal fun MainActivity.requested(ui: Ui, psbt: ByteArray, intended: JSONObject): Unit = ui.run {
     val sats = intended.getLong("sats")
     val asked = if (intended.has("asked")) intended.getLong("asked") else null
-    text("Checked against the request you scanned. It must be paid at this exact address of ${intended.getString("payee")}:", size = 13f)
+    text("Checked against the request you scanned. It must be paid at this exact address of ${intended.getString("shown")}:", size = 13f)
     text(intended.getString("address"), mono = true, size = 13f)
     if (asked == sats) text("It asks for ${Ui.sats(sats)}.", size = 13f)
     else text((if (asked == null) "It names no amount." else "It asks for ${Ui.sats(asked)}.") + " Checked against the amount you entered: ${Ui.sats(sats)}.", color = Ui.AMBER, size = 13f)

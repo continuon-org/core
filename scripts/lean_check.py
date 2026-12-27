@@ -2,20 +2,42 @@
 
 Run from the repository root after `lake build` in the package:
 python3 -I scripts/lean_check.py lean/CoreLemmas [--paranoid]
-python3 -m unittest discover -s scripts -p test_lean_check.py
+python3 -I scripts/test_lean_check.py
 
 1. Coverage: every module under lean/<pkg>/, executable roots included, must
    have a built .olean that is newer than its source, so a module outside the
    default targets cannot escape the replay, and neither can a stale or
    pre-seeded .olean (CI also deletes every .lake directory before
    `lake build`).
-2. scripts/lean_export.lean exports the constants those modules declare,
-   with all their dependencies, and `lake check --from-export` replays the
+2. Clean tree: elaborating a proof file can run any code, so everything below
+   .lake after the build is only a claim. The checks run in a copy of the
+   package's sources. There, each G1-locked module (every *Spec.lean) is compiled
+   again, and it may import only locked modules: otherwise an unlocked file could
+   change what a locked statement says. For the other modules the .olean files of
+   step 1 are copied next to those. Lean is started directly, with the toolchain's
+   library ahead of that directory, so no file in .lake can stand in for
+   LeanExport, Lean or a locked spec.
+3. scripts/lean_export.lean exports the constants those modules declare,
+   with all their dependencies and, for the library modules, every constant of the
+   required packages they load: the same build could write to those packages'
+   .lake, and their own replay sees another build. `lake check --from-export` replays the
    export in a bwrap sandbox, accepting only propext, Classical.choice and
    Quot.sound. A plain `lake check` cannot be used here: its sandbox cannot
    read `require ... from "../CoreLemmas"`, two default-target executables
    collide on `main`, and its whole-environment export of `import Std` made
    nanoda exceed 30 GB on monetary-invariants.
+4. The package's Axioms.lean, if any, runs on the same files, so the theorems it
+   ties to locked statements are tied to the freshly compiled ones.
+5. The programs that print the files in vectors/ start again from sources alone, in a sandbox,
+   and what they print must be the committed file (compare_vectors).
+So a proof file can still forge its own .olean, but not one in which a theorem that
+Axioms.lean lists is missing, unproved or about another statement. That assumes a well-formed
+file: Lean maps an .olean without checking its layout. The damaged ones tried so far crashed the
+exporter, which fails the check. If one took over the program that loads it, that program could
+still print a false export or exit 0 for a false audit, so this check is not proof against such a
+file. But it could not reach the runner or the later steps: the exporter and Axioms.lean run in a
+sandbox that can only read the files checked here, sees neither the repository nor the caller's
+environment, and has no network (run_on_tree).
 Library modules are replayed in one export. Each lean_exe root is replayed in
 an export of its own, restricted to its proofs (theorems, axioms, and Prop-typed
 definitions; skipped if it has none), because every root defines `main`. So declaring a module as an
@@ -34,12 +56,15 @@ coverage assumes the default layout. lean_export.lean refuses unsafe,
 @[extern] and @[implemented_by] constants, which the checkers never see,
 except the shape of Lean's generated `I.ctorIdx` / `I.ctorIdx._impl` pair.
 Prints one Markdown table row: package, coverage, result, wall time and peak
-RSS of the largest child process.
+RSS of the largest child process outside the sandboxes.
 """
 import argparse
+import difflib
 import json
+import os
 import re
 import resource
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,6 +72,16 @@ import time
 import tomllib
 from pathlib import Path
 
+# Import spec_manifest.py from a folder that holds nothing else. With scripts/ on sys.path, an unlocked file
+# in it could stand in for that script or for a standard module (Gemini review of #598).
+with tempfile.TemporaryDirectory() as alone:
+    Path(alone, "spec_manifest.py").symlink_to(Path(__file__).resolve().with_name("spec_manifest.py"))
+    sys.path.insert(0, alone)
+    from spec_manifest import CI_GATES, ManifestError, parse_g1_patterns, shell_match
+    sys.path.remove(alone)
+
+REPO = Path(__file__).resolve().parents[1]
+OLEAN_PARTS = (".olean", ".olean.server", ".olean.private", ".ir")
 TEXT_ONLY = {"lakefile.lean"}
 MANIFEST = "AxiomCheck.lean"
 EXPORTER = Path(__file__).resolve().with_name("lean_export.lean")
@@ -55,6 +90,33 @@ NAME_PART = re.compile(r"«([^»]*)»|([^.«»]+)")
 DIR_KEYS = {"srcDir": ".", "buildDir": ".lake/build", "leanLibDir": "lib/lean",
             "lakeDir": ".lake", "packagesDir": ".lake/packages",
             "manifestFile": "lake-manifest.json"}
+# The programs of each package that print a file in vectors/.
+VECTORS = {
+    "aegis-checker": {"export-vectors": "aegis_checker_vectors.json",
+                      "export-inputs": "aegis_checker_inputs.json",
+                      "export-lifecycle-traces": "aegis_lifecycle_traces.json"},
+    "consensus-rules": {"export-vectors": "asert_vectors.json",
+                        "export-template-vectors": "template_vectors.json",
+                        "export-chain-vectors": "chain_vectors.json",
+                        "export-weight-vectors": "weight_vectors.json",
+                        "export-spend-vectors": "spend_vectors.json",
+                        "export-valid-block-vectors": "valid_block_vectors.json"},
+    "domain-merkle": {"export-vectors": "domain_merkle_vectors.json"},
+    "mersenne31": {"export-vectors": "mersenne31_vectors.json"},
+    "monetary-invariants": {"export-vectors": "verified_vectors.json",
+                            "export-emission-vectors": "emission_vectors.json"},
+    "wire-codec": {"export-vectors": "codec_vectors.json"},
+}
+# These programs and their test values are not G1-locked, so that a PR can add test values without
+# the label. Whoever changes them can change what is printed, but only where the diff shows it.
+VECTOR_SOURCES = ["lean/*/Export*.lean", "lean/*Vectors.lean"]
+
+
+def clean_env(**extra: str) -> dict[str, str]:
+    """The environment without the caller's Lean and Lake settings or shared build cache."""
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("LEAN", "LAKE")) and k != "ELAN_TOOLCHAIN"}
+    return env | {"LAKE_NO_CACHE": "true", "LAKE_ARTIFACT_CACHE": "false"} | extra
 
 
 def lean_name(name: str) -> tuple[str, ...]:
@@ -132,10 +194,13 @@ def lake_config(pkg: Path) -> dict:
         return config
     if not (pkg / "lakefile.lean").is_file():
         return {}
-    with tempfile.TemporaryDirectory() as d:
-        out = Path(d) / "lakefile.toml"
-        subprocess.run(["lake", "translate-config", "toml", str(out)], cwd=pkg, check=True,
-                       stdout=subprocess.DEVNULL)
+    with tempfile.TemporaryDirectory() as d:  # not in pkg: Lake would load .lake/config from there
+        for name in ("lakefile.lean", "lean-toolchain"):
+            if (pkg / name).is_file():
+                shutil.copyfile(pkg / name, Path(d) / name)
+        out = Path(d) / "translated.toml"
+        subprocess.run(["lake", "translate-config", "toml", str(out)], cwd=d, check=True,
+                       stdout=subprocess.DEVNULL, env=clean_env())
         config = tomllib.loads(out.read_text())
     check_dirs(config)
     check_requires(pkg, config)
@@ -203,23 +268,228 @@ def is_manifest(text: str) -> bool:
 
 
 def uncovered(pkg: Path, mods: list[Path] | None = None) -> list[str]:
-    """Return modules under pkg, exe roots included, with no .olean or a stale one.
-
-    An .olean reached through a symlink (the file or any directory below .lake) does
-    not count: it could point at a pre-built file from anywhere.
-    """
-    out = pkg / ".lake" / "build" / "lib" / "lean"
+    """Return modules under pkg, exe roots included, with no .olean or a stale one."""
     missing = []
     for rel in sum(split_modules(pkg), []) if mods is None else mods:
-        olean = out / rel.with_suffix(".olean")
-        linked = any(p.is_symlink() for p in [olean, *olean.parents][:len(rel.parts) + 4])
-        if (linked or not olean.is_file()
-                or olean.stat().st_mtime <= (pkg / rel).stat().st_mtime):
+        olean = built_file(pkg, rel, ".olean")
+        if olean is None or olean.stat().st_mtime <= (pkg / rel).stat().st_mtime:
             missing.append(str(rel))
     return missing
 
 
-def replay(pkg: Path, libs: list[Path], exes: list[Path], paranoid: bool) -> int:
+def built_file(pkg: Path, rel: Path, suffix: str) -> Path | None:
+    """The file that `lake build` wrote for a module, or None.
+
+    One reached through a symlink (the file or any directory below .lake) does
+    not count: it could point at a pre-built file from anywhere.
+    """
+    path = pkg / ".lake" / "build" / "lib" / "lean" / rel.with_suffix(suffix)
+    linked = any(p.is_symlink() for p in [path, *path.parents][:len(rel.parts) + 4])
+    return path if path.is_file() and not linked else None
+
+
+def dependencies(pkg: Path) -> list[Path]:
+    """The sibling packages that pkg requires, directly or through another one."""
+    found, queue = [pkg.resolve()], [pkg.resolve()]
+    while queue:
+        here = queue.pop()
+        for req in lake_config(here).get("require", []):
+            dep = (here / req["path"]).resolve()
+            if dep not in found:
+                found.append(dep)
+                queue.append(dep)
+    return found[1:]
+
+
+def repo_path(pkg: Path, rel: Path) -> str:
+    """The path that the G1 patterns see. Test packages outside the repository count as lean/<name>."""
+    pkg = pkg.resolve()
+    where = pkg.relative_to(REPO) if pkg.is_relative_to(REPO) else Path("lean") / pkg.name
+    return (where / rel).as_posix()
+
+
+def g1_patterns() -> list[str]:
+    return parse_g1_patterns((REPO / CI_GATES).read_text())
+
+
+def closure_of(pkgs: list[Path], clean: Path, roots: list[Path], allowed: list[str],
+               why: str) -> set[tuple[Path, Path]]:
+    """These modules of pkgs[0] and all they import, as (package, relative path).
+
+    Fails if one of the imports has a path that is not allowed. Reads import lines only, so
+    nothing else has been elaborated by then. Lake leaves out the toolchain's own modules, and
+    any it cannot find, which then fail to build.
+    """
+    if not roots:
+        return set()
+    lists = subprocess.run(["lake", "query", "--json", *(f"./{rel}:transImports" for rel in roots)],
+                           cwd=clean / pkgs[0].name, check=True, env=clean_env(),
+                           stdout=subprocess.PIPE).stdout.splitlines()
+    if len(lists) != len(roots):
+        raise ValueError(f"lake query did not list the imports of {len(roots)} modules")
+    closure = {(pkgs[0], rel) for rel in roots}
+    for rel, names in zip(roots, lists):
+        for name in json.loads(names):
+            *above, last = lean_name(name)
+            source = Path(*above, last + ".lean")
+            owners = [p for p in pkgs if (clean / p.name / source).is_file()]
+            if len(owners) != 1:
+                raise ValueError(f"{len(owners)} packages have a file for module {name}")
+            path = repo_path(owners[0], source)
+            if not shell_match(path, allowed):
+                raise ValueError(f"{rel} imports {path}, {why}")
+            closure.add((owners[0], source))
+    return closure
+
+
+def copy_sources(pkgs: list[Path], clean: Path) -> None:
+    for p in pkgs:
+        shutil.copytree(p, clean / p.name, symlinks=True,
+                        ignore=shutil.ignore_patterns(".lake", "*.olean"))
+    for path in clean.rglob("*"):
+        if path.is_symlink():  # a locked path could point at an unlocked file
+            raise ValueError(f"{path.relative_to(clean)} is a symlink")
+
+
+def lean_prefix(cwd: Path) -> str:
+    return subprocess.run(["lean", "--print-prefix"], cwd=cwd, check=True, env=clean_env(),
+                          stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def clean_tree(pkg: Path, mods: list[Path], root: Path) -> Path:
+    """Copy the package's sources below root and gather its compiled modules there.
+
+    Returns the copied package. root/lib holds the locked modules as compiled here from source,
+    and the others as pkg/.lake has them. run_on_tree starts Lean with the toolchain's modules
+    first and these after them.
+    """
+    pkgs = [pkg.resolve(), *dependencies(pkg)]
+    clean, lib = root / "src", root / "lib"
+    copy_sources(pkgs, clean)
+    patterns = g1_patterns()
+    locked = [rel for rel in mods if shell_match(repo_path(pkgs[0], rel), patterns)]
+    fresh = closure_of(pkgs, clean, locked, patterns,
+                       "which is not G1-locked, so a change there could alter a locked statement "
+                       "unseen: lock that file too or drop the import")
+    if fresh:
+        built = subprocess.run(["lake", "build", *(f"./{rel}" for p, rel in sorted(fresh) if p == pkgs[0])],
+                               cwd=clean / pkgs[0].name, env=clean_env(), text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if built.returncode:
+            raise ValueError(f"the locked modules do not build on their own:\n{built.stdout[-4000:]}")
+
+    for p in pkgs:
+        for rel in mods if p == pkgs[0] else modules(p):
+            for suffix in OLEAN_PARTS:
+                file = built_file(clean / p.name if (p, rel) in fresh else p, rel, suffix)
+                if file is None:  # e.g. a module of a dependency that pkg does not import
+                    continue
+                dest = lib / rel.with_suffix(suffix)
+                if dest.exists():
+                    raise ValueError(f"two packages have a module {rel}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(file, dest)
+
+    return clean / pkgs[0].name
+
+
+def run_sandboxed(command: list[str], lean: str, cwd: Path, binds: list[str],
+                  env: dict[str, str] | None = None, **options) -> subprocess.CompletedProcess:
+    """subprocess.run in a bwrap sandbox that sees only system programs, the toolchain and `binds`.
+
+    The command gets none of the caller's variables. Neither does bwrap, because the command can read
+    those of bwrap in /proc/1/environ.
+    """
+    box = ["bwrap", "--unshare-all", "--cap-drop", "ALL", "--die-with-parent", "--new-session",
+           "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--ro-bind", "/usr", "/usr",
+           "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+           "--ro-bind", lean, lean, *binds, "--chdir", str(cwd)]
+    env = {"PATH": f"{lean}/bin:/usr/bin", "HOME": "/tmp", "LAKE_NO_CACHE": "true",
+           "LAKE_ARTIFACT_CACHE": "false"} | (env or {})
+    return subprocess.run([*box, *command], env=env, stdin=subprocess.DEVNULL, **options)
+
+
+def run_on_tree(root: Path, cwd: Path, *args: str, binds: tuple[str, ...] = (),
+                **options) -> subprocess.CompletedProcess:
+    """`lean --run` in the sandbox, on the clean tree below root, which it can only read."""
+    lean = os.path.realpath(lean_prefix(cwd))
+    path = f"{lean}/lib/lean{os.pathsep}{root / 'lib'}"
+    return run_sandboxed([f"{lean}/bin/lean", "--run", *args], lean, cwd,
+                         ["--ro-bind", str(root), str(root), *binds], {"LEAN_PATH": path}, **options)
+
+
+def needs_audit(pkg: Path) -> bool:
+    """Whether the package must have an Axioms.lean: all under lean/ but the one with statements only."""
+    pkg = pkg.resolve()
+    return pkg.parent == REPO / "lean" and pkg.name != "open-challenges"
+
+
+def judge(pkg: Path, libs: list[Path], exes: list[Path], paranoid: bool) -> int:
+    """Replay the package and run its Axioms.lean, both on a clean tree."""
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d).resolve()
+        clean = clean_tree(pkg, libs + exes, root)
+        code = replay(clean, root, libs, exes, paranoid)
+        if not (clean / "Axioms.lean").is_file():
+            if needs_audit(pkg):
+                raise ValueError("no Axioms.lean in the package's own folder, so nothing checks its axioms")
+        elif code == 0:
+            axioms = run_on_tree(root, clean, "Axioms.lean", text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            code = axioms.returncode
+            if code:
+                print(axioms.stdout[-4000:], file=sys.stderr)
+        return code or compare_vectors(pkg, root / "vectors")
+
+
+def compare_vectors(pkg: Path, root: Path) -> int:
+    """Run the package's programs that print test vectors, and compare each with its file.
+
+    Each runs on its own copy of the sources, in a sandbox that can write only there. A program may
+    import only locked files and VECTOR_SOURCES. So no proof file, whose code runs when it is built,
+    and no other program can change what a program prints.
+    """
+    vectors = VECTORS.get(pkg.resolve().name, {})
+    programs = {lean_name(exe["name"])[-1]: lean_name(exe.get("root", exe["name"]))
+                for exe in lake_config(pkg).get("lean_exe", [])}
+    programs = {name: Path(*above, last + ".lean")
+                for name, (*above, last) in programs.items() if last.startswith("Export")}
+    if programs.keys() != vectors.keys():
+        raise ValueError(f"the programs that print vectors are {sorted(programs)}, but VECTORS in "
+                         f"lean_check.py has {sorted(vectors)}")
+    if not programs:
+        return 0
+    for path in (REPO / "vectors", *(REPO / "vectors" / file for file in vectors.values())):
+        if path.is_symlink():  # perhaps into .lake, where a proof can write when it is built
+            raise ValueError(f"{path.relative_to(REPO)} is a symlink")
+    pkgs = [pkg.resolve(), *dependencies(pkg)]
+    code = 0
+    for name, file in vectors.items():
+        tree = root / name
+        copy_sources(pkgs, tree)
+        closure_of(pkgs, tree, [programs[name]], g1_patterns() + VECTOR_SOURCES,
+                   "but a program that prints vectors may import only locked files and other files of "
+                   "test values: a proof could change what it prints")
+        cwd = tree / pkgs[0].name
+        lean = os.path.realpath(lean_prefix(cwd))
+        done = run_sandboxed([f"{lean}/bin/lake", "exe", name], lean, cwd, ["--bind", str(tree), str(tree)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        committed = (REPO / "vectors" / file).read_bytes()
+        if done.returncode:
+            print(f"{name} failed:", done.stderr.decode(errors="replace")[-4000:], file=sys.stderr)
+        elif done.stdout != committed:
+            print(f"vectors/{file} is not what {name} prints:", file=sys.stderr)
+            lines = [text.decode(errors="replace").splitlines() for text in (committed, done.stdout)]
+            for line in list(difflib.unified_diff(*lines, "committed", "printed", n=1, lineterm=""))[:40]:
+                print(line[:300], file=sys.stderr)
+        else:
+            continue
+        code = 1
+    return code
+
+
+def replay(pkg: Path, root: Path, libs: list[Path], exes: list[Path],
+           paranoid: bool) -> int:
     """Replay the library modules together, then the theorems of each executable root.
 
     Executable roots each define `main`, so they cannot share one environment. Each root's
@@ -230,24 +500,30 @@ def replay(pkg: Path, libs: list[Path], exes: list[Path], paranoid: bool) -> int
     groups = ([([module_name(rel) for rel in libs], False)] if libs else []) + \
         [([module_name(rel)], True) for rel in exes]
     for names, thms_only in groups:
-        code = replay_group(pkg, ["/".join(name) for name in names], thms_only, paranoid)
+        code = replay_group(pkg, root, ["/".join(name) for name in names], thms_only, paranoid)
         if code:
             return code
     return 0
 
 
-def replay_group(pkg: Path, names: list[str], thms_only: bool, paranoid: bool) -> int:
+def replay_group(pkg: Path, root: Path, names: list[str], thms_only: bool,
+                 paranoid: bool) -> int:
     flag = ["--theorems-only"] if thms_only else []
     with tempfile.NamedTemporaryFile(suffix=".ndjson") as export:
-        code = subprocess.run(["lake", "env", "lean", "--run", str(EXPORTER), *flag, "--", *names],
-                              cwd=pkg, stdout=export).returncode
+        code = run_on_tree(root, pkg, str(EXPORTER), *flag, "--", *names, stdout=export,
+                           binds=("--ro-bind", str(EXPORTER), str(EXPORTER))).returncode
         if code:  # `lean --run` reports errors on stdout
             print(Path(export.name).read_text()[:4000], file=sys.stderr)
             return code
-        if thms_only and Path(export.name).stat().st_size == 0:
-            return 0  # an executable root with no theorems or axioms
+        if Path(export.name).stat().st_size == 0:
+            if thms_only:
+                return 0  # an executable root with no theorems or axioms
+            # lean_export.lean fails when it has nothing to export; `lake check` accepts an empty file
+            print("lean_export.lean wrote nothing for the library modules", file=sys.stderr)
+            return 1
         cmd = ["lake", "check", f"--from-export={export.name}"]
-        return subprocess.run(cmd + (["--paranoid"] if paranoid else []), cwd=pkg).returncode
+        return subprocess.run(cmd + (["--paranoid"] if paranoid else []), cwd=pkg,
+                              env=clean_env()).returncode
 
 
 def main(argv=None) -> int:
@@ -284,8 +560,9 @@ def main(argv=None) -> int:
         code, result = 1, "not run"
     else:
         try:
-            code = replay(args.pkg, libs, exes, args.paranoid)
-        except OSError as err:  # e.g. `lake` missing for a lakefile.toml-only package
+            code = judge(args.pkg, libs, exes, args.paranoid)
+        except (OSError, ValueError, KeyError, TypeError, ManifestError,
+                subprocess.CalledProcessError) as err:  # e.g. `lake` is missing
             print(f"::error::{args.pkg}: cannot run the replay: {err}", file=sys.stderr)
             code = 1
         result = "accepted" if code == 0 else f"failed (exit {code})"

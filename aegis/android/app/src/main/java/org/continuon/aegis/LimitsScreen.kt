@@ -23,7 +23,7 @@ internal fun payeeCaps(e: JSONObject): String {
 }
 
 internal fun MainActivity.payeeLimits(name: String): Unit = page {
-    title("Limits for $name")
+    title("Limits for a payee")
     val view = Aegis.view()
     if (view.optString("result") == "error") {
         text("HOLD. Aegis could not read its state: ${view.optString("error")}", color = Ui.RED)
@@ -32,10 +32,12 @@ internal fun MainActivity.payeeLimits(name: String): Unit = page {
     val payees = view.getJSONArray("payees")
     val e = (0 until payees.length()).map { payees.getJSONObject(it) }.firstOrNull { it.getString("name") == name }
     if (e == null) {
-        text("$name is no longer in the payee book.")
+        text("This payee is no longer in the payee book.")
         return@page
     }
-    text("These count only what $name is paid. The caps on the Rules screen count every payment, fees included, and apply as well. A payment above any of them can only start a hold of at least 24 hours.", size = 13f)
+    val shown = e.getString("shown")
+    text(shown, bold = true)
+    text("These count only what $shown is paid. The caps on the Rules screen count every payment, fees included, and apply as well. A payment above any of them can only start a hold of at least 24 hours.", size = 13f)
     text("Setting or lowering a limit applies at once, also to payments on hold. Raising or removing one needs a chain sync from the last hour and takes effect after 24 hours.", size = 13f)
     for ((kind, key, label) in PAYEE_CAPS) {
         text("$label (sats)", bold = true)
@@ -80,18 +82,18 @@ internal fun Ui.waiting(view: JSONObject, shown: (JSONObject) -> Boolean = { tru
     val some = (0 until pending.length()).map { pending.getJSONObject(it) }.filter { shown(it.getJSONObject("setting")) }
     if (some.isEmpty()) return
     text("Waiting to take effect", bold = true)
-    for (p in some) text("${change(p.getJSONObject("setting"))} at ${Ui.time(p.getLong("at"))}", size = 13f)
+    for (p in some) text("${change(p.getJSONObject("setting"))} ${Ui.time(p.getLong("at"))} at the earliest", size = 13f)
     text("To drop a waiting change, save the value now in force again.", size = 13f)
 }
 
 private fun change(s: JSONObject): String {
     val kind = s.getString("kind")
     val label = MainActivity.CAPS.firstOrNull { it.first == kind }?.second
-        ?: PAYEE_CAPS.firstOrNull { it.first == kind }?.let { "${s.getString("payee")}: ${it.third} (sats)" }
+        ?: PAYEE_CAPS.firstOrNull { it.first == kind }?.let { "${s.getString("shown")}: ${it.third} (sats)" }
         ?: WINDOWS.firstOrNull { kind == "window" && it.first == s.getString("chain") }?.second
     return when {
         kind == "allow_rbf" -> "Replace-by-fee allowed"
-        kind == "cooling_off" -> "${s.getString("payee")}: cooling-off of ${s.getLong("value") / 3600} hours"
+        kind == "cooling_off" -> "${s.getString("shown")}: cooling-off of ${s.getLong("value") / 3600} hours"
         s.isNull("value") -> "$label → no limit"
         else -> "${label ?: kind} → ${s.get("value")}"
     }
