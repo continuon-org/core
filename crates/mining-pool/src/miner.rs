@@ -7,7 +7,7 @@ use crate::job::{read_coinbase, Checked, Work};
 use crate::journal::parse;
 use crate::ledger::{Entry, HeaderRest};
 use crate::pool::{Accepted, ParentBlock};
-use crate::share::{nonce, share_target, tail, Tail};
+use crate::share::{level, nonce, share_target, tail, units, Tail, BLOCK_UNITS};
 use core_types::block::pow_hash;
 use core_types::codec::{block_id, Block, BlockHeader, Wire};
 use core_types::u256::U256;
@@ -36,6 +36,12 @@ const PAUSE: Duration = Duration::from_millis(5);
 /// for the next block with its answers, to refuse more, loses its miners.
 const LATE: usize = 5;
 const LATE_PART: usize = 5;
+
+/// How many of these can be for a share that was not late as far as the miner can see: this many, and
+/// one in 20 of all. A block reaches the pool's node before the miner's now and then, and of two blocks
+/// at the same height the one that the pool did not choose can win.
+const DOUBTFUL: usize = 1;
+const DOUBTFUL_PART: usize = 20;
 
 /// Seconds that a job's time can be ahead of the miner's node. All nodes refuse 900.
 const AHEAD: u64 = 60;
@@ -100,6 +106,19 @@ fn send(node: SocketAddr, block: &Block) -> Result<(), String> {
     Err(format!("your node did not take a solved block: {status}"))
 }
 
+/// A share that the pool refused, although it seems that it was not too late.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    share: (u32, Tail),
+    /// The miner's node still had the same tip.
+    early: bool,
+    /// The block that it solved.
+    pub block: Option<Hash32>,
+    /// Its job counts less than one block's worth of work. Then its block can pay the operator alone,
+    /// for no work or for one share.
+    new: bool,
+}
+
 pub struct Miner {
     pub pool: SocketAddr,
     /// The miner's own node. If it is set, the miner works only on blocks that this node would take
@@ -126,8 +145,7 @@ pub struct Miner {
     /// Shares that were sent, and those that the pool called too late.
     pub sent: usize,
     pub late: usize,
-    /// Solved blocks whose shares the pool did not accept.
-    refused: Vec<(Hash32, (u32, Tail))>,
+    refused: Vec<Refused>,
     /// What the pool asked for and accepted. [`Miner::check_log`] looks for it.
     jobs: BTreeSet<(u32, HeaderRest)>,
     shares: BTreeSet<(u32, Tail)>,
@@ -200,11 +218,22 @@ impl Miner {
             sent?;
             return accepted;
         }
-        if solves {
-            self.refused.push((block_id(&sha3, &header), share));
+        let late = accepted.as_ref().is_err_and(|e| e.contains("out of date"));
+        let node = self.node.filter(|_| late);
+        // Without an answer from the node, the block must be remembered all the same.
+        let now = node.map(tip).transpose();
+        let early = now == Ok(Some(self.parent));
+        if early || solves {
+            self.refused.push(Refused {
+                share,
+                early,
+                block: solves.then(|| block_id(&sha3, &header)),
+                new: false,
+            });
         }
+        now?;
         sent?;
-        self.late += usize::from(accepted.as_ref().is_err_and(|e| e.contains("out of date")));
+        self.late += usize::from(late);
         accepted
     }
 
@@ -364,8 +393,35 @@ impl Miner {
         Ok(true)
     }
 
+    /// Whether the pool refused more shares without a visible reason than it can by accident. `refused` are
+    /// those that its log does not have either. Returns their number, and the complaint.
+    pub fn judge(&self, refused: &[Refused]) -> Result<(usize, Option<String>), String> {
+        let mut doubtful = 0;
+        let mut complaint = None;
+        for share in refused {
+            let block = share.block.as_ref();
+            let paid = block.map(|block| self.in_chain(block)).transpose()?;
+            let paid = paid.unwrap_or(false);
+            doubtful += usize::from(paid || share.early);
+            if paid && share.new {
+                complaint = Some(
+                    "The pool refused a share as out of date, but its block is in the chain. The pool \
+                     had less than one block's worth of work, so this block can pay the operator alone."
+                        .into(),
+                );
+            }
+        }
+        if doubtful > DOUBTFUL + self.sent / DOUBTFUL_PART {
+            complaint.get_or_insert(format!(
+                "The pool refused {doubtful} share(s) as out of date, but your node still had the same \
+                 tip, or their blocks are in the chain. That is too often for an accident."
+            ));
+        }
+        Ok((doubtful, complaint))
+    }
+
     /// Whether a block is in the chain of the miner's own node. Without a node, nobody can say no.
-    pub fn in_chain(&self, block: &Hash32) -> Result<bool, String> {
+    fn in_chain(&self, block: &Hash32) -> Result<bool, String> {
         let Some(node) = self.node else {
             return Ok(true);
         };
@@ -377,32 +433,45 @@ impl Miner {
 
     /// Whether the pool's log has every job that this miner worked on, and every share that was
     /// accepted. Only a miner can know this: a pool that hides a job hides what its block pays.
-    /// Gives the solved blocks whose shares are not in the log.
-    pub fn check_log(&self, log: &str) -> Result<Vec<Hash32>, String> {
+    /// Gives the refused shares that are not in the log.
+    pub fn check_log(&self, log: &str) -> Result<Vec<Refused>, String> {
         if log.is_empty() {
             return Err("the pool's log is empty".into());
         }
         let (mut jobs, mut shares) = (self.jobs.clone(), self.shares.clone());
         let mut refused = self.refused.clone();
         let (mut number, mut payees) = (0, Vec::new());
+        // How many shares it takes until they are worth one block.
+        let (mut count, mut work, mut enough) = (0, 0u64, usize::MAX);
         for line in log.lines() {
             match parse(line).map_err(|e| format!("the pool's log: {e}"))? {
                 Entry::Miner(payee) => payees.push(payee.0),
-                Entry::Job { header, .. } => {
+                Entry::Job {
+                    header,
+                    shares: counted,
+                    ..
+                } => {
                     jobs.remove(&(number, header.0));
+                    let of_job = refused.iter_mut().filter(|r| r.share.0 == number);
+                    of_job.for_each(|r| r.new = counted < enough);
                     number += 1;
                 }
                 Entry::Share(job, miner, tail) => {
+                    count += 1;
+                    work = work.saturating_add(units(level(&tail.0).min(32)));
+                    if work >= BLOCK_UNITS {
+                        enough = enough.min(count);
+                    }
                     if payees.get(miner as usize) == Some(&self.payee) {
                         shares.remove(&(job, tail.0));
-                        refused.retain(|(_, share)| *share != (job, tail.0));
+                        refused.retain(|r| r.share != (job, tail.0));
                     }
                 }
                 Entry::Pool { .. } | Entry::Block { .. } => {}
             }
         }
         if jobs.is_empty() && shares.is_empty() {
-            return Ok(refused.into_iter().map(|(block, _)| block).collect());
+            return Ok(refused);
         }
         let (jobs, shares) = (jobs.len(), shares.len());
         Err(format!(

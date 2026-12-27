@@ -346,8 +346,19 @@ fn a_block_that_the_pool_was_not_told_of_counts() {
     let sent: Value = call(net.node, "submitblock", json!({ "block": Hex(bytes) })).unwrap();
     assert_eq!(sent["status"], "active");
 
-    let missing = audit_now(RULES, &log, net.node).faults;
-    assert_eq!(missing, ["block 7: it is missing in the log"]);
+    let missing = |blocks: u64| {
+        let report = audit_now(RULES, &log, net.node);
+        assert_eq!(net.height(), 6 + blocks);
+        (report.too_new, report.faults)
+    };
+    // The pool's node may not have it yet, or another one at this height until the next block.
+    assert_eq!(missing(1), (vec![7], vec![]));
+    // The pool is not asked in between.
+    mine_and_send(net.node);
+    assert_eq!(missing(2), (vec![7], vec![]));
+    mine_and_send(net.node);
+    let fault = "block 7: it is missing in the log".to_owned();
+    assert_eq!(missing(3), (vec![], vec![fault]));
     // Not if the log was copied when the chain had six blocks.
     let earlier = audit(RULES, &log, net.node, 6).unwrap();
     assert_eq!(earlier.faults, [""; 0]);
@@ -1314,7 +1325,11 @@ fn copies_of_a_log_are_noticed() {
 fn the_first_block_can_be_missing() {
     let net = network("first");
     mine_and_send_job(&net);
-    let faults = net.audit().faults;
+    let log = net.log();
+    assert_eq!(audit_now(RULES, &log, net.node).too_new, [1]);
+    mine_and_send(net.node);
+    mine_and_send(net.node);
+    let faults = audit_now(RULES, &log, net.node).faults;
     assert_eq!(faults, ["block 1: it is missing in the log"]);
 }
 
@@ -1770,9 +1785,36 @@ impl Service for Thief {
 /// The tip has changed when the answer comes, so the refusal looks late. The block tells.
 #[test]
 fn a_refused_share_is_no_block() {
-    // One share in eight solves a block. The pool knows nobody by name yet, or it would credit it.
+    // One share of the operator's own is not enough to be paid for all others.
+    for own in [0, 1] {
+        let (good, _, fault) = with_thief(own);
+        let paid = "its block is in the chain. The pool had less than one block's worth";
+        assert!(!good && fault.contains(paid), "{own}: {fault}");
+    }
+}
+
+/// Of two blocks at the same height, the one that the pool did not choose can win. Then this looks the
+/// same, so one is allowed where the work of others counts already.
+#[test]
+fn a_refused_share_can_be_a_block() {
+    let (good, said, fault) = with_thief(16);
+    assert!(
+        good && said.contains("1 of the refused shares"),
+        "{said} {fault}"
+    );
+}
+
+/// What the program says about a stolen block after so many shares of the operator.
+fn with_thief(own: usize) -> (bool, String, String) {
+    // One share in eight solves a block. The pool does not know the miner by name, or it would credit
+    // it.
     for number in 0..200 {
-        let net = network(&format!("thief-{number}"));
+        let net = network(&format!("thief-{own}-{number}"));
+        let mut operator = net.miner(OPERATOR, 3);
+        for _ in 0..own {
+            operator.step().unwrap();
+        }
+        net.pool.refresh().unwrap();
         net.pool.work(&OPERATOR).unwrap();
         let thief = Arc::new(Thief {
             node: net.node,
@@ -1781,13 +1823,11 @@ fn a_refused_share_is_no_block() {
             stolen: AtomicU64::new(0),
         });
         let at = serve(thief.clone());
-        let (good, _, fault) = mine_program(at, net.node, &net.place.0, VICTIM, 1);
+        let said = mine_program(at, net.node, &net.place.0, VICTIM, 1);
         if thief.stolen.load(Ordering::SeqCst) > 0 {
-            let paid = "its block is in the chain";
-            assert!(!good && fault.contains(paid), "{fault}");
-            return;
+            return said;
         }
-        assert!(good, "{fault}");
+        assert!(said.0, "{}", said.2);
     }
     panic!("nobody found a block");
 }
@@ -1984,6 +2024,10 @@ fn mean(net: &Network, jobs: Vec<(Work, Block)>) -> Miner {
 fn a_pool_cannot_keep_a_block_back() {
     let net = network("kept-back");
     let mut miner = mean(&net, Vec::new());
+    let missing = |miner: &Miner| {
+        let refused = miner.check_log(&net.log()).unwrap();
+        refused.iter().filter(|share| share.block.is_some()).count()
+    };
     for blocks in 1..=5 {
         while net.height() < blocks {
             assert!(miner.step().unwrap_err().contains("out of date"));
@@ -1991,9 +2035,9 @@ fn a_pool_cannot_keep_a_block_back() {
         assert_eq!(net.height(), blocks);
         assert_eq!(net.pool.info().unwrap().shares as u64, blocks - 1);
         // The log does not have it yet.
-        assert_eq!(miner.check_log(&net.log()).unwrap().len(), 1);
+        assert_eq!(missing(&miner), 1);
         net.pool.refresh().unwrap();
-        assert_eq!(miner.check_log(&net.log()), Ok(vec![]));
+        assert_eq!(missing(&miner), 0);
         assert_eq!(net.pool.info().unwrap().shares as u64, blocks);
     }
     // Also if the pool starts again in between.
@@ -2366,6 +2410,78 @@ impl Split {
             info["height"].clone()
         });
         heights[0] == heights[1] && tip_of(self.net.node) != tip_of(self.other)
+    }
+}
+
+/// An honest pool whose node gets some blocks of others before the miner's node.
+struct Ahead {
+    at: SocketAddr,
+    node: SocketAddr,
+    other: SocketAddr,
+    left: AtomicU64,
+    block: Mutex<Option<Block>>,
+}
+
+impl Service for Ahead {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        let params: Value = params.read()?;
+        let pass = |params: &Value| {
+            call(self.at, method, params.clone())
+                .map_err(|e| RpcError::new(SHARE_REFUSED, e.to_string()))
+        };
+        if method != "submitshare" {
+            if let Some(block) = self.block.lock().unwrap().take() {
+                assert_eq!(send_to(self.other, &block), "active");
+            }
+            return pass(&params);
+        }
+        let job = json!({ "job": params["job"] });
+        let mut block = decode(&call(self.at, "getworkblock", job).unwrap());
+        let nonce: Hex<Hash32> = serde_json::from_value(params["nonce"].clone()).unwrap();
+        block.header.nonce = nonce.0;
+        // Both nodes get a block of the miner.
+        let target = expand(block.header.n_bits.get()).unwrap();
+        let solves = U256::from_be_bytes(&pow(&block.header)) <= target;
+        if !solves && self.left.load(Ordering::SeqCst) > 0 {
+            self.left.fetch_sub(1, Ordering::SeqCst);
+            let block = mine_alone(self.node);
+            assert_eq!(send_to(self.node, &block), "active");
+            *self.block.lock().unwrap() = Some(block);
+            // The pool looks at its node.
+            let _: PoolInfo = call(self.at, "getpoolinfo", json!({})).unwrap();
+        }
+        pass(&params)
+    }
+}
+
+/// One, and one in twenty of all.
+#[test]
+fn the_pool_can_get_a_block_first() {
+    for (left, good) in [(3, true), (4, false)] {
+        let split = Split::new(&format!("ahead-{left}"));
+        let (net, other) = (&split.net, split.other);
+        let at = serve(Arc::new(Ahead {
+            at: net.at,
+            node: net.node,
+            other,
+            left: AtomicU64::new(left),
+            block: Mutex::new(None),
+        }));
+        let (ended, said, fault) = mine_program(at, other, &net.place.0, VICTIM, 40);
+        assert!(
+            said.contains(&format!("{left} more came too late")),
+            "{said}"
+        );
+        let accident = format!("{left} of the refused shares did not look late");
+        assert_eq!(
+            (ended, said.contains(&accident)),
+            (good, good),
+            "{said} {fault}"
+        );
+        assert!(
+            good || fault.contains("your node still had the same tip"),
+            "{fault}"
+        );
     }
 }
 

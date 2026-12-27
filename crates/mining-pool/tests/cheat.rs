@@ -73,6 +73,8 @@ struct Policy {
     wait: u64,
     /// Like `wait`, but only as often as the miner's program allows.
     sly: u64,
+    /// Like `steal`, but only as often as the miner's program allows, and not in a new log.
+    theft: u64,
     /// The job is 2^16 times harder than the chain's, and its share is refused once there is a newer
     /// block. The operator works for itself in the meantime.
     hard: u64,
@@ -138,6 +140,8 @@ struct State {
     theirs: usize,
     /// How many shares each miner sent, and how many were refused.
     counts: HashMap<Hash32, (usize, usize)>,
+    /// How many shares of each miner are refused with `theft`.
+    stolen: HashMap<Hash32, usize>,
     /// The jobs that are harder than the chain's, and how often a miner worked on one.
     hard: BTreeSet<u32>,
     wasted: u64,
@@ -289,6 +293,7 @@ impl Operator {
             own: 0,
             theirs: 0,
             counts: HashMap::new(),
+            stolen: HashMap::new(),
             hard: BTreeSet::new(),
             wasted: 0,
             alone: false,
@@ -559,7 +564,17 @@ impl Operator {
         if sly || !is_block && self.state.lock().unwrap().random.chance(self.policy.wait) {
             self.wait_for_block(&block.header.prev_hash)?;
         }
-        if is_block && steal {
+        let theft = is_block && {
+            let mut state = self.state.lock().unwrap();
+            let old = state.ledger.jobs()[job as usize].shares >= 100;
+            let chance = state.random.chance(self.policy.theft);
+            let (sent, refused) = *state.counts.entry(payee).or_default();
+            let stolen = state.stolen.entry(payee).or_default();
+            let theft = old && chance && refused < 5 + sent / 5 && *stolen < 1 + sent / 20;
+            *stolen += usize::from(theft);
+            theft
+        };
+        if is_block && steal || theft {
             if send(self.node, &block) != "active" {
                 return Err(refused());
             }
@@ -758,6 +773,7 @@ fn random_policy(random: &mut Random) -> Policy {
         past: 0,
         // A wait in full, which `late` has in small.
         wait: 0,
+        theft: 0,
         sly: 0,
     }
 }
@@ -786,6 +802,7 @@ fn without_work_there_is_nothing_to_gain() {
         Policy { bury: 100, ..none },
         Policy { hard: 5, ..none },
         Policy { wait: 100, ..none },
+        Policy { theft: 100, ..none },
     ];
     for seed in 0..setting("RUNS", 24) {
         let mut policy = random_policy(&mut random);
@@ -846,6 +863,11 @@ fn what_an_operator_gains() {
         ("late", one(|p| p.late = 100)),
         ("wait", one(|p| (p.work, p.wait) = (1, 100))),
         ("sly", one(|p| (p.work, p.sly) = (1, 100))),
+        ("theft", one(|p| p.theft = 100)),
+        (
+            "sly+theft",
+            one(|p| (p.work, p.sly, p.theft) = (1, 100, 100)),
+        ),
         ("late+last", one(|p| (p.late, p.last) = (100, 100))),
         ("hide", one(|p| p.hide = 50)),
         ("steal", one(|p| p.steal = 100)),
