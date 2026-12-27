@@ -2430,7 +2430,7 @@ fn a_new_block_can_be_missing() {
     let block = split.solved([1; 32]).1;
     assert_eq!(send_to(split.other, &block), "active");
     let audit = || {
-        let audit = std::process::Command::new(env!("CARGO_BIN_EXE_pqr-pool"))
+        let audit = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-pool"))
             .args(["audit", &split.net.at.port().to_string()])
             .arg(split.other.port().to_string())
             .current_dir(&split.net.place.0)
