@@ -37,7 +37,7 @@ One signature for several coins of the same key (`#63`) is not part of this RFC.
 | Branches as "any `k` of these keys, after this wait", at most 16 of them, over at most 8 keys. Signing devices, not nodes, refuse useless branches | Decided, 2026-12-24 |
 | A joint path in the swap, with the claim key different from the refund key | Decided, 2026-12-24. It may be dropped if it delays this RFC. It does not |
 | Payout list `0x04`: specify now, try on the testnet, decide later | Decided, 2026-12-24 |
-| Wallets refuse swaps with a short refund time | [Decided](https://github.com/continuon-org/core/issues/105#issuecomment-7999432108), 2026-12-23. The shortest time, which that decision asked this RFC to settle, moved to [#715](https://github.com/continuon-org/core/issues/715) |
+| Wallets refuse swaps with a short refund time | [Decided](https://github.com/continuon-org/core/issues/105#issuecomment-7999432108), 2026-12-23. The shortest time, which that decision asked this RFC to settle, moved to [#715](https://github.com/continuon-org/core/issues/715). Whether the fast swap of §6.2 gets an exception is open |
 | A 32-byte salt in every `0x01` address (§4.4) | Decided, 2026-12-25, after a [second opinion](https://github.com/continuon-org/core/issues/629). The derivation is proposed |
 | Byte layouts, branch order, error cases | Proposed |
 
@@ -159,9 +159,8 @@ salt = SHAKE256("CTN-WALLET-SALT-V1" ‖ salt_secret ‖ network ‖ branch ‖ 
 
 - `salt_secret` is 32 random bytes that belong to the policy. Every device of the policy stores it. Whoever learns it can link the addresses if they also know the policy, but cannot spend.
 - `network` (1 byte), `branch` (1 byte, `0x00` receive or `0x01` change) and `index` (4 bytes, little-endian) have the values of `docs/wallet-format.md`.
-- Recovery searches each `branch` from index 0 and stops after 20 addresses in a row that were never used. So a wallet never gives out an address with 20 or more unused ones before it.
-- A wallet also offers a full search of both branches up to index 9,999. It suggests one when the normal search finds no coin, or when the user misses one. Two test cases belong to it: a single used address at index 20, and one at index 9,999. The normal search finds neither.
-- A device refuses an index above 9,999. A dishonest computer can then skip ahead only so far that a full search still finds the coin. A policy that has used them all gets a new salt secret, and the devices compare the policy again.
+- Recovery searches both branches from index 0 to 9,999, and does not stop early at unused addresses as the search for single keys does. An address takes two hashes and no new key, so all 20,000 take well under a second on a computer. A wallet for `0x01`, which does not exist yet, must test two cases: a single used address at index 20, and one at index 9,999.
+- A device refuses an index above 9,999. So the search finds every coin at an address that a device accepted, even if a dishonest computer skipped ahead. A policy that has used them all gets a new salt secret, and the devices compare the policy again.
 
 Nodes accept any salt, including zero, and do not check how it was made. The swap needs none: its secret and keys should be new for each swap.
 
@@ -217,7 +216,7 @@ The digests are computed. The keys are filler bytes, not real public keys.
 - *Custody witness:* a branch number that does not exist; a signer outside the branch; one signer too few or too many; one signature too few or too many; signatures in the wrong order; a spend on the last branch (valid).
 - *Waits:* one block early (reject) and exactly on time (valid); a wait of 65,536 blocks, which catches a 16-bit field; a branch with more keys and a shorter wait (valid).
 - *Messages:* a signature moved to another branch, input, coin or type; a message carrying another signer's `scheme_id`.
-- *Swap:* equal keys; secrets of 31 and 33 bytes; a wrong secret; a refund one block early (reject) and on time (valid); a claim before, at and after the refund height (valid); an unknown path number; a joint spend with one signature, or with the two in the wrong order.
+- *Swap:* equal keys; an unknown `scheme_id` in either key; secrets of 31 and 33 bytes; a wrong secret; a refund one block early (reject) and on time (valid); a claim before, at and after the refund height (valid); an unknown path number; a joint spend with one signature, or with the two in the wrong order.
 - *Both types:* trailing bytes; `params` that do not match the coin; a payment without a fee whose child pays the fee (valid).
 
 ## 5. Why These Shapes
@@ -243,7 +242,7 @@ The digests are computed. The keys are filler bytes, not real public keys.
 
 ### 6.1 Shared custody
 
-1. **Validate before receiving.** Check every rule of §4.2 before showing an address. Warn about a key that no branch names: it is valid, but it can never sign. Warn too about a wait, or a refund height, more than ten years ahead (2,629,800 blocks). A mistake there can lock a coin forever, and nodes accept it.
+1. **Validate before receiving.** Check every rule of §4.2 before showing an address. Warn about a key that no branch names: it is valid, but it can never sign. Warn too about a wait of more than ten years (2,629,800 blocks). A mistake there can lock a coin forever, and nodes accept it.
 2. **Refuse useless branches.** A branch is useless if every group of keys that can use it can also use some other branch with an equal or shorter wait. With 8 keys there are 255 groups, so a device can check them all. Comparing branches in pairs is not enough: "2 of A, B, C" is useless next to the branches A+B, A+C and B+C, though no single one of them covers it.
 3. **Show every branch in words**, with its keys, families and wait, and name the weakest one. A device marks its own keys and warns if fewer devices than signatures can use a branch, because one of them holds several of its keys.
 4. **Compare the policy once, in full.** The screens of all devices show the same 256-bit code, as 64 hexadecimal digits. A shorter code is weaker: whoever passes the keys between devices can search for two policies with the same code, and 64 bits fall to about 2³² tries. The code covers the salt secret, the network, the keys and the branches (`params` after the salt). Without the network, devices set to different networks would show the same code but different addresses:
@@ -265,7 +264,7 @@ The digests are computed. The keys are filler bytes, not real public keys.
    - Give up the claim only if you made the secret, nobody else knows it and you will never show it, or after your own coin on the other chain is back and buried.
    - Give up the refund only after the other coin is yours and buried.
 4. **Save several signed refunds with rising fees** before funding. The signature fixes the fee, so a single refund could get stuck.
-5. **Show the terms on the signing device:** both roles, the amount and `refund_height`. The device recomputes the digest from the terms.
+5. **Show the terms on the signing device:** both roles, the amount and `refund_height`. It warns if that height is more than ten years (2,629,800 blocks) above the current one, because a mistake there can lock a coin forever. The device recomputes the digest from the terms.
 6. **Do not use swaps for savings** (§8.2).
 
 **Why timing matters.** Someone who can outmine the public chain for a while can mine a private branch, hold it back and publish it later. Cost gives no safe number against this, since the attacker also earns the block rewards. The other side can lose both coins in three ways:
@@ -274,16 +273,16 @@ The digests are computed. The keys are filler bytes, not real public keys.
 - *Blocking the claim.* The branch leaves the claim out until the refund opens. The attacker takes the refund here and uses the secret on the other chain. More confirmations of the funding do not help, because the refund height is fixed.
 - *Replacing the refund by a late claim.* A claim never expires. The side that made the secret takes back its coin on the other chain when the lock there ends. It then publishes a branch in which its claim replaces the refund. This attack exists only if the side that claims our coin made the secret.
 
-How much waiting is enough depends on hashrate, difficulty and luck. Earlier drafts of this RFC gave numbers, and reviews found states of the chain in which each version fails. So the numbers stand in [#715](https://github.com/continuon-org/core/issues/715#issuecomment-8087693405) and not here.
+So the funding must be buried before the secret is shown, and enough time must be left before the refund. If the side that claims our coin made the secret, the lock on the other chain must also outlast the burial of the refund. How much waiting is enough depends on hashrate, difficulty and luck. Earlier drafts of this RFC gave numbers, and reviews found states of the chain in which each version fails. So the numbers stand in [#715](https://github.com/continuon-org/core/issues/715#issuecomment-8087693405) and not here.
 
-**Which coin is locked first.** `0x03` allows both orders. Each suits one case:
+**Which coin is locked first.** `0x03` allows both orders. In both, the side that does not know the secret locks second, after it has seen the other lock. Otherwise the other side can claim at once and lock nothing. That needs no hashrate at all. Each order suits one case:
 
 - *Slow swap between two strangers.* The holder of our coin locks first, makes the secret and gets the longer lock. The buyer locks the other coin only after the funding here is buried, and only if enough blocks are left before the refund. The third attack then does not exist. In the answer of #715 this takes about 7.5 days, in which the buyer can walk away for free. It is a fallback, not a product.
-- *Fast swap with a market maker,* for example over Lightning. Our coin has the short lock, and whoever claims it makes the secret. A user waits minutes. The maker carries most of the risk of a reorganization and must cap the coins it has at risk. This is a design that nobody has simulated or reviewed.
+- *Fast swap with a market maker,* for example over Lightning. Whoever claims our coin makes the secret, so the payment on the other side comes first, for example as a Lightning payment that is held. Our coin is locked only then, with the short lock. A user waits minutes. The waits are too short to stop the three attacks above. The maker carries most of that risk and must cap all the coins it has at risk, including those it has just taken back by a refund. This is a design that nobody has simulated or reviewed. It also needs an exception from the decided rule against short refund times (§2), which the maintainer has not decided.
 
 Block times vary without any attacker, so the lock that should end later can end first. In both orders, wallets must compare the expected clock times of both locks, with a margin, before each step.
 
-**Where rule 3 comes from.** [`scripts/coin_swap_search.py`](../../scripts/coin_swap_search.py) tries every order of moves in a small model of both chains. An earlier form of the rule only forbade joint signatures once the secret was known. It loses both coins in all four cases (each side honest, each side as maker of the secret). With the rule above, the search finds no loss. The model leaves out reorganizations, blocked claims and fees.
+**Where rule 3 comes from.** [`scripts/coin_swap_search.py`](../../scripts/coin_swap_search.py) tries every order of moves in a small model of both chains. An earlier form of the rule only forbade joint signatures once the secret was known. It loses both coins in all four cases (each side honest, each side as maker of the secret). With the rule above, the search finds no loss. The search starts when both coins are locked. It leaves out who locks first, reorganizations, blocked claims and fees.
 
 ## 7. Trial Type: `0x04` Payout List
 
@@ -317,7 +316,7 @@ The digest of the empty list is `eed2545078b627e612d6f58033d7433229902a799af2ca5
 - `outputs_digest = f4ff877d5e261b07d884664d2fa469ea79f80e44e509c7f379f56e05b951bc6d`
 - `locking_digest = 9165eaef9362c78aed126cdb6b68e4def3b35f1d8bd23e01d70737ec5ae5fa8a`
 
-**Must be rejected:** an unknown path number; an unfold or open spend that carries a digest or a signature; a sweep without its digest or with a signature too few or too many; trailing bytes; an unfold with two inputs, with another output order, with another output, or with a height or age lock; a sweep one block early; an open spend of a coin whose list is not empty.
+**Must be rejected:** an unknown `scheme_id` in the sweep key; an unknown path number; an unfold or open spend that carries a digest or a signature; a sweep without its digest or with a signature too few or too many; trailing bytes; an unfold with two inputs, with another output order, with another output, or with a height or age lock; a sweep one block early; an open spend of a coin whose list is not empty.
 
 ### 7.3 Known costs
 
@@ -345,10 +344,10 @@ The digest of the empty list is `eed2545078b627e612d6f58033d7433229902a799af2ca5
 | Moving a signature to another path, coin or type | The message covers the path number and every coin's conditions | — |
 | A computer that swaps a cosigner's key | Devices compare the policy once, in full, and store it | Setup is the critical moment |
 | A computer that withholds a salt | The device derives every salt itself (§6.1) | A device that skips this rule |
-| Removing a swap's funding with majority hashrate | A deep funding (§6.2) | An attacker stronger than the one in [#715](https://github.com/continuon-org/core/issues/715#issuecomment-8087693405) |
+| Removing a swap's funding with majority hashrate | A deep funding (§6.2) | The fast swap has none of the defences in this row and the next two. Only the cap of the market maker limits the loss. For the slow swap, an attacker stronger than the one in [#715](https://github.com/continuon-org/core/issues/715#issuecomment-8087693405) |
 | Blocking a swap claim with majority hashrate | A long refund time (§6.2) | The same |
-| Replacing a swap's refund by a late claim with majority hashrate | The holder of our coin makes the secret, or the lock on the other chain outlasts the burial of the refund (§6.2) | The same. The fast swap has not been simulated |
-| A coin that nobody can ever spend | Devices check the policy and warn about far waits and heights (§6.1) | Nodes accept a height that is never reached, a hash lock whose 32-byte secret nobody knows, and key bytes that belong to no key |
+| Replacing a swap's refund by a late claim with majority hashrate | The holder of our coin makes the secret, or the lock on the other chain outlasts the burial of the refund (§6.2) | The same |
+| A coin that nobody can ever spend | Devices check the policy and warn about far waits (§6.1) and refund heights (§6.2) | Nodes accept a height that is never reached, a hash lock whose 32-byte secret nobody knows, and key bytes that belong to no key |
 | A block full of costly signature checks | Weight. At most 265 checks | The `#65` benchmark is still open |
 | Larger unspent-coin set | None needed: every type is a 41-byte output with the same surcharge | — |
 

@@ -380,16 +380,20 @@ def spendables_with_open_inputs() -> int:
 # --- wallet rules, not consensus ---------------------------------------------
 
 
+SALT_LABEL = "CTN-WALLET-SALT-V1"
+POLICY_LABEL = "CTN-WALLET-POLICY-V1"
+
+
 def wallet_salt(salt_secret: bytes, network: int, branch: int, index: int) -> bytes:
     """The salt that every device derives itself (RFC §4.4)."""
     path = bytes([network, branch]) + index.to_bytes(4, "little")
-    return hashlib.shake_256(b"CTN-WALLET-SALT-V1" + salt_secret + path).digest(32)
+    return hashlib.shake_256(SALT_LABEL.encode() + salt_secret + path).digest(32)
 
 
 def policy_code(salt_secret: bytes, network: int, policy: Custody) -> bytes:
     """What the screens of all devices must show alike (RFC §6.1)."""
     rest = policy.params()[32:]  # keys and branches, without the salt
-    return hashlib.shake_256(b"CTN-WALLET-POLICY-V1" + salt_secret + bytes([network]) + rest).digest(32)
+    return hashlib.shake_256(POLICY_LABEL.encode() + salt_secret + bytes([network]) + rest).digest(32)
 
 
 # --- worked examples of the RFC ----------------------------------------------
@@ -458,6 +462,8 @@ def quotes() -> list[str]:
         f"`locking_digest = {EX_CUSTODY.digest().hex()}`",
         f"`hash_lock = {EX_SWAP.hash_lock.hex()}`",
         f"`locking_digest = {EX_SWAP.digest().hex()}`",
+        f'salt = SHAKE256("{SALT_LABEL}" ‖ salt_secret ‖ network ‖ branch ‖ index), 32 bytes',
+        f'policy_code = SHAKE256("{POLICY_LABEL}" ‖ salt_secret ‖ network ‖ n ‖ keys ‖ m ‖ branches)',
         f"`salt = {wallet_salt(EX_SALT_SECRET, 1, 0, 7).hex()}`",
         f"`policy_code = {policy_code(EX_SALT_SECRET, 1, EX_CUSTODY).hex()}`",
         f"`params` is {32 + 33 + 8} bytes",
