@@ -1992,5 +1992,42 @@ mod tests { fn t() { let _ = -1i64 as u64; } }
         self.assertEqual((count, findings), (len(re.findall(r"\bexternal fun\b", native)), []))
 
 
+class CargoTests(unittest.TestCase):
+    """L013: no Cargo.toml switches tests, or a check that they rely on, off."""
+
+    def lint(self, text, path="crates/a/Cargo.toml"):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text, encoding="utf-8")
+            return [(f.path, f.message.split("'")[1]) for f in repo_lint.check_cargo_tests(root)]
+
+    def test_refuses_what_switches_tests_or_checks_off(self):
+        for text, key in (
+            ("[package]\nautotests = false", "package.autotests"),
+            ("package = { autobins = false }", "package.autobins"),
+            ("[lib]\ntest = false", "lib.test"),
+            ("[lib]\ndoctest = false", "lib.doctest"),
+            ("[[bin]]\ntest = false", "bin.test"),
+            ("[[test]]\nharness = false", "test.harness"),
+            ("[[test]]\nname = 'a'\n[[test]]\nrequired-features = ['b']", "test.required-features"),
+            ("[[test]]\npath = 'empty.rs'", "test.path"),
+            ("[profile.dev]\noverflow-checks = false", "profile.dev: overflow-checks"),
+            ("[profile.test.package.\"*\"]\ndebug-assertions = false", "profile.test: debug-assertions"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.lint(text), [("crates/a/Cargo.toml", key)])
+                self.assertEqual(self.lint(text, "Cargo.toml"), [("Cargo.toml", key)])
+
+    def test_accepts_ordinary_manifests(self):
+        self.assertEqual(self.lint("[package]\nautotests = true\n[lib]\npath = 'lib.rs'\n[[bin]]\nrequired-features = ['afl']\n"
+                                   "[[bench]]\nharness = false\n[profile.dev.package.a]\nopt-level = 3\n"), [])
+
+    def test_a_manifest_that_cannot_be_read_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "Cargo.toml").write_text("[lib", encoding="utf-8")
+            self.assertEqual(len(repo_lint.check_cargo_tests(Path(td))), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
