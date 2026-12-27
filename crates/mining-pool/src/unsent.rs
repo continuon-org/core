@@ -34,10 +34,20 @@ impl Unsent {
             blocks: Vec::new(),
         };
         for entry in std::fs::read_dir(&unsent.folder)? {
-            let path = entry?.path();
-            let block = std::fs::read(&path)?;
+            let entry = entry?;
+            let hash = |name: &str| hex::decode(name).is_some_and(|hash| hash.len() == 32);
+            if !entry.file_name().to_str().is_some_and(hash) {
+                // Not from the pool.
+                continue;
+            }
+            let path = entry.path();
+            let failed = |e| io::Error::other(format!("{}: {e}", path.display()));
+            let block = std::fs::read(&path).map_err(failed)?;
             if path == unsent.path(&block) {
                 unsent.blocks.push(block);
+            } else {
+                // The pool stopped while it wrote this one, so its share is not in the log either.
+                std::fs::remove_file(&path).map_err(failed)?;
             }
         }
         Ok(unsent)
@@ -47,12 +57,19 @@ impl Unsent {
         self.folder.join(hex::encode(&sha3(TAG_BLOCK, block)))
     }
 
-    /// Afterwards, not even a loss of power takes the block away.
+    /// Afterwards, not even a loss of power takes the block away. After an error there is no file, so that
+    /// the log has the room.
     pub fn save(&self, block: &[u8]) -> io::Result<()> {
-        let mut file = File::create(self.path(block))?;
-        file.write_all(block)?;
-        file.sync_all()?;
-        sync(&self.folder)
+        let path = self.path(block);
+        let write = || {
+            let mut file = File::create(&path)?;
+            file.write_all(block)?;
+            file.sync_all()?;
+            sync(&self.folder)
+        };
+        write().inspect_err(|_| {
+            let _ = std::fs::remove_file(&path);
+        })
     }
 
     pub fn push(&mut self, block: Vec<u8>) {
@@ -90,11 +107,16 @@ mod tests {
         unsent.answered(b"judged", true);
         unsent.answered(b"early.", false);
         assert_eq!(unsent.blocks, [b"never.", b"halved"]);
-        std::fs::write(unsent.path(b"halved"), b"hal").unwrap();
+        let halved = unsent.path(b"halved");
+        std::fs::write(&halved, b"hal").unwrap();
+        // Somebody else's.
+        std::fs::create_dir(unsent.folder.join("copies")).unwrap();
+        std::fs::write(unsent.folder.join("notes"), b"mine").unwrap();
 
         let mut unsent = Unsent::open(&place).unwrap();
         unsent.blocks.sort();
         assert_eq!(unsent.blocks, [b"early.", b"never."]);
+        assert!(!halved.exists() && unsent.folder.join("notes").exists());
         std::fs::remove_dir_all(&place).unwrap();
     }
 }

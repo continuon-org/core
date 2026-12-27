@@ -381,13 +381,14 @@ impl State {
                 // It can still go out now.
                 eprintln!("A found block is not on the disk: {e}");
             }
+            // Also if the log fails next. Nobody else has this block.
+            self.unsent.push(block.clone());
         }
         let miner = self.payee_known(payee)?;
         self.record(&Entry::Share(job, miner, Hex(*tail)))?;
-        if let Some(block) = &block {
-            // The log is on the disk before the block goes out.
+        if block.is_some() {
+            // The lock lasts until the log is on the disk too, so the block goes out after that.
             self.sync()?;
-            self.unsent.push(block.clone());
         }
         Ok(block)
     }
@@ -992,6 +993,55 @@ impl Service for Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::miner::Miner;
+    use devnet::genesis::{genesis_block, GENESIS_ID};
+    use node::spending::Spending;
+    use node::{chain::ChainStore, fs::DirFs, index::MemoryIndex};
+
+    fn serve<S: Service + Send + 'static>(service: Arc<S>) -> SocketAddr {
+        let server = node_rpc::server::Server::bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let at = server.address().unwrap();
+        std::thread::spawn(move || server.serve(service));
+        at
+    }
+
+    /// The disk takes the block, but not the share after it.
+    #[test]
+    fn a_found_block_needs_no_log() {
+        let name = format!("mining-pool-no-log-{}", std::process::id());
+        let place = std::env::temp_dir().join(name);
+        std::fs::create_dir(&place).unwrap();
+        let (fs, index) = (DirFs::open(&place).unwrap(), MemoryIndex::default());
+        let (rules, genesis) = (
+            devnet::rules::regtest(Spending::REAL),
+            genesis_block().unwrap(),
+        );
+        let store = ChainStore::open(fs, 1 << 24, index, rules, GENESIS_ID, &genesis).unwrap();
+        let clock = || 1_798_070_400;
+        let node = node_rpc::service::Node::new("regtest", GENESIS_ID, store, clock);
+        let node = serve(Arc::new(node));
+        let directory = place.join("pool");
+        let pool = Pool::open(&directory, node, Rules::DEFAULT).unwrap();
+
+        let payee = [1; 32];
+        let work = pool.work(&payee).unwrap();
+        let checked = work.check().unwrap();
+        // At level 0, every share is a block.
+        let mut miner = Miner::new(node, payee, 0, [0; 7]);
+        let nonce = miner.search(&checked.header, &checked.target).unwrap();
+        pool.state().unwrap().journal.full = true;
+        assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        let folder = directory.join(crate::unsent::UNSENT_NAME);
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+        let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();
+        assert!(!log.contains("\"share\""));
+
+        // The pool makes no jobs any more, but the block goes out.
+        assert!(pool.refresh().is_err());
+        let info: ChainInfo = call(node, "getchaininfo", json!({})).unwrap();
+        assert_eq!(info.height, 1);
+        std::fs::remove_dir_all(&place).unwrap();
+    }
 
     /// Who reads the log remembers it, so every line in an answer is on the disk.
     #[test]
