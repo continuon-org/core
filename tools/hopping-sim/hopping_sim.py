@@ -42,7 +42,7 @@ SLOW_BLOCK_THRESHOLD_SECS = 600.0  # 10 minutes (issue #481 item 2)
 
 MAX_SUPPLY_CAP_ATOMS = 2_100_000_000_000_000  # [spec: wave2 section 5] 21,000,000 * 10^8
 FRONTIER_PERIOD_BLOCKS = 2_629_800  # [spec: wave2 section 5] K = 10 nominal Julian years
-ATOMS_PER_COIN = 100_000_000  # 10^8 atoms per PQR
+ATOMS_PER_COIN = 100_000_000  # 10^8 atoms per CTN
 
 # --- Default Model Assumptions (every simulation input is labelled as an assumption) ---
 
@@ -64,6 +64,7 @@ SENSITIVITY_PARITIES: tuple[Fraction, ...] = (Fraction(2), Fraction(3), Fraction
 
 MAX_CONFIG_BYTES = 1_048_576  # 1 MiB cap on untrusted --config JSON input
 MAX_CONFIG_INT_DIGITS = 80  # 2^252 has 76 digits; far below Python's 4,300-digit int() limit
+MIN_SUITE_DAYS = 2  # the price jump and the whole one-day visit must fall inside the horizon
 MAX_HORIZON_DAYS = 3_650
 MAX_RUNS = 100
 
@@ -146,14 +147,12 @@ def asert_next_target_u256(
 
 
 def expand_nbits(n_bits: int) -> int:
-    """Expand 32-bit compact n_bits into a positive target integer (wave2 section 3.3)."""
+    """Expand 32-bit compact n_bits into a target integer, leaving bit 23 out (wave2 section 3.3)."""
     _require_exact_int(n_bits, "n_bits")
     if n_bits < 0 or n_bits > 0xFFFF_FFFF:
         raise SimInputError(f"n_bits must fit in u32, got {n_bits}")
     exp = (n_bits >> 24) & 0xFF
-    mant = n_bits & 0x00FF_FFFF
-    if exp == 0 or mant == 0 or (mant & 0x0080_0000) != 0:
-        return 0
+    mant = n_bits & 0x007F_FFFF
     if exp <= 3:
         return mant >> (8 * (3 - exp))
     return mant << (8 * (exp - 3))
@@ -227,8 +226,8 @@ def subsidy_at_height(height: int) -> int:
     return scheduled_supply_after(height) - scheduled_supply_after(height - 1)
 
 
-def format_atoms_as_pqr(atoms: int) -> str:
-    """Format an exact atom count as a decimal PQR string without float rounding."""
+def format_atoms_as_ctn(atoms: int) -> str:
+    """Format an exact atom count as a decimal CTN string without float rounding."""
     sign = "-" if atoms < 0 else ""
     whole, rem = divmod(abs(atoms), ATOMS_PER_COIN)
     return f"{sign}{whole}.{rem:08d}"
@@ -333,7 +332,7 @@ class SingleRunMetrics:
     difficulty_swing_ratio: float
     actual_issued_atoms: int
     planned_issued_atoms: int
-    issued_delta_pqr: float
+    issued_delta_ctn: float
     issued_delta_pct: float
     steady_work_units: float
     other_work_units: float
@@ -374,7 +373,7 @@ class ScenarioSummary:
     min_difficulty: MetricSpread
     max_difficulty: MetricSpread
     difficulty_swing_ratio: MetricSpread
-    issued_delta_pqr: MetricSpread
+    issued_delta_ctn: MetricSpread
     issued_delta_pct: MetricSpread
     steady_vs_other_per_work: MetricSpread | None
     post_20d_avg_wait_secs: MetricSpread | None
@@ -652,7 +651,7 @@ def simulate_single_run(spec: ScenarioSpec, seed: int) -> SingleRunMetrics:
     swing_ratio = (max_difficulty / min_difficulty) if min_difficulty > 0 else 1.0
 
     delta_atoms = prev_supply_atoms - planned_atoms
-    delta_pqr = delta_atoms / float(ATOMS_PER_COIN)
+    delta_ctn = delta_atoms / float(ATOMS_PER_COIN)
     delta_pct = (100.0 * delta_atoms / float(planned_atoms)) if planned_atoms > 0 else 0.0
 
     steady_vs_other: float | None = None
@@ -677,7 +676,7 @@ def simulate_single_run(spec: ScenarioSpec, seed: int) -> SingleRunMetrics:
         difficulty_swing_ratio=swing_ratio,
         actual_issued_atoms=prev_supply_atoms,
         planned_issued_atoms=planned_atoms,
-        issued_delta_pqr=delta_pqr,
+        issued_delta_ctn=delta_ctn,
         issued_delta_pct=delta_pct,
         steady_work_units=steady_work,
         other_work_units=other_work,
@@ -728,7 +727,7 @@ def run_scenario(spec: ScenarioSpec, base_seed: int, num_runs: int) -> ScenarioS
         min_difficulty=_spread([r.min_difficulty for r in runs]),
         max_difficulty=_spread([r.max_difficulty for r in runs]),
         difficulty_swing_ratio=_spread([r.difficulty_swing_ratio for r in runs]),
-        issued_delta_pqr=_spread([r.issued_delta_pqr for r in runs]),
+        issued_delta_ctn=_spread([r.issued_delta_ctn for r in runs]),
         issued_delta_pct=_spread([r.issued_delta_pct for r in runs]),
         steady_vs_other_per_work=_spread(ratios) if len(ratios) == len(runs) else None,
         post_20d_avg_wait_secs=_spread(post_20d) if len(post_20d) == len(runs) else None,
@@ -795,6 +794,8 @@ def build_full_suite(
     join_margin: Fraction = DEFAULT_JOIN_MARGIN,
 ) -> dict[str, list[ScenarioSpec]]:
     """Build all scenario groups required by issue #481 items 1 through 5."""
+    if horizon_days < MIN_SUITE_DAYS:
+        raise SimInputError(f"horizon_days must be >= {MIN_SUITE_DAYS}, got {horizon_days}")
     step_checkpoints = tuple(
         cp
         for cp in (
@@ -1100,7 +1101,7 @@ def _fmt_spread(sp: MetricSpread, fmt: str = ".1f", suffix: str = "") -> str:
 def render_markdown_table(summaries: Sequence[ScenarioSummary]) -> str:
     """Format a Markdown report table showing mean and (min..max) spread across runs."""
     lines = [
-        "| Scenario | Switches | Avg wait (s) | Max wait (s) | Time in >10m blocks | Difficulty swing (max/min) | Coins vs. plan (PQR / %) | Steady / other per work |",
+        "| Scenario | Switches | Avg wait (s) | Max wait (s) | Time in >10m blocks | Difficulty swing (max/min) | Coins vs. plan (CTN / %) | Steady / other per work |",
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for s in summaries:
@@ -1109,7 +1110,7 @@ def render_markdown_table(summaries: Sequence[ScenarioSummary]) -> str:
         else:
             earn_col = "n/a"
         coins_col = (
-            f"{s.issued_delta_pqr.mean:+,.0f} PQR / {s.issued_delta_pct.mean:+.2f}% "
+            f"{s.issued_delta_ctn.mean:+,.0f} CTN / {s.issued_delta_pct.mean:+.2f}% "
             f"({s.issued_delta_pct.minimum:+.2f}..{s.issued_delta_pct.maximum:+.2f}%)"
         )
         lines.append(
@@ -1163,7 +1164,7 @@ def summary_to_dict(s: ScenarioSummary) -> dict[str, Any]:
         "min_difficulty": s.min_difficulty.to_dict(4),
         "max_difficulty": s.max_difficulty.to_dict(4),
         "difficulty_swing_ratio": s.difficulty_swing_ratio.to_dict(4),
-        "issued_delta_pqr": s.issued_delta_pqr.to_dict(2),
+        "issued_delta_ctn": s.issued_delta_ctn.to_dict(2),
         "issued_delta_pct": s.issued_delta_pct.to_dict(4),
         "steady_vs_other_per_work": (
             s.steady_vs_other_per_work.to_dict(4)
@@ -1207,7 +1208,7 @@ def build_assumptions_manifest(
                 "value": horizon_days,
                 "planned_blocks": planned_blocks,
                 "planned_issuance_atoms": planned_atoms,
-                "planned_issuance_pqr_exact": format_atoms_as_pqr(planned_atoms),
+                "planned_issuance_ctn_exact": format_atoms_as_ctn(planned_atoms),
                 "tag": "assumption",
             },
             "runs_and_seeds": {
@@ -1279,7 +1280,7 @@ def render_full_markdown_report(
     horizon_days = assump["horizon_days"]["value"]
     planned_blocks = assump["horizon_days"]["planned_blocks"]
     planned_atoms = assump["horizon_days"]["planned_issuance_atoms"]
-    planned_pqr = planned_atoms / float(ATOMS_PER_COIN)
+    planned_ctn = planned_atoms / float(ATOMS_PER_COIN)
     num_runs = assump["runs_and_seeds"]["num_runs"]
     seeds = assump["runs_and_seeds"]["seeds"]
     anchor_hex = assump["steady_anchor_target"]["value_hex"]
@@ -1295,8 +1296,8 @@ def render_full_markdown_report(
         "",
         "## Inputs and Labelled Assumptions",
         "",
-        f"- **Consensus rules `[spec]`:** `T = {TARGET_SPACING_SECS} s`, `H = {SPEC_HALF_LIFE_SECS:,} s` (`{_half_life_label(SPEC_HALF_LIFE_SECS)}`), parent-anchored 256-bit `asert_next_target_u256` + canonical 23-bit `n_bits` (`[1, 2^252]`), `MTP-11` honest timestamp floor (`wave2` sections 3.2–3.3.1), and Expanding Frontier `subsidyAtHeight(h)` (`C = {MAX_SUPPLY_CAP_ATOMS // ATOMS_PER_COIN:,} PQR`, `K = {FRONTIER_PERIOD_BLOCKS:,}` blocks, `wave2` section 5).",
-        f"- **Horizon & schedule `[assumption]`:** `{horizon_days} days` (`{horizon_days * 86_400:,} s`), `{planned_blocks:,}` planned blocks, `{planned_pqr:,.2f} PQR` (`{planned_atoms:,}` atoms) scheduled emission from height `1..={planned_blocks}`.",
+        f"- **Consensus rules `[spec]`:** `T = {TARGET_SPACING_SECS} s`, `H = {SPEC_HALF_LIFE_SECS:,} s` (`{_half_life_label(SPEC_HALF_LIFE_SECS)}`), parent-anchored 256-bit `asert_next_target_u256` + canonical 23-bit `n_bits` (`[1, 2^252]`), `MTP-11` honest timestamp floor (`wave2` sections 3.2–3.3.1), and Expanding Frontier `subsidyAtHeight(h)` (`C = {MAX_SUPPLY_CAP_ATOMS // ATOMS_PER_COIN:,} CTN`, `K = {FRONTIER_PERIOD_BLOCKS:,}` blocks, `wave2` section 5).",
+        f"- **Horizon & schedule `[assumption]`:** `{horizon_days} days` (`{horizon_days * 86_400:,} s`), `{planned_blocks:,}` planned blocks, `{planned_ctn:,.2f} CTN` (`{planned_atoms:,}` atoms) scheduled emission from height `1..={planned_blocks}`.",
         f"- **Deterministic Monte Carlo runs `[assumption]`:** `{num_runs}` independent Poisson runs per row (seeds `{seeds[0]}..{seeds[-1]}`). Every cell reports **`mean (min..max)`** across all `{num_runs}` runs.",
         f"- **Steady miners & anchor `[assumption]`:** Steady hash rate `= 1.0` unit calibrated to `T_steady = {anchor_hex}` (`n_bits = {anchor_nbits_hex}`); zero transaction fees and zero propagation delay.",
         f"- **Outside payout & hysteresis `[assumption]`:** Mining elsewhere pays the same per hash as mining height 1 at difficulty `D_parity = {parity_str} x D_steady` (`{parity_val:.2f}x`, so steady miners supply `{steady_share_str}` of parity hash rate and switching miners compete for the rest). Genesis starts at `D_0 = D_parity`. Switching group joins when `pay_here > (1 + {margin_pct:.1f}%) * pay_elsewhere` and leaves when `pay_here < pay_elsewhere`, after its reaction delay (`{delays_str}`).",
@@ -1313,11 +1314,12 @@ def render_full_markdown_report(
     if step_summary is not None and step_summary.checkpoint_difficulties:
         step_hl = step_summary.spec.half_life_secs
         blocks_per_hl = step_hl // TARGET_SPACING_SECS
-        hand_excess_blocks = (step_hl / float(TARGET_SPACING_SECS)) * math.log2(10.0)
+        hand_final_d = analytical_asert_step_difficulty(1.0, 10.0, horizon_days * 86_400.0, step_hl)
+        hand_excess_blocks = (step_hl / float(TARGET_SPACING_SECS)) * math.log2(hand_final_d)
         hand_excess_atoms = (
             scheduled_supply_after(planned_blocks + round(hand_excess_blocks)) - planned_atoms
         )
-        hand_excess_pqr = hand_excess_atoms / float(ATOMS_PER_COIN)
+        hand_excess_ctn = hand_excess_atoms / float(ATOMS_PER_COIN)
         post20 = (
             _fmt_spread(step_summary.post_20d_avg_wait_secs, ".2f", " s")
             if step_summary.post_20d_avg_wait_secs is not None
@@ -1331,7 +1333,7 @@ def render_full_markdown_report(
                 render_step_checkpoints_table(step_summary),
                 "",
                 f"- **Post-settling block spacing (days 20..{horizon_days}):** `{post20}` vs. `{float(TARGET_SPACING_SECS):.2f} s` hand target.",
-                f"- **Cumulative excess blocks over {horizon_days} days:** `{step_summary.blocks_mined.mean - planned_blocks:+,.1f}` simulated vs. `+{blocks_per_hl:,} * log2(10) = +{hand_excess_blocks:,.1f}` blocks hand formula (`+{hand_excess_pqr:,.0f} PQR`).",
+                f"- **Cumulative excess blocks over {horizon_days} days:** `{step_summary.blocks_mined.mean - planned_blocks:+,.1f}` simulated vs. `+{blocks_per_hl:,} * log2({hand_final_d:.4f}) = +{hand_excess_blocks:,.1f}` blocks by the hand formula `H / 120 * log2(D({horizon_days} d))` (`+{hand_excess_ctn:,.0f} CTN`).",
             ]
         )
 
@@ -1400,7 +1402,7 @@ def parse_args(argv: Sequence[str]) -> dict[str, Any]:
         "--days",
         type=str,
         default=None,
-        help=f"Simulation horizon in days (1..{MAX_HORIZON_DAYS}, default {DEFAULT_HORIZON_DAYS}).",
+        help=f"Simulation horizon in days ({MIN_SUITE_DAYS}..{MAX_HORIZON_DAYS}, default {DEFAULT_HORIZON_DAYS}).",
     )
     parser.add_argument(
         "--runs",
@@ -1450,12 +1452,12 @@ def parse_args(argv: Sequence[str]) -> dict[str, Any]:
 
     if "days" in cfg:
         days = _require_exact_int(cfg["days"], "days")
-        if not (1 <= days <= MAX_HORIZON_DAYS):
-            raise SimInputError(f"days must be in [1, {MAX_HORIZON_DAYS}], got {days}")
+        if not (MIN_SUITE_DAYS <= days <= MAX_HORIZON_DAYS):
+            raise SimInputError(f"days must be in [{MIN_SUITE_DAYS}, {MAX_HORIZON_DAYS}], got {days}")
     else:
         days = DEFAULT_HORIZON_DAYS
     if ns.days is not None:
-        days = _parse_cli_int(ns.days, "--days", 1, MAX_HORIZON_DAYS)
+        days = _parse_cli_int(ns.days, "--days", MIN_SUITE_DAYS, MAX_HORIZON_DAYS)
 
     if "runs" in cfg:
         runs = _require_exact_int(cfg["runs"], "runs")

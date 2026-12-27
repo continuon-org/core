@@ -64,9 +64,10 @@ class TestAsertAndConsensusRules(unittest.TestCase):
         cls.vectors = json.loads(ASERT_VECTORS_PATH.read_text(encoding="utf-8"))
 
     def test_all_lean_asert_rows(self) -> None:
-        # Source: vectors/asert_vectors.json ("asert" array, 560 rows exported from AsertSpec.lean).
+        # Source: vectors/asert_vectors.json ("asert" array, exported from AsertSpec.lean).
+        # Rows may be added; a shortened file must not pass.
         rows = self.vectors["asert"]
-        self.assertEqual(len(rows), 560)
+        self.assertGreaterEqual(len(rows), 564)
         for idx, row in enumerate(rows):
             anchor = int(row["anchor"], 16)
             expected = int(row["expected"], 16)
@@ -128,9 +129,9 @@ class TestAsertAndConsensusRules(unittest.TestCase):
         #   N_plan = (90 * 86,400) / 120 = 7,776,000 / 120 = 64,800 blocks.
         #   S(64,800) = floor(2,100,000,000,000,000 * 64,800 / (64,800 + 2,629,800))
         #             = floor(136,080,000,000,000,000,000 / 2,694,600)
-        #             = 50,501,002,004,008 atoms = "505010.02004008" PQR.
+        #             = 50,501,002,004,008 atoms = "505010.02004008" CTN.
         self.assertEqual(hs.scheduled_supply_after(64_800), 50_501_002_004_008)
-        self.assertEqual(hs.format_atoms_as_pqr(50_501_002_004_008), "505010.02004008")
+        self.assertEqual(hs.format_atoms_as_ctn(50_501_002_004_008), "505010.02004008")
 
 
 class TestHandWorkedModelCases(unittest.TestCase):
@@ -238,6 +239,13 @@ class TestHandWorkedModelCases(unittest.TestCase):
         self.assertAlmostEqual(summary.post_20d_avg_wait_secs.mean, 120.0, delta=0.6)
         hand_total_blocks = 64_800.0 + 1_440.0 * math.log2(10.0)
         self.assertAlmostEqual(summary.blocks_mined.mean, hand_total_blocks, delta=150.0)
+        # S(69,584) - S(64,800) = 36,322 CTN of a plan of 505,010 CTN = 7.19%.
+        self.assertAlmostEqual(summary.issued_delta_pct.mean, 7.19, delta=0.25)
+        # The last column is 120 * D / 10 seconds.
+        rows = hs.render_step_checkpoints_table(summary).splitlines()[2:]
+        self.assertEqual(
+            [row.split("|")[-2].strip() for row in rows], ["66.00 s", "93.00 s", "113.25 s", "119.89 s"]
+        )
 
 
 class TestHoppingDynamics(unittest.TestCase):
@@ -335,8 +343,8 @@ class TestHoppingDynamics(unittest.TestCase):
         )
         up_res = hs.simulate_single_run(up_spec, seed=4001)
         down_res = hs.simulate_single_run(down_spec, seed=4001)
-        self.assertGreater(up_res.issued_delta_pqr, 0.0)
-        self.assertLess(down_res.issued_delta_pqr, 0.0)
+        self.assertGreater(up_res.issued_delta_ctn, 0.0)
+        self.assertLess(down_res.issued_delta_ctn, 0.0)
 
         # 2. 1-day 10x visitor (M = 11 for 86,400 s = 0.5 H starting from D = 1.0):
         #    Hand ODE peak at end of day: D_peak = 11 - 10 * 2^(-0.5) = 3.928932.
@@ -436,6 +444,12 @@ class TestHoppingDynamics(unittest.TestCase):
         res = hs.run_scenario(spec, base_seed=8001, num_runs=3)
         self.assertAlmostEqual(res.slow_time_share_pct.mean, 44.15, delta=3.0)
 
+    def test_swing_is_the_highest_over_the_lowest_difficulty(self) -> None:
+        # 8x miners who start at D = 2 raise it to 8, so the swing is 8 / 2 = 4 and a little noise.
+        spec = self._spec(initial_difficulty_mult=Fraction(2), steady_hashrate_mult=Fraction(8))
+        res = hs.run_scenario(spec, base_seed=9101, num_runs=3)
+        self.assertAlmostEqual(res.difficulty_swing_ratio.mean, 4.0, delta=0.5)
+
     def test_steady_miners_collect_the_emission_over_difficulty(self) -> None:
         # A unit of work earns 1 / D. Alone from D = 1, steady miners collect the whole plan. With
         # a 10x group that joins below 5 / 1.05 and leaves above 5, D stays near 4.9 and they
@@ -495,10 +509,10 @@ class TestReportWiring(unittest.TestCase):
     def test_report_prints_each_table_under_its_heading(self) -> None:
         results = {
             name: [hs.run_scenario(replace(row, label=f"{name} row"), 1, 1) for row in rows[:1]]
-            for name, rows in hs.build_full_suite(horizon_days=1).items()
+            for name, rows in hs.build_full_suite(horizon_days=2).items()
         }
         manifest = hs.build_assumptions_manifest(
-            horizon_days=1,
+            horizon_days=2,
             num_runs=1,
             base_seed=1,
             anchor_target=1 << 200,
@@ -524,9 +538,45 @@ class TestReportWiring(unittest.TestCase):
             ],
         )
 
+    def test_shocks_happen_inside_every_accepted_horizon(self) -> None:
+        # One day would put the price jump and the visitor's arrival at the very end of the run.
+        with self.assertRaises(hs.SimInputError):
+            hs.build_full_suite(horizon_days=1)
+        day = 86_400
+        for days in (*range(2, 100), hs.MAX_HORIZON_DAYS):
+            shocks = hs.build_full_suite(horizon_days=days)["shocks_2d"]
+            for row in shocks[:6]:
+                self.assertTrue(0 < row.price_jump_at_secs < days * day, days)
+            for row in shocks[6:]:
+                self.assertEqual(row.visitor_end_secs - row.visitor_start_secs, day, days)
+                self.assertLessEqual(row.visitor_end_secs, days * day)
+        # Two days, the shortest run: a 10x visitor does 10 units of work for the whole second day.
+        visitor = hs.build_full_suite(horizon_days=2)["shocks_2d"][-1]
+        self.assertAlmostEqual(hs.simulate_single_run(visitor, 1).other_work_units, 10.0 * day, places=3)
+
+    def test_hand_excess_is_worked_out_for_the_printed_horizon(self) -> None:
+        # D(2 d) = 10 - 9 / 2 = 5.5, so the excess is 1,440 * log2(5.5) = 3,541.6 blocks, and
+        # S(4,982) - S(1,440) = 3,970,802,897,545 - 1,149,268,025,721 atoms = 28,215 CTN (wave2 section 5). At
+        # 90 days D = 10.0000: 1,440 * log2(10) = 4,783.6 blocks = 36,322 CTN (wave2 section 6.2).
+        for days, expected in (
+            (2, "`+1,440 * log2(5.5000) = +3,541.6` blocks by the hand formula `H / 120 * log2(D(2 d))` (`+28,215 CTN`)"),
+            (90, "`+1,440 * log2(10.0000) = +4,783.6` blocks by the hand formula `H / 120 * log2(D(90 d))` (`+36,322 CTN`)"),
+        ):
+            suite = hs.build_full_suite(horizon_days=days)
+            results = {name: [hs.run_scenario(row, 1, 1) for row in rows[:2]] for name, rows in suite.items()}
+            manifest = hs.build_assumptions_manifest(
+                horizon_days=days,
+                num_runs=1,
+                base_seed=1,
+                anchor_target=1 << 200,
+                parity_difficulty=Fraction(3, 2),
+                join_margin=Fraction(1, 20),
+            )
+            self.assertIn(expected, hs.render_full_markdown_report(manifest, results))
+
     def test_table_columns_hold_the_metric_of_their_header(self) -> None:
         self.assertEqual(hs._spread([1.0, 2.0, 6.0]), hs.MetricSpread(3.0, 1.0, 6.0))
-        run = hs.run_scenario(hs.build_full_suite(horizon_days=1)["main_2d"][0], 1, 1)
+        run = hs.run_scenario(hs.build_full_suite(horizon_days=2)["main_2d"][0], 1, 1)
         made_up = {
             name: hs.MetricSpread(float(i), float(i), float(i))
             for i, name in enumerate(
@@ -536,7 +586,7 @@ class TestReportWiring(unittest.TestCase):
                     "max_wait_secs",
                     "slow_time_share_pct",
                     "difficulty_swing_ratio",
-                    "issued_delta_pqr",
+                    "issued_delta_ctn",
                     "issued_delta_pct",
                     "steady_vs_other_per_work",
                 ),
@@ -547,7 +597,7 @@ class TestReportWiring(unittest.TestCase):
         self.assertEqual(
             row,
             "| 1x switcher, 10 min delay | 1.0 (1.0..1.0) | 2.0 (2.0..2.0) | 3 (3..3) "
-            "| 4.00% (4.00..4.00) | 5.00x (5.00..5.00) | +6 PQR / +7.00% (+7.00..+7.00%) "
+            "| 4.00% (4.00..4.00) | 5.00x (5.00..5.00) | +6 CTN / +7.00% (+7.00..+7.00%) "
             "| 8.000x (8.000..8.000) |",
         )
 
@@ -583,6 +633,7 @@ class TestDeterminismAndInputValidation(unittest.TestCase):
     def test_bad_cli_and_untrusted_config_inputs_fail_cleanly_without_traceback(self) -> None:
         bad_cli_cases = [
             ["--days", "0"],
+            ["--days", "1"],
             ["--days", "-5"],
             ["--days", "3651"],
             ["--days", "abc"],
@@ -666,6 +717,7 @@ class TestDeterminismAndInputValidation(unittest.TestCase):
                 "[1, 2, 3]",
                 '{"days": 10, "days": 20}',
                 '{"days": true}',
+                '{"days": 1}',
                 '{"runs": false}',
                 '{"parity_difficulty": NaN}',
                 '{"parity_difficulty": Infinity}',
