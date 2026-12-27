@@ -705,7 +705,22 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
                 ?.let { throw Broken(5, "a payment was passed on, and after a restart its signature is not on record") }
         }
         // The wallet, or the phone for a payment it built, sends it.
-        tx?.let { if (r.nextInt(3) > 0) { log("  sent: ${w.send(it)}"); saw("sent") } }
+        tx?.let { if (r.nextInt(3) > 0) sent(it) }
+    }
+
+    private fun sent(t: Tx) {
+        val built = model.payments.getValue(t.txid).built
+        val before = t.txid in w.txs
+        val q = LinkedBlockingQueue<JSONObject>()
+        ChainSync.send(t.txid, here) { q.put(it) }
+        val a = q.poll(30, TimeUnit.SECONDS)!!
+        val ok = a.optString("result") == "ok"
+        log("  sent by the phone: $a")
+        must(5, built || (a.optString("code") == "unsent" && (before || t.txid !in w.txs))) { "the phone sends a payment that it did not build" }
+        must(5, w.txs[t.txid]?.first?.full?.contentEquals(t.full) != false) { "the phone sends another transaction than it checked" }
+        // A wallet sends its own. And the owner can take the phone's elsewhere.
+        if (!ok) log("  sent: ${w.send(t)}")
+        saw(if (ok) "sent by the phone" else "sent")
     }
 
     /** The signer's answer to the released payment [txid]; the transaction if the phone passes it on. */

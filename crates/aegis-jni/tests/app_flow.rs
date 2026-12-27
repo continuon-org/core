@@ -2534,6 +2534,58 @@ fn pay_and_sign(app: &mut App, m: &mut Mem, c: &aegis_jni::codec::ChainInput, pa
     (r["txid"].as_str().unwrap().to_owned(), s, funding)
 }
 
+/// §3.5: what the phone sends is the transaction it has just checked, whatever
+/// the screens ask for, and only for a payment it built.
+#[test]
+fn only_the_payment_just_checked_can_be_sent() {
+    let k = |n: u32| k256::Scalar::from(n);
+    let (_, mut m) = enrolled();
+    let mut app = started(&m, 0);
+    app.tick(40 * DAY);
+    let synced = |began: u64| {
+        let mut c = history(NOW, &[], &[]);
+        c.began = Some(("one".into(), began));
+        c
+    };
+    let c = synced(40 * DAY);
+    let (id, signed, _) = pay_and_sign(&mut app, &mut m, &c, 0, 50_000, [k(5), k(6)], NOW);
+    let raw = signed.serialize();
+    let mut wrong = signed.clone();
+    wrong.locktime ^= 1;
+    let sends = |app: &App| app.to_send(&id).ok().map(|(_, t)| t);
+
+    // A wallet built this one, so the wallet sends it.
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    assert_eq!(sends(&app), None);
+    for e in &mut app.extras {
+        e.built = true;
+    }
+    assert_eq!(sends(&app), None, "not checked since");
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    assert_eq!(sends(&app), Some(raw.clone()));
+    assert!(app.to_send(&"00".repeat(32)).is_err(), "another payment");
+    // A result that does not match takes the earlier one back, and so do a
+    // sync that is too old or missing and a save that failed.
+    let old = synced(40 * DAY - 3601);
+    for (what, returned, chain) in [("changed", wrong.serialize(), Some(&c)), ("an old sync", raw.clone(), Some(&old)), ("no sync", raw.clone(), None)] {
+        assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+        assert!(sends(&app).is_some());
+        app.check_signed(&mut m, &id, &returned, chain, NOW);
+        assert_eq!(sends(&app), None, "{what}");
+    }
+    let nonces = std::mem::take(&mut app.signed_nonces);
+    m.fail = true;
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "HOLD");
+    m.fail = false;
+    assert_eq!(sends(&app), None, "a save that failed");
+    app.signed_nonces = nonces;
+    // Nor does one whose coins are spent since, or a restart, keep it.
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    app.state.spent.push(signed.txid());
+    assert_eq!(sends(&app), None);
+    assert_eq!(sends(&started(&m, 40 * DAY)), None);
+}
+
 /// Two payments in one sitting, before any sync shows the first.
 #[test]
 fn a_nonce_repeated_from_a_payment_this_phone_checked_is_withheld() {

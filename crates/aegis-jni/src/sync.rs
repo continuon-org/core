@@ -288,7 +288,8 @@ pub fn sync<L: Link>(
 }
 
 /// Send the signed transaction `raw` to the owner's server over `link` (§3.5).
-/// The caller has checked it (§5.4) and that this phone built the payment.
+/// It comes from [`crate::app::App::to_send`], which has checked it (§5.4) and
+/// that this phone built the payment.
 ///
 /// `{"result": "ok"}` means that the server returned the transaction's own
 /// txid. That is a receipt only: a later sync shows whether a block holds it.

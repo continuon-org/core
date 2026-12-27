@@ -184,6 +184,13 @@ object Aegis {
         return SyncJob(p.getString("plan"), s, if (startOver) null else server.headers())
     }
 
+    /** Get the signed payment [txid] ready, and the server to send it to: null, or why not. */
+    @Synchronized
+    fun prepareSend(txid: String): JSONObject? {
+        val r = if (ready()) JSONObject(Native.appPrepareSend(handle, txid)) else hold(RECOVERY).put("code", "unsent")
+        return r.takeIf { it.optString("result") != "ok" }
+    }
+
     @Synchronized
     fun saveHeaders(b: ByteArray): Boolean = server.putHeaders(b)
 

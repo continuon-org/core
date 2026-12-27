@@ -147,6 +147,10 @@ pub struct App {
     /// settling a loosening on time never counts as an owner write.
     saved: Config,
     saved_bytes: Vec<u8>,
+    /// The last signed payment that [`App::check_signed`] passed and that this
+    /// phone may send ([`App::to_send`]). Not stored: after a restart the
+    /// signer's result is checked again first.
+    sendable: Option<(Txid, Vec<u8>)>,
 }
 
 /// The [`Store`] the state methods commit through.
@@ -506,6 +510,7 @@ impl App {
             backup_text: BbqrDecoder::for_text(),
             saved,
             saved_bytes,
+            sendable: None,
         })
     }
 
@@ -706,7 +711,8 @@ impl App {
     /// checker calls old.
     fn dates(&self, chain: &ChainInput, now: u64) -> bool {
         let at = chain.chain.synced_at;
-        at != 0 && self.sync_age(chain).is_some() && now.checked_sub(at).is_some_and(|a| a <= Need::Date.max_age())
+        let new = |age: Option<u64>| age.is_some_and(|a| a <= Need::Date.max_age());
+        at != 0 && new(self.sync_age(chain)) && new(now.checked_sub(at))
     }
 
     /// [`App::chain`] for what may only be done on a sync from the last hour:
@@ -1759,6 +1765,7 @@ impl App {
     /// with the account's earlier signatures in `chain` (§5.4 step 6),
     /// whatever its age. What was not compared never changes the decision; `history_note` tells the owner.
     pub fn check_signed<S: Sink>(&mut self, sink: &mut S, txid: &str, returned: &[u8], chain: Option<&ChainInput>, now: u64) -> Value {
+        self.sendable = None;
         let txid = match txid_parse(txid) {
             Ok(t) => t,
             Err(e) => return json!({"decision": "HOLD", "findings": [e]}),
@@ -1829,8 +1836,24 @@ impl App {
         r["history_note"] = json!(describe::earlier(c.earlier, old));
         r["history_gap"] = json!(old || c.earlier.is_none_or(|e| e.unverified > 0));
         // The app offers to send only what it built (§3.5).
-        r["built"] = json!(self.extras.iter().any(|e| e.txid == txid && e.built));
+        let built = self.extras.iter().any(|e| e.txid == txid && e.built);
+        r["built"] = json!(built);
+        if built && c.decision == Decision::Matched && chain.is_some_and(|c| self.dates(c, now)) {
+            self.sendable = c.tx.map(|t| (txid, t));
+        }
         r
+    }
+
+    /// The signed payment to send (§3.5), and where from. Only one that this
+    /// phone built and that the last [`App::check_signed`] passed, on a sync
+    /// from the last hour: the screens choose when to send, not what.
+    pub fn to_send(&self, txid: &str) -> R<(crate::sync::Plan, Vec<u8>)> {
+        let txid = txid_parse(txid)?;
+        let live = self.state.approval(&txid).is_some_and(|a| a.status == Status::Released) && !self.state.spent.contains(&txid);
+        match &self.sendable {
+            Some((t, raw)) if *t == txid && live => Ok((self.sync_plan()?, raw.clone())),
+            _ => Err("This payment was not checked on this phone just now. Scan the signer's result again.".into()),
+        }
     }
 
     // ------------------------------------------------------------ Payee book and rules

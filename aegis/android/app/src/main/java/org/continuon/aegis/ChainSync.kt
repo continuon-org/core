@@ -198,19 +198,22 @@ object ChainSync {
         return Result(true, "Synced to block ${r.getLong("tip")}.")
     }
 
-    /** Send the signed transaction [tx] to the owner's server: the answer of
-     * [Native.chainBroadcast]. It takes its turn after a running sync. */
-    fun send(tx: ByteArray, main: Executor, done: (JSONObject) -> Unit) = worker.execute {
+    /** Send the signed payment [txid], as Rust last checked it, to the owner's
+     * server: the answer of [Native.chainBroadcast]. It takes its turn after a
+     * running sync. */
+    fun send(txid: String, main: Executor, done: (JSONObject) -> Unit) = worker.execute {
         busy = true
         var code = "unsent"
         val r = try {
-            val job = Aegis.syncJob(true)
-            val l = ElectrumLink.open(job.server.endpoint) { false }
-            code = "unknown"
-            try {
-                JSONObject(Native.chainBroadcast(job.plan, job.server.json().toString(), tx, l))
-            } finally {
-                l.close()
+            Aegis.prepareSend(txid) ?: run {
+                val server = Aegis.syncJob(true).server
+                val l = ElectrumLink.open(server.endpoint) { false }
+                code = "unknown"
+                try {
+                    JSONObject(Native.chainBroadcast(server.json().toString(), l))
+                } finally {
+                    l.close()
+                }
             }
         } catch (e: Exception) {
             JSONObject().put("result", "error").put("code", code).put("error", e.message ?: e.javaClass.simpleName)
