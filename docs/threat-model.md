@@ -23,6 +23,7 @@
 | `crates/mining-pool` | Pool, its log and audit, local and remote miners | Covered: §4 (P2, P3, P6, P11) |
 | `crates/aegis-check`, `crates/aegis-chain`, `crates/aegis-qr`, `crates/aegis-report`, `crates/aegis-trezor`, `crates/aegis-jni`, `crates/aegis-cli`, `aegis/android` | The Aegis app and command line | Covered: the Aegis model linked at the top |
 | `tools/claim-check` | Tells people and AI agents what backs a claim. A changed copy can give false answers | Covered: §4 (A6, P7) |
+| `tools/packages` | Builds the packages for crates.io and PyPI. A changed one reaches everyone who installs it | Covered: §4 (P7) |
 | `tools/genesis-beacon` | Values of the first block | Covered: §4 (P8) |
 | `.github`, `scripts` | CI gates, review counting, release builds | Covered: §2 to §5 (A6, P7) |
 | `lean`, `verification`, `vectors` | Locked rules, proofs and test vectors | Covered: §3 and §5 (A6) |
