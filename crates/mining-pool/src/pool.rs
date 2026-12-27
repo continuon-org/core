@@ -7,6 +7,7 @@ use crate::journal::Journal;
 use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
 use crate::share::{miner_id, Tail};
 use crate::sign::PoolKey;
+use crate::unsent::Unsent;
 use core_types::codec::{block_id, pow_context, Block, Wire};
 use core_types::Hash32;
 use node::rules::sha3;
@@ -105,7 +106,7 @@ struct State {
     /// Blocks of the chain that were compared with the jobs, as were those below them.
     compared: BTreeSet<(u64, Hash32)>,
     /// Found blocks that the node has not answered for.
-    unsent: Vec<Vec<u8>>,
+    unsent: Unsent,
     /// The last found block that became the node's tip, with its ID and height.
     own: Option<(Arc<[u8]>, Hash32, u64)>,
     /// The number of lines after the last job, and the template that it was made from.
@@ -244,7 +245,7 @@ struct Planned {
 }
 
 impl State {
-    fn new(ledger: Ledger, journal: Journal) -> State {
+    fn new(ledger: Ledger, journal: Journal, unsent: Unsent) -> State {
         let first = ledger.miners().first().copied();
         State {
             ledger,
@@ -253,7 +254,7 @@ impl State {
             parent: [0; 32],
             active: Vec::new(),
             compared: BTreeSet::new(),
-            unsent: Vec::new(),
+            unsent,
             own: None,
             latest: None,
             asked: BTreeMap::new(),
@@ -368,16 +369,28 @@ impl State {
         }
         let judged = self.ledger.judge(job, payee, tail);
         let (header, solved) = judged.map_err(|e| refuse(e.to_string()))?;
+        let block = self.live.get(&job).filter(|_| solved).map(|live| {
+            let mut block = live.block.clone();
+            block.header = header;
+            block.encode()
+        });
+        if let Some(block) = &block {
+            // Before the share. If the pool stops in between, it finds the block in the chain later. The
+            // other way round it would have a share for a block that nobody has.
+            if let Err(e) = self.unsent.save(block) {
+                // It can still go out now.
+                eprintln!("A found block is not on the disk: {e}");
+            }
+            // Also if the log fails next. Nobody else has this block.
+            self.unsent.push(block.clone());
+        }
         let miner = self.payee_known(payee)?;
         self.record(&Entry::Share(job, miner, Hex(*tail)))?;
-        let Some(live) = self.live.get(&job).filter(|_| solved) else {
-            return Ok(None);
-        };
-        let mut block = live.block.clone();
-        // The log is on the disk before the block goes out.
-        self.sync()?;
-        block.header = header;
-        Ok(Some(block.encode()))
+        if block.is_some() {
+            // The lock lasts until the log is on the disk too, so the block goes out after that.
+            self.sync()?;
+        }
+        Ok(block)
     }
 }
 
@@ -391,12 +404,14 @@ impl Pool {
         let mut ledger = Ledger::new(&spec.genesis_id.0, rules);
         std::fs::create_dir_all(directory)?;
         let journal = Journal::open(&directory.join(LOG_NAME), &mut ledger)?;
+        // After the log's lock, so that no other pool is at work on them.
+        let unsent = Unsent::open(directory)?;
         let new = journal.length() == 0;
         let pool = Pool {
             node,
             network: spec.network,
             genesis_id: spec.genesis_id.0,
-            state: Mutex::new(State::new(ledger, journal)),
+            state: Mutex::new(State::new(ledger, journal, unsent)),
             making: Mutex::new(()),
             choosing: Mutex::new(()),
         };
@@ -642,7 +657,9 @@ impl Pool {
             let params = json!({ "block": Hex(block), "prefer": true });
             submitted = call(self.node, "submitblock", params)?;
         }
-        self.state()?.unsent.retain(|unsent| unsent != block);
+        // Such a block can be good later. The next start tries it once more.
+        let judged = !matches!(&*submitted.status, "too_early" | "unknown_parent");
+        self.state()?.unsent.answered(block, judged);
         if submitted.status != "active" {
             eprintln!("A found block is {}.", submitted.status);
             return Ok(submitted.status);
@@ -847,7 +864,6 @@ impl Pool {
                 return Ok((accepted, known));
             }
             let block = state.add_share(job, payee, &tail)?;
-            state.unsent.extend(block.clone());
             (state.ledger.book().shares(), block)
         };
         // If the node does not answer, the next refresh sends the block again.
@@ -977,20 +993,70 @@ impl Service for Pool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::miner::Miner;
+    use devnet::genesis::{genesis_block, GENESIS_ID};
+    use node::spending::Spending;
+    use node::{chain::ChainStore, fs::DirFs, index::MemoryIndex};
+
+    fn serve<S: Service + Send + 'static>(service: Arc<S>) -> SocketAddr {
+        let server = node_rpc::server::Server::bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let at = server.address().unwrap();
+        std::thread::spawn(move || server.serve(service));
+        at
+    }
+
+    /// The disk takes the block, but not the share after it.
+    #[test]
+    fn a_found_block_needs_no_log() {
+        let name = format!("mining-pool-no-log-{}", std::process::id());
+        let place = std::env::temp_dir().join(name);
+        std::fs::create_dir(&place).unwrap();
+        let (fs, index) = (DirFs::open(&place).unwrap(), MemoryIndex::default());
+        let (rules, genesis) = (
+            devnet::rules::regtest(Spending::REAL),
+            genesis_block().unwrap(),
+        );
+        let store = ChainStore::open(fs, 1 << 24, index, rules, GENESIS_ID, &genesis).unwrap();
+        let clock = || 1_798_070_400;
+        let node = node_rpc::service::Node::new("regtest", GENESIS_ID, store, clock);
+        let node = serve(Arc::new(node));
+        let directory = place.join("pool");
+        let pool = Pool::open(&directory, node, Rules::DEFAULT).unwrap();
+
+        let payee = [1; 32];
+        let work = pool.work(&payee).unwrap();
+        let checked = work.check().unwrap();
+        // At level 0, every share is a block.
+        let mut miner = Miner::new(node, payee, 0, [0; 7]);
+        let nonce = miner.search(&checked.header, &checked.target).unwrap();
+        pool.state().unwrap().journal.full = true;
+        assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        let folder = directory.join(crate::unsent::UNSENT_NAME);
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+        let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();
+        assert!(!log.contains("\"share\""));
+
+        // The pool makes no jobs any more, but the block goes out.
+        assert!(pool.refresh().is_err());
+        let info: ChainInfo = call(node, "getchaininfo", json!({})).unwrap();
+        assert_eq!(info.height, 1);
+        std::fs::remove_dir_all(&place).unwrap();
+    }
 
     /// Who reads the log remembers it, so every line in an answer is on the disk.
     #[test]
     fn readers_see_only_what_is_on_the_disk() {
         let name = format!("mining-pool-readers-{}", std::process::id());
-        let path = std::env::temp_dir().join(name);
-        let _ = std::fs::remove_file(&path);
+        let place = std::env::temp_dir().join(name);
+        std::fs::create_dir(&place).unwrap();
+        let path = place.join(LOG_NAME);
         let mut ledger = Ledger::new(&[7; 32], Rules::DEFAULT);
         let journal = Journal::open(&path, &mut ledger).unwrap();
         let pool = Pool {
             node: ([127, 0, 0, 1], 1).into(),
             network: String::new(),
             genesis_id: [7; 32],
-            state: Mutex::new(State::new(ledger, journal)),
+            state: Mutex::new(State::new(ledger, journal, Unsent::open(&place).unwrap())),
             making: Mutex::new(()),
             choosing: Mutex::new(()),
         };
@@ -1017,6 +1083,6 @@ mod tests {
         assert!(state.record(&Entry::Miner(Hex([2; 32]))).is_err());
         drop(state);
         drop(pool);
-        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir_all(&place).unwrap();
     }
 }

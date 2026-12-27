@@ -19,6 +19,7 @@ pub(crate) const TAG_LOG: u8 = 0xf0;
 const TAG_MINER: u8 = 0xf1;
 pub(crate) const TAG_JOB: u8 = 0xf2;
 pub(crate) const TAG_TRANSACTION: u8 = 0xf3;
+pub(crate) const TAG_BLOCK: u8 = 0xf4;
 
 /// The part of a nonce that the miner chooses: bytes 16..32.
 pub type Tail = [u8; 16];
