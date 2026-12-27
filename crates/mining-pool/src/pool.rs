@@ -8,7 +8,7 @@ use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
 use crate::share::{miner_id, Tail};
 use crate::sign::PoolKey;
 use crate::unsent::Unsent;
-use core_types::codec::{block_id, pow_context, Block, Wire};
+use core_types::codec::{block_id, pow_context, Block, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::Hash32;
 use node::rules::sha3;
 use node_rpc::client::{call, CallError};
@@ -323,7 +323,7 @@ impl State {
         let shares = self.ledger.book().shares();
         let paid = match self.first {
             // Before the first share there is nobody to pay but the log's first miner.
-            Some(first) if shares == 0 && reward > 0 => {
+            Some(first) if shares == 0 && reward >= MIN_SPENDABLE_ATOMS => {
                 if self.ledger.miners().is_empty() {
                     self.payee_known(&first)?;
                 }

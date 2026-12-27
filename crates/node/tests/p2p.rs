@@ -643,7 +643,7 @@ fn largest_transaction() {
             min_input_age_blocks: 0,
         };
         let output = TxOut::Spendable(Spendable {
-            amount: Amount::new(1).unwrap(),
+            amount: Amount::new(1_000).unwrap(),
             locking_digest: [2; 32],
         });
         let witness = InputWitness {

@@ -14,6 +14,7 @@ import hashlib
 import sys
 
 MAX_SUPPLY_ATOMS = 2_100_000_000_000_000
+MIN_SPENDABLE_ATOMS = 1_000
 
 # Longest payload of each message type (section 5).
 MAX_PAYLOAD = {
@@ -103,7 +104,7 @@ def output(r):
     tag = r.uint(1)
     need(tag in (0, 1))
     if tag == 0:
-        need(1 <= r.uint(8) <= MAX_SUPPLY_ATOMS)
+        need(MIN_SPENDABLE_ATOMS <= r.uint(8) <= MAX_SUPPLY_ATOMS)
         r.take(32)
     else:
         need(r.uint(8) <= MAX_SUPPLY_ATOMS)

@@ -64,7 +64,7 @@ Reads the bytes of a block. `connect` reads them again with the same functions, 
 | 3.1 | A height-0 coinbase has no outputs and no witness | `codec::{Coinbase}::new`, `codec::{Transaction}::new` | —, — |
 | 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
 | 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 4.1 | Output formats and amounts, no zero-value coin | `codec::{impl Wire for TxOut}::read`, `codec::{Amount}::new`, `codec::{BurnAmount}::new` | —, —, — |
+| 4.1 | Output formats and amounts, no coin below 1,000 atoms | `codec::{impl Wire for TxOut}::read`, `codec::{Amount}::new`, `codec::{BurnAmount}::new` | —, —, — |
 | 4.2 | Transaction, witness and block formats, with every count limit | `codec::{impl Wire for Block}::read`, `codec::{impl Wire for Transaction}::read`, `codec::{impl Wire for BaseTx}::read`, `codec::{impl Wire for InputWitness}::read`, `codec::{impl Wire for BoundedVec<T, LO, HI>}::read`, `codec::{impl Wire for CompactSize}::read` | —, —, —, —, —, — |
 | 4.2 | A coinbase has only `Spendable` outputs | `codec::{Coinbase}::new` | — |
 | 4.2 | No witness for a coinbase, one for each input of a spend | `codec::{Transaction}::new` | — |

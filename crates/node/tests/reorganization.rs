@@ -293,6 +293,10 @@ impl Model {
         };
         let burned = next(random, 2) as u64;
         let half = paid / 2;
+        // Two outputs of at least the smallest coin.
+        if half < MIN_SPENDABLE_ATOMS + burned {
+            return None;
+        }
         let mut outputs = vec![
             output(half, self.owner),
             output(paid - half - burned, self.owner),
@@ -389,7 +393,8 @@ impl Model {
             claim += 1;
             refusal = refusal.or(Some(Refusal::Greedy));
         }
-        let outputs = [1000, 2000, claim - 3000].map(|atoms| output(atoms, self.owner));
+        let outputs =
+            [1_000_000, 2_000_000, claim - 3_000_000].map(|atoms| output(atoms, self.owner));
         let miner = coinbase(height, outputs.to_vec());
         add_outputs(&mut state, &miner, &outputs, height);
 
@@ -444,7 +449,7 @@ impl Model {
 
 #[test]
 fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
-    let mut random = 64;
+    let mut random = 61;
     let mut model = Model::new();
     let (disk_a, disk_b) = (SimDisk::new(Fault::Never), SimDisk::new(Fault::Never));
     let mut memory = model.open(&disk_a, MemoryIndex::default());

@@ -495,15 +495,15 @@ mod tests {
         };
         let id = |tx: &Transaction| txid(&tagged_sha3, tx.base());
         let output = |tx: &Transaction, vout| OutPoint { txid: id(tx), vout };
-        let old = payment(coin(7), OURS, 9);
+        let old = payment(coin(7), OURS, 9_000);
         let BaseTx::Spend(old_spend) = old.base() else {
             panic!()
         };
-        let received = payment(output(&old, 0), THEIRS, 8);
-        let after = payment(output(&received, 0), THEIRS, 7);
-        let change = payment(output(&old, 1), OURS, 6);
-        let same_coin = payment(coin(7), OURS, 5);
-        let other = payment(coin(8), OURS, 4);
+        let received = payment(output(&old, 0), THEIRS, 8_000);
+        let after = payment(output(&received, 0), THEIRS, 7_000);
+        let change = payment(output(&old, 1), OURS, 6_000);
+        let same_coin = payment(coin(7), OURS, 5_000);
+        let other = payment(coin(8), OURS, 4_000);
         let digests = HashSet::from([digest(&OURS)]);
         for (waits, ours) in [
             // What the payee does with the old payment does not count.
@@ -549,7 +549,7 @@ mod tests {
             txid: [n; 32],
             vout: 0,
         };
-        let [before, after] = [1, 2].map(|n| payment(coin(n), OURS, 5));
+        let [before, after] = [1, 2].map(|n| payment(coin(n), OURS, 5_000));
         let texts = [&before, &after].map(|tx| to_hex(&tx.encode()));
         let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
         let node = server.address().unwrap();
@@ -569,7 +569,7 @@ mod tests {
                 prevout: *prevout,
                 min_input_age_blocks: 0,
             };
-            let BaseTx::Spend(mut spend) = payment(coins[0], OURS, 5).base().clone() else {
+            let BaseTx::Spend(mut spend) = payment(coins[0], OURS, 5_000).base().clone() else {
                 panic!()
             };
             spend.inputs = BoundedVec::new(coins.iter().map(input).collect()).unwrap();

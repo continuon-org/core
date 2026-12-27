@@ -7,7 +7,7 @@ use crate::ledger::{Entry as LogEntry, Job, Ledger};
 use crate::pool::LogPage;
 use core_types::asert::expand;
 use core_types::block::expected_n_bits;
-use core_types::codec::{pow_context, Block, BlockHeader, Wire};
+use core_types::codec::{pow_context, Block, BlockHeader, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::emission::subsidy_at_height;
 use core_types::u256::U256;
 use core_types::Hash32;
@@ -355,7 +355,7 @@ fn payments_right(
         return Ok(());
     }
     // Before the first share there is nobody to pay but the first miner.
-    if job.shares == 0 && reward > 0 {
+    if job.shares == 0 && reward >= MIN_SPENDABLE_ATOMS {
         let right = job.paid == [(0, reward)];
         return right
             .then_some(())

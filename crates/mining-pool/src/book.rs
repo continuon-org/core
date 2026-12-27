@@ -5,14 +5,10 @@
 //! other, and all balances together are always 0: nobody, and not the operator, holds the rest.
 
 use crate::share::BLOCK_UNITS;
+use core_types::codec::MIN_SPENDABLE_ATOMS;
 use core_types::Hash32;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-
-/// No block pays less than this to anybody, whatever a pool promises: 0.00001 CTN, the smallest
-/// coin there will be. It costs more than that to spend a coin,
-/// so nobody loses anything.
-pub const LEAST_OUTPUT: u64 = 1_000;
 
 /// A miner's number in the log, in the order of arrival.
 pub type Miner = u32;
@@ -283,11 +279,11 @@ fn in_order(rules: &Rules, claims: &[Claim]) -> (Vec<Claim>, usize) {
 
 /// The outputs of a block that pays `reward`, which is what the claims add up to.
 ///
-/// The outputs always add up to `reward`, and none is below [`LEAST_OUTPUT`]. A block with a
+/// The outputs always add up to `reward`, and none is below [`MIN_SPENDABLE_ATOMS`]. A block with a
 /// smaller reward pays nobody.
 pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> {
     let (order, due) = in_order(rules, claims);
-    if reward < LEAST_OUTPUT || order.is_empty() {
+    if reward < MIN_SPENDABLE_ATOMS || order.is_empty() {
         return Vec::new();
     }
     let (mut claimed, mut room, mut count) = (0u64, 0u64, 0);
@@ -311,7 +307,7 @@ pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> 
         // Without the smallest one, which waits, the others get more. The last one gets it all.
         let smallest = (0..paid.len()).rev().min_by_key(|&at| payments[at].1);
         match smallest {
-            Some(at) if payments[at].1 < LEAST_OUTPUT => paid.remove(at),
+            Some(at) if payments[at].1 < MIN_SPENDABLE_ATOMS => paid.remove(at),
             _ => return payments,
         };
     }

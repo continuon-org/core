@@ -789,8 +789,8 @@ fn the_node_leaves_room_for_the_coinbase() {
     let height = largest["height"].as_u64().unwrap();
     let reward = largest["reward_atoms"].as_u64().unwrap();
     let with = |outputs: u64, extra: u64| {
-        let mut payments = vec![([1; 32], reward + extra - (outputs - 1))];
-        payments.extend((1..outputs).map(|_| ([2; 32], 1)));
+        let mut payments = vec![([1; 32], reward + extra - 1_000 * (outputs - 1))];
+        payments.extend((1..outputs).map(|_| ([2; 32], 1_000)));
         let block = decode(&largest["block"]);
         with_payments(block, height, &NO_LOG, &payments).unwrap()
     };
@@ -1018,7 +1018,7 @@ fn easy_work_does_not_count() {
     // Before the first share, a job may pay anybody.
     let change = |block: Block, height: u64, forged: &Forged| {
         let mark = forged.ledger.mark().unwrap();
-        let paid = [(OPERATOR, subsidy_at_height(height).max(1))];
+        let paid = [(OPERATOR, subsidy_at_height(height).max(1_000))];
         with_payments(block, height, &mark, &paid).unwrap()
     };
     let audit_of = |height: u64, parent: Hash32| {

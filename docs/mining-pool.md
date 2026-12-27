@@ -91,7 +91,7 @@ That limits what a pool can carry. If the advances do not take up what the waiti
 2. Claims of at least 100,000 atoms (0.001 CTN) get outputs. Three of four places go to the largest claims, and every fourth to the one that has waited longest. A miner who has left with a small credit is therefore paid too.
 3. If the chosen claims are less than the reward, the rest is given as advances, in proportion to what each may get. If they are more, each is paid a little less and keeps the difference as credit.
 4. Smaller claims are paid only if too few others are there.
-5. Nobody is paid less than 1,000 atoms (0.00001 CTN), the smallest coin that the chain will allow. If somebody would get less, the smallest payment is left out and waits as credit, and the others share the reward. This is repeated until no payment is too small.
+5. Nobody is paid less than 1,000 atoms (0.00001 CTN), the smallest coin that the chain allows. If somebody would get less, the smallest payment is left out and waits as credit, and the others share the reward. This is repeated until no payment is too small.
 
 Everything is computed in whole atoms and in a fixed order, so everybody who has the log gets the same outputs. With 300 miners and 20 usual places, total credit was about two fifths of one block's reward after 500 blocks `[simulated, one run: crates/mining-pool/tests/book.rs]`.
 

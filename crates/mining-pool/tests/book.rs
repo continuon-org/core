@@ -1,6 +1,7 @@
 //! How rewards are split: small cases by hand, and long random runs of a pool.
 
-use mining_pool::book::{split, Book, Claim, Miner, Rules, LEAST_OUTPUT};
+use core_types::codec::MIN_SPENDABLE_ATOMS;
+use mining_pool::book::{split, Book, Claim, Miner, Rules};
 use mining_pool::share::BLOCK_UNITS;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -160,7 +161,7 @@ fn split_by_hand() {
 /// A coin below 1,000 atoms can never exist, so whoever would get one waits.
 #[test]
 fn nobody_is_paid_less_than_the_smallest_coin() {
-    assert_eq!(LEAST_OUTPUT, 1_000);
+    assert_eq!(MIN_SPENDABLE_ATOMS, 1_000);
     let rules = small(3, 3);
     // A small claim that is needed because the others have no room for advances.
     let two = |small| [claim(0, 100_000, 0), claim(1, small, 0)];
@@ -183,6 +184,32 @@ fn nobody_is_paid_less_than_the_smallest_coin() {
     assert_eq!(split(&rules, &equal, 2_999), [(1, 1_500), (2, 1_499)]);
     let equal = [claim(0, 700, 0), claim(1, 700, 0), claim(2, 700, 0)];
     assert_eq!(split(&rules, &equal, 2_100), [(0, 1_050), (1, 1_050)]);
+    // The smallest payment is not always the last. Miner 2 gets the 500 atoms of advance, so 1,300,
+    // and miner 1 waits with 900.
+    let claims = [claim(0, 10_000, 0), claim(1, 900, 0), claim(2, 800, 500)];
+    assert_eq!(split(&rules, &claims, 12_200), [(0, 10_000), (2, 2_200)]);
+    // Four places. The fourth goes to miner 3, who has waited longest, but would get 744 atoms.
+    // Miner 4 has a larger claim and still doesn't take the place: the others get half of theirs.
+    let rules = Rules {
+        least_payout_atoms: 1_000,
+        ..small(4, 4)
+    };
+    let mut claims = [190_000, 6_000, 4_000, 1_500, 3_900].map(|atoms| claim(0, atoms, 0));
+    for (miner, claim) in claims.iter_mut().enumerate() {
+        claim.miner = miner as Miner;
+    }
+    // A block paid others for the only work, which was by miner 3.
+    let mut book = Book::default();
+    book.add_share(3, 1);
+    book.add_found(&rules, ([1; 32], 1), 1, vec![(9, 1_000)]);
+    let waits = book.claims(&rules, 1, 1, |_| true);
+    let waits = waits.into_iter().find(|c| c.miner == 3).unwrap();
+    claims[3] = waits;
+    (claims[3].atoms, claims[3].advance) = (1_500, 0);
+    assert_eq!(
+        split(&rules, &claims, 100_000),
+        [(0, 95_000), (1, 3_000), (2, 2_000)]
+    );
     // A reward that is no coin itself is not paid.
     assert_eq!(split(&rules, &equal[..1], 1_000), [(0, 1_000)]);
     assert!(split(&rules, &equal[..1], 999).is_empty());
@@ -350,7 +377,7 @@ impl Run {
         self.most_paid = self.most_paid.max(payments.len());
         self.blocks += 1;
         for &(miner, atoms) in &payments {
-            assert!(atoms >= LEAST_OUTPUT);
+            assert!(atoms >= MIN_SPENDABLE_ATOMS);
             *self.paid.entry(miner).or_default() += atoms;
         }
         let place = ([0; 32], self.blocks);

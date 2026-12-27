@@ -1169,14 +1169,14 @@ theorem wtxid_needs_collision :
   injection this with this
   exact absurd (congrArg Subtype.val this) (by decide)
 
-def oneAtom : Amount := ⟨⟨1, by decide⟩, by decide⟩
+def smallestAmount : Amount := ⟨⟨MIN_SPENDABLE_ATOMS, by decide⟩, by decide⟩
 
 def sampleSigned (i : U32) : SignedSpend where
   genesisId := zero32
   spend := ⟨⟨0, by decide⟩, ⟨[⟨⟨zero32, ⟨0, by decide⟩⟩, ⟨0, by decide⟩⟩], by decide⟩,
-    ⟨[.spendable ⟨oneAtom, zero32⟩], by decide⟩⟩
-  spent := ⟨[⟨oneAtom, zero32⟩], rfl⟩
-  totalInputAtoms := ⟨1, by decide⟩
+    ⟨[.spendable ⟨smallestAmount, zero32⟩], by decide⟩⟩
+  spent := ⟨[⟨smallestAmount, zero32⟩], rfl⟩
+  totalInputAtoms := ⟨MIN_SPENDABLE_ATOMS, by decide⟩
   feeAtoms := ⟨0, by decide⟩
   inputIndex := i
   scheme := .sha2_128s
@@ -1268,6 +1268,12 @@ theorem long_burn_fails_limits : ¬ LimitsFor { fieldValues with
     burn := fun a p => a ≤ MAX_SUPPLY_ATOMS ∧ p.length ≤ 81 } := by
   intro h
   exact absurd ((h.2.2.1 0 (List.replicate 81 0)).mp (by decide)).2 (by decide)
+
+/-- Without the smallest coin, only zero would be too small. -/
+theorem no_smallest_coin_fails_limits : ¬ LimitsFor { fieldValues with
+    spendable := fun a d => (1 ≤ a ∧ a ≤ MAX_SUPPLY_ATOMS) ∧ d.length = 32 } := by
+  intro h
+  exact absurd ((h.2.1 999 (List.replicate 32 0)).mp (by decide)).1.1 (by decide)
 
 /-- A transaction without the witness-count rule. -/
 theorem loose_witness_count_fails_limits : ¬ LimitsFor { fieldValues with

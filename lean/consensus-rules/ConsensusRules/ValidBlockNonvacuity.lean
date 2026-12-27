@@ -81,17 +81,17 @@ theorem chain_parts_nonvacuous : ¬ ChainPartsFor fun net blocks =>
     obtain rfl := encode_inj h3.1
     exact absurd (h4 genesis rfl) (by decide +kernel)
 
-/-- A premine of one atom at genesis. -/
+/-- A premine of the smallest coin at genesis. -/
 theorem chain_supply_nonvacuous : ¬ ChainSupplyFor fun net blocks =>
     (validChain net blocks).map fun st =>
-      { st with utxo := (coin 0 0, ⟨payTo keyA (amt 1), 0, false⟩) :: st.utxo } := by
+      { st with utxo := (coin 0 0, ⟨payTo keyA (amt 1000), 0, false⟩) :: st.utxo } := by
   intro h
   obtain ⟨st, h1⟩ := genesis_chain
   have h2 := (h net [genesis] _ (by
     show Option.map _ (validChain net [genesisBytes]) = _
     rw [h1]; rfl)).1
   have h3 : MonetaryInvariants.scheduledSupplyAfter ([genesis].length - 1) = 0 := by decide
-  have h4 : Spend.UtxoEntry.atoms ⟨payTo keyA (amt 1), 0, false⟩ = 1 := by decide +kernel
+  have h4 : Spend.UtxoEntry.atoms ⟨payTo keyA (amt 1000), 0, false⟩ = 1000 := by decide +kernel
   rw [h3] at h2
   simp only [Spend.utxoValue, List.map_cons, List.sum_cons, h4] at h2
   omega
@@ -102,7 +102,7 @@ def copies {α : Type} {lo hi : Nat} (n : Nat) (a : α) (h : lo ≤ n ∧ n ≤ 
 
 /-- A `Spend` with 265 inputs. -/
 def spend265 : Transaction :=
-  ⟨.spend ⟨toU64 0, copies 265 (input (coin 0 0)) (by decide), ⟨[pay keyA (amt 1)], by decide⟩⟩,
+  ⟨.spend ⟨toU64 0, copies 265 (input (coin 0 0)) (by decide), ⟨[pay keyA (amt 1000)], by decide⟩⟩,
     copies 265 ⟨.sha2_128s, fill32 0, ⟨List.replicate SIGNATURE_BYTES 0, List.length_replicate⟩⟩
       (by decide),
     by simp only [witnessCountOk, copies, List.length_replicate, beq_self_eq_true]⟩

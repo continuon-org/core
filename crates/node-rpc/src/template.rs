@@ -4,6 +4,7 @@ use core_types::block::expected_n_bits;
 use core_types::codec::{
     tx_merkle_root, txid, witness_commitment_root, wtxid, Amount, BaseTx, Block, BlockHeader,
     BoundedVec, CodecError, Coinbase, NBits, Spendable, Timestamp, Transaction, TxOut,
+    MIN_SPENDABLE_ATOMS,
 };
 use core_types::emission::subsidy_at_height;
 use core_types::timestamps::template_timestamp;
@@ -11,10 +12,10 @@ use core_types::Hash32;
 use node::chain::Ancestors;
 use node::rules::sha3;
 
-/// The coinbase that pays `atoms` to `payee`, or nothing if `atoms` is 0.
+/// The coinbase that pays `atoms` to `payee`, or nothing if that is less than the smallest coin.
 fn coinbase(height: u64, atoms: u64, payee: &Hash32) -> Result<Transaction, CodecError> {
     let mut outputs = Vec::new();
-    if atoms > 0 {
+    if atoms >= MIN_SPENDABLE_ATOMS {
         outputs.push(TxOut::Spendable(Spendable {
             amount: Amount::new(atoms)?,
             locking_digest: *payee,
@@ -83,7 +84,10 @@ mod tests {
 
     #[test]
     fn a_coinbase_without_a_reward_has_no_output() {
-        let empty = coinbase(1, 0, &[1; 32]).unwrap();
-        assert!(matches!(empty.base(), BaseTx::Coinbase(c) if c.outputs().is_empty()));
+        // Less than the smallest coin cannot be paid either.
+        for (atoms, outputs) in [(0, 0), (999, 0), (1_000, 1)] {
+            let tx = coinbase(1, atoms, &[1; 32]).unwrap();
+            assert!(matches!(tx.base(), BaseTx::Coinbase(c) if c.outputs().len() == outputs));
+        }
     }
 }

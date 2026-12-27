@@ -9,14 +9,14 @@ Written directly from the specification text before inspecting `lean/wire-codec/
 1. **Canonical Encoders & Strict Decoders (`codec_check.py`):**
    - Shortest-form Bitcoin-style `compactSize` (`u64`) rejecting non-minimal 3-, 5-, and 9-byte forms.
    - `BlockHeader` (`144 B`, `version == 1`, `timestamp <= 2^40`, `canonicalNBits(n_bits)` with `1 <= exp <= 32`, non-zero 23-bit signed-clean mantissa, round-trip `compress(expand(n_bits)) == n_bits`, and `expand(n_bits) <= 2^252`).
-   - `TxOut` (`0x00 Spendable` `41 B` with `1..=MAX_SUPPLY_ATOMS`; `0x01 BurnData` `10..=90 B` with `0..=MAX_SUPPLY_ATOMS` and `VecBounded<80, u8>`).
+   - `TxOut` (`0x00 Spendable` `41 B` with `1_000..=MAX_SUPPLY_ATOMS`; `0x01 BurnData` `10..=90 B` with `0..=MAX_SUPPLY_ATOMS` and `VecBounded<80, u8>`).
    - `TxIn` (`40 B`), `BaseTx` (`0x00 Coinbase` with `miner_tag <= 100 B`, `outputs <= 1,024`, all `Spendable`, and `block_height == 0 => outputs.isEmpty`; `0x01 Spend` with `tx_version == 1` and `1..=1,024` inputs and outputs).
    - `InputWitness` (`0x00 SingleSig`, `scheme_id in {0x01, 0x02}`, `32 B` public key, `7,856 B` signature = `7,890 B`), `TxWitness` (`0..=1,024`), `Transaction` (`Coinbase => 0` witnesses, `Spend => inputs.len()` witnesses), and `Block` (`1..=4,096` transactions).
    - `SighashPreimage` (`228 B`, `0x20`-prefixed, `tx_version == 1`, `scheme_id in {0x01, 0x02}`, `spend_branch_tag == 0x00`, `witness_form == 0x00`) and all five `u32le`-count-prefixed sub-digests (`0x21..0x25`).
    - All domain-separated `SHA3-256` identifiers (`0x00..0x04` Merkle tree and root wrappers, `0x06` `block_id`, `0x07` and `0x08` `pow_hash` outer stage and context, `0x10` `txid`, `0x11` `witness_hash`, `0x12` `wtxid`, `0x20..0x25` sighash and sub-digests, `0x30` `locking_digest`), plus a clean-room unkeyed 32-byte `BLAKE3` implementation for `pow_hash` tested against all 35 official BLAKE3 designer vectors in `crates/crypto-diff/tests/fixtures/blake3_official.rs`.
 
-2. **Full Vector & Spec `[computed]` Replay (335 checks, one line per value):**
-   - Replays every row of [`vectors/codec_vectors.json`](../../vectors/codec_vectors.json): `compact_size` (12), `valid` (26, including truncation and trailing-byte refusal), `boundary` (70), `byte_sweep` (58 ranges = 162,048 single-byte mutations across all 633 byte positions of `header`, `spendable`, `burn`, `coinbase`, `spend`, and `sighash`), `blocks` (6), `roots` (6), `signed` (2), `locks` (2), `pow` (2), and `hashes` (123).
+2. **Full Vector & Spec `[computed]` Replay (339 checks, one line per value):**
+   - Replays every row of [`vectors/codec_vectors.json`](../../vectors/codec_vectors.json): `compact_size` (12), `valid` (26, including truncation and trailing-byte refusal), `boundary` (73), `byte_sweep` (59 ranges = 162,048 single-byte mutations across all 633 byte positions of `header`, `spendable`, `burn`, `coinbase`, `spend`, and `sighash`), `blocks` (6), `roots` (6), `signed` (2), `locks` (2), `pow` (2), and `hashes` (123).
    - Independently builds and verifies every `[computed]` value in sections 4 and 8 of `wave2-tier1-consensus.md`: `S-1` burn output bytes, totals, five sub-digests, and signature message `M`; block-weight boundary fixtures `W-1`, `W-2`, `W-3`, the 4,050-output minimum weight, and the 264-input `SingleSig` byte/weight bound; and genesis fixtures `G-0`, `G-1`, `G-2`, plus the `btc_hash_be` ascending/descending byte-order sensitivity prefixes (`03cf930c` vs. `54ad0026`).
 
 ## Usage

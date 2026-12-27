@@ -463,7 +463,7 @@ impl Sim {
         if self.random.below(2) == 0 {
             if let Some(n) = self.random.pick(&(0..forgers.len()).collect::<Vec<_>>()) {
                 let header = Block::decode(block).unwrap().header;
-                let other = forge(header.prev_hash, 1, START, 1, vec![]);
+                let other = forge(header.prev_hash, 1, START, 1_000, vec![]);
                 let body = Block {
                     header: header.clone(),
                     txs: other.txs,
@@ -545,7 +545,7 @@ impl Sim {
         let time = tip.unwrap().timestamp;
         let mut shown = Vec::new();
         for n in 1..=PHANTOMS {
-            let block = forge(id, height + n, time + n, 1, vec![]);
+            let block = forge(id, height + n, time + n, 1_000, vec![]);
             id = core_types::codec::block_id(&sha3, &block.header);
             shown.push((block.header, None));
         }
