@@ -1313,7 +1313,7 @@ fn a_turn_is_not_blocked() {
     let limits = Limits {
         per_address: 1,
         strangers_burst: 1,
-        strangers_per_10_s: 20,
+        strangers_per_10_s: 320,
         ..Limits::DEFAULT
     };
     let net = network("blocked", Limits::DEFAULT);
@@ -1334,7 +1334,7 @@ fn a_turn_is_not_blocked() {
     let local: IpAddr = [127, 0, 0, 1].into();
     let first = connect(local);
     let start = Instant::now();
-    // Each answer counts as 1 KiB at least, and 2 KiB a second are for strangers.
+    // Each answer counts as 16 KiB at least, and 32 KiB a second are for strangers.
     for _ in 0..8 {
         ask(&first, &Ask::Log { from: 0 });
         let answer = reply(&first);
@@ -1450,6 +1450,7 @@ fn nothing_is_asked_for_twice() {
     let asked = Arc::new(Mutex::new(Vec::new()));
     let old = Mutex::new(BTreeSet::new());
     let (first, count) = (AtomicUsize::new(usize::MAX), asked.clone());
+    let slow = AtomicUsize::new(0);
     let change = move |from_miner: bool, mut message: Value| {
         let kind = message.as_object().unwrap().keys().next().unwrap().clone();
         let body = &mut message[kind.as_str()];
@@ -1459,8 +1460,11 @@ fn nothing_is_asked_for_twice() {
         if from_miner || kind != "transaction" {
             return vec![message];
         }
-        // As many seconds in all as the log is not asked for again, and some more.
-        std::thread::sleep(SECOND * 4 / 5);
+        // The first question for the log waits behind seven of these, for longer than the 20 seconds
+        // after which it would be asked again.
+        if slow.fetch_add(1, Ordering::SeqCst) < 7 {
+            std::thread::sleep(SECOND * 16 / 5);
+        }
         let (job, index) = (
             body["job"].as_u64().unwrap(),
             body["index"].as_u64().unwrap(),
@@ -1499,7 +1503,14 @@ fn transactions_come_from_the_own_node() {
     let net = network("own", Limits::DEFAULT);
     fill(net.node);
     let nobody = listen().0.local_addr().unwrap();
-    for (name, node, asks) in [("with", net.node, false), ("without", nobody, true)] {
+    // It takes the connection and says nothing.
+    let (_stuck, silent) = listen();
+    let nodes = [
+        ("with", net.node, false),
+        ("without", nobody, true),
+        ("stuck", silent, true),
+    ];
+    for (name, node, asks) in nodes {
         let asked = Arc::new(AtomicUsize::new(0));
         let count = asked.clone();
         let change = move |from_miner: bool, message: Value| {
@@ -1514,8 +1525,10 @@ fn transactions_come_from_the_own_node() {
         proxy.start().unwrap();
         let at = serve(proxy);
         let mut miner = net.miner(at, [1; 32]);
+        let start = Instant::now();
         // The job is whole: the miner's node checks its block.
         miner.step().unwrap();
+        assert!(start.elapsed() < 20 * SECOND);
         assert_eq!(asked.load(Ordering::SeqCst) > 0, asks);
     }
 }

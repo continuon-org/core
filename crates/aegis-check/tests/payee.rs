@@ -124,6 +124,13 @@ fn a_name_holds_nothing_hidden_and_no_line_break() {
         '\u{e000}',
         '\u{e0041}',
         '\u{e0100}',
+        // Letters that draw a bar or a colon, small capitals, old Arabic forms.
+        '\u{1c0}',
+        '\u{1c3}',
+        '\u{2d0}',
+        '\u{1d04}',
+        '\u{1dbf}',
+        '\u{fe8d}',
         ':',
         '：',
         'Ａ',
@@ -169,6 +176,12 @@ fn a_name_holds_nothing_hidden_and_no_line_break() {
     );
     assert_eq!(
         PayeeName::read(&"é".repeat(MAX_NAME + 1)),
+        Err(NameError::TooLong)
+    );
+    // The number of §4.2, and a letter under a heap of accents.
+    assert_eq!(MAX_NAME, 40);
+    assert_eq!(
+        PayeeName::read(&format!("e{}", "\u{301}".repeat(200))),
         Err(NameError::TooLong)
     );
 }
@@ -268,6 +281,77 @@ fn a_line_of_the_summary_is_no_name() {
     ] {
         assert!(PayeeName::read(n).is_err(), "{n}");
     }
+}
+
+/// Every letter the check knows from another script, beside its twin.
+#[test]
+fn each_letter_with_a_twin_is_known() {
+    for (latin, twins) in [
+        ('l', "i1I\u{131}\u{456}\u{406}\u{3b9}\u{399}\u{4cf}\u{4c0}"),
+        ('o', "0\u{43e}\u{41e}\u{3bf}\u{39f}"),
+        ('a', "\u{430}\u{410}\u{3b1}\u{391}\u{251}"),
+        ('b', "\u{432}\u{412}\u{3b2}\u{392}"),
+        ('c', "\u{441}\u{421}\u{3f2}\u{3f9}"),
+        ('d', "\u{501}\u{500}"),
+        ('e', "\u{435}\u{415}\u{3b5}\u{395}"),
+        ('g', "\u{50d}\u{50c}\u{261}"),
+        ('h', "\u{43d}\u{41d}\u{4bb}\u{4ba}\u{3b7}\u{397}"),
+        ('j', "\u{458}\u{408}\u{3f3}\u{37f}"),
+        ('k', "\u{43a}\u{41a}\u{3ba}\u{39a}"),
+        ('m', "\u{43c}\u{41c}\u{3bc}\u{39c}\u{b5}"),
+        ('n', "\u{39d}"),
+        ('p', "\u{440}\u{420}\u{3c1}\u{3a1}"),
+        ('q', "\u{51b}\u{51a}"),
+        ('s', "\u{455}\u{405}"),
+        ('t', "\u{442}\u{422}\u{3c4}\u{3a4}"),
+        ('v', "\u{3bd}\u{475}\u{474}"),
+        ('w', "\u{51d}\u{51c}"),
+        ('x', "\u{445}\u{425}\u{3c7}\u{3a7}"),
+        ('y', "\u{443}\u{423}\u{3c5}\u{3a5}\u{4af}\u{4ae}"),
+        ('z', "\u{3b6}\u{396}"),
+    ] {
+        for twin in twins.chars() {
+            let (a, b) = (format!("Bo{latin}t"), format!("Bo{twin}t"));
+            assert!(PayeeName::read(&a).unwrap().looks_like(&b), "{a} {b}");
+            assert!(PayeeName::read(&b).unwrap().looks_like(&a), "{b} {a}");
+        }
+    }
+}
+
+#[test]
+fn each_word_of_the_app_is_refused() {
+    for name in [
+        "Change",
+        "Fee",
+        "Total",
+        "Total leaving the wallet",
+        "Network",
+        "Inputs",
+        "Unknown",
+        "Aegis",
+        "No address",
+        "Pay yourself",
+        "In your wallet",
+        "An unknown recipient",
+        "My receive address",
+        "Change address 5",
+    ] {
+        assert_eq!(PayeeName::read(name), Err(NameError::Label), "{name}");
+    }
+    for name in ["Exchange address", "Network Rail", "Feest", "Hawai\u{2bb}i"] {
+        assert!(PayeeName::read(name).is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn a_long_old_name_is_cut() {
+    for old in ["a".repeat(800), "\n".repeat(800)] {
+        let s = shown(&old);
+        assert!(s.starts_with("Payee \"") && s.ends_with("…\""), "{s}");
+        assert!(s.chars().count() < 100, "{s}");
+    }
+    let old = "a".repeat(MAX_NAME + 1);
+    assert_eq!(shown(&old), format!("Payee \"{old}\""));
 }
 
 #[test]

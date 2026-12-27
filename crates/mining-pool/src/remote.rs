@@ -222,6 +222,11 @@ impl Line {
 /// Units of the largest answer, a page of the log.
 const LARGEST: u64 = 2 * PART as u64 / 1_024 * FINE;
 
+/// Units that a turn counts at least. A turn is work for the pool's computer, whatever the answer has, so
+/// many questions for one byte would hold the others up without filling the line. The parts of a full
+/// block are mostly larger than this.
+const LEAST_TURN: u64 = 16;
+
 /// What the sites had is counted in such parts of a unit.
 const FINE: u64 = 1_024;
 
@@ -675,10 +680,11 @@ impl Seat {
             return;
         }
         let from = Payer::of(self.ip);
+        let turn = units(bytes).max(LEAST_TURN);
         let mut strangers = lock(&self.remote.strangers);
         strangers.join(from);
         loop {
-            let wait = match strangers.take(from, units(bytes), self.remote.now()) {
+            let wait = match strangers.take(from, turn, self.remote.now()) {
                 Ok(()) => break,
                 Err(wait) => wait.unwrap_or(LOOK).min(LOOK),
             };
@@ -896,8 +902,9 @@ mod tests {
                     strangers.leave(gone);
                 }
             }
-            // An eleventh of what is sent is 118 turns of 17 units, or 8,900. Allow a tenth less.
-            assert!(its >= if units == 1 { 106 } else { 8_000 }, "{its}");
+            // An eleventh of what is sent is 118 turns of 17 units, or 8,900. Allow a tenth less or more.
+            let part = if units == 1 { 106..=130 } else { 8_000..=9_800 };
+            assert!(part.contains(&its), "{its}");
             assert!(last > 19_000);
             assert!(strangers.sites.had.len() < 2_000);
         }
