@@ -380,8 +380,10 @@ class Scanners(unittest.TestCase):
 
     def test_every_file_that_cargo_read_is_the_apps(self):
         top = f"{gate.ROOT}/crates/aegis-jni"
-        self.assertEqual(gate.compiled_elsewhere(f"/t/libaegis_jni.so: {top}/src/lib.rs {top}/build.rs {top}/src/a\\ b.rs\n"), [])
-        for other in ("docs/x.rs", "docs/x.s", "crates/aegis-jni/src/x.inc", "crates/aegis-jni/tests/x.rs", "../x.rs"):
+        ours = {f"crates/aegis-jni/src/{n}" for n in ("lib.rs", "a b.rs")} | {"aegis/android/app/src/main/java/A.java"}
+        self.enterContext(mock.patch.object(gate, "app_sources", lambda: ours))
+        self.assertEqual(gate.compiled_elsewhere(f"/t/libaegis_jni.so: {top}/src/lib.rs {top}/src/a\\ b.rs\n"), [])
+        for other in ("aegis/android/app/src/main/java/A.java", "crates/aegis-jni/src/gone.rs", "docs/x.rs", "docs/x.s", "crates/aegis-jni/src/x.inc", "crates/aegis-jni/tests/x.rs", "../x.rs"):
             self.assertEqual(len(gate.compiled_elsewhere(f"/t/x.so: {top}/src/lib.rs {top}/src/../../../{other}\n")), 1, other)
         with self.assertRaises(gate.Bad):
             gate.compiled_elsewhere("/t/x.so: \n")
@@ -414,16 +416,23 @@ class Scanners(unittest.TestCase):
                              (f"aegis/android/app/src/release/{java}", True), (f"aegis/android/app/src/debug/{java}", False)):
             self.assertEqual(gate.in_app(path), inside, path)
 
+    def test_the_build_itself_refuses_what_cargo_does_not_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "x.d").write_text(f"/t/x.so: {gate.ROOT}/crates/aegis-jni/src/lib.rs\n")
+            self.assertEqual(quietly(gate.main, "sources", f"{tmp}/x.d")[0], 0)
+            with mock.patch.object(gate, "app_sources", side_effect=gate.Bad("assembly")):
+                self.assertEqual(quietly(gate.main, "sources", f"{tmp}/x.d")[0], 1)
+
     def test_what_cargo_does_not_list_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             (root / "crates/a/src").mkdir(parents=True)
             code = root / "crates/a/src/lib.rs"
             self.enterContext(mock.patch.multiple(gate, ROOT=root, own_crates=lambda: {"crates/a"}, app_code=lambda: re.compile("crates/a/.*")))
-            code.write_text("fn a() {} // WASM, asm_x")
+            code.write_text("fn a(link: &str) {} // WASM, asm_x, a link")
             self.assertEqual(gate.app_sources(), {"crates/a/src/lib.rs"})
             for text in ('core::arch::global_asm!(".include \\"docs/x.s\\"");', 'use core::arch::global_asm as g; g!(".incbin \\"docs/x\\"");',
-                         "std::arch::asm!()", "core::arch::naked_asm!()"):
+                         "std::arch::asm!()", "core::arch::naked_asm!()", '#[link(name = "../docs/x.a", kind = "static", modifiers = "+verbatim")]'):
                 code.write_text(text)
                 with self.assertRaises(gate.Bad, msg=text):
                     gate.app_sources()
@@ -441,14 +450,16 @@ class Scanners(unittest.TestCase):
                                ("o", f'[dependencies]\nx = {{path = "../../{root.name}-out"}}'), ("g", '[dependencies]\nx = {path = "../gone"}'),
                                ("l", '[lib]\npath = "impl/lib.rs"'), ("m", '[lib]\npath = "src/../impl/lib.rs"'), ("s", '[package]\nbuild = "codegen.rs"'),
                                ("u", '[build_dependencies]\nb = {path = "../b"}'), ("i", '[lib]\npath = "src/implementation.in"'),
-                               ("p", "[lib]\nproc-macro = true"), ("q", "[lib]\nproc_macro = true"), ("r", "")):
+                               ("p", "[lib]\nproc-macro = true"), ("q", "[lib]\nproc_macro = true"), ("r", ""),
+                               ("v", '[lib]\ncrate-type = ["proc-macro"]'), ("x", '[lib]\ncrate_type = ["proc-macro"]'),
+                               ("y", '[project]\nbuild = "src/codegen.rs"')):
                 (root / name).mkdir()
                 if name in "rs":  # links an object file, which cargo does not list
                     (root / name / "build.rs").write_text('fn main() { println!("cargo:rustc-link-arg=docs/x.o"); }')
                 (root / name / "Cargo.toml").write_text(text)
             with mock.patch.object(gate, "ROOT", root):
                 self.assertEqual(gate.own_crates("a"), {"a", "b", "c", "d"})
-                for bad in "wlmsoguipqr":
+                for bad in "wlmsoguipqrvxy":
                     with self.assertRaises(gate.Bad, msg=bad):
                         gate.own_crates(bad)
                 for table in ("patch.crates-io", "replace"):
@@ -544,7 +555,7 @@ class Scanners(unittest.TestCase):
                     (t / "scan").write_text(json.dumps({"results": [{"packages": [package("k", "1.0.0", "crates.io", *flaws), package("g:t", "1", "Maven", "GHSA-1", "GHSA-2")]}]}))
                     self.assertEqual(quietly(gate.main, *args)[0], code)
                     r = json.loads((t / "out/r.json").read_text())
-                    self.assertEqual(r["passed"], code == 0)
+                    self.assertEqual((r["passed"], r["scanned"]), (code == 0, datetime.datetime.now(datetime.timezone.utc).date().isoformat()))
                     # A flaw in a build tool never fails the check, decided or not.
                     self.assertEqual({k: list(v) for k, v in r["build_tools"].items()}, {"open": ["GHSA-2 g:t:1"], "accepted": ["GHSA-1 g:t:1"]})
                 table.write_text(json.dumps({"osv": {}, "build_tools": {"GHSA-1 g:t:1": {"reason": "why", "until": "2026-01-01"}}}))
@@ -689,6 +700,9 @@ class Report(unittest.TestCase):
         for name in gate.CHECKS:
             self.assertRegex(text, rf"results/{name}\.json" if name != "build" else r"mv candidate/build\.json results/")
         self.assertIn('"$GITHUB_SHA" "$GITHUB_REF" out', text)
+        # A later job of a repeated run could otherwise get the file of an earlier attempt.
+        uploads = [x for x in re.findall(r"uses: actions/upload-artifact@.*?(?=\n      - |\n\n)", text, re.S) if re.search("name: gate-(result|candidate|codeql)", x)]
+        self.assertEqual([len(uploads), sum("overwrite: true" in x for x in uploads)], [7, 7])
         # Only the jobs without repository code may write anything. A workflow that is called gets no more than its caller
         # allows, and gives each of its own jobs less.
         head, attest = text.split("\n  attest:\n")

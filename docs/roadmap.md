@@ -78,7 +78,7 @@ These items come from the [study of other chains on 2026-12-23](./comparative-ch
 
 ### T13: rules for agent mining
 
-Adapted from the maintainer's notes of 2026-12-26. None is built.
+Adapted from the maintainer's notes of 2026-12-26. A [first version](../crates/mine/SKILL.md) works on the local test network: the owner's permission, limits on hours and average power, the checks for clouds, CI and sandboxes, and `pause`, `resume` and `stop`. It starts the [graphics card miner](./gpu-miner.md), but the two have not run together on a card yet. The rest waits for that and the public testnet: giving way to the owner's other work, measured power, the MCP server, mining elsewhere, and the public page.
 
 - **Own hardware first.** The main case is an agent that runs on its owner's machine, whose graphics card is idle between other work. Idle does not mean free: the program shows the power it uses and what that costs at the owner's electricity price.
 - **Visible, never hidden.** The owner approves the first start, sees that it runs and can stop it with one command. It never starts by itself after installation. [AVG's guideline](https://support.avg.com/SupportArticleView?l=en&urlname=avg-threat-lab-cryptomining-behavior-guideline) asks for much the same. This matters because [real mining malware](https://www.microsoft.com/en-us/security/blog/2026/05/26/poisoned-search-results-gpu-mining-cryptojacking-campaign-abusing-screenconnect-microsoft-net-utilities) also mines only when nobody is looking.

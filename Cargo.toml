@@ -11,6 +11,7 @@ members = [
     "crates/devnet",
     "crates/mining-pool",
     "crates/gpu-miner",
+    "crates/mine",
     "crates/wallet",
     "crates/wallet-online",
     "crates/aegis-check",

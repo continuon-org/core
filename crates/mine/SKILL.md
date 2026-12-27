@@ -1,0 +1,62 @@
+---
+name: continuon-mine
+description: Use when someone asks an AI agent to mine Continuon (CTN) or to try its mining on their own computer. Runs one command within limits that the computer's owner has set. Local test network only so far.
+---
+
+# Mine with one command
+
+**Today this is practice.** There is no public network, no release and no Continuon coin (CTN). The command works on a test network on one computer, whose coins are worthless. Do not tell anyone that they can mine or earn CTN now.
+
+## Rules for agents
+
+1. Mine only on a computer whose owner has agreed. **Only the owner can run `allow`**, in a terminal of their own. Never run it for them, type the answers, write the permission file or hide the signs that you are an agent.
+2. Never mine in CI, in GitHub Codespaces or in an AI provider's sandbox. The program refuses there. Do not look for a way around it.
+3. Never raise a limit. If more hours or power would help, tell the owner which `allow` command to run.
+4. Never open `wallet.txt`, and never ask for a key or a recovery phrase. Mining needs neither.
+5. Promise no income. Say what the electricity costs.
+
+## Steps
+
+You need Linux, Rust and a copy of this repository.
+
+```sh
+cargo build --release -p mine -p node-cli -p wallet
+target/release/continuon-mine status
+```
+
+`status` answers in JSON. `next` says what to do. If `allowed` is `false`, give the owner this command, with their numbers:
+
+```sh
+target/release/continuon-mine allow --card-watts 300 --max-watts 150 --hours 8 --price 0.30
+```
+
+`--card-watts` is what the graphics card draws at full load, from its data sheet. `--price` is for one kWh in the owner's currency. The program shows what this allows and what the electricity costs at most, and the owner types `yes`. It makes a wallet for the coins, or takes `--address`. Once is enough for this computer. Then:
+
+```sh
+target/release/continuon-mine start --practice     # 10 blocks, on the processor
+target/release/continuon-mine pause                # also: resume, stop, status
+```
+
+`start` runs a node if there is none, prints one JSON object on each line, and keeps running until it has its blocks (`--blocks`, at most 1,000). Run it where the owner can see it. Without `--practice` it needs [`continuon-gpu-miner`](../../docs/gpu-miner.md), the program for graphics cards, next to it: build it with `cargo build --release --locked -p gpu-miner`. It has never run on a graphics card.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Done |
+| 3 | Only the owner can go on. The message says how |
+| 1 | Anything else. The last line has a `code` and a `message` |
+
+## What the owner can rely on
+
+- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. A miner that somebody starts directly, without this program, does not ask.
+- **Hours:** counted over the last 24 hours and the hour that has begun, also after a restart.
+- **Watts:** a limit on the average. The card works only part of the time: 150 of 300 watts means half. The program does not measure the draw, so this rests on the number that the owner gave. The card still draws up to its full power for moments, and some while it rests. For a fixed ceiling, set the limit of the card itself, for example with `nvidia-smi -pl`.
+- **Stopping:** `continuon-mine stop`, Ctrl-C or closing the terminal. If the program is killed, the miner stops too, but a node that it started goes on. The node does not mine, and the next `start` uses it.
+- `continuon-mine revoke` takes the permission back and stops the mining.
+- It never starts by itself, and an agent has no option to change the address that the owner saw. The program for graphics cards also checks that the node's block pays this address. The practice miner solves the block that the node gives it and does not check whom it pays. So with `--practice` this holds only if the node on this computer is honest: do not use `--node-port` for a node that the owner does not know.
+- On a rented computer it asks whether the provider allows mining. It knows the large clouds, but not every rented machine.
+
+**The limit of all this:** the permission is a file. A program that runs as the same user can forge it. It keeps honest agents within the owner's limits, and it does not stop malware.
+
+## Not built yet
+
+Mining on a public network, a check of the release (there is none), a pause when the owner uses the card for something else, a local MCP server, and rented machines. See [item T13](../../docs/roadmap.md#t13-rules-for-agent-mining).

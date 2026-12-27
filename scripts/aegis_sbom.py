@@ -74,8 +74,13 @@ def maven(metadata: str, shipped: set[str]) -> list[dict]:
         # The code, or for an entry without code the description that Gradle read.
         # Some code has more in its name, such as aapt2-<version>-linux.jar.
         code = [f for f in sorted(files, key=len) if f.endswith((".jar", ".aar"))]
-        main = next((files[f] for f in (*code, f"{name}-{version}.pom", f"{name}-{version}.module") if f in files), "")
-        entry = component("library", name, version, "required" if key in shipped else "excluded", f"pkg:maven/{group}/{name}@{version}", main, group)
+        file = next((f for f in (*code, f"{name}-{version}.pom", f"{name}-{version}.module") if f in files), "")
+        main = files.get(file, "")
+        # The address means the plain jar unless it says otherwise.
+        plain, end = file.rpartition(".")[::2]
+        about = [("classifier", plain.removeprefix(f"{name}-{version}").lstrip("-")), ("type", end if end != "jar" else "")]
+        suffix = "&".join(f"{k}={v}" for k, v in about if v)
+        entry = component("library", name, version, "required" if key in shipped else "excluded", f"pkg:maven/{group}/{name}@{version}" + (suffix and f"?{suffix}"), main, group)
         if key in shipped and not main:
             raise SystemExit(f"verification-metadata.xml has no hash for {key}")
         out.append(entry)

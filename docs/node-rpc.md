@@ -164,7 +164,7 @@ target/release/continuon-devnet mine rctn1... 1              # puts the payment 
 target/release/continuon-devnet call getchaininfo
 ```
 
-The [wallet formats](./wallet-format.md#7-a-wallet-with-a-node) describe the wallet's commands.
+[`continuon-mine`](../crates/mine/SKILL.md) does the first steps with one command, once the owner of the computer has allowed it. The [wallet formats](./wallet-format.md#7-a-wallet-with-a-node) describe the wallet's commands.
 
 `continuon-devnet rehearse <answer> <directory>` runs the same node on the genesis block of a rehearsed launch. The answer is what the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node) prints when a launch is ready. The node derives the block itself and stops if it does not have the ID in the answer. Give the wallet that ID.
 
