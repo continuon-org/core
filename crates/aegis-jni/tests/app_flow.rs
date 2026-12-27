@@ -2639,6 +2639,10 @@ fn a_held_payment_is_named_until_a_day_after_its_release() {
     let line = json!([{"name": "Alice", "sats": 30_000, "confirmed_at": NOW}]);
     assert_eq!(named(&app, ALICE_SCRIPT, NOW + 60, ""), line);
     assert_eq!(named(&app, BOB_SCRIPT, NOW + 60, ""), json!([]));
+    // Signed without the phone and in a block while it waits: it is paid, and named for as long.
+    let once = json!([{"txid": txid_display(&f.txid()), "vout": 0, "by": id, "n": 1}]).to_string();
+    let mined = |t: u64| app.check(&one_coin(1, 1, 150), &chain_with(t, "[]", "[]", &once), t, None)["earlier"].clone();
+    assert_eq!((mined(NOW + 3600), mined(NOW + 2 * DAY)), (line.clone(), json!([])));
     assert_eq!(app.release(&mut m, id, &chain(t), t)["result"], "show");
     assert_eq!(named(&app, ALICE_SCRIPT, t + 3600, id), line);
     assert_eq!(named(&app, ALICE_SCRIPT, t + 3600, &"09".repeat(32)), json!([]));
@@ -4213,10 +4217,73 @@ fn a_new_record_of_the_same_thing_waits_anew() {
     assert_eq!(app.cancel(&mut m, &id, BACK)["result"], "ok");
     assert_eq!(app.remove_payee(&mut m, "Bob", BACK)["result"], "ok");
     assert_eq!(app.confirm(&mut m, &psbt, &chain(BACK), BACK, None)["result"], "held");
-    app.add_payee(&mut m, "Bob", BOB, Method::Scanned, DAY, BACK, BACK - 3600, UNUSED);
+    // Asked before another save, which could hide a mark that is wrong here.
     let t = NOW + 600;
     assert_eq!(app.release(&mut m, &id, &chain(t), t)["result"], "too_early");
+    app.add_payee(&mut m, "Bob", BOB, Method::Scanned, DAY, BACK, BACK - 3600, UNUSED);
+    assert_eq!(app.release(&mut m, &id, &chain(t), t)["result"], "too_early");
     assert_eq!(app.check(&wallet_psbt(BOB_SCRIPT, 30_000, 152).0, &chain(t), t, None)["decision"], "WAIT");
+}
+
+/// Confirmed again and shown at once, with the clock set back: it is today's payment, whatever its date and its old mark say.
+#[test]
+fn a_payment_confirmed_again_and_shown_counts_today() {
+    let (_, mut m) = enrolled();
+    let mut app = started(&m, 0);
+    app.tick(40 * DAY);
+    let t0 = BACK - 25 * 3600;
+    app.set_rule(&mut m, setting(r#"{"kind": "day_cap", "value": 100000}"#), t0, t0 - 3600);
+    let p = |sats, n| wallet_psbt(ALICE_SCRIPT, sats, n).0;
+    assert_eq!(app.confirm(&mut m, &p(90_000, 151), &chain(t0), t0, None)["result"], "show");
+    let b = app.confirm(&mut m, &p(45_000, 152), &chain(t0), t0, None);
+    assert_eq!(b["result"], "held");
+    // A day later the last honest sync, and 26 hours after it the clock goes back there.
+    app.tick(41 * DAY + 3600);
+    assert_eq!(app.observe_chain(&mut m, &chain(BACK), BACK)["result"], "ok");
+    app.tick(42 * DAY + 3 * 3600);
+    assert_eq!(app.cancel(&mut m, b["txid"].as_str().unwrap(), BACK)["result"], "ok");
+    assert_eq!(app.confirm(&mut m, &p(45_000, 152), &chain(BACK), BACK, None)["result"], "show");
+    for s in [600, DAY - 1, DAY] {
+        let mut app = started(&m, 42 * DAY + 3 * 3600 + s);
+        let r = app.confirm(&mut Mem::default(), &p(60_000, 153), &chain(NOW + s), NOW + s, None);
+        assert_eq!(r["result"], if s < DAY { "held" } else { "show" }, "{s}");
+    }
+}
+
+/// The count is saved for a cancelled payment too, or its record would outlive the month on a phone that restarts often.
+#[test]
+fn a_cancelled_payments_month_is_counted() {
+    let (mut app, mut m) = phone();
+    let id = waiting(&mut app, &mut m, NOW);
+    assert_eq!(app.cancel(&mut m, &id, NOW)["result"], "ok");
+    app.tick(43 * DAY);
+    assert_eq!(app.save_timer(&mut m)["saved"], true);
+    app.tick(70 * DAY);
+    assert_eq!(app.save_timer(&mut m)["saved"], false);
+}
+
+/// A cancelled payment that turns up in a block counts for a day from its
+/// Confirm (§5.2), not from the sync that showed it, on the timer too. Without
+/// it the second payment fits the daily limit.
+#[test]
+fn on_chain_after_a_cancel_counts_from_its_confirm() {
+    let (mut app, mut m) = phone();
+    assert_eq!(app.set_rule(&mut m, setting(r#"{"kind": "day_cap", "value": 60000}"#), NOW, NOW)["result"], "ok");
+    assert_eq!(app.set_rule(&mut m, setting(r#"{"kind": "payment_cap", "value": 50000}"#), NOW, NOW)["result"], "ok");
+    let (psbt, tx) = wallet_psbt(ALICE_SCRIPT, 50_000, 151);
+    let r = app.confirm(&mut m, &psbt, &chain(NOW), NOW, None);
+    assert_eq!(r["result"], "held", "{r}");
+    let id = r["txid"].as_str().unwrap();
+    assert_eq!(app.cancel(&mut m, id, NOW)["result"], "ok");
+    app.tick(40 * DAY + 20 * 3600);
+    observe(&mut app, &mut m, &tx.inputs[0].prevout, id, NOW + 20 * 3600);
+    // The clocks passed the day long ago, so only the timer decides.
+    let t = NOW + 3 * DAY;
+    for (up, want) in [(41 * DAY - 1, "WAIT"), (41 * DAY, "MATCH")] {
+        app.tick(up);
+        let s = app.check(&wallet_psbt(ALICE_SCRIPT, 40_000, 152).0, &chain(t), t, None);
+        assert_eq!(s["decision"], want, "{s}");
+    }
 }
 
 /// A ledger from before the timer: every record waits its length once more,

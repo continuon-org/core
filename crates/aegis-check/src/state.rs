@@ -513,9 +513,10 @@ impl State {
             })
     }
 
-    /// Whether a payment counts for the monthly limits on the timer.
+    /// Whether a payment's 30 days still run on the timer. One that does not
+    /// count in the limits, such as a cancelled one, is forgotten after them too.
     pub fn counting(&self) -> bool {
-        self.approvals.iter().any(|a| self.counts_within(a, MONTH))
+        self.approvals.iter().any(|a| self.waited(&a.txid) < MONTH)
     }
 
     fn counts_within(&self, a: &ApprovalRecord, period: u64) -> bool {
