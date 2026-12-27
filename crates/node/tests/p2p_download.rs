@@ -765,6 +765,44 @@ fn silent_inbound_peers_stay_if_no_outbound_one_waits() {
     assert_eq!((node.blocks.asked(), node.acts.len()), (160, 0));
 }
 
+/// One honest and nine silent outbound peers. Each silent one that has to go comes back at once. The
+/// second peer asked for the first missing block must be the one connected longest, or the silent ones
+/// can take turns and the sync never ends (`models/SyncRun.lean`, `anySecond`).
+#[test]
+fn silent_outbound_peers_that_come_back_do_not_stop_a_sync() {
+    for honest in [1, 2, 10] {
+        for blocks in [20, 40, 200] {
+            let chain = chain(blocks);
+            let mut node = Node::new(vec![chain.clone()]);
+            (1..=10).for_each(|id| node.full(id, 0));
+            let mut next = 11;
+            let mut asked = vec![];
+            while node.height() < blocks as u64 {
+                assert!(
+                    node.now < secs(600),
+                    "honest peer {honest}, {blocks} blocks: still at {}",
+                    node.height()
+                );
+                node.pass_busy(1);
+                // The honest peer needs a second for its answer.
+                for id in std::mem::take(&mut asked) {
+                    node.deliver(PeerId(honest), id);
+                }
+                for act in std::mem::take(&mut node.acts) {
+                    if let Action::Disconnect(id) = act {
+                        assert_ne!(id.0, honest);
+                        node.close(id);
+                        node.full(next, 0);
+                        next += 1;
+                    }
+                }
+                let new = node.asked().into_iter();
+                asked.extend(new.filter(|(id, _)| *id == honest).flat_map(|(_, ids)| ids));
+            }
+        }
+    }
+}
+
 /// Hostile peers must not notice a check for hidden blocks.
 #[test]
 fn a_temporary_peer_gives_no_blocks() {
