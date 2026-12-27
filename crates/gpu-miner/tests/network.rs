@@ -1,0 +1,487 @@
+//! The miner on a local test network, through real connections. A slow stand-in on the CPU takes the
+//! place of the card. It hashes at most a fixed number of times, so this is safe on a hosted machine.
+
+use core_types::codec::{Block, Wire};
+use core_types::Hash32;
+use devnet::genesis::{genesis_block, GENESIS_ID};
+use devnet::rules::regtest;
+use gpu_miner::engine::{run, Control, Settings, Shared};
+use gpu_miner::event::{Activity, Event};
+use gpu_miner::hasher::{hash_at, Hasher, Header};
+use gpu_miner::source::{self, Nonces, Source};
+use mining_pool::book::Rules;
+use mining_pool::miner::Problem;
+use mining_pool::pool::{Pool, NOT_READY, SHARE_REFUSED};
+use node::chain::ChainStore;
+use node::fs::DirFs;
+use node::index::MemoryIndex;
+use node::spending::Spending;
+use node_rpc::client::{call, CallError};
+use node_rpc::jsonrpc::{result, Params, RpcError, Service};
+use node_rpc::server::Server;
+use node_rpc::service::Node;
+use serde_json::value::RawValue;
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Once};
+use std::time::{Duration, Instant};
+
+/// More than any test here needs. The easiest target takes 16 hashes for a block.
+const MOST_HASHES: u64 = 1 << 20;
+
+const PAYEE: Hash32 = [7; 32];
+
+fn address() -> String {
+    wallet::text::Address {
+        network: wallet::keys::Network::Regtest,
+        locking_digest: PAYEE,
+    }
+    .to_string()
+}
+
+struct Cpu {
+    hashes: Arc<AtomicU64>,
+    /// Gives this answer instead of a search, if there is one.
+    lie: fn(Vec<u64>) -> Vec<u64>,
+    /// How long a search takes at least.
+    time: Duration,
+}
+
+impl Cpu {
+    fn new() -> Self {
+        Cpu {
+            hashes: Arc::default(),
+            lie: |found| found,
+            time: Duration::ZERO,
+        }
+    }
+}
+
+impl Hasher for Cpu {
+    fn search(
+        &mut self,
+        header: &Header,
+        target: &[u8; 32],
+        first: u64,
+        count: u32,
+    ) -> Result<Vec<u64>, String> {
+        let before = self.hashes.fetch_add(count.into(), Ordering::SeqCst);
+        assert!(
+            before + u64::from(count) <= MOST_HASHES,
+            "a test must be short"
+        );
+        std::thread::sleep(self.time);
+        let counters = (0..u64::from(count)).map(|i| first.wrapping_add(i));
+        let good = |at: &u64| hash_at(header, *at).unwrap().to_be_bytes() <= *target;
+        Ok((self.lie)(counters.filter(good).collect()))
+    }
+
+    fn check(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Midnight on 2026-12-24, and a second later at each look, so that no two jobs are of one second.
+fn ticking() -> u64 {
+    static SECONDS: AtomicU64 = AtomicU64::new(1_798_070_400);
+    SECONDS.fetch_add(1, Ordering::SeqCst)
+}
+
+fn serve<S: Service + Send + 'static>(service: Arc<S>) -> SocketAddr {
+    let server = Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let at = server.address().unwrap();
+    std::thread::spawn(move || server.serve(service));
+    at
+}
+
+/// The miner remembers the pool's log in the current directory.
+fn place(name: &str) -> PathBuf {
+    static ONCE: Once = Once::new();
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("gpu-miner-{}", std::process::id()));
+    ONCE.call_once(|| {
+        std::fs::create_dir(&root).unwrap();
+        std::env::set_current_dir(&root).unwrap();
+    });
+    let place = root.join(name);
+    std::fs::create_dir(&place).unwrap();
+    place
+}
+
+fn node(name: &str) -> SocketAddr {
+    let place = place(name);
+    let genesis = genesis_block().unwrap();
+    let (fs, index) = (DirFs::open(&place).unwrap(), MemoryIndex::default());
+    let rules = regtest(Spending::REAL);
+    let store = ChainStore::open(fs, 1 << 24, index, rules, GENESIS_ID, &genesis).unwrap();
+    serve(Arc::new(Node::new("regtest", GENESIS_ID, store, ticking)))
+}
+
+/// A pool that makes a job at each new tip, like the program.
+fn pool(name: &str, node: SocketAddr) -> Arc<Pool> {
+    let pool = Arc::new(Pool::open(&place(name), node, Rules::DEFAULT).unwrap());
+    let maker = Arc::downgrade(&pool);
+    std::thread::spawn(move || {
+        while let Some(pool) = maker.upgrade() {
+            if !pool.up_to_date().unwrap_or(true) {
+                let _ = pool.refresh();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    pool
+}
+
+fn height(node: SocketAddr) -> u64 {
+    let info: Value = call(node, "getchaininfo", json!({})).unwrap();
+    info["height"].as_u64().unwrap()
+}
+
+fn block(node: SocketAddr, height: u64) -> Block {
+    let at: Value = call(node, "getblock", json!({ "height": height })).unwrap();
+    Block::decode(&node_rpc::hex::decode(at["block"].as_str().unwrap()).unwrap()).unwrap()
+}
+
+fn settings(node: SocketAddr) -> Settings {
+    Settings {
+        node,
+        speed: 1e6,
+        load: 100,
+        paused: false,
+        count: None,
+        max_hashes: None,
+    }
+}
+
+type Events = Arc<Mutex<Vec<Event>>>;
+
+struct Running {
+    shared: Arc<Shared>,
+    events: Events,
+    thread: std::thread::JoinHandle<bool>,
+}
+
+impl Running {
+    fn start(work: (Source, Nonces), mut cpu: Cpu, settings: Settings) -> Self {
+        let shared = Arc::new(Shared::new(&settings, Arc::new(AtomicBool::new(false))));
+        let events = Events::default();
+        let (inner, said) = (shared.clone(), events.clone());
+        let thread = std::thread::spawn(move || {
+            let say = |event| said.lock().unwrap().push(event);
+            run(&mut cpu, work.0, &work.1, &settings, &inner, &say)
+        });
+        Running {
+            shared,
+            events,
+            thread,
+        }
+    }
+
+    fn wait_for(&self, what: impl Fn(&Event) -> bool) {
+        let start = Instant::now();
+        while !self.events.lock().unwrap().iter().any(&what) {
+            assert!(
+                start.elapsed() < Duration::from_secs(60),
+                "{:?}",
+                self.events
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn end(self) -> (bool, Vec<Event>) {
+        let clean = self.thread.join().unwrap();
+        let events = std::mem::take(&mut *self.events.lock().unwrap());
+        (clean, events)
+    }
+}
+
+fn code(events: &[Event]) -> Option<&'static str> {
+    match events.last() {
+        Some(Event::Error { code, .. }) => Some(code),
+        _ => None,
+    }
+}
+
+fn work<T>(made: Result<T, Problem>) -> T {
+    made.unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn is_state(event: &Event, wanted: Activity) -> bool {
+    matches!(event, Event::Status { state, .. } if *state == wanted)
+}
+
+#[test]
+fn it_mines_blocks_alone() {
+    let node = node("alone");
+    let source = work(source::solo(node, &address()));
+    let settings = Settings {
+        count: Some(5),
+        ..settings(node)
+    };
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(clean, "{events:?}");
+    assert_eq!(height(node), 5);
+    // The coinbase pays the address, and no two blocks have the same nonce.
+    for height in 1..=5 {
+        let block = block(node, height);
+        let bytes = block.txs.as_slice()[0].encode();
+        assert!(bytes.windows(32).any(|part| part == PAYEE));
+        let said = Event::Block {
+            height,
+            status: "active".into(),
+        };
+        assert!(events.contains(&said), "{events:?}");
+    }
+    assert!(events.contains(&Event::Stopping));
+    assert!(matches!(events.last(), Some(Event::Stopped { .. })));
+}
+
+#[test]
+fn it_mines_in_a_pool_and_checks_its_log() {
+    let node = node("pool-node");
+    let pool = pool("pool", node);
+    let at = serve(pool.clone());
+    let source = work(source::pool(at, node, &address()));
+    let settings = Settings {
+        count: Some(5),
+        ..settings(node)
+    };
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(clean, "{events:?}");
+    let info = pool.info().unwrap();
+    assert!(info.shares >= 5 && height(node) >= 5, "{events:?}");
+    assert!(std::path::Path::new(&format!("pool-seen-{}.json", at.port())).exists());
+}
+
+/// Shares that are no blocks. A slow miner may send them at the easiest level: half of all hashes.
+#[test]
+fn small_shares_count_too() {
+    let node = node("small-node");
+    let pool = pool("small", node);
+    let source = work(source::pool(serve(pool.clone()), node, &address()));
+    let settings = Settings {
+        speed: 0.0,
+        count: Some(30),
+        ..settings(node)
+    };
+    // The pool has time for the shares of one run before the next one finds a block.
+    let cpu = Cpu {
+        time: Duration::from_millis(20),
+        ..Cpu::new()
+    };
+    let (clean, events) = Running::start(source, cpu, settings).end();
+    assert!(clean, "{events:?}");
+    let info = pool.info().unwrap();
+    let accepted = Event::Share {
+        accepted: true,
+        reason: None,
+    };
+    let sent = events.iter().filter(|event| **event == accepted).count();
+    assert!(sent >= 30 && info.shares >= 30, "{events:?}");
+    assert!(info.shares > info.blocks_found, "{events:?}");
+}
+
+/// An agent's program can check the owner's consent first.
+#[test]
+fn it_hashes_nothing_before_it_may_and_while_it_is_paused() {
+    let node = node("paused");
+    let source = work(source::solo(node, &address()));
+    let cpu = Cpu::new();
+    let hashes = cpu.hashes.clone();
+    let settings = Settings {
+        paused: true,
+        ..settings(node)
+    };
+    let miner = Running::start(source, cpu, settings);
+    miner.wait_for(|event| is_state(event, Activity::Paused));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(hashes.load(Ordering::SeqCst), 0);
+
+    miner.shared.control(Control::Resume);
+    miner.wait_for(|event| matches!(event, Event::Block { height: 2, .. }));
+    miner.events.lock().unwrap().clear();
+    miner.shared.control(Control::Pause);
+    miner.wait_for(|event| is_state(event, Activity::Paused));
+    let before = hashes.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(hashes.load(Ordering::SeqCst), before);
+
+    miner.shared.control(Control::Resume);
+    miner.wait_for(|event| matches!(event, Event::Block { .. }));
+    miner.shared.control(Control::Stop);
+    assert!(miner.end().0);
+}
+
+#[test]
+fn it_stops_at_the_most_hashes() {
+    let node = node("limit");
+    let source = work(source::solo(node, &address()));
+    let settings = Settings {
+        max_hashes: Some(1000),
+        ..settings(node)
+    };
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(clean);
+    assert_eq!(events.last(), Some(&Event::Stopped { hashes: 1000 }));
+}
+
+#[test]
+fn a_card_with_wrong_answers_is_found_out() {
+    let lies: [fn(Vec<u64>) -> Vec<u64>; 3] = [
+        |_| Vec::new(),
+        |found| found.into_iter().skip(1).collect(),
+        |mut found| {
+            // A counter that no hash of this run belongs to.
+            found.push(u64::MAX);
+            found
+        },
+    ];
+    for (i, lie) in lies.into_iter().enumerate() {
+        let node = node(&format!("wrong-{i}"));
+        let source = work(source::solo(node, &address()));
+        let cpu = Cpu { lie, ..Cpu::new() };
+        let (clean, events) = Running::start(source, cpu, settings(node)).end();
+        assert!(!clean);
+        assert_eq!(code(&events), Some("card"), "{events:?}");
+        assert_eq!(height(node), 0);
+    }
+}
+
+/// Passes calls on to a pool, except those that `change` answers.
+struct Between<F> {
+    pool: SocketAddr,
+    change: F,
+}
+
+impl<F: Fn(&str) -> Option<Result<Value, RpcError>> + Sync> Service for Between<F> {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        if let Some(answer) = (self.change)(method) {
+            return result(&answer?);
+        }
+        let params: Value = params.read()?;
+        let answer: Value = call(self.pool, method, params).map_err(|e| match e {
+            CallError::Refused { code, message } => RpcError::new(code, message),
+            e => RpcError::new(RpcError::INTERNAL, e.to_string()),
+        })?;
+        result(&answer)
+    }
+}
+
+fn odd_pool<F>(name: &str, change: F) -> (SocketAddr, Arc<Pool>, (Source, Nonces))
+where
+    F: Fn(&str) -> Option<Result<Value, RpcError>> + Send + Sync + 'static,
+{
+    let node = node(&format!("{name}-node"));
+    let pool = pool(name, node);
+    let real = serve(pool.clone());
+    let at = serve(Arc::new(Between { pool: real, change }));
+    (node, pool, work(source::pool(at, node, &address())))
+}
+
+fn refusal(code: i32, message: &'static str) -> Option<Result<Value, RpcError>> {
+    Some(Err(RpcError::new(code, message)))
+}
+
+/// The miner stops, and its solved blocks are in the chain all the same.
+#[test]
+fn a_pool_that_refuses_shares_is_left() {
+    let (node, _pool, source) = odd_pool("refuses", |method| {
+        let refused = || refusal(SHARE_REFUSED, "the job is out of date");
+        (method == "submitshare").then(refused).flatten()
+    });
+    let (clean, events) = Running::start(source, Cpu::new(), settings(node)).end();
+    assert!(!clean);
+    // The log lacks nothing that the pool has accepted, so this is the first fault.
+    assert_eq!(code(&events), Some("pool"), "{events:?}");
+    // Five are allowed, and one in five.
+    assert!((7..=9).contains(&height(node)), "{}", height(node));
+}
+
+#[test]
+fn a_share_is_sent_again_when_the_pool_was_away() {
+    let tries = AtomicU64::new(0);
+    let (node, pool, source) = odd_pool("away", move |method| {
+        let away = method == "submitshare" && tries.fetch_add(1, Ordering::SeqCst) < 2;
+        away.then(|| refusal(NOT_READY, "no node")).flatten()
+    });
+    let settings = Settings {
+        count: Some(3),
+        ..settings(node)
+    };
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(clean, "{events:?}");
+    // The pool finds the first block in the chain by itself.
+    assert!(pool.info().unwrap().shares >= 3, "{events:?}");
+}
+
+/// A pool that holds its answers back cannot hold the miner's blocks back.
+#[test]
+fn a_solved_block_does_not_wait_for_the_pool() {
+    let (node, _pool, source) = odd_pool("slow", |method| {
+        if method == "submitshare" {
+            std::thread::sleep(Duration::from_secs(4));
+        }
+        None
+    });
+    let miner = Running::start(source, Cpu::new(), settings(node));
+    let start = Instant::now();
+    miner.wait_for(|event| matches!(event, Event::Block { .. }));
+    assert!(start.elapsed() < Duration::from_secs(3));
+    assert!(height(node) >= 1);
+    miner.shared.control(Control::Stop);
+    miner.end();
+}
+
+/// A pool cannot make shares too late by its slow answers without being noticed.
+#[test]
+fn a_pool_that_is_too_slow_for_the_shares_is_left() {
+    let (node, _pool, source) = odd_pool("sluggish", |method| {
+        if method == "submitshare" {
+            std::thread::sleep(Duration::from_millis(2500));
+        }
+        None
+    });
+    let settings = Settings {
+        speed: 0.0,
+        ..settings(node)
+    };
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool"), "{events:?}");
+}
+
+#[test]
+fn a_pool_that_hides_shares_is_found_out() {
+    let (node, _pool, source) = odd_pool("hides", |method| {
+        let empty = || Some(Ok(json!({ "text": "", "next": 0 })));
+        (method == "getlog").then(empty).flatten()
+    });
+    let settings = Settings {
+        count: Some(2),
+        ..settings(node)
+    };
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+}
+
+/// A pool that is still starting is no fault, and nothing is hashed for it.
+#[test]
+fn it_waits_for_a_pool_without_jobs() {
+    let (node, _pool, source) = odd_pool("empty", |method| {
+        let nothing = || refusal(NOT_READY, "there is no job yet");
+        (method == "getwork").then(nothing).flatten()
+    });
+    let miner = Running::start(source, Cpu::new(), settings(node));
+    miner.wait_for(|event| {
+        is_state(event, Activity::Waiting)
+            && matches!(event, Event::Status { reason: Some(why), .. } if why.contains("no job yet"))
+    });
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean);
+    assert_eq!(events.last(), Some(&Event::Stopped { hashes: 0 }));
+}

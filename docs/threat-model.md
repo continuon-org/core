@@ -21,6 +21,7 @@
 | `crates/node-rpc` | Interface for programs on the same computer | Covered: §4 (P3, P4, P9) |
 | `crates/wallet`, `crates/wallet-online` | Offline signer, and a wallet that asks a node and signs too | Covered: §4 (P3, P4, P5, P7, P9, P10) |
 | `crates/mining-pool` | Pool, its log and audit, local and remote miners | Covered: §4 (P2, P3, P6, P11) |
+| `crates/gpu-miner` | Miner for graphics cards, alone or in a pool | Covered: §4 (P3, P6) |
 | `crates/aegis-check`, `crates/aegis-chain`, `crates/aegis-qr`, `crates/aegis-report`, `crates/aegis-trezor`, `crates/aegis-jni`, `crates/aegis-cli`, `aegis/android` | The Aegis app and command line | Covered: the Aegis model linked at the top |
 | `tools/claim-check` | Tells people and AI agents what backs a claim. A changed copy can give false answers | Covered: §4 (A6, P7) |
 | `tools/packages` | Builds the packages for crates.io and PyPI. A changed one reaches everyone who installs it | Covered: §4 (P7) |

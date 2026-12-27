@@ -264,7 +264,7 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 - **One log for all miners.** A miner cannot tell whether others are shown the same log (section 7). The latest digests must stand where all miners see the same, for example with several people who audit the pool.
 - **The cost of the miner's check.** Its node checks each new job in full, twice: once to learn the time, and once for the job. With a full block this has not been measured. A miner that has seen the transactions before need not check their signatures again.
 - **Miners without a node** must trust the operator to pass their blocks on and to give out good jobs (section 7). They could send their blocks to several public nodes, and ask these for the tip and the difficulty.
-- **The GPU miner.** `continuon-pool mine` is a small test miner that gives up after 100,000 hashes.
+- **The GPU miner on a card.** `continuon-pool mine` is a small test miner that gives up after 100,000 hashes. [`continuon-gpu-miner`](./gpu-miner.md) works with the pool and makes the same checks, but has never run on a graphics card.
 - **Work for its own transactions.** Miners cannot choose the transactions. A remedy is a job that a miner proposes and the pool only checks for its coinbase, as in Stratum V2's job declaration.
 - **Work measured in hashes.** A share counts as a part of a block at the difficulty of its own job. It must count by its hashes, compared with the difficulty of the block that pays for it. Otherwise an operator can start logs with easy work on old blocks (section 7).
 - **Slow answers.** `mine` and `audit` stop at a log of 1 GiB or after ten minutes. A pool can still keep a program waiting longer by sending one answer byte by byte.

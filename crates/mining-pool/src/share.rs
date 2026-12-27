@@ -67,6 +67,23 @@ pub fn share_target(target: &U256, level: u8) -> Option<U256> {
     hashes.shl(level).checked_sub(&U256::ONE)
 }
 
+/// The chance that one hash meets the target.
+pub fn chance(target: &U256) -> f64 {
+    let bytes = target.to_be_bytes();
+    let part = bytes.iter().rev();
+    part.fold(1.0 / 256.0, |acc, byte| (acc + f64::from(*byte)) / 256.0)
+}
+
+/// The lowest level at which this many hashes find a share on average, or the highest that the pool
+/// and the target allow.
+pub fn level_for(target: &U256, hashes: f64, max_level: u8) -> u8 {
+    let blocks = chance(target) * hashes;
+    let enough = |level: &u8| blocks * 2f64.powi(i32::from(*level)) >= 1.0;
+    let level = (0..max_level).find(enough).unwrap_or(max_level);
+    let possible = |level: &u8| share_target(target, *level).is_some();
+    (0..=level).rev().find(possible).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +125,29 @@ mod tests {
         assert_eq!(share_target(&half, 0), Some(half));
         assert_eq!(share_target(&half, 1), None);
         assert_eq!(share_target(&U256::MAX, 0), None);
+    }
+
+    /// By hand: a target of 2^240 - 1 is met by one hash in 2^16.
+    #[test]
+    fn a_level_fits_the_speed() {
+        let target = U256::ONE.shl(240).checked_sub(&U256::ONE).unwrap();
+        assert!((chance(&target) * 65_536.0 - 1.0).abs() < 1e-9);
+        for (hashes, level) in [
+            (0.0, 10),
+            (63.0, 10),
+            (65.0, 10),
+            (127.0, 10),
+            (129.0, 9),
+            (32_769.0, 1),
+            (65_537.0, 0),
+            (1e12, 0),
+        ] {
+            assert_eq!(level_for(&target, hashes, 10), level, "{hashes}");
+        }
+        assert_eq!(level_for(&target, 0.0, 4), 4);
+        // The easiest target has no share above level 3.
+        assert_eq!(level_for(&U256::ONE.shl(252), 0.0, 10), 3);
+        assert_eq!(level_for(&U256::MAX, 0.0, 10), 0);
     }
 
     #[test]

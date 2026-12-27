@@ -1,0 +1,28 @@
+[package]
+name = "gpu-miner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Miner for graphics cards: gets work from a node or a pool, searches with the kernel of hardware/gpu and sends blocks and shares (#95)"
+
+[[bin]]
+name = "continuon-gpu-miner"
+path = "src/main.rs"
+
+[dependencies]
+core-types = { path = "../core-types" }
+getrandom = "=0.4.4"
+mining-pool = { path = "../mining-pool" }
+node = { path = "../node" }
+node-rpc = { path = "../node-rpc" }
+pow-gpu = { path = "../../hardware/gpu" }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+signal-hook = { version = "=0.4.6", default-features = false }
+
+[dev-dependencies]
+devnet = { path = "../devnet" }
+serde_json = { version = "=1.0.157", features = ["raw_value"] }
+wallet = { path = "../wallet" }

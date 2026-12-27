@@ -10,6 +10,7 @@ members = [
     "crates/node-cli",
     "crates/devnet",
     "crates/mining-pool",
+    "crates/gpu-miner",
     "crates/wallet",
     "crates/wallet-online",
     "crates/aegis-check",

@@ -1,12 +1,13 @@
-//! A small miner for the local test network. It checks what the pool asks it to work on.
+//! The miner's side of a pool. It checks what the pool asks it to work on.
 //!
-//! It gives up after a fixed number of hashes, so it is of no use as a real miner (`AGENTS.md` §3
-//! item 5).
+//! [`Miner::step`] is a small miner for the local test network. It gives up after a fixed number of
+//! hashes, so it is of no use as a real one (`AGENTS.md` §3 item 5). `crates/gpu-miner` searches on a
+//! graphics card and uses the rest: [`Miner::try_job`] and [`Miner::send_share`].
 
 use crate::job::{read_coinbase, Checked, Work};
 use crate::journal::parse;
 use crate::ledger::{Entry, HeaderRest};
-use crate::pool::{Accepted, ParentBlock};
+use crate::pool::{Accepted, ParentBlock, NOT_READY};
 use crate::share::{nonce, share_target, tail, Tail};
 use core_types::block::pow_hash;
 use core_types::codec::{block_id, Block, BlockHeader, Wire};
@@ -15,6 +16,7 @@ use core_types::Hash32;
 use node::rules::{blake3, sha3};
 use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
+use node_rpc::jsonrpc::RpcError;
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 use serde_json::json;
@@ -76,23 +78,23 @@ struct Submitted {
     status: String,
 }
 
-fn info(node: SocketAddr) -> Result<ChainInfo, String> {
-    call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())
+fn info(node: SocketAddr) -> Result<ChainInfo, CallError> {
+    call(node, "getchaininfo", json!({}))
 }
 
-fn tip(node: SocketAddr) -> Result<Hash32, String> {
+fn tip(node: SocketAddr) -> Result<Hash32, CallError> {
     info(node).map(|info| info.tip.0)
 }
 
 /// What the node says about a block. If it is preferred, it wins a tie.
-fn submit(node: SocketAddr, block: &[u8], prefer: bool) -> Result<String, String> {
+fn submit(node: SocketAddr, block: &[u8], prefer: bool) -> Result<String, CallError> {
     let params = json!({ "block": Hex(block), "prefer": prefer });
     let sent: Result<Submitted, _> = call(node, "submitblock", params);
-    sent.map(|sent| sent.status).map_err(|e| e.to_string())
+    sent.map(|sent| sent.status)
 }
 
 fn send(node: SocketAddr, block: &Block) -> Result<(), String> {
-    let status = submit(node, &block.encode(), false)?;
+    let status = submit(node, &block.encode(), false).map_err(|e| e.to_string())?;
     // Another block can have come first.
     if ["active", "side_branch"].contains(&status.as_str()) {
         return Ok(());
@@ -100,6 +102,67 @@ fn send(node: SocketAddr, block: &Block) -> Result<(), String> {
     Err(format!("your node did not take a solved block: {status}"))
 }
 
+/// Why there is no job.
+#[derive(Debug)]
+pub enum Problem {
+    /// The pool or the miner's node cannot be used now. That can pass.
+    Away(String),
+    /// Something is wrong with the pool or with the miner's node.
+    Wrong(String),
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (Problem::Away(reason) | Problem::Wrong(reason)) = self;
+        f.write_str(reason)
+    }
+}
+
+/// Whether the same call can succeed later.
+fn passes(e: &CallError) -> bool {
+    match e {
+        CallError::Connection(_) => true,
+        CallError::Refused { code, .. } => [NOT_READY, RpcError::INTERNAL].contains(code),
+    }
+}
+
+impl From<CallError> for Problem {
+    fn from(e: CallError) -> Self {
+        if passes(&e) {
+            Problem::Away(e.to_string())
+        } else {
+            Problem::Wrong(e.to_string())
+        }
+    }
+}
+
+impl From<&str> for Problem {
+    fn from(reason: &str) -> Self {
+        Problem::Wrong(reason.to_owned())
+    }
+}
+
+/// A job that passed all checks.
+#[derive(Clone)]
+pub struct Job {
+    pub work: Work,
+    pub checked: Checked,
+    /// The whole block, if the miner has a node.
+    pub block: Option<Block>,
+}
+
+impl Job {
+    /// The header with this nonce, and whether it solves the block.
+    pub fn solved_by(&self, nonce: Hash32) -> (BlockHeader, bool) {
+        let mut header = self.checked.header.clone();
+        header.nonce = nonce;
+        let hash = pow_hash(&sha3, &blake3, &header);
+        let solves = U256::from_be_bytes(&hash) <= self.checked.target;
+        (header, solves)
+    }
+}
+
+#[derive(Clone)]
 pub struct Miner {
     pub pool: SocketAddr,
     /// The miner's own node. If it is set, the miner works only on blocks that this node would take
@@ -120,6 +183,8 @@ pub struct Miner {
     /// The last job that the miner's node accepted.
     good: Option<(HeaderRest, Block)>,
     started: Option<Instant>,
+    /// Until when the time without a job on the tip is counted, if there is none now.
+    without: Option<Instant>,
     /// The time without a job on the tip, and all other time that the pool took to answer.
     idle: Duration,
     answers: Duration,
@@ -147,6 +212,7 @@ impl Miner {
             kept: None,
             good: None,
             started: None,
+            without: None,
             idle: Duration::ZERO,
             answers: Duration::ZERO,
             sent: 0,
@@ -166,45 +232,63 @@ impl Miner {
     /// Gets a job, finds one share for it and sends it. If the share solves the block, the miner's
     /// own node gets the block at the same time, whatever the pool does.
     pub fn step(&mut self) -> Result<Accepted, String> {
-        let (work, checked, block) = self.job()?;
-        let found = self.search(&checked.header, &checked.target);
+        let job = self.job()?;
+        let found = self.search(&job.checked.header, &job.checked.target);
         let nonce = found.ok_or("the target is too hard for this test miner")?;
-        let mut header = checked.header;
-        header.nonce = nonce;
-        let hash = pow_hash(&sha3, &blake3, &header);
-        let solves = U256::from_be_bytes(&hash) <= checked.target;
-        // A pool could give out two jobs under one number, so both are kept.
-        self.jobs.insert((work.job, work.header.0));
-        let share = json!({
-            "job": work.job,
-            "locking_digest": Hex(self.payee),
-            "nonce": Hex(nonce),
-        });
-        let own = self.node.zip(block).filter(|_| solves);
-        let asked = Instant::now();
+        self.works_on(&job);
+        let (header, solves) = job.solved_by(nonce);
+        let own = self.node.zip(job.block.clone()).filter(|_| solves);
+        let late = self.late;
         let (sent, accepted) = std::thread::scope(|scope| {
             let sent = own.map(|(node, mut block)| {
-                block.header.nonce = nonce;
+                block.header = header;
                 scope.spawn(move || send(node, &block))
             });
-            let accepted = call(self.pool, "submitshare", share).map_err(|e| e.to_string());
+            let accepted = self.send_share(&job, nonce).map_err(|e| e.to_string());
             let failed = |_| Err("your node did not get a solved block".to_owned());
             let sent = sent.map_or(Ok(()), |sent| sent.join().unwrap_or_else(failed));
             (sent, accepted)
         });
-        self.answers += asked.elapsed();
-        self.sent += 1;
-        let share = (work.job, std::array::from_fn(|i| nonce[16 + i]));
-        if accepted.is_ok() {
-            self.shares.insert(share);
-            sent?;
-            return accepted;
-        }
-        if solves {
-            self.refused.push((block_id(&sha3, &header), share));
+        if sent.is_err() {
+            // This is the problem, and not that the share was late.
+            self.late = late;
         }
         sent?;
-        self.late += usize::from(accepted.as_ref().is_err_and(|e| e.contains("out of date")));
+        accepted
+    }
+
+    /// Remembers a job for [`Miner::check_log`]. To call before the search for it.
+    pub fn works_on(&mut self, job: &Job) {
+        // A pool could give out two jobs under one number, so both are kept.
+        self.jobs.insert((job.work.job, job.work.header.0));
+    }
+
+    /// Sends a share to the pool, and only there.
+    pub fn send_share(&mut self, job: &Job, nonce: Hash32) -> Result<Accepted, CallError> {
+        let params = json!({
+            "job": job.work.job,
+            "locking_digest": Hex(self.payee),
+            "nonce": Hex(nonce),
+        });
+        let asked = Instant::now();
+        let accepted = call(self.pool, "submitshare", params);
+        self.answers += asked.elapsed();
+        let share = (job.work.job, std::array::from_fn(|i| nonce[16 + i]));
+        if let Err(e) = &accepted {
+            let (header, solves) = job.solved_by(nonce);
+            let refused = (block_id(&sha3, &header), share);
+            if solves && !self.refused.contains(&refused) {
+                self.refused.push(refused);
+            }
+            if passes(e) {
+                // Nobody knows what became of it. It can be sent again: a pool that has it says so.
+                return accepted;
+            }
+            self.late += usize::from(e.to_string().contains("out of date"));
+        } else {
+            self.shares.insert(share);
+        }
+        self.sent += 1;
         accepted
     }
 
@@ -219,39 +303,94 @@ impl Miner {
         self.idle + self.answers
     }
 
-    /// A job to work on. With a node, it is one whose block this node would take next. The miner asks
-    /// again for a while if the pool's jobs are on another block than the tip.
-    fn job(&mut self) -> Result<(Work, Checked, Option<Block>), String> {
+    /// A job to work on. The miner asks again for a while if there is none on the tip of its node.
+    fn job(&mut self) -> Result<Job, String> {
         self.started.get_or_insert_with(Instant::now);
         loop {
-            let (asked, answers) = (Instant::now(), self.answers);
-            let work = self.work().map_err(|e| e.to_string())?;
-            self.answers += asked.elapsed();
-            let checked = work
-                .check()
-                .map_err(|e| format!("the pool's job is wrong: {e}"))?;
-            // The pool writes this into each job, so another one later could make its own blocks look
-            // like those of somebody else.
-            let log = *self.log.get_or_insert(checked.mark.log);
-            if log != checked.mark.log {
-                return Err("the pool's job is for another log than the first one".into());
-            }
-            self.parent = checked.header.prev_hash;
-            let Some(node) = self.node else {
-                return Ok((work, checked, None));
-            };
-            if let Some(block) = self.accepted_by(node, &work, &checked)? {
-                return Ok((work, checked, Some(block)));
+            if let Some(job) = self.try_job().map_err(|e| e.to_string())? {
+                return Ok(job);
             }
             std::thread::sleep(PAUSE);
-            // All of it, also the answers.
-            self.answers = answers;
-            self.idle += asked.elapsed();
-            let run = self.started.map_or(Duration::ZERO, |at| at.elapsed());
-            if self.idle > PATIENCE + run / 2 {
-                return Err(NOT_ON_TIP.into());
+        }
+    }
+
+    /// Asks the pool once for a job. With a node, it is one whose block this node would take next.
+    /// `None` if the pool's job is on another block than the tip.
+    ///
+    /// All time without a job counts from the pool's first answer on, also when the pool cannot be
+    /// reached. Too much of it is an error: a pool could otherwise waste the miner's time by not
+    /// answering, instead of with old jobs.
+    pub fn try_job(&mut self) -> Result<Option<Job>, Problem> {
+        let (asked, answers) = (Instant::now(), self.answers);
+        let job = self.ask_job();
+        let from = self.without.take().unwrap_or(asked);
+        if let Ok(Some(_)) = job {
+            self.idle += asked.duration_since(from);
+            return job;
+        }
+        let Some(started) = self.started else {
+            return job;
+        };
+        // All of it, also the answers.
+        self.answers = answers;
+        let now = Instant::now();
+        self.idle += now.duration_since(from);
+        self.without = Some(now);
+        if matches!(job, Err(Problem::Wrong(_))) {
+            return job;
+        }
+        if self.idle > PATIENCE + now.duration_since(started) / 2 {
+            return Err(match job {
+                Err(e) => Problem::Wrong(format!("the pool was away for too long: {e}")),
+                Ok(_) => NOT_ON_TIP.into(),
+            });
+        }
+        job
+    }
+
+    /// Whether the pool has answered yet.
+    pub fn has_begun(&self) -> bool {
+        self.started.is_some()
+    }
+
+    /// Whether it has worked for the pool, so that there is something to look for in the log.
+    pub fn has_worked(&self) -> bool {
+        !self.jobs.is_empty()
+    }
+
+    /// Leaves out a time in which the miner did not want to work. Its last job is too old then.
+    pub fn paused(&mut self, time: Duration) {
+        self.started = self.started.and_then(|at| at.checked_add(time));
+        self.without = None;
+    }
+
+    fn ask_job(&mut self) -> Result<Option<Job>, Problem> {
+        let asked = Instant::now();
+        let work = self.work()?;
+        self.answers += asked.elapsed();
+        self.started.get_or_insert(asked);
+        let checked = work
+            .check()
+            .map_err(|e| Problem::Wrong(format!("the pool's job is wrong: {e}")))?;
+        // The pool writes this into each job, so another one later could make its own blocks look
+        // like those of somebody else.
+        let log = *self.log.get_or_insert(checked.mark.log);
+        if log != checked.mark.log {
+            return Err("the pool's job is for another log than the first one".into());
+        }
+        self.parent = checked.header.prev_hash;
+        let mut block = None;
+        if let Some(node) = self.node {
+            block = self.accepted_by(node, &work, &checked)?;
+            if block.is_none() {
+                return Ok(None);
             }
         }
+        Ok(Some(Job {
+            work,
+            checked,
+            block,
+        }))
     }
 
     /// The job's whole block, if the miner's node would take it next. `None` if it is on another
@@ -262,8 +401,7 @@ impl Miner {
         node: SocketAddr,
         work: &Work,
         job: &Checked,
-    ) -> Result<Option<Block>, String> {
-        let failed = |e: CallError| e.to_string();
+    ) -> Result<Option<Block>, Problem> {
         if !self.follow(node, work)? {
             return Ok(None);
         }
@@ -272,8 +410,7 @@ impl Miner {
         }
         let params = json!({ "job": work.job });
         let asked = Instant::now();
-        let whole: Option<Hex<Vec<u8>>> =
-            call(self.pool, "getworkblock", params).map_err(failed)?;
+        let whole: Option<Hex<Vec<u8>>> = call(self.pool, "getworkblock", params)?;
         self.answers += asked.elapsed();
         let Some(whole) = whole else {
             return Ok(None);
@@ -283,14 +420,14 @@ impl Miner {
         }
         let block = Block::decode(&whole.0).map_err(|_| "the pool's block does not decode")?;
         let params = json!({ "locking_digest": Hex(self.payee) });
-        let own: Template = call(node, "getblocktemplate", params).map_err(failed)?;
+        let own: Template = call(node, "getblocktemplate", params)?;
         let own = Block::decode(&own.block.0).map_err(|_| "your node's block does not decode")?;
         // The check does not look at the clock, and a block from the future is refused at first.
         if job.header.timestamp.get() > own.header.timestamp.get().saturating_add(AHEAD) {
             return Err("the time of the pool's job is ahead of your node's".into());
         }
         let params = json!({ "block": whole });
-        let checked: CheckedBlock = call(node, "checktemplate", params).map_err(failed)?;
+        let checked: CheckedBlock = call(node, "checktemplate", params)?;
         if !checked.valid {
             if tip(node)? != self.parent {
                 return Ok(None);
@@ -311,7 +448,7 @@ impl Miner {
     /// The miner leaves a block of the pool only for another one of the pool. An operator who also mines
     /// alone could otherwise have the miners work against their own blocks. The pool names the job of
     /// that other block, and [`Miner::check_log`] looks for it.
-    fn follow(&mut self, node: SocketAddr, work: &Work) -> Result<bool, String> {
+    fn follow(&mut self, node: SocketAddr, work: &Work) -> Result<bool, Problem> {
         let info = info(node)?;
         if info.tip.0 == self.parent {
             return Ok(true);
@@ -320,11 +457,9 @@ impl Miner {
         if info.height.checked_add(1) != Some(work.height) || self.kept == Some(tied) {
             return Ok(false);
         }
-        let failed = |e: CallError| e.to_string();
         let asked = Instant::now();
         let params = json!({ "job": work.job });
-        let parent: Option<ParentBlock> =
-            call(self.pool, "getparentblock", params).map_err(failed)?;
+        let parent: Option<ParentBlock> = call(self.pool, "getparentblock", params)?;
         self.answers += asked.elapsed();
         let Some(ParentBlock { block: parent, job }) = parent else {
             return Ok(false);
@@ -334,7 +469,7 @@ impl Miner {
             return Err("the pool's block is not the one before its job".into());
         }
         let params = json!({ "height": info.height });
-        let own: Option<BlockAt> = call(node, "getblock", params).map_err(failed)?;
+        let own: Option<BlockAt> = call(node, "getblock", params)?;
         let own = own.map(|own| Block::decode(&own.block.0)).transpose();
         let own = own.map_err(|_| "your node's block does not decode")?;
         // The node can have moved on in the meantime.
@@ -423,5 +558,35 @@ impl Miner {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nobody listens at port 1. A pool that is away uses up the miner's patience, but not while the
+    /// miner is paused.
+    #[test]
+    fn time_without_a_pool_counts_unless_the_miner_is_paused() {
+        let mut miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
+        let away = |miner: &mut Miner| matches!(miner.try_job(), Err(Problem::Away(_)));
+        // It may still be starting.
+        assert!(away(&mut miner) && miner.idle.is_zero());
+
+        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
+        (miner.started, miner.without) = (ago(20), ago(14));
+        assert!(away(&mut miner), "14 of 20 seconds: 15 are allowed");
+        assert!(miner.idle >= Duration::from_secs(14));
+        miner.without = ago(2);
+        assert!(matches!(miner.try_job(), Err(Problem::Wrong(_))));
+
+        let mut miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
+        (miner.started, miner.without) = (ago(60), ago(50));
+        miner.paused(Duration::from_secs(50));
+        assert!(away(&mut miner));
+        assert!(miner.idle < Duration::from_secs(1));
+        let run = miner.started.map(|at| at.elapsed());
+        assert!(run.is_some_and(|run| run < Duration::from_secs(15)));
     }
 }
