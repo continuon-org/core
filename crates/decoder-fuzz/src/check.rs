@@ -50,9 +50,15 @@ pub fn canonical(object: Object, bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Panics if the decoder of `object` breaks a rule on `bytes`.
 pub fn check(object: Object, bytes: &[u8]) {
+    check_up_to(usize::MAX, object, bytes);
+}
+
+/// [`check`], but a block with more than `most` transactions is not read again with other roots.
+/// Hashing all transactions takes most of the time, and each reading does it again.
+pub fn check_up_to(most: usize, object: Object, bytes: &[u8]) {
     for_type!(object, one_encoding(bytes), Object::Message(kind) => message(kind, bytes));
     if object == Object::Block {
-        block(bytes);
+        block(most, bytes);
     }
 }
 
@@ -69,7 +75,7 @@ fn one_encoding<T: Wire + PartialEq + std::fmt::Debug>(bytes: &[u8]) {
 }
 
 /// The root and weight rules of a block that decodes.
-fn block(bytes: &[u8]) {
+fn block(most: usize, bytes: &[u8]) {
     /// `W_MAX` and the weight of a spendable output (wave 2 §4.5).
     const LIMIT: usize = 2_097_152;
     const OUTPUT_WEIGHT: usize = 471;
@@ -110,6 +116,9 @@ fn block(bytes: &[u8]) {
         Ok(block.clone())
     };
     assert!(read == want, "wrong answer about the roots");
+    if txs.len() > most {
+        return;
+    }
     // No fuzzer finds the right roots, so put them in.
     block.header.tx_merkle_root = tx_root;
     block.header.witness_commitment_root = witness_root;
