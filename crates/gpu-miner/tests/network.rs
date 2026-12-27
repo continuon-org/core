@@ -10,7 +10,7 @@ use devnet::rules::regtest;
 use gpu_miner::engine::{connect, run, Control, Settings, Shared, LOG_CHECK};
 use gpu_miner::event::{Activity, Event};
 use gpu_miner::hasher::{hash_at, nonce_at, Hasher, Header, PROBE};
-use gpu_miner::source::{self, check_pool, Nonces, Sent, Source};
+use gpu_miner::source::{self, check_pool, Nonces, Sent, Source, LONGEST_WAIT};
 use mining_pool::book::Rules;
 use mining_pool::job::{read_coinbase, with_payments};
 use mining_pool::ledger::Mark;
@@ -171,6 +171,7 @@ fn settings(node: SocketAddr) -> Settings {
         count: None,
         max_hashes: None,
         log_check: LOG_CHECK,
+        log_wait: LONGEST_WAIT,
     }
 }
 
@@ -861,7 +862,7 @@ fn a_check_of_the_log_waits_for_the_node_and_the_pool() {
     let (state, miner) = checking("log-waits", Duration::from_secs(1));
     std::thread::sleep(Duration::from_secs(2));
     *state.lock().unwrap() = "pool away";
-    std::thread::sleep(Duration::from_secs(8));
+    std::thread::sleep(Duration::from_secs(4));
     assert!(!miner.thread.is_finished(), "{:?}", miner.events);
 
     *state.lock().unwrap() = "faulty";
@@ -881,6 +882,48 @@ fn a_check_of_the_log_that_had_to_wait_is_made() {
     let took = start.elapsed();
     assert!(took.as_secs() < 8, "that was the next check: {took:?}");
 }
+
+/// Otherwise a pool that never shows its log would never be left.
+#[test]
+fn a_pool_that_hides_its_log_for_too_long_is_left() {
+    let (state, miner) = checking("log-hidden", Duration::from_secs(1));
+    *state.lock().unwrap() = "pool away";
+    let start = Instant::now();
+    let (_, events) = miner.end();
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+    // At first it waits for the pool.
+    assert!(start.elapsed() > LOG_WAIT, "{events:?}");
+}
+
+#[test]
+fn a_miner_whose_log_check_waits_can_be_stopped() {
+    let (_state, miner) = checking("log-stop", Duration::from_secs(1));
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+    assert!(warned(&events, "was not checked at the end"), "{events:?}");
+}
+
+/// Only the miner's own node is excused.
+#[test]
+fn a_pool_without_an_answer_is_not_the_own_node() {
+    for (name, missing) in [("no-info", "getpoolinfo"), ("no-log", "getlog")] {
+        let gone = Arc::new(AtomicBool::new(false));
+        let flag = gone.clone();
+        let (node, _pool, source) = odd_pool(name, move |method| {
+            let gone = flag.load(Ordering::SeqCst) && method == missing;
+            gone.then(|| refusal(NOT_READY, "not now")).flatten()
+        });
+        gone.store(true, Ordering::SeqCst);
+        let record = source.0.record().unwrap();
+        assert_eq!(record.node, Some(node));
+        let problem = check_pool(&record).unwrap_err();
+        assert!(matches!(problem, Problem::Away(_)), "{problem:?}");
+    }
+}
+
+/// Longer than the time between two tries.
+const LOG_WAIT: Duration = Duration::from_secs(6);
 
 /// A miner whose node is away when it checks the log. The text decides what is wrong afterwards.
 fn checking(name: &str, log_check: Duration) -> (Arc<Mutex<&'static str>>, Running) {
@@ -906,6 +949,7 @@ fn checking(name: &str, log_check: Duration) -> (Arc<Mutex<&'static str>>, Runni
     }));
     let settings = Settings {
         log_check,
+        log_wait: LOG_WAIT,
         ..settings(node)
     };
     let source = work(source::pool(odd, node, &address()));
@@ -984,6 +1028,40 @@ fn a_pool_whose_answers_never_end_is_left() {
         let fault = (!stop).then_some("pool");
         assert_eq!(code(&events), fault, "{name}: {events:?}");
     }
+}
+
+/// Each call to the pool takes its whole time, and many shares wait.
+#[test]
+fn a_stop_waits_for_one_share_at_most() {
+    let node = node("many-shares-node");
+    let odd = dripping(serve(pool("many-shares", node)), "submitshare", 0);
+    let (mut source, nonces) = work(source::pool(odd, node, &address()));
+    if let Source::Pool { miner, .. } = &mut source {
+        miner.answer_time = Duration::from_secs(1);
+    }
+    let settings = Settings {
+        speed: 0.0,
+        ..settings(node)
+    };
+    let miner = Running::start((source, nonces), Cpu::new(), settings);
+    std::thread::sleep(Duration::from_millis(500));
+    miner.shared.control(Control::Stop);
+    let start = Instant::now();
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+    let left = |event: &&Event| {
+        matches!(
+            event,
+            Event::Share {
+                accepted: false,
+                ..
+            }
+        )
+    };
+    let left = events.iter().filter(left).count();
+    assert!(left >= 5, "{events:?}");
+    let took = start.elapsed();
+    assert!(took.as_secs() < 3, "{took:?} for {left} shares");
 }
 
 /// Every job is good and on the tip, but comes so late that the card mostly has nothing to do.

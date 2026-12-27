@@ -2712,6 +2712,57 @@ fn a_block_that_the_node_cannot_check_is_the_pools_fault() {
     assert!(matches!(problem, Problem::Away(_)), "{problem:?}");
 }
 
+/// No call to the pool may last much longer than the limit.
+#[test]
+fn a_pool_that_is_slow_with_a_block_counts_as_away() {
+    let split = Split::new("slow-blocks");
+    let slow = |method| {
+        let time = Duration::from_secs(4);
+        let slow = Troubled {
+            time,
+            ..Troubled::of(split.net.at, method)
+        };
+        let mut miner = split.miner(serve(Arc::new(slow)));
+        miner.answer_time = Duration::from_millis(500);
+        let start = std::time::Instant::now();
+        let problem = miner.try_job().err().unwrap();
+        assert!(matches!(problem, Problem::Away(_)), "{method}: {problem:?}");
+        assert!(start.elapsed().as_secs() < 3, "{method}: {problem:?}");
+    };
+    slow("getworkblock");
+    mine_and_send(split.net.node);
+    mine_and_send(split.other);
+    assert!(split.tied());
+    split.net.pool.refresh().unwrap();
+    slow("getparentblock");
+}
+
+/// Only the node knows whether the block of a refused share is in the chain.
+#[test]
+fn a_refused_block_is_not_judged_without_the_node() {
+    let net = network("judge-away");
+    net.pool.refresh().unwrap();
+    let mut miner = net.miner([1; 32], 0);
+    miner.node = Some(serve(Arc::new(Troubled {
+        fails: true,
+        ..Troubled::of(net.node, "getworkabove")
+    })));
+    let job = miner.try_job().unwrap().unwrap();
+    let nonce = loop {
+        let nonce = miner
+            .search(&job.checked.header, &job.checked.target)
+            .unwrap();
+        if job.solved_by(nonce).1 {
+            break nonce;
+        }
+    };
+    miner.refused_as_late(&job, nonce).unwrap();
+    let refused = miner.check_log(&net.log()).unwrap();
+    assert_eq!(refused.len(), 1);
+    let problem = miner.judge(&refused).unwrap_err();
+    assert!(matches!(problem, Problem::NodeAway(_)), "{problem:?}");
+}
+
 /// A pool could otherwise choose blocks that take long to check, and leave the card idle meanwhile.
 #[test]
 fn the_check_of_a_block_counts_as_the_pools_time() {

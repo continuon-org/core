@@ -60,7 +60,7 @@ On a device that is no graphics card, or if `CI`, `GITHUB_ACTIONS` or `CODESPACE
 - Your node checks each job in full before the card works on it.
 - It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time.
 - At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away.
-- A call to the pool ends after 40 seconds, however slowly the answer comes. The card stops at once when you stop the miner, but the program ends after such a call, and after the last check of the log, which can take ten minutes with a very slow pool.
+- A call to the pool ends after 40 seconds, however slowly the answer comes. The card stops at once when you stop the miner, but the program ends after such a call (shares that still wait are then left), and after the last check of the log, which can take ten minutes with a very slow pool.
 
 Five things differ, because it runs for days and works on while an answer is on its way:
 

@@ -6,7 +6,7 @@
 
 use crate::event::{Activity, Event};
 use crate::hasher::{hash_at, nonce_at, probe, Hasher};
-use crate::source::{check_pool, Nonces, Sent, Source, Work, LONGEST_WAIT};
+use crate::source::{check_pool, Nonces, Sent, Source, Work};
 use core_types::Hash32;
 use mining_pool::miner::Problem;
 use mining_pool::share::chance;
@@ -85,6 +85,8 @@ pub struct Settings {
     pub max_hashes: Option<u64>,
     /// Time between two checks of a pool's log, [`LOG_CHECK`].
     pub log_check: Duration,
+    /// How long the pool can be away during such a check, [`LONGEST_WAIT`](crate::source::LONGEST_WAIT).
+    pub log_wait: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -714,7 +716,7 @@ fn serve_source<'scope>(
         if log_check.elapsed() > settings.log_check {
             log_check = Instant::now();
             if let Some(record) = source.record() {
-                scope.spawn(move || check_meanwhile(shared, &record, say));
+                scope.spawn(move || check_meanwhile(shared, &record, settings.log_wait, say));
             }
         }
     }
@@ -725,6 +727,7 @@ fn serve_source<'scope>(
 fn check_meanwhile(
     shared: &Shared,
     record: &mining_pool::miner::Miner,
+    longest: Duration,
     say: &(dyn Fn(Event) + Sync),
 ) {
     let mut away: Option<Instant> = None;
@@ -742,7 +745,7 @@ fn check_meanwhile(
                 reason
             }
             Err(Problem::Away(reason))
-                if away.get_or_insert_with(Instant::now).elapsed() <= LONGEST_WAIT =>
+                if away.get_or_insert_with(Instant::now).elapsed() <= longest =>
             {
                 reason
             }
@@ -834,10 +837,13 @@ fn send_share(
         // The pool cannot be reached. The share counts as long as its tip is the latest.
         let info: Result<ChainInfo, _> = call(settings.node, "getchaininfo", json!({}));
         let old = info.is_ok_and(|info| info.tip.0 != share.work.parent);
-        let state = shared.lock();
+        let mut state = shared.lock();
         let ends = state.stop || state.done;
+        // Each of the others could take as long, so they are left too.
+        let left = if ends { state.shares.len() } else { 0 };
+        state.shares.drain(..left);
         drop(state);
-        if old || ends {
+        for _ in 0..left + usize::from(old || ends) {
             say(Event::Share {
                 accepted: false,
                 reason: Some("the pool could not be reached in time".into()),
@@ -897,6 +903,7 @@ fn report(shared: &Shared, over: &AtomicBool, say: &(dyn Fn(Event) + Sync)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::source::LONGEST_WAIT;
     use core_types::u256::U256;
     use mining_pool::miner::Miner;
 
@@ -957,6 +964,7 @@ mod tests {
             count: None,
             max_hashes: None,
             log_check: LOG_CHECK,
+            log_wait: LONGEST_WAIT,
         };
         let shared = Shared::new(&settings, Arc::default());
         let ago = |seconds| {
@@ -964,6 +972,13 @@ mod tests {
                 .checked_sub(Duration::from_secs(seconds))
                 .unwrap()
         };
+        shared.control(Control::Pause);
+        let first = shared.lock().paused_at;
+        sleep(Duration::from_millis(5));
+        shared.control(Control::Pause);
+        assert_eq!(shared.lock().paused_at, first, "it is one pause");
+        shared.lock().paused = false;
+
         let count = |state: &mut State| state.count_without_work().map(|time| time.as_secs());
         let mut state = shared.lock();
         (state.without, state.counted) = (ago(30), ago(100));
