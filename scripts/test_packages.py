@@ -86,6 +86,9 @@ class Packages(unittest.TestCase):
                              ("continuon", "MIT OR Apache-2.0", "README.md"))
         self.assertEqual(package["license-files"], ["LICENSE-*"])
         self.assertEqual(package["scripts"], {"continuon": "continuon.cli:main"})
+        # Another build backend needs a licence check first: hatchling brings in pathspec (MPL-2.0).
+        project = tomllib.loads((self.out / "python/pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(project["build-system"]["requires"], ["flit_core >=3.12,<4"])
 
     def test_uncommitted_changes_are_refused(self):
         target = self.out / "refused"
