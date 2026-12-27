@@ -4090,7 +4090,7 @@ fn an_old_or_narrower_sync_proves_no_recovery() {
     };
     let raw = stored(&phone().0, NOW, began, 20);
     assert!(recovers(&raw, NOW + 3600, began + 3600, 20));
-    for (now, up, window) in [(NOW + 3601, began + 3600, 20), (NOW, began + 3601, 20), (NOW, began - 1, 20), (NOW, began, 21)] {
+    for (now, up, window) in [(NOW + 3601, began + 3600, 20), (NOW - 1, began, 20), (NOW, began + 3601, 20), (NOW, began - 1, 20), (NOW, began, 21)] {
         assert!(!recovers(&raw, now, up, window), "{now} {up} {window}");
     }
     assert!(recovers(&stored(&phone().0, NOW, began, 21), NOW, began, 21));
@@ -4105,7 +4105,9 @@ fn an_old_or_narrower_sync_proves_no_recovery() {
     for (mtp, proves) in [(0, false), (1, true), (NOW, true), (NOW + 1, false)] {
         let mut v: Value = serde_json::from_str(&raw).unwrap();
         v["mtp"] = mtp.into();
-        assert_eq!(recovers(&v.to_string(), NOW, began, 20), proves, "{mtp}");
+        for later in [0, 60] {
+            assert_eq!(recovers(&v.to_string(), NOW + later, began, 20), proves, "{mtp} {later}");
+        }
     }
     // A sync time after the phone clock is not stored at all.
     assert!(aegis_jni::codec::chain_store(&raw, NOW - 1, "one", 1_000).unwrap_err().contains("in the future"));

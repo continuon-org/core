@@ -634,8 +634,10 @@ impl App {
     /// and its window, as for dating a record, and its spends are recorded.
     pub fn recover<S: Sink>(&mut self, sink: &mut S, json: &str, now: u64) -> Value {
         let error = |e: &str| json!({"result": "error", "error": e});
+        // `freshChain` in PersistenceSpec.lean, on the times as stored. The hour is in `dated_chain`.
+        let fresh = codec::chain_parse(json).is_ok_and(|c| (1..=c.chain.synced_at).contains(&c.chain.mtp) && c.chain.synced_at <= now);
         match self.dated_chain(json, now) {
-            Ok(c) if c.chain.mtp == 0 || c.chain.mtp > now => error("The chain data has no valid block time. Sync again."),
+            Ok(_) if !fresh => error("The times of the last block, the sync and the phone clock do not fit together. Check the phone clock, then sync again."),
             Ok(c) => self.observe_chain(sink, &c, now),
             Err(e) => error(&e),
         }
