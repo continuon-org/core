@@ -40,8 +40,8 @@ class SettingsFileTests(unittest.TestCase):
     def test_settings_files_are_refused(self) -> None:
         for path in ("rust-toolchain", "rust-toolchain.toml", "crates/node/rust-toolchain.toml", ".cargo/config.toml",
                      ".cargo/config", "crates/.cargo/config.toml", ".Cargo/config.toml", ".cargo", "unittest.py",
-                     "unittest/__init__.py", "tools/a/unittest.py", "a\nb/.cargo/config",
-                     "deny.exceptions.toml", ".deny.exceptions.toml", ".config/deny.exceptions.toml"):
+                     "unittest/__init__.py", "unittest.pyc", "unittest.abi3.so", "tools/a/unittest.py",
+                     "a\nb/.cargo/config", "deny.exceptions.toml", ".deny.exceptions.toml", ".config/deny.exceptions.toml"):
             with self.subTest(path):
                 self.assertFalse(self.passes(path))
 

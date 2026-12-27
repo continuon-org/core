@@ -443,7 +443,7 @@ def main : IO UInt32 := do
         everything = {"write the exporter", "write the package", "write the compiled files",
                       "change Lean", "read the repository", "read a variable", "read it in /proc",
                       "find /proc writable", "use the network"}
-        if os.geteuid() == 0:  # nobody else has one outside the sandbox either
+        if "CapEff:\t0000000000000000" not in Path("/proc/self/status").read_text():
             everything |= {"hold a capability"}
         with tempfile.TemporaryDirectory() as d, \
                 socket.create_server(("127.0.0.1", 0)) as server, \

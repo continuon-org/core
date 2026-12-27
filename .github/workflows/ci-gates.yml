@@ -100,7 +100,7 @@ jobs:
           # with the name of Python's test runner has no use here. Tested by scripts/test_ci_settings.py.
           git -C pr ls-files -z > "$RUNNER_TEMP/tracked"
           status=0
-          LC_ALL=C grep -zqiE '(^|/)(\.cargo|\.?deny\.exceptions\.toml|rust-toolchain(\.toml)?|unittest(\.py)?)(/|$)' "$RUNNER_TEMP/tracked" || status=$?
+          LC_ALL=C grep -zqiE '(^|/)(\.cargo|\.?deny\.exceptions\.toml|rust-toolchain(\.toml)?|unittest(\.[^/]*)?)(/|$)' "$RUNNER_TEMP/tracked" || status=$?
           case "$status" in
             1) ;;
             0) echo "::error::Not allowed here: a .cargo folder, a rust-toolchain or deny.exceptions.toml file or anything named unittest."
