@@ -60,7 +60,7 @@ A share counts only for one of the 16 latest jobs, all on the current tip, and o
 
 [OCEAN's TIDES](https://ocean.xyz/docs/tides) also uses a window of eight blocks' worth. There, amounts too small for an output [stay with the pool](https://ocean.xyz/docs/terms) until they are large enough. Here they do not.
 
-Before the first share there is nobody to pay. The first job pays the first miner who asks.
+Before the first share there is nobody to pay. The first job pays the first miner who asks, or whom the operator names. A pool for [miners on other computers](./mining-pool-remote.md) needs such a name, because there anybody could ask first.
 
 ## 4. Payments that do not fit
 
@@ -140,7 +140,7 @@ Each kind of line, and each way in which a block pays, is held to this as follow
 | Line | What the operator could do with it | What prevents it |
 | --- | --- | --- |
 | `pool` | Name other rules or another chain | It is hashed into every job. The audit prints the rules |
-| `miner` | Come first in the log, and be paid for a block before the first share | Nothing. This is one block for each log |
+| `miner` | Come first in the log, and be paid for a block before the first share | Nothing. It ends with the first share, so it is mostly one block for each log (an operator can stretch it, see below) |
 | `job` | Pay somebody else, count less work, claim an easy difficulty or a wrong height, or stand at a better place | The header proves the payments, the audit computes them again, and the job fixes all lines before it. For a job on a block that is not in the chain, the audit cannot compute them, but its block is not in the chain either |
 | `share` | Be invented, count twice, or stand somewhere else | Proof of work, and the jobs after it. **Its place among the shares since the last job is the operator's choice** (see below) |
 | `block` | Be left out | The audit looks for the blocks of all jobs in the chain. One that is not in the chain changes nothing |
@@ -259,6 +259,7 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 **Before the public testnet:**
 
 - **Connections from outside** are a first version with a [page of its own](./mining-pool-remote.md). They have not been used over the internet yet, and they are not encrypted. After a new start, the pool can give a full block to only about 120 miners without a node in time (section 5 there). Bytes instead of hex digits on the line, or a list of who worked lately that survives a new start, would raise that.
+- **Shares that somebody on the way keeps back.** The miner's side notices an accepted share that is not in the log only at the end of a run (section 5 there). It should give out no more jobs when such a share is still missing several jobs later, but must not stop an honest miner whose first copy of a long log takes time.
 - **Honest refusals.** `mine` calls it a fault if the pool refuses a share as too late while the miner's own node still has the same tip, or if the block of a refused share is in the chain later. With a node of its own for each, a block reaches one of them first now and then, and one of two blocks at the same height can win late. A few such refusals must be allowed, and a block that the miner's node has and the pool's node does not have yet is no fault of the audit. The two limits for late shares and for jobs behind the tip are for the local network. With a block every two minutes, both can be much lower. A share for a job that is more than 16 jobs old is refused as well, although the tip is the same. That takes about 80 seconds, which the test miner never needs.
 - **A tie that a miner waits out.** If a miner's node has a block of the pool and the pool's node has somebody else's at the same height, this miner has no work until the next block (section 7). That happens when the pool gets the other block first and then refuses the share for its own as too late. The same happens if somebody copies the pool's tag into a block that is then tied, or if a tie is longer than one block. It is rare with two minutes between blocks, but `mine` counts the time as time without a job on the tip.
 - **One log for all miners.** A miner cannot tell whether others are shown the same log (section 7). The latest digests must stand where all miners see the same, for example with several people who audit the pool.

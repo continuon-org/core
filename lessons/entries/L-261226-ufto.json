@@ -1,13 +1,15 @@
 {
   "id": "L-261226-ufto",
   "date": "2026-12-26",
-  "origin": "Reviews of the mining pool at 07d02c4 and 1ed708d (#664)",
-  "mistake": "The design said \"at most\" and \"gains nothing\" without a test that tries to exceed it, and a limit in seconds blamed honest pools in long runs and missed dishonest ones in short runs.",
-  "rule": "Every guarantee, limit and harmless gap that a design names has a test or a calculation that tries to break it, with a long honest run and a short dishonest one, and is measured in what it protects.",
+  "origin": "Reviews of the mining pool at 07d02c4 and 1ed708d (#664), and of its remote miners at f5c5fb0 and 2c1afc7 (#730), eb0510c (#750), f2021d3 (#752), eceaff9 (#753) and 6c6a68a (#755)",
+  "mistake": "The design said \"at most\" and \"gains nothing\" without a test that tries to exceed it, and a limit in seconds blamed honest pools in long runs and missed dishonest ones in short runs, and a common limit for all strangers let a single one of them take everything. A limit that counted only the bytes on the line then left the processor, and after it the disk behind a lock, to whoever asked many questions with tiny or empty answers.",
+  "rule": "Every guarantee, limit and harmless gap that a design names has a test or a calculation that tries to break it, with a long honest run and a short dishonest one, and is measured in what it protects. A limit that several share is tested with the weakest honest user next to the greediest stranger, who asks for the largest, the smallest and the empty answers and has all the addresses that one customer can get (an IPv6 /48). For each request, ask what it costs that the limit does not count: processor time, the disk, a lock. After a fix, give the attacker a small budget and try the attack again.",
   "checks": [
     "crates/mining-pool/tests/ledger.rs",
     "crates/mining-pool/tests/network.rs",
-    "crates/mining-pool/tests/cheat.rs"
+    "crates/mining-pool/tests/cheat.rs",
+    "crates/mining-pool/tests/remote.rs",
+    "crates/mining-pool/src/pool.rs"
   ],
   "coverage": "judgment"
 }

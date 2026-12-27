@@ -34,9 +34,10 @@ test network, whose coins have no value. Pre-launch: no coin exists yet.
 
   run <directory> [port] [node port]
       Runs a pool that keeps its log in the directory. It needs a running node (pqr-devnet run).
-  run <directory> <port> <node port> <address:port>
-      The same, and miners on other computers can connect at the last address. It prints the pool's
-      name, which they need.
+  run <directory> <port> <node port> <host:port> [address]
+      The same, and miners on other computers can connect at this host and port. It prints the
+      pool's name, which they need. As long as the pool has no share, a block pays its whole reward
+      to the address, so a new pool needs one, for example your own (rpqr1...).
   connect <directory> <name>@<host:port> [port] [node port]
       Connects to a pool on another computer, checks what it sends, and looks like a pool on this
       one. The directory keeps a copy of the pool's log. Then use mine and audit with this port.
@@ -70,7 +71,10 @@ fn main() -> ExitCode {
         ["run", dir, port] => number(port).and_then(|p| run(dir, p, NODE_PORT, None)),
         ["run", dir, port, node] => number(port).and_then(|p| run(dir, p, number(node)?, None)),
         ["run", dir, port, node, open] => {
-            number(port).and_then(|p| run(dir, p, number(node)?, Some(open)))
+            number(port).and_then(|p| run(dir, p, number(node)?, Some((open, None))))
+        }
+        ["run", dir, port, node, open, first] => {
+            number(port).and_then(|p| run(dir, p, number(node)?, Some((open, Some(first)))))
         }
         ["connect", dir, pool] => connect(dir, pool, POOL_PORT, NODE_PORT),
         ["connect", dir, pool, port] => number(port).and_then(|p| connect(dir, pool, p, NODE_PORT)),
@@ -113,7 +117,8 @@ fn local(port: u16) -> SocketAddr {
     (Ipv4Addr::LOCALHOST, port).into()
 }
 
-fn run(dir: &str, port: u16, node: u16, open: Option<&str>) -> Result<()> {
+/// `open` is where miners on other computers connect, and who is paid before the first share.
+fn run(dir: &str, port: u16, node: u16, open: Option<(&str, Option<&str>)>) -> Result<()> {
     let pool = Arc::new(Pool::open(Path::new(dir), local(node), Rules::DEFAULT)?);
     let server = Server::bind(local(port))?;
     let info = pool.info()?;
@@ -123,7 +128,15 @@ fn run(dir: &str, port: u16, node: u16, open: Option<&str>) -> Result<()> {
         info.shares,
         info.blocks_found
     );
-    if let Some(open) = open {
+    if let Some((open, first)) = open {
+        match first {
+            Some(first) => pool.pay_first(&digest_on(&info.network, first)?)?,
+            // Otherwise anybody who comes, or who is on the way, could name themselves.
+            None if info.shares == 0 => {
+                return Err("a pool without a share needs an address that its blocks pay".into());
+            }
+            None => {}
+        }
         let listener = TcpListener::bind(open)?;
         let at = listener.local_addr()?;
         let remote = Remote::new(
@@ -181,7 +194,11 @@ fn keep_up_to_date(pool: &Pool) {
 
 fn digest_of(address: &str, port: u16) -> Result<[u8; 32]> {
     let info: PoolInfo = call(local(port), "getpoolinfo", json!({}))?;
-    let network = match info.network.as_str() {
+    digest_on(&info.network, address)
+}
+
+fn digest_on(network: &str, address: &str) -> Result<[u8; 32]> {
+    let network = match network {
         "regtest" => Network::Regtest,
         "testnet" => Network::Testnet,
         other => return Err(format!("the pool is on the unknown network {other}").into()),
