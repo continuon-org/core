@@ -770,7 +770,13 @@ fn send_share(
                 accepted: false,
                 reason: Some("the pool could not be reached in time".into()),
             });
+        }
+        if old {
             return source.give_up_share();
+        }
+        if ends {
+            // The miner does not wait for the pool, so this says nothing about it.
+            return Ok(());
         }
         sleep(TIP_POLL);
     }

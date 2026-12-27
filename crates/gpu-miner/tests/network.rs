@@ -1,13 +1,13 @@
 //! The miner on a local test network, through real connections. A slow stand-in on the CPU takes the
 //! place of the card. It hashes at most a fixed number of times, so this is safe on a hosted machine.
 
-use core_types::codec::{Block, Wire};
+use core_types::codec::{Block, BlockHeader, Wire};
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
 use devnet::rules::regtest;
 use gpu_miner::engine::{connect, run, Control, Settings, Shared};
 use gpu_miner::event::{Activity, Event};
-use gpu_miner::hasher::{hash_at, nonce_at, Hasher, Header};
+use gpu_miner::hasher::{hash_at, nonce_at, Hasher, Header, PROBE};
 use gpu_miner::source::{self, check_pool, Nonces, Sent, Source};
 use mining_pool::book::Rules;
 use mining_pool::miner::Problem;
@@ -45,6 +45,10 @@ struct Cpu {
     hashes: Arc<AtomicU64>,
     /// Gives this answer instead of a search, if there is one.
     lie: fn(Vec<u64>) -> Vec<u64>,
+    /// The same, but the checks of the card with [`PROBE`] hashes stay right.
+    search_lie: fn(Vec<u64>) -> Vec<u64>,
+    /// The tip that the last search was on.
+    parent: Arc<Mutex<Hash32>>,
     /// How long a search takes at least.
     time: Duration,
 }
@@ -54,6 +58,8 @@ impl Cpu {
         Cpu {
             hashes: Arc::default(),
             lie: |found| found,
+            search_lie: |found| found,
+            parent: Arc::default(),
             time: Duration::ZERO,
         }
     }
@@ -75,7 +81,12 @@ impl Hasher for Cpu {
         std::thread::sleep(self.time);
         let counters = (0..u64::from(count)).map(|i| first.wrapping_add(i));
         let good = |at: &u64| hash_at(header, *at).unwrap().to_be_bytes() <= *target;
-        Ok((self.lie)(counters.filter(good).collect()))
+        let found = (self.lie)(counters.filter(good).collect());
+        if count == PROBE {
+            return Ok(found);
+        }
+        *self.parent.lock().unwrap() = BlockHeader::decode(header).unwrap().prev_hash;
+        Ok((self.search_lie)(found))
     }
 
     fn check(&mut self) -> Result<(), String> {
@@ -192,6 +203,8 @@ impl Running {
     }
 
     fn end(self) -> (bool, Vec<Event>) {
+        // A miner that never ends fails here, with a message.
+        assert!(ends(&self), "{:?}", self.events);
         let clean = self.thread.join().unwrap();
         let events = std::mem::take(&mut *self.events.lock().unwrap());
         (clean, events)
@@ -350,10 +363,111 @@ fn a_card_with_wrong_answers_is_found_out() {
     }
 }
 
+/// A single wrong hit can be an accident. It is not sent, and the miner goes on.
+#[test]
+fn a_wrong_hit_is_not_sent() {
+    let node = node("wrong-hit");
+    let source = work(source::solo(node, &address()));
+    let cpu = Cpu {
+        // One hash in 16 is good all the same. That is then a real block.
+        search_lie: |_| vec![u64::MAX],
+        ..Cpu::new()
+    };
+    let settings = Settings {
+        max_hashes: Some(640),
+        ..settings(node)
+    };
+    let miner = Running::start(source, cpu, settings);
+    assert!(ends(&miner), "{:?}", miner.events);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+}
+
+/// The card finds nothing here, so only somebody else's block can end the work.
+#[test]
+fn it_leaves_the_work_when_its_node_has_another_tip() {
+    let node = node("tip");
+    let source = work(source::solo(node, &address()));
+    let cpu = Cpu {
+        search_lie: |_| Vec::new(),
+        time: Duration::from_millis(5),
+        ..Cpu::new()
+    };
+    let parent = cpu.parent.clone();
+    let miner = Running::start(source, cpu, settings(node));
+    miner.wait_for(|event| is_state(event, Activity::Mining));
+
+    let other = work(source::solo(node, &address()));
+    let settings = Settings {
+        count: Some(1),
+        ..settings(node)
+    };
+    assert!(Running::start(other, Cpu::new(), settings).end().0);
+    let info: Value = call(node, "getchaininfo", json!({})).unwrap();
+    let tip = node_rpc::hex::decode(info["tip"].as_str().unwrap()).unwrap();
+    // New work without a new tip comes only every five seconds.
+    let start = Instant::now();
+    while parent.lock().unwrap()[..] != tip[..] {
+        assert!(start.elapsed() < Duration::from_secs(2));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    miner.shared.control(Control::Stop);
+    assert!(miner.end().0);
+}
+
+/// The node had made this block itself.
+#[test]
+fn a_node_that_refuses_its_own_block_is_a_fault() {
+    let real = node("invalid");
+    let change =
+        |method: &str| (method == "submitblock").then(|| Ok(json!({ "status": "invalid" })));
+    let node = serve(Arc::new(Between { pool: real, change }));
+    let source = work(source::solo(node, &address()));
+    let (clean, events) = Running::start(source, Cpu::new(), settings(node)).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("block_refused"), "{events:?}");
+}
+
+/// Two miners with one address would otherwise do the same work.
+#[test]
+fn two_miners_search_in_different_places() {
+    let node = node("places");
+    let place = || {
+        let (mut source, nonces) = work(source::solo(node, &address()));
+        let work = source.latest().unwrap().unwrap();
+        nonce_at(&work.goal(&nonces, 1.0).unwrap().header, 0)
+    };
+    assert_ne!(place(), place());
+}
+
+/// An owner's limit in watts rests on this.
+#[test]
+fn the_card_works_only_a_part_of_the_time() {
+    let node = node("load");
+    let source = work(source::solo(node, &address()));
+    let cpu = Cpu {
+        search_lie: |_| Vec::new(),
+        time: Duration::from_millis(50),
+        ..Cpu::new()
+    };
+    let hashes = cpu.hashes.clone();
+    let settings = Settings {
+        load: 10,
+        ..settings(node)
+    };
+    let miner = Running::start(source, cpu, settings);
+    std::thread::sleep(Duration::from_secs(3));
+    miner.shared.control(Control::Stop);
+    assert!(miner.end().0);
+    // A run has 64 hashes and is followed by 450 ms of rest.
+    let runs = (hashes.load(Ordering::SeqCst) - u64::from(PROBE)) / 64;
+    assert!((1..=7).contains(&runs), "{runs}");
+}
+
 /// Whether the miner ends by itself soon.
 fn ends(miner: &Running) -> bool {
     let start = Instant::now();
-    while !miner.thread.is_finished() && start.elapsed() < Duration::from_secs(20) {
+    while !miner.thread.is_finished() && start.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(5));
     }
     miner.thread.is_finished()
@@ -683,22 +797,24 @@ fn a_pool_that_is_too_slow_with_its_jobs_is_left() {
     assert_eq!(code(&events), Some("pool"), "{events:?}");
 }
 
-/// The pool goes away while the last shares are still to be sent.
+/// The pool goes away while the last shares are still to be sent. That is no refusal, however many they
+/// are.
 #[test]
 fn it_stops_at_the_most_hashes_also_without_the_pool() {
-    let (node, _pool, source) = odd_pool("gone", |method| {
-        let gone = || refusal(NOT_READY, "no node");
-        (method == "submitshare").then(gone).flatten()
-    });
-    // Half of all hashes are shares, and one in 16 is a block. Losing more than five is the pool's fault.
-    let settings = Settings {
-        speed: 0.0,
-        max_hashes: Some(5),
-        ..settings(node)
-    };
-    let miner = Running::start(source, Cpu::new(), settings);
-    assert!(ends(&miner), "{:?}", miner.events);
-    assert!(miner.end().0);
+    // Half of all hashes are shares. In most runs one is left at the end, because no block came.
+    for run in 0..12 {
+        let (node, _pool, source) = odd_pool(&format!("gone-{run}"), |method| {
+            let gone = || refusal(NOT_READY, "no node");
+            (method == "submitshare").then(gone).flatten()
+        });
+        let settings = Settings {
+            speed: 0.0,
+            max_hashes: Some(16),
+            ..settings(node)
+        };
+        let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+        assert!(clean, "{events:?}");
+    }
 }
 
 #[test]

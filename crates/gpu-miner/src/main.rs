@@ -178,14 +178,20 @@ fn choose(options: &Options) -> Result<usize, Fault> {
     let index = index.ok_or(("no_device", "there is no graphics card".to_owned()))?;
     let device = devices.get(index);
     let device = device.ok_or_else(|| ("no_device", format!("there is no device {index}")))?;
-    let short = options.max_hashes.is_some_and(|most| most <= TEST_HASHES);
-    let why = match hosted() {
+    allowed(hosted(), device.is_gpu, options.max_hashes)?;
+    Ok(index)
+}
+
+/// Whether so many hashes are allowed: only a short test on a hosted machine (`AGENTS.md` §3 item 5), and
+/// on a device that is no graphics card.
+fn allowed(hosted: Option<&str>, is_gpu: bool, max_hashes: Option<u64>) -> Result<(), Fault> {
+    let why = match hosted {
         Some(name) => format!("{name} is set, so this looks like a hosted machine"),
-        None if !device.is_gpu => format!("{} is no graphics card", device.name),
-        None => return Ok(index),
+        None if !is_gpu => "this device is no graphics card".into(),
+        None => return Ok(()),
     };
-    if short {
-        return Ok(index);
+    if max_hashes.is_some_and(|most| most <= TEST_HASHES) {
+        return Ok(());
     }
     Err((
         "tests_only",
@@ -208,8 +214,8 @@ fn control(line: &str) -> Option<Control> {
     }
 }
 
-fn listen(shared: &Shared, json: bool) {
-    for line in std::io::stdin().lock().lines() {
+fn listen(shared: &Shared, json: bool, input: impl BufRead) {
+    for line in input.lines() {
         let Ok(line) = line else { break };
         match control(&line) {
             Some(control) => shared.control(control),
@@ -245,7 +251,7 @@ fn mine(options: Options) -> Result<bool, Fault> {
     let shared = Arc::new(Shared::new(&settings, stop));
     if options.control {
         let shared = shared.clone();
-        std::thread::spawn(move || listen(&shared, json));
+        std::thread::spawn(move || listen(&shared, json, std::io::stdin().lock()));
     }
 
     let tell = |event: Event| say(json, &event);
@@ -276,6 +282,34 @@ mod tests {
         assert_eq!(control("load 100"), Some(Control::Load(100)));
         for wrong in ["", "load", "load 0", "load 101", "load 5 5", "Resume", "go"] {
             assert_eq!(control(wrong), None, "{wrong}");
+        }
+    }
+
+    /// The miner must not outlive the program that started it.
+    #[test]
+    fn the_end_of_the_input_stops_the_miner() {
+        let settings = Settings {
+            node: local(1),
+            speed: FIRST_SPEED,
+            load: 100,
+            paused: true,
+            count: None,
+            max_hashes: None,
+        };
+        let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
+        assert!(!shared.stopped());
+        listen(&shared, true, &b"resume\nload 5\n"[..]);
+        assert!(shared.stopped());
+    }
+
+    #[test]
+    fn only_a_graphics_card_at_home_may_work_without_a_limit() {
+        let good = |hosted, is_gpu, most| allowed(hosted, is_gpu, most).is_ok();
+        assert!(good(None, true, None));
+        for (hosted, is_gpu) in [(Some("CI"), true), (None, false), (Some("CI"), false)] {
+            assert!(!good(hosted, is_gpu, None));
+            assert!(!good(hosted, is_gpu, Some(TEST_HASHES + 1)));
+            assert!(good(hosted, is_gpu, Some(TEST_HASHES)));
         }
     }
 

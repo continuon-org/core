@@ -64,7 +64,7 @@ On a device that is no graphics card, or if `CI`, `GITHUB_ACTIONS` or `CODESPACE
 Five things differ, because it runs for days and works on while an answer is on its way:
 
 - A pool that cannot be reached is no fault at first. The time counts as time without a job. After ten minutes in a row the miner stops.
-- A share that could not be sent is sent again while its job is on the tip. Afterwards it counts as refused.
+- A share that could not be sent is sent again while its job is on the tip. Afterwards it counts as refused. If the miner ends first, it does not count.
 - A share that is still in the queue when a new block comes is not sent. It counts as refused if it waited for more than two seconds, because then the pool was slow.
 - A slow answer with a good job counts too, if the card had no work for more than two seconds. A pool could otherwise leave the card idle most of the time without a fault.
 - Time in which your own node is away or slow does not count against the pool.
