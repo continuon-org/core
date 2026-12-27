@@ -72,7 +72,9 @@ def maven(metadata: str, shipped: set[str]) -> list[dict]:
         seen.add(key := f"{group}:{name}:{version}")
         files = {a.get("name", ""): a.find("{*}sha256").get("value") for a in c.findall("{*}artifact")}
         # The code, or for an entry without code the description that Gradle read.
-        main = next((files[f"{name}-{version}.{end}"] for end in ("jar", "aar", "pom", "module") if f"{name}-{version}.{end}" in files), "")
+        # Some code has more in its name, such as aapt2-<version>-linux.jar.
+        code = [f for f in sorted(files, key=len) if f.endswith((".jar", ".aar"))]
+        main = next((files[f] for f in (*code, f"{name}-{version}.pom", f"{name}-{version}.module") if f in files), "")
         entry = component("library", name, version, "required" if key in shipped else "excluded", f"pkg:maven/{group}/{name}@{version}", main, group)
         if key in shipped and not main:
             raise SystemExit(f"verification-metadata.xml has no hash for {key}")
@@ -87,9 +89,10 @@ def tools() -> list[dict]:
     gradle = dict(re.findall(r"^(version|sha256)=(\S+)$", (ANDROID / "gradle.sh").read_text(), re.M))
     tree_hash = "The hash is of all its files, from aegis/android/tree-hash.sh"
     any_one = "Not pinned by hash: any copy of this version is accepted"
-    return [component("application", "rust", pins["RUST_VERSION"], "excluded", sha256=pins["RUST_TREE_SHA256"],
+    return [component("application", "rust", pins["RUST_VERSION"], "required", sha256=pins["RUST_TREE_SHA256"],
                       note=f"{tree_hash}. Its standard library is compiled into the app"),
-            component("application", "android-ndk", pins["NDK_VERSION"], "excluded", sha256=pins["NDK_TREE_SHA256"], note=tree_hash),
+            component("application", "android-ndk", pins["NDK_VERSION"], "required", sha256=pins["NDK_TREE_SHA256"],
+                      note=f"{tree_hash}. Its start files and its unwinder are linked into the app"),
             component("application", "gradle", gradle["version"], "excluded", sha256=gradle["sha256"]),
             component("application", "jdk", pins["JDK_MAJOR"], "excluded", note=any_one),
             component("application", "android-platform", "35", "excluded", note=any_one)]

@@ -214,6 +214,8 @@ def own_crates(top: str = "crates/aegis-jni") -> set[str]:
         library, script = manifest.get("lib", {}).get("path", "src/lib.rs"), manifest.get("package", {}).get("build", "build.rs")
         if not re.fullmatch(r"src/(?!.*\.\.).+\.rs", library) or script not in ("build.rs", True, False):
             raise Bad(f"{name} keeps its code outside src/ and build.rs, where this may not see it")
+        if any(manifest.get("lib", {}).get(k) for k in ("proc-macro", "proc_macro")) or script and (folder / "build.rs").exists():
+            raise Bad(f"{name} runs code while the app is compiled, which can bring in files that cargo does not list")
         for part in (manifest, *manifest.get("target", {}).values()):
             if "build_dependencies" in part:
                 raise Bad(f"{name} writes build-dependencies with an underscore, which cargo reads and this does not")
@@ -241,7 +243,12 @@ def app_sources() -> set[str]:
     if links := [p.relative_to(ROOT).as_posix() for p in files if p.is_symlink()]:
         raise Bad(f"{links[0]} is a link, and what is behind it would not be counted as the app's")
     out = {p.relative_to(ROOT).as_posix() for p in files if p.suffix in (".kt", ".java", ".rs")}
-    return {u for u in out if in_app(u)}
+    out = {u for u in out if in_app(u)}
+    for u in sorted(out):
+        # Cargo does not list the files that assembly reads (`.include`, `.incbin`).
+        if u.endswith(".rs") and re.search(r"\b(global_|naked_)?asm\b", (ROOT / u).read_text()):
+            raise Bad(f"{u} can take code from files that cargo does not list")
+    return out
 
 
 def compiled_elsewhere(listed: str) -> list[str]:
@@ -357,14 +364,19 @@ def public_release(found: dict, tools: dict | None) -> tuple[dict, list[str]]:
     return data, [f"| {what} | {'Done' if done else '**Not yet**'}: {text} |" for what, done, text in rows]
 
 
-def of_this_attempt(results: dict[str, dict], jobs: dict[str, dict]) -> dict[str, dict]:
+def of_this_attempt(results: dict[str, dict], jobs: dict[str, dict], today: datetime.date) -> dict[str, dict]:
     """A repeated run still has the files of its earlier attempts, so a pass counts only if its job
-    succeeded this time. `jobs` is GitHub's `needs`."""
+    succeeded this time. `jobs` is GitHub's `needs`, where a job that was not repeated keeps its success, for up to
+    30 days. New flaws are published in that time, so the flaw scan also needs a recent date."""
     out = {}
     for name, r in results.items():
         state = jobs.get({"build": "candidate", "surface": "candidate"}.get(name, name), {}).get("result")
         stale = r.get("passed") is True and state != "success"
-        out[name] = r | {"passed": False, "open": {"job": f"its job ended with {state!r}, so this pass is from an earlier attempt"}} if stale else r
+        why = f"its job ended with {state!r}, so this pass is from an earlier attempt"
+        if name == "osv" and r.get("passed") is True and not stale:
+            days = (today - datetime.date.fromisoformat(r["scanned"])).days
+            stale, why = days > 1, f"the scan is {days} days old, and new flaws may be known; run the whole workflow again"
+        out[name] = r | {"passed": False, "open": {"job": why}} if stale else r
     return out
 
 
@@ -442,7 +454,7 @@ def main(argv: list[str]) -> int:
                     raise Bad("the bill of materials lists other parts of the app than this scan was asked about")
                 found, tools, notes, count = osv(json.loads(Path(scan).read_text()), lines(crates), lines(shipped))
                 decided = result("osv", tools, accepted("build_tools"), today.date())
-                r = result("osv", found, accepted("osv"), today.date(), packages=count,
+                r = result("osv", found, accepted("osv"), today.date(), packages=count, scanned=today.date().isoformat(),
                            build_tools={k: decided[k] for k in ("open", "accepted")})
                 r["notes"] += notes + decided["notes"]
             case ["mobsf", scan, apk, out]:
@@ -450,7 +462,10 @@ def main(argv: list[str]) -> int:
                 files = zipfile.ZipFile(apk)
                 native = {n for n in files.namelist() if n.endswith(".so")}
                 classes = aegis_apk_surface.app_classes(files)
-                r = result("mobsf", mobsf(json.loads(Path(scan).read_text()), sha, native, classes), accepted("mobsf"), today.date(), apk_sha256=sha)
+                data = json.loads(Path(scan).read_text())
+                r = result("mobsf", mobsf(data, sha, native, classes), accepted("mobsf"), today.date(), apk_sha256=sha)
+                if guesses := [x[:70] for x in data["secrets"] if ": " not in x]:
+                    r["notes"].append(f"MobSF found {len(guesses)} texts that only look random, which don't count as passwords or keys: {', '.join(guesses)}")
             case ["codeql", folder, out]:
                 files = {str(p.relative_to(folder)): json.loads(p.read_text()) for p in Path(folder).rglob("*.sarif")}
                 found, notes = codeql(files, app_sources())
@@ -464,7 +479,7 @@ def main(argv: list[str]) -> int:
                 if not re.fullmatch(r"[0-9a-f]{64}", unsigned) or not re.fullmatch(r"[0-9a-f]{40}", commit):
                     raise Bad("bad unsigned digest or commit")
                 results = {p.stem: json.loads(p.read_text()) for p in Path(folder).glob("*.json")}
-                results = of_this_attempt(results, json.loads(Path(jobs).read_text()))
+                results = of_this_attempt(results, json.loads(Path(jobs).read_text()), today.date())
                 record = json.loads(REVIEW.read_text()) if REVIEW.exists() else None
                 data, md = report(results, sha256(Path(apk)), unsigned, commit, ref, today.strftime("%Y-%m-%d %H:%M UTC"), record,
                                   json.loads(EVIDENCE.read_text()))

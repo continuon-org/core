@@ -414,6 +414,20 @@ class Scanners(unittest.TestCase):
                              (f"aegis/android/app/src/release/{java}", True), (f"aegis/android/app/src/debug/{java}", False)):
             self.assertEqual(gate.in_app(path), inside, path)
 
+    def test_what_cargo_does_not_list_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            (root / "crates/a/src").mkdir(parents=True)
+            code = root / "crates/a/src/lib.rs"
+            self.enterContext(mock.patch.multiple(gate, ROOT=root, own_crates=lambda: {"crates/a"}, app_code=lambda: re.compile("crates/a/.*")))
+            code.write_text("fn a() {} // WASM, asm_x")
+            self.assertEqual(gate.app_sources(), {"crates/a/src/lib.rs"})
+            for text in ('core::arch::global_asm!(".include \\"docs/x.s\\"");', 'use core::arch::global_asm as g; g!(".incbin \\"docs/x\\"");',
+                         "std::arch::asm!()", "core::arch::naked_asm!()"):
+                code.write_text(text)
+                with self.assertRaises(gate.Bad, msg=text):
+                    gate.app_sources()
+
     def test_a_new_crate_of_the_app_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
@@ -426,12 +440,15 @@ class Scanners(unittest.TestCase):
                                ("c", '[lib]\npath = "src/c.rs"'), ("d", ""), ("no", ""), ("w", "[dependencies]\nx.workspace = true"),
                                ("o", f'[dependencies]\nx = {{path = "../../{root.name}-out"}}'), ("g", '[dependencies]\nx = {path = "../gone"}'),
                                ("l", '[lib]\npath = "impl/lib.rs"'), ("m", '[lib]\npath = "src/../impl/lib.rs"'), ("s", '[package]\nbuild = "codegen.rs"'),
-                               ("u", '[build_dependencies]\nb = {path = "../b"}'), ("i", '[lib]\npath = "src/implementation.in"')):
+                               ("u", '[build_dependencies]\nb = {path = "../b"}'), ("i", '[lib]\npath = "src/implementation.in"'),
+                               ("p", "[lib]\nproc-macro = true"), ("q", "[lib]\nproc_macro = true"), ("r", "")):
                 (root / name).mkdir()
+                if name in "rs":  # links an object file, which cargo does not list
+                    (root / name / "build.rs").write_text('fn main() { println!("cargo:rustc-link-arg=docs/x.o"); }')
                 (root / name / "Cargo.toml").write_text(text)
             with mock.patch.object(gate, "ROOT", root):
                 self.assertEqual(gate.own_crates("a"), {"a", "b", "c", "d"})
-                for bad in "wlmsogui":
+                for bad in "wlmsoguipqr":
                     with self.assertRaises(gate.Bad, msg=bad):
                         gate.own_crates(bad)
                 for table in ("patch.crates-io", "replace"):
@@ -530,6 +547,10 @@ class Scanners(unittest.TestCase):
                     self.assertEqual(r["passed"], code == 0)
                     # A flaw in a build tool never fails the check, decided or not.
                     self.assertEqual({k: list(v) for k, v in r["build_tools"].items()}, {"open": ["GHSA-2 g:t:1"], "accepted": ["GHSA-1 g:t:1"]})
+                table.write_text(json.dumps({"osv": {}, "build_tools": {"GHSA-1 g:t:1": {"reason": "why", "until": "2026-01-01"}}}))
+                (t / "scan").write_text(json.dumps({"results": [{"packages": [package("k", "1.0.0", "crates.io"), package("g:t", "1", "Maven", "GHSA-1")]}]}))
+                self.assertEqual(quietly(gate.main, *args)[0], 0)
+                self.assertEqual(list(json.loads((t / "out/r.json").read_text())["build_tools"]["open"]), ["GHSA-1 g:t:1"])  # decided until then
                 good = (t / "sbom").read_text()
                 for other in ([], [k, sbom.component("library", "n", "1", "required", "pkg:maven/g/n@1", group="g")], [k, k | {"name": "l"}]):
                     (t / "sbom").write_text(json.dumps({"components": other}))
@@ -559,6 +580,9 @@ class Scanners(unittest.TestCase):
                 for change, code in (({}, 0), ({"binary_analysis": scan["binary_analysis"][:1]}, 1), ({"java_files": ["kotlin.K"]}, 1)):
                     (t / "scan").write_text(json.dumps(scan | change))
                     self.assertEqual(quietly(gate.main, "mobsf", str(t / "scan"), str(t / "a.apk"), str(t / "r.json"))[0], code)
+                (t / "scan").write_text(json.dumps(scan | {"secrets": ["0a" * 50, "Digits12"]}))
+                self.assertEqual(quietly(gate.main, "mobsf", str(t / "scan"), str(t / "a.apk"), str(t / "r.json"))[0], 0)
+                self.assertRegex(json.loads((t / "r.json").read_text())["notes"][0], f"found 2 texts .*: {'0a' * 35}, Digits12$")
                 for read, code in ((sorted(gate.app_sources()), 0), ((), 1)):
                     (t / "sarif/rust/r.sarif").write_text(json.dumps(self.sarif(read=read)))
                     self.assertEqual(quietly(gate.main, "codeql", str(t / "sarif"), str(t / "r.json"))[0], code)
@@ -571,21 +595,26 @@ class Report(unittest.TestCase):
         out = {n: {"check": n, "passed": True, "open": {}, "accepted": {}, "notes": []} | ({"apk_sha256": self.APK} if about else {})
                for n, (_, about) in gate.CHECKS.items()}
         out["build"] |= {"unsigned_sha256": self.UNSIGNED, "certificate_sha256": "d" * 64}
+        out["osv"]["scanned"] = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
         return out
 
     def make(self, results, record=None, ref="refs/heads/main"):
         return gate.report(results, self.APK, self.UNSIGNED, self.COMMIT, ref, "now", record)
 
     def test_a_pass_from_an_earlier_attempt_does_not_count(self):
+        today = datetime.datetime.now(datetime.timezone.utc).date()
         jobs = {n: {"result": "success", "outputs": {}} for n in ("inputs", "build", "candidate", "network", "mobsf", "osv", "codeql")}
-        self.assertEqual(gate.of_this_attempt(self.results(), jobs), self.results())
+        self.assertEqual(gate.of_this_attempt(self.results(), jobs, today), self.results())
+        for days, problems in ((0, []), (1, []), (2, ["osv"]), (29, ["osv"])):  # no job was repeated but the report
+            data, _ = self.make(gate.of_this_attempt(self.results(), jobs, today + datetime.timedelta(days)))
+            self.assertEqual([p.split(":")[0] for p in data["problems"]], problems, days)
         for job, checks in (("candidate", ["build", "surface"]), ("network", ["network"]), ("mobsf", ["mobsf"]), ("osv", ["osv"]), ("codeql", ["codeql"])):
             for state in ("failure", "skipped", "cancelled", None):
                 now = {k: v for k, v in jobs.items() if k != job} | ({job: {"result": state}} if state else {})
-                data, _ = self.make(gate.of_this_attempt(self.results(), now))
+                data, _ = self.make(gate.of_this_attempt(self.results(), now, today))
                 self.assertEqual([p.split(":")[0] for p in data["problems"]], checks)
         found = self.results()["osv"] | {"passed": False, "open": {"F": "x"}}
-        self.assertEqual(gate.of_this_attempt({"osv": found}, jobs | {"osv": {"result": "failure"}}), {"osv": found})
+        self.assertEqual(gate.of_this_attempt({"osv": found}, jobs | {"osv": {"result": "failure"}}, today), {"osv": found})
 
     def test_all_good_still_waits_for_the_review_of_this_build(self):
         record = {"unsigned_sha256": self.UNSIGNED, "open_serious": 0, "date": "d", "reviewer": "r", "url": "u"}

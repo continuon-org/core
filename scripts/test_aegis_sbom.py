@@ -29,6 +29,7 @@ METADATA = """<verification-metadata xmlns="https://schema.gradle.org/dependency
 <component group="g" name="lib" version="3"><artifact name="lib-3.pom"><sha256 value="p"/></artifact><artifact name="lib-3.jar"><sha256 value="j"/></artifact></component>
 <component group="g" name="tool" version="4"><artifact name="tool-4.pom"><sha256 value="q"/></artifact></component>
 <component group="g" name="empty" version="5"/>
+<component group="g" name="native" version="6"><artifact name="native-6-linux.jar"><sha256 value="n"/></artifact><artifact name="native-6.pom"><sha256 value="r"/></artifact></component>
 </components></verification-metadata>"""
 
 
@@ -46,7 +47,7 @@ class Sbom(unittest.TestCase):
     def test_maven(self):
         out = {c["name"]: c for c in sbom.maven(METADATA, {"g:lib:3"})}
         self.assertEqual({n: (c["scope"], c.get("hashes", [{}])[0].get("content")) for n, c in out.items()},
-                         {"lib": ("required", "j"), "tool": ("excluded", "q"), "empty": ("excluded", None)})
+                         {"lib": ("required", "j"), "tool": ("excluded", "q"), "empty": ("excluded", None), "native": ("excluded", "n")})
         self.assertEqual(out["lib"]["purl"], "pkg:maven/g/lib@3")
         for shipped in ({"g:lib:4"}, {"g:empty:5"}):
             with self.assertRaises(SystemExit):
@@ -68,6 +69,8 @@ class Sbom(unittest.TestCase):
             self.assertRegex(digest, "^[0-9a-f]{64}$")
             self.assertIn(digest, text)
             self.assertTrue(re.search(rf"(?i)version={re.escape(out[name]['version'])}$", text, re.M), name)
+        # Both have code of their own that is linked into the app.
+        self.assertEqual({n for n, c in out.items() if c["scope"] == "required"}, {"rust", "android-ndk"})
         for name in ("jdk", "android-platform"):
             self.assertIn("Not pinned by hash", out[name]["description"])
 

@@ -137,7 +137,7 @@ The [release workflow](../../.github/workflows/aegis-android-release.yml) builds
 
 ### What is in the APK
 
-Each run also writes `aegis-sbom.json`, a bill of materials in the CycloneDX format ([aegis_sbom.py](../../scripts/aegis_sbom.py)). It names every crate and Maven library that can put code into the APK (`"scope": "required"`) and every build tool (`"excluded"`), with version and hash, and the SHA-256 of the unsigned APK. The hashes come from the files that pin them, and the safety gate refuses the file if it lists other parts than the flaw scan looked at. It has no date, so your own build gives the same file:
+Each run also writes `aegis-sbom.json`, a bill of materials in the CycloneDX format ([aegis_sbom.py](../../scripts/aegis_sbom.py)). It names every crate and Maven library that can put code into the APK, with the Rust and NDK whose own libraries are linked in (`"scope": "required"`), and every other build tool (`"excluded"`), with version and hash, and the SHA-256 of the unsigned APK. The hashes come from the files that pin them, and the safety gate refuses the file if it lists other parts than the flaw scan looked at. It has no date, so your own build gives the same file:
 
 ```bash
 python3 scripts/aegis_sbom.py aegis/android/app/build/outputs/apk/release/app-release-unsigned.apk aegis/android/app/build/shipped-components.txt aegis-sbom.json
@@ -203,7 +203,7 @@ The [release gate](../../.github/workflows/aegis-release-gate.yml) answers one q
 
 [accepted-findings.json](accepted-findings.json) names each finding that was looked at and accepted in review, with the reason. A known flaw is accepted only until a date. For CodeQL the entry holds the line of code, and which one it is if the file has that line more than once, so it covers no other place in that file. A scanner that stopped half-way fails: each must show that it read the app and had its data. For MobSF that includes one decompiled file for each of the app's own top-level classes (a nested class is in its outer class's file).
 
-The run's `aegis-test-build` artifact holds `aegis-test.apk`, the unsigned build it was made from (which Android will not install), `aegis-sbom.json`, `report.md` and `report.json`, which name the test APK's SHA-256. The report says "Ready to install for testing" only if every check passed on that file and [security-review.json](security-review.json) records a finished security review of that same build, with no serious finding open, and the run was on `main`. After an app change the unsigned SHA-256 differs, so the report says "Do not install yet" until someone reviews the change and updates that file.
+The run's `aegis-test-build-1` artifact (the number is the attempt) holds `aegis-test.apk`, the unsigned build it was made from (which Android will not install), `aegis-sbom.json`, `report.md` and `report.json`, which name the test APK's SHA-256. The report says "Ready to install for testing" only if every check passed on that file and [security-review.json](security-review.json) records a finished security review of that same build, with no serious finding open, and the run was on `main`. After an app change the unsigned SHA-256 differs, so the report says "Do not install yet" until someone reviews the change and updates that file.
 
 A run on `main` whose checks all pass also records on GitHub which commit made the test APK and the report. That shows where a file comes from, not that it is ready to install: read the report too. To check a download: `sha256sum aegis-test.apk`, and that `main` made it:
 

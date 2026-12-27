@@ -43,11 +43,11 @@ class ReleaseBuild(unittest.TestCase):
         pins = dict(x.split("=") for x in (here / "release-toolchain.env").read_text().splitlines() if "=" in x and x[0] != "#")
         self.rust = pins["RUST_VERSION"] + "-x86_64-unknown-linux-gnu"
         self.tool(here / "gradle.sh", RECORD + 'mkdir -p app/build/outputs/apk/release; '
-                  'mkdir lib; cp -r app/src/main/jniLibs/* lib; [ -z "${OTHER_LIBRARY-}" ] || echo other > lib/x86_64/libaegis_jni.so\n'
+                  'mkdir lib; cp -r app/src/main/jniLibs/* lib; [ -z "${OTHER_LIBRARY-}" ] || echo other > "lib/$OTHER_LIBRARY/libaegis_jni.so"\n'
                   'python3 -m zipfile -c app/build/outputs/apk/release/app-release-unsigned.apk lib; rm -r lib\n')
         (self.root / "scripts").mkdir()
         (self.root / "scripts/check_gradle_licences.py").write_text("")
-        (self.root / "scripts/aegis_release_gate.py").write_text("import sys; assert sys.argv[1] == 'sources' and sys.argv[2].endswith('/release/libaegis_jni.d')")
+        (self.root / "scripts/aegis_release_gate.py").write_text("import sys; assert sys.argv[1] == 'sources' and sys.argv[2].endswith('/release/libaegis_jni.d'); open('sources', 'a').write(sys.argv[2] + '\\n')")
         for name, body in (("rustup", RECORD + f'mkdir -p "$RUSTUP_HOME/toolchains/{self.rust}/bin"; echo rust > "$RUSTUP_HOME/toolchains/{self.rust}/bin/rustc"\n'), ("cargo", RECORD + CARGO), ("rustc", "echo /sysroot\n"),
                            ("java", f'[ -z "${{JAVA_TOOL_OPTIONS-}}${{JDK_JAVA_OPTIONS-}}${{_JAVA_OPTIONS-}}" ]\necho \'openjdk version "{pins["JDK_MAJOR"]}.0.1"\' >&2\n')):
             self.tool(self.top / "bin" / name, body)
@@ -84,6 +84,7 @@ class ReleaseBuild(unittest.TestCase):
         (self.root / "aegis/android/.gradle").mkdir()
         r = self.build()
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([x.split("/")[-3] for x in (self.root / "sources").read_text().splitlines()], ["aarch64-linux-android", "x86_64-linux-android"])
         calls = [x.split("|") for x in (self.top / "log").read_text().splitlines()]
         self.assertEqual([c[0] for c in calls], ["rustup", "cargo", "cargo", "gradle.sh"])
         for name, folder, *rest, args in calls:
@@ -143,10 +144,11 @@ class ReleaseBuild(unittest.TestCase):
                 self.assertEqual(code.count("python"), code.count("python3 -I "), f"{path}: {line}")
 
     def test_it_stops_if_the_apk_holds_another_library(self):
-        self.env["OTHER_LIBRARY"] = "1"
-        r = self.build()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("differ", r.stdout + r.stderr)
+        for abi in ("arm64-v8a", "x86_64"):
+            self.env["OTHER_LIBRARY"] = abi
+            r = self.build()
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("differ", r.stdout + r.stderr)
 
     def test_the_gate_loads_no_python_file_in_place_of_pythons_own(self):
         with tempfile.TemporaryDirectory() as tmp:
