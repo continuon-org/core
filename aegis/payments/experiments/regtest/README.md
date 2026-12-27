@@ -1,6 +1,6 @@
 # Bitcoin payment checks on isolated regtest
 
-[Payment sprint #217](https://github.com/post-quantum-reserve/core/issues/217) · [Host integration #227](https://github.com/post-quantum-reserve/core/issues/227)
+[Payment sprint #217](https://github.com/continuon-org/core/issues/217) · [Host integration #227](https://github.com/continuon-org/core/issues/227)
 
 The host evaluates an instruction before calling SignTx. After signing, it checks that the returned transaction spends exactly the approved inputs and pays exactly the ordered outputs, then verifies every witness signature before submitting the payment to the private node. No mainnet, user wallet, physical device or external node.
 
@@ -46,7 +46,7 @@ Request numbers include TXFINISHED. Paths below omit the account prefix.
 | [Two](fixture.json) | 0/0, 0/1 | 25 | 24, 25 |
 | [Three](three.json) | 0/7, 1/0, 0/3 | 38 | 36, 37, 38 |
 
-The original two-input [recording](https://github.com/post-quantum-reserve/core/blob/bccd6738283dd4e1cc33a04b1b0887047dd398ef/aegis/payments/experiments/regtest/fixture.json) has added instruction and descriptor metadata reconstructed from the original test settings. Its packets and transaction bytes are unchanged. The three-input test spends a funded internal-branch output. Its path alone cannot establish how an earlier payment was authorized.
+The original two-input [recording](https://github.com/continuon-org/core/blob/bccd6738283dd4e1cc33a04b1b0887047dd398ef/aegis/payments/experiments/regtest/fixture.json) has added instruction and descriptor metadata reconstructed from the original test settings. Its packets and transaction bytes are unchanged. The three-input test spends a funded internal-branch output. Its path alone cannot establish how an earlier payment was authorized.
 
 These are observations on one emulator build. The normal-channel recordings include packet framing, prompts, acknowledgements and serialized results. They exclude debugging, initialization and RPC credentials. Prompt names and ordering do not establish screen contents or human consent. The offline inclusion check binds the txid to a recorded two-leaf block header. Live Core establishes confirmation in the isolated chain.
 

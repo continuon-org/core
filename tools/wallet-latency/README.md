@@ -1,6 +1,6 @@
 # How quickly can the recipient see a pending payment?
 
-Research for [#161](https://github.com/post-quantum-reserve/core/issues/161), [#162](https://github.com/post-quantum-reserve/core/issues/162) and [#163](https://github.com/post-quantum-reserve/core/issues/163). Pre-launch: no coin exists yet.
+Research for [#161](https://github.com/continuon-org/core/issues/161), [#162](https://github.com/continuon-org/core/issues/162) and [#163](https://github.com/continuon-org/core/issues/163). Pre-launch: no coin exists yet.
 
 **Start with a subscription to the recipient’s own node.** Measure it before adding an optional direct route to a live payment request. A direct route could save time where node delivery is slow. Its extra upload can also cost time and reveal counterparties. Plain addresses must keep working without it.
 

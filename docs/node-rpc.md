@@ -1,6 +1,6 @@
 # Node interface and local test network
 
-- **Status:** Draft for Testnet v0 ([#86](https://github.com/post-quantum-reserve/core/issues/86) slice N3, [#96](https://github.com/post-quantum-reserve/core/issues/96), items T1 and T9 to T11 of the [testnet work list](./roadmap.md#testnet-work-list)). Pre-launch: no coin exists yet.
+- **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86) slice N3, [#96](https://github.com/continuon-org/core/issues/96), items T1 and T9 to T11 of the [testnet work list](./roadmap.md#testnet-work-list)). Pre-launch: no coin exists yet.
 - **Scope:** how a miner, a wallet or a shop on the same computer talks to a node. None of this is a consensus rule. Nodes talk to each other in another way, the [peer protocol](./p2p-wire.md).
 - **Code:** [`crates/node-rpc`](../crates/node-rpc) is the interface. [`crates/devnet`](../crates/devnet) is a node of the local test network without connections (program `pqr-devnet`), and [`crates/node-cli`](../crates/node-cli) is one that [talks to others](./running-a-node.md) (program `pqr-node`). They check blocks with the node's own rules. Testnet v0 has not started, so they are for tests only.
 

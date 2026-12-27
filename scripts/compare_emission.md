@@ -1,4 +1,4 @@
-# Reproduce the [#126](https://github.com/post-quantum-reserve/core/issues/126) comparison
+# Reproduce the [#126](https://github.com/continuon-org/core/issues/126) comparison
 
 Run from the repository root with Python 3.9+ (standard library only).
 

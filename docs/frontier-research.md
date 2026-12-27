@@ -6,7 +6,7 @@ Start with **what an heir can establish**. A missing authorization rule could ma
 
 ## 1. What survives a wallet vendor or a signature scheme?
 
-[Study #156](https://github.com/post-quantum-reserve/core/issues/156) feeds [the century exercise](https://github.com/post-quantum-reserve/core/pull/131) and [wallet reconstruction](https://github.com/post-quantum-reserve/core/issues/144). The [Bitcoin demonstration](https://github.com/Roasbeef/bip32-pq-zkp) proves knowledge of a derivation leading to a specific Taproot output. Its proposed use for recovery relies on Bitcoin adopting a different authorization rule. It supplies no derivation standard or alternative spend path for Continuon.
+[Study #156](https://github.com/continuon-org/core/issues/156) feeds [the century exercise](https://github.com/continuon-org/core/pull/131) and [wallet reconstruction](https://github.com/continuon-org/core/issues/144). The [Bitcoin demonstration](https://github.com/Roasbeef/bip32-pq-zkp) proves knowledge of a derivation leading to a specific Taproot output. Its proposed use for recovery relies on Bitcoin adopting a different authorization rule. It supplies no derivation standard or alternative spend path for Continuon.
 
 First pass under [Wave 2 §§4.2–4.4](../rfcs/specs/wave2-tier1-consensus.md), assuming an otherwise valid transaction and independently replayed history. These are predictions for synthetic cases, pending independent reconstruction.
 
@@ -19,13 +19,13 @@ First pass under [Wave 2 §§4.2–4.4](../rfcs/specs/wave2-tier1-consensus.md),
 
 A seed derivation proof does not establish a unique claimant. Two people can hold the same seed. Even a unique derivation path would leave that ambiguity intact.
 
-This agrees with the [#131 heir and incomplete-archive cases](https://github.com/post-quantum-reserve/core/blob/caa290c/rfcs/proposals/003-century-custody.md) and #144 R3 on scoring watch-only discovery separately from signing. Add a distinct derivation result so a successor can pass discovery but fail to reproduce the derivation. Keep #156 open until independent teams replay the same synthetic fixtures and compare all four scores.
+This agrees with the [#131 heir and incomplete-archive cases](https://github.com/continuon-org/core/blob/caa290c/rfcs/proposals/003-century-custody.md) and #144 R3 on scoring watch-only discovery separately from signing. Add a distinct derivation result so a successor can pass discovery but fail to reproduce the derivation. Keep #156 open until independent teams replay the same synthetic fixtures and compare all four scores.
 
-The two Testnet schemes are alternatives **across outputs**. One output binds one scheme and key. A wallet dropping support differs from confidence in a scheme collapsing. In the latter case a valid signature may have lost its evidentiary value. For each scenario score discovery, derivation, protocol authorization and exclusivity separately. Record unknowns. Only take a concrete missing condition to [#105](https://github.com/post-quantum-reserve/core/issues/105) if changing backup practices cannot address it.
+The two Testnet schemes are alternatives **across outputs**. One output binds one scheme and key. A wallet dropping support differs from confidence in a scheme collapsing. In the latter case a valid signature may have lost its evidentiary value. For each scenario score discovery, derivation, protocol authorization and exclusivity separately. Record unknowns. Only take a concrete missing condition to [#105](https://github.com/continuon-org/core/issues/105) if changing backup practices cannot address it.
 
 ## 2. How much can an optional receipt save?
 
-[Study #157](https://github.com/post-quantum-reserve/core/issues/157) concerns [#103 Stage 1](https://github.com/post-quantum-reserve/core/pull/103) and [#104](https://github.com/post-quantum-reserve/core/issues/104). Three frequently compared proofs have different jobs.
+[Study #157](https://github.com/continuon-org/core/issues/157) concerns [#103 Stage 1](https://github.com/continuon-org/core/pull/103) and [#104](https://github.com/continuon-org/core/issues/104). Three frequently compared proofs have different jobs.
 
 | Reference | What the source describes | What a Continuon comparison must add |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ If the client later fetches all omitted signatures once, total bytes equal raw b
 
 ## 3. Would a customer pay without issuance?
 
-[Study #158](https://github.com/post-quantum-reserve/core/issues/158) separates three questions.
+[Study #158](https://github.com/continuon-org/core/issues/158) separates three questions.
 
 1. **Can the work be verified?** [Arbitrary matrix multiplication](https://eprint.iacr.org/2025/685.pdf) and [Pearl’s FP8 design](https://pearlresearch.ai/Pearl_Whitepaper.pdf) have different numerical assumptions. Pearl describes bit-exact verification for a specified computation. Check the supported hardware and cost before generalizing.
 2. **Who pays?** [Together AI](https://www.together.ai/blog/together-ai-partners-with-pearl-research-labs) attributes its launch discount to anticipated token emissions. A listed endpoint supplies no denominator for the fraction of work bought by recurring external customers.
@@ -79,14 +79,14 @@ If the client later fetches all omitted signatures once, total bytes equal raw b
 
 The smallest useful release would pair two billing periods for the same anonymized customer cohort, model, hardware and service level, with mining on and off. Report accepted input and output tokens separately, USD billed net of discounts, USD operating costs, GPU-hours available and used, and realized USD rewards. Compare USD per million accepted output tokens at fixed input mix. Without repeat purchases at an unsubsidized price, leave willingness to pay unknown.
 
-For matched windows and quality, report customer revenue net of discounts less attributable service costs per delivered unit. Add realized token proceeds separately. Show how overhead changes with mining disabled. The same observed sales with token revenue removed give an accounting sensitivity. Actual willingness to pay at a different price needs separate observations. **Current result — insufficient matched data.** Seek repeat volumes, realized prices, utilization and costs at equal service levels before inferring durable margins. Carry a successful service to [#151](https://github.com/post-quantum-reserve/core/issues/151) for comparison with an incumbent payment asset.
+For matched windows and quality, report customer revenue net of discounts less attributable service costs per delivered unit. Add realized token proceeds separately. Show how overhead changes with mining disabled. The same observed sales with token revenue removed give an accounting sensitivity. Actual willingness to pay at a different price needs separate observations. **Current result — insufficient matched data.** Seek repeat volumes, realized prices, utilization and costs at equal service levels before inferring durable margins. Carry a successful service to [#151](https://github.com/continuon-org/core/issues/151) for comparison with an incumbent payment asset.
 
 ## 4. Where to take the remaining ideas
 
 | Project or proposal | Next observation that would matter |
 | --- | --- |
-| [x402](https://www.coinbase.com/en-gb/developer-platform/discover/launches/x402), [AP2](https://cloud.google.com/blog/products/ai-machine-learning/announcing-agents-to-payments-ap2-protocol), [MPP](https://mpp.dev/blog/sessions-improved) | For [#155](https://github.com/post-quantum-reserve/core/issues/155), identify the last authorization that actually releases funds if a buyer disappears. Compare identical tasks on an incumbent rail under #151. |
-| [BitVM3](https://bitvm.org/bitvm3.pdf) and [a STARK bridge study](https://delvingbitcoin.org/t/toward-efficient-post-quantum-bitcoin-bridges/3079) | Under #155 identify which setup, contest window, data and enforcement conditions the example needs. For [#154](https://github.com/post-quantum-reserve/core/issues/154) test whether the buyer still obtains the record. |
+| [x402](https://www.coinbase.com/en-gb/developer-platform/discover/launches/x402), [AP2](https://cloud.google.com/blog/products/ai-machine-learning/announcing-agents-to-payments-ap2-protocol), [MPP](https://mpp.dev/blog/sessions-improved) | For [#155](https://github.com/continuon-org/core/issues/155), identify the last authorization that actually releases funds if a buyer disappears. Compare identical tasks on an incumbent rail under #151. |
+| [BitVM3](https://bitvm.org/bitvm3.pdf) and [a STARK bridge study](https://delvingbitcoin.org/t/toward-efficient-post-quantum-bitcoin-bridges/3079) | Under #155 identify which setup, contest window, data and enforcement conditions the example needs. For [#154](https://github.com/continuon-org/core/issues/154) test whether the buyer still obtains the record. |
 | [Tachyon](https://seanbowe.com/blog/tachyaction-at-a-distance/), [ERC-7984](https://eips.ethereum.org/EIPS/eip-7984) and [Zama](https://docs.zama.org/protocol/zama-protocol-litepaper) | Under #144 R3 record what disappears with the delivery service, data store or decryption parties. Keep private applications external. |
 | [Bittensor subnet emissions](https://www.bittensor.com/docs/concepts/emissions) | Compare a voluntary funding experiment only if it reports external service demand independently of rewards. Market-directed issuance conflicts with Continuon’s [pure PoW policy](../CONSTITUTION.md). |
 | [Quantum one-shot signatures](https://arxiv.org/abs/2510.10899) and [circuit study](https://arxiv.org/abs/2606.23612) | Revisit for #156 when a complete demonstrator accounts for the outstanding obfuscation requirements and custody over time. A consumed signing state raises a distinct backup question. |
