@@ -224,7 +224,7 @@ def limits.plus (t : Std.U64) (d : Std.U64) : Result Std.U128 := do
 def time.RuleTime := Std.U64
 
 /-- [aegis_check::time::{aegis_check::time::RuleTime}::reached]:
-    Source: 'crates/aegis-check/src/time.rs', lines 149:4-151:5
+    Source: 'crates/aegis-check/src/time.rs', lines 160:4-162:5
     Visibility: public -/
 def time.RuleTime.reached
   (self : time.RuleTime) (deadline : Std.U128) : Result Bool := do
@@ -495,7 +495,7 @@ def limits.covers
       is_cap limit1
 
 /-- [aegis_check::time::{aegis_check::time::Clocks}::synced_within]:
-    Source: 'crates/aegis-check/src/time.rs', lines 134:4-136:5 -/
+    Source: 'crates/aegis-check/src/time.rs', lines 145:4-147:5 -/
 def time.Clocks.synced_within
   (self : time.Clocks) (synced_at : Std.U64) (secs : Std.U64) :
   Result Bool

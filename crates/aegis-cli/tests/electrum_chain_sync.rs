@@ -2122,6 +2122,10 @@ fn check_signed_broadcast_relays_verified_tx_only_on_match_and_never_broadcasts_
     for status_name in ["held", "voided", "mined"] {
         let mut alt = base_state_doc.clone();
         alt["approvals"][0]["status"] = json!(status_name);
+        if status_name == "held" {
+            let a = alt["approvals"][0].clone();
+            alt["approvals"][0]["hold"] = json!({"txid": a["txid"], "confirmed_at": a["confirmed_at"], "tip_at_confirm": 1, "caps": []});
+        }
         let alt_path = tmp.write(
             &format!("state_{status_name}.json"),
             &serde_json::to_vec(&alt).expect("alt json"),

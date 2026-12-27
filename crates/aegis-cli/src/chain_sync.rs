@@ -313,6 +313,9 @@ fn resolve_scan_window(
     existing_state: Option<&state::State>,
 ) -> Result<PerChain<u32>, CliError> {
     let mut window = loaded.ctx.account.window;
+    // Further than new change may go by default (§5.3), to find the coins of a
+    // wallet that left a longer gap.
+    window.internal = window.internal.max(20);
     if let Some(st) = existing_state {
         window.external = window.external.max(st.window.external);
         window.internal = window.internal.max(st.window.internal);

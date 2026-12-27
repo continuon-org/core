@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use aegis_check::address::Network;
 use aegis_check::rules::Finding;
 use aegis_cli::codec::{base64_decode, format_display_txid, hex_encode, parse_descriptor};
-use aegis_cli::evidence::is_presign_tampering;
 use aegis_qr::bbqr::{self, Encoding, FileType};
 use serde_json::{json, Value};
 
@@ -419,9 +418,12 @@ fn context_and_state_strict_validation_and_private_permissions() {
     );
 
     // 4. `tpub` under `"mainnet"` refused, owner script in `payees` refused,
-    //    `chain.prev_txs` cross-checked against `chain.utxos`, and `NonStandardOutput`
-    //    classified as §7 tampering.
-    assert!(is_presign_tampering(&Finding::NonStandardOutput(vec![0x6a, 0x01, 0x00])));
+    //    `chain.prev_txs` cross-checked against `chain.utxos`. The command line
+    //    reads the app's own list of §7 findings (#686, F-32): it has no
+    //    `NonStandardOutput`, which always comes with an `UnknownOutput`.
+    let odd = vec![0x6a, 0x01, 0x00];
+    assert!(!Finding::NonStandardOutput(odd.clone()).is_tampering());
+    assert!(Finding::UnknownOutput(odd).is_tampering());
 
     let mut mainnet_tpub_ctx = testnet_ctx.clone();
     mainnet_tpub_ctx["network"] = json!("mainnet");

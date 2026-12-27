@@ -290,7 +290,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     }
 
     private fun noted() {
-        if (Clock.skew < 0 && w.lies.withheld > 0) tricked = true
+        if (Clock.skew < 0 && w.lies.withheld > 0 || Clock.skew > 0 && w.lies.forged.isNotEmpty()) tricked = true
         synced = Clock.real; truthful = w.lies.honest; withheld = w.lies.withheld > 0
         used = w.txs.values.filter { it.second != null }.flatMap { it.first.outs }.map { it.hex }.toSet()
     }
@@ -398,7 +398,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
             if (k == "cooling_off") o.put("kind", k).put("value", listOf(24L, 30L, 72L).random(r) * HOUR)
             else o.put("kind", "payee_$k").put("value", if (r.nextInt(4) == 0) JSONObject.NULL else amounts.random(r))
         } else when (val k = (Model.WALLET + "window").random(r)) {
-            "window" -> o.put("kind", k).put("chain", listOf("external", "internal").random(r)).put("value", listOf(20, 25, 40, 60).random(r))
+            "window" -> o.put("kind", k).put("chain", listOf("external", "internal").random(r)).put("value", listOf(10, 25, 40, 60).random(r))
             "fee_rate_cap" -> o.put("kind", k).put("value", listOf(10, 50, 100).random(r))
             "fee_cap" -> o.put("kind", k).put("value", listOf(5_000, 20_000, 80_000).random(r))
             else -> o.put("kind", k).put("value", amounts.random(r))
@@ -434,11 +434,11 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     }
 
     /** What the owner's computer makes, honest or not. */
-    private fun proposal(r: Random, trick: Trick, script: ByteArray, sats: Long): Pair<Tx, Psbt>? {
+    private fun proposal(r: Random, trick: Trick, script: ByteArray, sats: Long, to: Account.Own? = null): Pair<Tx, Psbt>? {
         val coins = w.coins().shuffled(r)
         val taken = mutableListOf<Triple<Coin, Out, Account.Own>>()
         while (taken.sumOf { it.second.sats } < sats + 120_000) taken += coins.getOrNull(taken.size) ?: return null
-        val change = when (trick) {
+        val change = to ?: when (trick) {
             Trick.FAR_CHANGE -> Account.at(1, r.nextInt(70, Account.REACH))
             Trick.USED_CHANGE -> Account.at(1, r.nextInt(maxOf(1, w.highest(1) + 1)))
             Trick.RECEIVE_CHANGE -> Account.at(0, w.highest(0) + 1)
@@ -481,9 +481,9 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         confirm(t, psbt.bytes, intended, false, if (wrong) "another amount than the owner entered" else null)
     }
 
-    /** An honest computer's payment, confirmed. */
-    fun pay(script: ByteArray, sats: Long): JSONObject? {
-        val (t, psbt) = proposal(Random(1), Trick.NONE, script, sats)!!
+    /** An honest computer's payment, confirmed. Its change goes to [change], or to the next unused address. */
+    fun pay(script: ByteArray, sats: Long, change: Account.Own? = null): JSONObject? {
+        val (t, psbt) = proposal(Random(1), Trick.NONE, script, sats, change)!!
         return confirm(t, psbt.bytes, "", false)
     }
 
@@ -774,6 +774,8 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
             1, 2 -> if (Break.CLOCK_BACK in open && withheld) 0 else if (Break.F23 !in open && r.nextInt(5) == 0) -Clock.real - far else -far
             else -> 0
         }
+        // The last sync may already have hidden blocks: then it agrees with the clock from here on.
+        if (Clock.skew < 0 && withheld) tricked = true
         log("  the phone clock is ${Clock.skew / HOUR} h off")
         if (r.nextInt(3) == 0) { w.pass(r.nextLong(30 * HOUR)); shaky(r) { when (r.nextInt(3)) { 0 -> addPayee(r); 1 -> rule(r); else -> pay(r) } } }
         saw(if (Clock.skew < 0) "clock behind" else if (Clock.skew > 0) "clock ahead" else "clock right")

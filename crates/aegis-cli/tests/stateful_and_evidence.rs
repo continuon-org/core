@@ -630,6 +630,10 @@ fn check_signed_with_state_requires_a_released_approval() {
         let mut doc: Value =
             serde_json::from_str(&fs::read_to_string(&st).expect("state")).expect("json");
         doc["approvals"][0]["status"] = json!(status);
+        if status == "held" {
+            let a = doc["approvals"][0].clone();
+            doc["approvals"][0]["hold"] = json!({"txid": a["txid"], "confirmed_at": a["confirmed_at"], "tip_at_confirm": 1, "caps": []});
+        }
         let f = tmp.write(
             &format!("{status}_state.json"),
             &serde_json::to_vec(&doc).expect("json"),
