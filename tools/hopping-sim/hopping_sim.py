@@ -208,6 +208,18 @@ def valid_timestamp(ancestor_timestamps: Sequence[int], candidate: int) -> bool:
     return candidate >= parent_ts and candidate > med and candidate <= MAX_CONSENSUS_TIMESTAMP
 
 
+def header_target(
+    genesis_target: int, height: int, parent_ts: int, *, half_life_secs: int = SPEC_HALF_LIFE_SECS
+) -> int:
+    """Target of the header at `height` >= 1 (wave2 section 3.3): it depends on the parent alone.
+    `parent_ts` counts seconds since the genesis timestamp."""
+    return expand_nbits(
+        compress_target(
+            asert_next_target_u256(genesis_target, height - 1, parent_ts, half_life_secs=half_life_secs)
+        )
+    )
+
+
 def scheduled_supply_after(height: int) -> int:
     """Compute scheduledSupplyAfter(h) = floor(C * h / (h + K)) in atoms (wave2 section 5)."""
     _require_exact_int(height, "height")
@@ -496,13 +508,9 @@ def simulate_single_run(spec: ScenarioSpec, seed: int) -> SingleRunMetrics:
     while t < horizon_secs:
         cand_height = height + 1
         parent_ts = recent_ts[-1]
-        expected_t256 = asert_next_target_u256(
-            genesis_target,
-            height,
-            parent_ts,
-            half_life_secs=half_life_secs,
+        cand_target = header_target(
+            genesis_target, cand_height, parent_ts, half_life_secs=half_life_secs
         )
-        cand_target = expand_nbits(compress_target(expected_t256))
         cand_diff = steady_denom_float / float(cand_target + 1)
         if cand_diff < min_difficulty:
             min_difficulty = cand_diff
@@ -1320,11 +1328,12 @@ def render_full_markdown_report(
             scheduled_supply_after(planned_blocks + round(hand_excess_blocks)) - planned_atoms
         )
         hand_excess_ctn = hand_excess_atoms / float(ATOMS_PER_COIN)
-        post20 = (
-            _fmt_spread(step_summary.post_20d_avg_wait_secs, ".2f", " s")
-            if step_summary.post_20d_avg_wait_secs is not None
-            else "n/a"
-        )
+        post_settling: list[str] = []
+        if step_summary.post_20d_avg_wait_secs is not None:
+            post20 = _fmt_spread(step_summary.post_20d_avg_wait_secs, ".2f", " s")
+            post_settling.append(
+                f"- **Post-settling block spacing (days 20..{horizon_days}):** `{post20}` vs. `{float(TARGET_SPACING_SECS):.2f} s` hand target."
+            )
         sections.extend(
             [
                 "",
@@ -1332,7 +1341,7 @@ def render_full_markdown_report(
                 "",
                 render_step_checkpoints_table(step_summary),
                 "",
-                f"- **Post-settling block spacing (days 20..{horizon_days}):** `{post20}` vs. `{float(TARGET_SPACING_SECS):.2f} s` hand target.",
+                *post_settling,
                 f"- **Cumulative excess blocks over {horizon_days} days:** `{step_summary.blocks_mined.mean - planned_blocks:+,.1f}` simulated vs. `+{blocks_per_hl:,} * log2({hand_final_d:.4f}) = +{hand_excess_blocks:,.1f}` blocks by the hand formula `H / 120 * log2(D({horizon_days} d))` (`+{hand_excess_ctn:,.0f} CTN`).",
             ]
         )

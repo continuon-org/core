@@ -21,7 +21,7 @@ python3 tools/hopping-sim/hopping_sim.py \
   --parity-difficulty 1.5 \
   --join-margin 0.05
 
-# Run deterministic unit tests (including all Lean ASERT vectors)
+# Run deterministic unit tests (including the Lean ASERT vectors)
 python3 -m unittest discover -s tools/hopping-sim -p 'test_*.py' -v
 ```
 
@@ -30,7 +30,7 @@ python3 -m unittest discover -s tools/hopping-sim -p 'test_*.py' -v
 Every input is explicitly classified below as either a fixed consensus rule from [`rfcs/specs/wave2-tier1-consensus.md`](../../rfcs/specs/wave2-tier1-consensus.md) (`[spec]`) or a scenario parameter (`[assumption]`):
 
 - **Consensus rules `[spec]`:**
-  - Target block spacing $T = 120\text{ s}$ and half-life $H = 172,800\text{ s}$ (`2 days`), evaluated with exact integer parent-anchored `asert_next_target_u256`, clamped to $[\text{MIN\_TARGET} = 1,\; \text{MAX\_TARGET} = 2^{252}]$, and quantized through canonical 23-bit-mantissa `compress` / `expand` (`n_bits`) on every block (§3.3, §3.3.1), verified against all `asert` rows (plus `nbits`, `compress`, and `timestamps` rows) in [`vectors/asert_vectors.json`](../../vectors/asert_vectors.json).
+  - Target block spacing $T = 120\text{ s}$ and half-life $H = 172,800\text{ s}$ (`2 days`), evaluated with exact integer parent-anchored `asert_next_target_u256`, clamped to $[\text{MIN\_TARGET} = 1,\; \text{MAX\_TARGET} = 2^{252}]$, and quantized through canonical 23-bit-mantissa `compress` / `expand` (`n_bits`) on every block (§3.3, §3.3.1), verified against all `asert` rows (plus the `nbits`, `compress` and `timestamps` rows and the `header_nbits` rows from height 1) in [`vectors/asert_vectors.json`](../../vectors/asert_vectors.json).
   - Honest miner header timestamps follow §3.2 `max(floor(wall_clock), parent.timestamp, mtp11 + 1)` starting from `G.timestamp = 0`.
   - Block rewards follow §5 Expanding Frontier exact integer division `scheduledSupplyAfter(h) = ⌊(C · h) / (h + K)⌋` and `subsidyAtHeight(h) = S(h) − S(h − 1)` with $C = 2,100,000,000,000,000$ atoms (`21,000,000 CTN`) and $K = 2,629,800$ blocks (`10` nominal Julian years).
 - **Simulation inputs `[assumption]`:**
