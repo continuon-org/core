@@ -453,7 +453,7 @@
       },
       {
         "path": "verification/rules-aeneas/README.md",
-        "text": "`Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes, reads the same fields, leaves the same bytes unread"
+        "text": "`Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes. When it accepts, it reads the same fields and leaves the same bytes unread"
       },
       {
         "path": "verification/rules-aeneas/README.md",

@@ -720,6 +720,14 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
                 self.assertEqual(
                     check_review_passes.matches(f"lean/CoreLemmas/{name}", check_review_passes.G1_GLOBS), locked)
 
+    def test_what_builds_the_released_programs_is_locked(self) -> None:
+        # The proofs of the rule code are about the programs that this script builds (#600).
+        script = "scripts/repro_build.sh"
+        read = set(re.findall(r"\$root/(scripts/[\w./-]+)", (REPO_ROOT / script).read_text(encoding="utf-8")))
+        self.assertEqual(read, {"scripts/release-toolchain.env"})
+        for path in (script, *read):
+            self.assertIn(path, check_review_passes.G1_GLOBS)
+
     def test_g2_runs_only_locked_scripts(self) -> None:
         # G2 runs the PR's own copy, so each script that judges the PR must be G1-locked (L009).
         workflow = (REPO_ROOT / ".github/workflows/ci-gates.yml").read_text(encoding="utf-8")
@@ -807,7 +815,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
                 m = re.search(pattern, text)
                 self.assertIsNotNone(m, f"Could not locate the G1 path list in {name}")
                 listed = re.findall(r"`([^`]+)`", m.group(1))
-                self.assertIn("the Lean files and G2 scripts listed as `G1_GLOBS` in `scripts/check_review_passes.py`", m.group(1))
+                self.assertIn("the other files listed as `G1_GLOBS` in `scripts/check_review_passes.py`", m.group(1))
                 self.assertEqual(sorted(listed), sorted(expected), f"{name} G1 list differs from G1_GLOBS")
 
     def test_newly_covered_skill_lesson_and_lint_paths_require_two_passes_without_label(self) -> None:

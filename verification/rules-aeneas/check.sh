@@ -54,8 +54,8 @@ for path, dirs, files in os.walk(root):
     for name in {".cargo", "rust-toolchain", "rust-toolchain.toml"}.intersection(dirs + files):
         refuse(f"{path}/{name} can change what is translated or what users build")
     dirs[:] = set(dirs) - {".git", ".lake", "target"}
-# The job runs only when a file in these folders changes, so none may be a link to a file elsewhere.
-for folder in crate, root / "lean", here:
+# The job runs only when this file or one in these folders changes, so none may be a link to a file elsewhere.
+for folder in crate, root / "lean", here, root / "scripts" / "release-toolchain.env":
     if folder.resolve() != root.resolve() / folder.relative_to(root):
         refuse(f"{folder} is a link, or is in one, so a change to its target would not be checked")
     for path, dirs, files in os.walk(folder):
@@ -110,9 +110,10 @@ echo "=== Translating core-types ==="
 # The form `{core_types::u256::U256}::div_rem` fails. -Ztrace-macros reports what every macro_rules!
 # macro reads and writes, for the check below. A profile in Cargo.toml can turn off the overflow checks, so
 # turn them on. The other options in `mir` make a compiler write down how it understood the code. It leaves out
-# code that never runs, which can still decide a type, so -F refuses that, and two ways to mislead a reader.
+# code that never runs, which can still decide a type, so the first two -F refuse that. The other two refuse ways to
+# mislead a reader.
 mir=(--emit=mir -Zmir-opt-level=0 -Zverbose-internals -Ztrim-diagnostic-paths=no -Coverflow-checks=on
-  -Cdebug-assertions=off -Funreachable-code -Funstable-name-collisions -Fnon-camel-case-types)
+  -Cdebug-assertions=off -Funreachable-code -Funreachable-patterns -Funstable-name-collisions -Fnon-camel-case-types)
 translate() { # <target> <new folder>
   mkdir "$2"
   (cd "$root/crates/core-types" && CARGO_TARGET_DIR="$2/target" charon cargo --preset=aeneas \

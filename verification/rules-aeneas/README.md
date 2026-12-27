@@ -8,7 +8,7 @@ The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-
 | --- | --- | --- |
 | `scheduled_supply_after` and `subsidy_at_height` in `emission.rs` | `scheduledSupplyAfter` and `subsidyAtHeight` in `EmissionSpec.lean`, for every `u64` height | `scheduled_supply_matches`, `subsidy_matches` |
 | `U256::div_rem` in `u256.rs` | Division of natural numbers. `None` only for a zero divisor | `div_rem_matches` |
-| `Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes, reads the same fields, leaves the same bytes unread | `header_read_matches` |
+| `Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes. When it accepts, it reads the same fields and leaves the same bytes unread | `header_read_matches` |
 | `domain_merkle_root` in `merkle.rs` | `root` in `DomainMerkleSpec.lean` | `merkle_root_matches` |
 | `expand` and `compress` in `asert.rs`, which the header reader uses | `expand`, `canonicalNBits` and `compress` in `CodecSpec.lean` | `expand_matches`, `compress_matches` |
 
@@ -38,13 +38,13 @@ Read [`RulesAeneas/RustSpec.lean`](./RulesAeneas/RustSpec.lean) for exactly what
 
 ### What it promises, and what it leaves to people
 
-If a pull request changes one of the functions in the table so that it gives another result than the rules in the released programs, the job must fail by itself. The same goes for a change to anything that these functions use, to the build settings or to a proof. So where it can, the job names what is allowed and refuses the rest. Two lists name what is forbidden instead: the words that Rust knows without a path, and three warnings of the compiler that the comparison of the two compilers needs.
+If a pull request changes one of the functions in the table so that it gives another result than the rules in the released programs, the job must fail by itself. The same goes for a change to anything that these functions use, to the build settings or to a proof. So where it can, the job names what is allowed and refuses the rest. Two lists name what is forbidden instead: the words that Rust knows without a path, and four warnings of the compiler that the comparison of the two compilers needs.
 
 It cannot promise more than its tools. Four things are left to people:
 
 - **The label.** The job takes the locked files as given: the statements, `models`, what `check.sh` allows, and the pinned tools. A mistake there makes the job pass wrongly, so a change to them needs a maintainer's approval.
 - **The reviews.** Someone who knows a mistake in Charon, in Aeneas, in a compiler or in a listed model could write Rust that runs into it on purpose. The same goes for Rust written on purpose so that two compilers read it differently and still print the same text. The lists leave little room for that, but they cannot rule it out. Reviewers should still read the Rust, and ask why a rule needs an unusual way to write something.
-- **The release script.** [`repro_build.sh`](../../scripts/repro_build.sh) builds the released programs, and it also runs the build scripts of the libraries that they use. The job does not check what these do, so nothing here would notice a script that changes the source or the compiler first. The tests check only that it reads its settings as `check.sh` does.
+- **The release script.** [`repro_build.sh`](../../scripts/repro_build.sh) builds the released programs, and it also runs the build scripts and macros of the libraries that they use. The job does not check what these do, so nothing here would notice a script that changes the source or the compiler first. The script and its settings are locked for that reason, so a change needs a maintainer's approval. The libraries are not: they are pinned in `Cargo.lock`.
 - **Other builds.** The comparison covers the compiler and the system of the released programs. Someone who builds with another version of Rust, or for another system, relies on that compiler to give the code the same meaning.
 
 The job compiles Mathlib and Aeneas each time. A cache would save about 15 minutes, but the proofs would then rest on files that an earlier run left behind. The package is outside `lean/` because Gate G2 builds everything there on every pull request, and nothing under `lean/` may import it, so the locked specs stay free of Mathlib.
@@ -67,8 +67,8 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 
 ## What this does not show
 
-- The kind of error is not compared. The header proof says that a bad header is refused, not which `CodecError` comes back.
-- `domain_merkle_root` is proved for any hash function and any leaf type whose calls always return, and give the same answer for the same input. A Rust closure that counts its calls does not have to. It answers `None` for more than half the address space of leaves, where the specification still has a root. A block has at most 4,096 transactions.
+- The kind of error is not compared. The header proof says that a bad header is refused, not which `CodecError` comes back, or how much was read by then.
+- `domain_merkle_root` is proved for any hash function and any leaf type whose calls always return, and give the same answer for the same input. A Rust closure that counts its calls does not have to. It answers `None` for no leaves, and for more leaves than half the address space, where the specification still has a root. A block has at most 4,096 transactions.
 - "No panic" leaves out running out of memory. A `Vec` in the translation can hold more than a real one, which `domain_merkle_root` would reach only above 2^57 leaves.
 - Charon reads the code with the nightly compiler pinned in `install.sh`. The job compares how that compiler and the one of the released programs understood the code, but not the machine code that they make of it. The vector tests run in debug and release and cover part of that gap.
 - The proofs trust Charon, Aeneas, the compilers, and Aeneas's Lean models of the standard library: integers with `checked_sub` and the other checked operations, slices, `Vec`, `split_at`, `copy_from_slice`, `chunks_exact`, `leading_zeros`, the byte conversions, ranges and the iterators over them, `?` on a `Result`, and the default comparisons. The full list is `models` in `Axioms.lean`.
