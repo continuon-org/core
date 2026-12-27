@@ -110,7 +110,8 @@ theorem next_target_spec (anchor : u256.U256) (height : Std.U64) (time : Std.I64
   · rw [ite_eq_left (hb1.mpr hhigh), ite_eq_right (by omega)]
     exact (WP.spec_ok _).mpr rfl
   rw [ite_eq_right (mt hb1.mp hhigh), ite_eq_left ⟨by simp [ConsensusRules.MIN_TARGET]; omega, by omega⟩]
-  simp only [asert.TARGET_SPACING_SECS, asert.ASERT_HALF_LIFE_SECS, asert.ASERT_RADIX]
+  simp only [asert.TARGET_SPACING_SECS, asert.ASERT_HALF_LIFE_SECS, asert.ASERT_RADIX,
+    asert.asert_next_target.LIFT]
   refine WP.spec_bind (Pₘ := fun i => i.val = time.val) ((WP.spec_ok _).mpr (by simp)) ?_
   intro i hi
   have ht := time.hBounds
@@ -119,31 +120,25 @@ theorem next_target_spec (anchor : u256.U256) (height : Std.U64) (time : Std.I64
   step with UScalar.hcast_inBounds_spec as ⟨i1, hi1⟩
   step as ⟨i2, hi2⟩
   step as ⟨drift, hdrift⟩
-  step as ⟨q, hq⟩
-  have hsum := Int.mul_tdiv_add_tmod drift.val 172800
-  have hr1 := Int.tmod_lt_of_pos drift.val (b := 172800) (by decide)
-  have hr2 := Int.lt_tmod_of_pos drift.val (b := 172800) (by decide)
-  rw [← hq] at hsum
-  step as ⟨whole, hwhole⟩
+  step with IScalar.hcast_inBounds_spec as ⟨half, hhalf⟩
+  have eh : half.val = 172800 := by omega
+  -- `2 ^ 54` half-lives make the drift positive. They change the quotient, not the remainder.
+  step as ⟨j, hj⟩
+  step as ⟨j1, hj1⟩
+  step with IScalar.hcast_inBounds_spec as ⟨lifted, hlifted⟩
+  have hl : (lifted.val : Int) = drift.val + 172800 * 2 ^ 54 := by omega
+  step as ⟨j2, hj2⟩
+  rw [eh] at hj2
+  step with UScalar.hcast_inBounds_spec as ⟨j3, hj3⟩
+  step as ⟨q1, hq⟩
   step as ⟨r, hr⟩
-  -- Rounding towards zero, corrected to rounding down.
-  refine WP.spec_bind (Pₘ := fun p => p.1.val = drift.val / 172800 ∧ p.2.val = drift.val % 172800)
-    ?_ ?_
-  · split
-    · step as ⟨q2, hq2⟩
-      step as ⟨r2, hr2⟩
-      refine ⟨?_, ?_⟩ <;> scalar_tac
-    · refine (WP.spec_ok _).mpr ⟨?_, ?_⟩ <;> scalar_tac
-  rintro ⟨q1, r1⟩ ⟨hq1, hr1'⟩
-  simp only at hq1 hr1' ⊢
-  step with IScalar.hcast_inBounds_spec as ⟨i3, hi3⟩
+  rw [eh] at hr
+  have hq1 : q1.val = drift.val / 172800 := by omega
+  have e3 : r.val = (drift.val % 172800).toNat := by omega
   step as ⟨i4, hi4⟩
-  step with IScalar.hcast_inBounds_spec as ⟨i5, hi5⟩
   step as ⟨frac, hfrac⟩
-  have e3 : i3.val = (drift.val % 172800).toNat := by omega
-  have e5 : i5.val = 172800 := by omega
   have ef : frac.val = (drift.val % 172800).toNat * 65536 / 172800 := by
-    rw [hfrac, hi4, e5, e3]
+    rw [hfrac, hi4, eh, e3]
   have hf : frac.val < 65536 := by omega
   have hf2 : frac.val * frac.val ≤ 65535 * 65535 := Nat.mul_le_mul (by omega) (by omega)
   have hf3 : frac.val * frac.val * frac.val ≤ 65535 * 65535 * 65535 := Nat.mul_le_mul hf2 (by omega)

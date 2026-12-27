@@ -88,7 +88,7 @@ Kani checks most of the same functions without Charon, Aeneas or Lean: `div_step
 
 In step 2, fifteen faults were put into the Rust one at a time, then translated again. The proofs stopped compiling for every one, and still compiled for a change that only moved lines. For three of them (`shl` losing the carry, padding hashed as a leaf, last leaf repeated) the first error was only a missing name or a changed signature. A [separate review session](https://github.com/continuon-org/core/pull/594#pullrequestreview-6494717629), also Claude, then ran all fifteen faulty versions against the locked rules and found, for each one, an input that gives a different answer.
 
-Steps 3 and 4 added 29 faults. The proofs failed for every one, and so did the tests in `crates/core-types`. After a last change to `asert_next_target`, twelve faults were planted there again, two of them new. The proofs failed for all twelve. The tests missed one: a coefficient of the cubic that is one too large.
+Steps 3 and 4 added 29 faults. The proofs failed for every one, and so did the tests in `crates/core-types`. After the last change to `asert_next_target`, fourteen faults were planted there again, four of them new. The proofs and the tests failed for all fourteen.
 
 | Part | Faults |
 | --- | --- |
@@ -99,15 +99,16 @@ Steps 3 and 4 added 29 faults. The proofs failed for every one, and so did the t
 | `timestamp_valid`, `template_timestamp` | Median of 10 blocks, equal to the median allowed, equal to the parent refused, last second refused, ceiling of `2^41`, template ignores the parent, template takes the oldest ancestor as the parent |
 | `block_work`, `ChainWork` | No work at the easiest target, one too little, two limbs swapped or one dropped in the sum, carry lost, lowest limb compared first, order reversed |
 | `U256::mul_wide` | Last carry dropped, halves swapped, wrong column |
-| `asert_next_target` | Sign of the drift, no rounding down for a negative drift, remainder not corrected or with the wrong sign, wrong coefficient or rounding in the cubic, wrong bits joined after the product, wrong shift, shift capped too early in either direction, no saturation, largest anchor refused, anchor 0 accepted, no upper clamp |
+| `asert_next_target` | Sign of the drift, too few half-lives added to a negative drift or taken off again, remainder one too large, wrong coefficient or rounding in the cubic, wrong bits joined after the product, wrong shift, shift capped too early in either direction, no saturation, largest anchor refused, anchor 0 accepted, no upper clamp |
 
-A proof can also fail when the code is right but written differently, so a failure is a reason to look, not a verdict. Two more changes to `asert_next_target` showed this: `r <= 0` instead of `r < 0`, and one added before the division that gives `frac`. Both leave every result the same, and the proofs failed for both.
+A proof can also fail when the code is right but written differently, so a failure is a reason to look, not a verdict. Two more changes to `asert_next_target` showed this: the quadratic coefficient of the cubic one larger, and one added before the division that gives `frac`. Both leave every result the same, and the proofs failed for both.
 
 ## What resisted
 
 Nothing was left unproved. These parts cost extra:
 
 - **The translator, not the proofs, forced the Rust changes.** It has no model for `?` on an `Option`, `Iterator::position`, `map` with `collect`, `checked_shl`, `split_at_checked`, `split_first_chunk`, `div_euclid`, `rem_euclid` or `try_from` between integers. Its model of `%` on signed numbers is wrong: `i128::MIN % -1` panics in Rust and gives 0 there, so `models` leaves it out. About fifteen small rewrites removed all of these. None changes a result.
+- **What suits the translator can be too hard for Kani.** An earlier version of `asert_next_target` took the remainder by a subtraction. The Kani harness for every input then needed more than its five minutes instead of about one. After a change to rule code, also run the Kani harnesses of `core-types` (job G3b in `ci-gates.yml`).
 - **Shifts with a carry took the most proof**, more than the division. `shl` and `shr` share a loop shape but not a proof, because one runs up and the other down.
 - **The library has gaps**: no lemma for a reversed range, for comparing arrays, or for the numeric value of bytes. They are in `DivRem.lean` and `BytesMath.lean` for the next proofs.
 

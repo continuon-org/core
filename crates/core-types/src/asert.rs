@@ -83,18 +83,18 @@ pub fn asert_next_target(anchor: &U256, height_delta: u64, time_delta: i64) -> O
     // Step 1: drift = time_delta - T * height_delta in signed >= 128-bit arithmetic.
     let drift = i128::from(time_delta) - TARGET_SPACING_SECS * height_delta as i128;
 
-    // Step 2: Euclidean division by H = 172,800 so 0 <= r < H even when drift < 0. `/` rounds
-    // towards zero. (The translator to Lean has no model for `div_euclid`, and a wrong one for a
-    // signed `%`: it does not know that `i128::MIN % -1` panics.)
-    let mut q = drift / ASERT_HALF_LIFE_SECS;
-    let mut r = drift - q * ASERT_HALF_LIFE_SECS;
-    if r < 0 {
-        q -= 1;
-        r += ASERT_HALF_LIFE_SECS;
-    }
+    // Step 2: Euclidean division by H = 172,800 so 0 <= r < H even when drift < 0. `drift` is above
+    // -2^71 and `LIFT` half-lives are more than 2^71 seconds, so their sum is positive. It has the
+    // same remainder, and a quotient that is `LIFT` too large. (The translator to Lean has no model
+    // for `rem_euclid`, and Kani needs too long for other ways to correct a negative remainder.)
+    const LIFT: i128 = 0x40_0000_0000_0000; // 2^54
+    let half_life = ASERT_HALF_LIFE_SECS as u128;
+    let lifted = (drift + ASERT_HALF_LIFE_SECS * LIFT) as u128;
+    let q = (lifted / half_life) as i128 - LIFT;
+    let r = lifted % half_life;
 
     // Step 3: frac = floor(r * 2^16 / H) in [0, 65,535].
-    let frac = (r as u128 * ASERT_RADIX) / (ASERT_HALF_LIFE_SECS as u128);
+    let frac = r * ASERT_RADIX / half_life;
 
     // Step 4: aserti3-2d cubic polynomial in [65,536, 131,071].
     let poly = ASERT_RADIX

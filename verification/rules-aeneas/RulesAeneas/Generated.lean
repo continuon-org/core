@@ -611,6 +611,11 @@ impl_def u256.U256.Insts.CoreCmpOrd : core.cmp.Ord u256.U256 := {
 def u256.U256.ZERO : u256.U256 := let a := Array.repeat 4#usize 0#u64
                                   a
 
+/-- [core_types::asert::asert_next_target::LIFT]
+    Source: 'crates/core-types/src/asert.rs', lines 90:4-90:43 -/
+@[global_simps, irreducible]
+def asert.asert_next_target.LIFT : Std.I128 := 18014398509481984#i128
+
 /-- [core_types::asert::asert_next_target]:
     Source: 'crates/core-types/src/asert.rs', lines 78:0-128:1
     Visibility: public -/
@@ -635,51 +640,46 @@ def asert.asert_next_target
       let i1 ← lift (UScalar.hcast .I128 height_delta)
       let i2 ← asert.TARGET_SPACING_SECS * i1
       let drift ← i - i2
-      let q ← drift / asert.ASERT_HALF_LIFE_SECS
-      let i3 ← q * asert.ASERT_HALF_LIFE_SECS
-      let r ← drift - i3
-      let (q1, r1) ←
-        if r < 0#i128
-        then
-          do
-          let q2 ← q - 1#i128
-          let r2 ← r + asert.ASERT_HALF_LIFE_SECS
-          ok (q2, r2)
-        else ok (q, r)
-      let i4 ← lift (IScalar.hcast .U128 r1)
-      let i5 ← i4 * asert.ASERT_RADIX
-      let i6 ← lift (IScalar.hcast .U128 asert.ASERT_HALF_LIFE_SECS)
-      let frac ← i5 / i6
-      let i7 ← 195766423245049#u128 * frac
-      let i8 ← 971821376#u128 * frac
-      let i9 ← i8 * frac
-      let i10 ← i7 + i9
-      let i11 ← 5127#u128 * frac
-      let i12 ← i11 * frac
+      let half_life ← lift (IScalar.hcast .U128 asert.ASERT_HALF_LIFE_SECS)
+      let i3 ← asert.ASERT_HALF_LIFE_SECS * asert.asert_next_target.LIFT
+      let i4 ← drift + i3
+      let lifted ← lift (IScalar.hcast .U128 i4)
+      let i5 ← lifted / half_life
+      let i6 ← lift (UScalar.hcast .I128 i5)
+      let q ← i6 - asert.asert_next_target.LIFT
+      let r ← lifted % half_life
+      let i7 ← r * asert.ASERT_RADIX
+      let frac ← i7 / half_life
+      let i8 ← 195766423245049#u128 * frac
+      let i9 ← 971821376#u128 * frac
+      let i10 ← i9 * frac
+      let i11 ← i8 + i10
+      let i12 ← 5127#u128 * frac
       let i13 ← i12 * frac
-      let i14 ← i10 + i13
-      let i15 ← 1#u128 <<< 47#i32
-      let i16 ← i14 + i15
-      let i17 ← i16 >>> 48#i32
-      let poly ← asert.ASERT_RADIX + i17
-      let i18 ← lift (UScalar.cast .U64 poly)
+      let i14 ← i13 * frac
+      let i15 ← i11 + i14
+      let i16 ← 1#u128 <<< 47#i32
+      let i17 ← i15 + i16
+      let i18 ← i17 >>> 48#i32
+      let poly ← asert.ASERT_RADIX + i18
+      let i19 ← lift (UScalar.cast .U64 poly)
       let (high, low) ←
         u256.U256.mul_wide anchor
-          (Array.make 4#usize [ i18, 0#u64, 0#u64, 0#u64 ])
+          (Array.make 4#usize [ i19, 0#u64, 0#u64, 0#u64 ])
       let scaled ← u256.U256.shr low 16#u32
-      let i19 ← Array.index_usize high 0#usize
-      let i20 ← i19 <<< 48#i32
-      let i21 ← Array.index_usize scaled 3#usize
-      let i22 ← i21 + i20
+      let i20 ← Array.index_usize high 0#usize
+      let i21 ← i20 <<< 48#i32
+      let i22 ← Array.index_usize scaled 3#usize
+      let i23 ← i22 + i21
       let (_, index_mut_back) ← Array.index_mut_usize scaled 3#usize
       let shifted ←
-        if q1 >= 0#i128
+        if q >= 0#i128
         then
           do
-          let a := index_mut_back i22
-          let i23 ← lift (core.cmp.impls.OrdI128.min q1 255#i128)
-          let i24 ← lift (IScalar.hcast .U32 i23)
-          let u1 ← u256.U256.shl u256.U256.ONE i24
+          let a := index_mut_back i23
+          let i24 ← lift (core.cmp.impls.OrdI128.min q 255#i128)
+          let i25 ← lift (IScalar.hcast .U32 i24)
+          let u1 ← u256.U256.shl u256.U256.ONE i25
           let (high1, low1) ← u256.U256.mul_wide a u1
           let b2 ←
             u256.U256.Insts.CoreCmpPartialEqU256.eq high1 u256.U256.ZERO
@@ -688,11 +688,11 @@ def asert.asert_next_target
           else ok u
         else
           do
-          let a := index_mut_back i22
-          let i23 ← -. q1
-          let i24 ← lift (core.cmp.impls.OrdI128.min i23 256#i128)
-          let i25 ← lift (IScalar.hcast .U32 i24)
-          u256.U256.shr a i25
+          let a := index_mut_back i23
+          let i24 ← -. q
+          let i25 ← lift (core.cmp.impls.OrdI128.min i24 256#i128)
+          let i26 ← lift (IScalar.hcast .U32 i25)
+          u256.U256.shr a i26
       let u1 ←
         core.cmp.Ord.clamp.trait_default u256.U256.Insts.CoreCmpOrd shifted
           asert.MIN_TARGET u
