@@ -678,7 +678,8 @@ class MainActivity : Activity() {
         title(decision)
         val findings = s.optJSONArray("findings") ?: JSONArray()
         for (i in 0 until findings.length()) text(findings.getString(i), color = Ui.decisionColor(decision))
-        val built = built(intended)
+        // Built on this phone (§3.5), says Rust: no computer took part.
+        val built = s.optBoolean("built")
         if (built && decision == "REJECT") {
             text("Something changed since this phone built the payment, such as a payee you removed or a new address of yours that your wallet used meanwhile. Build it again.", color = Ui.RED)
         } else if (s.optBoolean("tampering")) {
@@ -736,11 +737,6 @@ class MainActivity : Activity() {
         button("Not what I intended") { if (built) resetHome() else notIntended(psbt, s) }
     }
 
-    /** Built on this phone (§3.5): the instruction came with the payment from
-     * Rust, or says it is a move (§4.6), and no computer took part. Another
-     * amount is another payment. */
-    private fun built(intended: String) = intended.isNotEmpty() && JSONObject(intended).let { it.optBoolean("built") || it.opt("move").let { m -> m == true || m is String } }
-
     private fun intendedField(intended: String, k: String): String =
         if (intended.isEmpty()) "" else JSONObject(intended).opt(k)?.toString() ?: ""
 
@@ -762,7 +758,7 @@ class MainActivity : Activity() {
                 Reminders.scheduleAll(this)
                 reset { held(txid) }
             }
-            "refused" -> if (built(intended)) replace { summary(psbt, intended) } else {
+            "refused" -> if (r.optBoolean("built")) replace { summary(psbt, intended) } else {
                 if (intended.isNotEmpty()) r.put("intended", JSONObject(intended))
                 refused(r, psbt)
             }
