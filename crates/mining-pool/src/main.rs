@@ -37,13 +37,13 @@ test network, whose coins have no value. Pre-launch: no coin exists yet.
   run <directory> <port> <node port> <host:port> [address]
       The same, and miners on other computers can connect at this host and port. It prints the
       pool's name, which they need. As long as the pool has no share, a block pays its whole reward
-      to the address, so a new pool needs one, for example your own (rpqr1...).
+      to the address, so a new pool needs one, for example your own (rctn1...).
   connect <directory> <name>@<host:port> [port] [node port]
       Connects to a pool on another computer, checks what it sends, and looks like a pool on this
       one. The directory keeps a copy of the pool's log. Then use mine and audit with this port.
       It takes transactions from a node on this computer, if there is one.
   mine <address> <count> [port] [node port]
-      Finds up to 10,000 shares for the address (rpqr1...). Then it looks for them in the pool's
+      Finds up to 10,000 shares for the address (rctn1...). Then it looks for them in the pool's
       log, and audits the same copy of it.
   account <address> [port]
       Shows an address's work in the window, and its credit or advance.

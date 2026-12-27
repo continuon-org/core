@@ -436,8 +436,8 @@ fn wrong_arguments_are_refused() {
     let mined = dir.file("mined");
     let genesis = Block::decode(&genesis_block().unwrap()).unwrap();
     std::fs::write(&mined, to_hex(&genesis.txs.as_slice()[0].encode())).unwrap();
-    let regtest = "rpqr1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxlfpl3f";
-    let testnet = "tpqr1qqnpsdkxj7lshxm6knc3hx6p4prjghnahghgtxqvc26a640cdcls6f5ccdn";
+    let regtest = "rctn1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxg6kf5k";
+    let testnet = "tctn1qqnpsdkxj7lshxm6knc3hx6p4prjghnahghgtxqvc26a640cdcls6780wgv";
     for (args, error) in [
         (&[][..], "pqr-wallet-online"),
         (&["spend"], "no command spend"),

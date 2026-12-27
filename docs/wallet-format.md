@@ -11,7 +11,7 @@ Integers are little-endian. `‖` joins bytes. The transaction encoding, the dom
 | Choice | Now | Why |
 | --- | --- | --- |
 | Default signature scheme | `SLH-DSA-SHAKE-128s` | Every address already depends on Keccak, so such a coin depends on one hash family instead of two. The price is speed: on a computer with SHA-256 instructions, `SLH-DSA-SHA2-128s` was about 7 times faster. The testnet should measure signing times on phones and small computers before Mainnet wallets settle this |
-| Prefixes `tpqr` and `rpqr` | Test networks only | Mainnet's prefix is chosen with the coin's final name |
+| Prefixes `tctn` and `rctn` | Test networks only | Mainnet will use `ctn`. No program accepts it yet |
 | Salt in each address | None | Undecided, see section 3 |
 | Wallet file | Not encrypted | Test coins have no value. Mainnet wallets need encryption |
 
@@ -30,7 +30,7 @@ A **key path** says which of the seed's keys is meant. It has 6 bytes:
 The network byte is `0x01` for the testnet and `0x02` for a local test network (regtest). `0x00` is reserved for Mainnet, and no program offers it yet.
 
 ```text
-SK.seed ‖ SK.prf ‖ PK.seed = SHAKE256("PQR-WALLET-KEY-V1" ‖ seed ‖ network ‖ key path), 48 bytes
+SK.seed ‖ SK.prf ‖ PK.seed = SHAKE256("CTN-WALLET-KEY-V1" ‖ seed ‖ network ‖ key path), 48 bytes
 (SK, PK)                   = slh_keygen_internal(SK.seed, SK.prf, PK.seed)      FIPS 205, algorithm 18
 locking_digest             = SHA3-256(0x30 ‖ 0x00 ‖ scheme ‖ PK)
 ```
@@ -46,8 +46,8 @@ Addresses and seeds are [Bech32m](https://github.com/bitcoin/bips/blob/master/bi
 
 | Text | Data | Testnet prefix | Regtest prefix | Length |
 | --- | --- | --- | --- | --- |
-| Address | `locking_digest` | `tpqr` | `rpqr` | 64 |
-| Recovery text | seed | `tpqrseed` | `rpqrseed` | 68 |
+| Address | `locking_digest` | `tctn` | `rctn` | 64 |
+| Recovery text | seed | `tctnseed` | `rctnseed` | 68 |
 
 A reader accepts lower case or upper case, but no mixture. It refuses a wrong checksum, an unknown prefix, another network, another version, another length and a spare last bit that is not 0. The checksum finds every error in up to 4 characters, and misses other errors about once in a billion.
 
@@ -59,7 +59,7 @@ A signer may run on a computer without a network connection. It gets a **signing
 
 | Field | Encoding |
 | --- | --- |
-| Magic | `PQRSIGN1` in ASCII |
+| Magic | `CTNSIGN1` in ASCII |
 | `genesis_id` | 32 bytes |
 | Transaction without witness | `BaseTx`, a spend |
 | Sources, one for each input in order | `compactSize` count, then `amount` (8), `locking_digest` (32) and key path (6) of the spent output |
@@ -139,12 +139,12 @@ A lying node cannot change who gets paid, or how much, because every payment is 
 
 The commands with a wallet file keep what they have read of the chain in `<wallet>.scan`, so that the next one needs only the new blocks. A command never says anything else because of this file, only sooner. It can be deleted at any time, and a backup does not need it. On our test machine with four cores, the first command on a chain of 3,000 nearly empty blocks took 4.6 seconds, mostly for making keys, and the next one 0.01 seconds.
 
-**Contents.** After the line `pqr-wallet-scan 1` come, in binary:
+**Contents.** After the line `continuon-wallet-scan 1` come, in binary:
 
 - the height of the last block that was read and the IDs of the last 100 blocks,
 - the locking digests of the keys that were looked for on each branch,
 - every output that pays one of these keys, with its height and the height of the block that spends it,
-- 32 bytes of SHAKE256 over `PQR-WALLET-SCAN-V1`, the seed, the network byte, the genesis ID and everything before them.
+- 32 bytes of SHAKE256 over `CTN-WALLET-SCAN-V1`, the seed, the network byte, the genesis ID and everything before them.
 
 The file holds no secret key, and the last 32 bytes do not reveal the seed. But it shows all addresses and coins of the wallet, so only its owner can read it. Payments that wait for a block are never in it.
 
