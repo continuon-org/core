@@ -532,7 +532,7 @@
       },
       {
         "path": "docs/running-a-node.md",
-        "text": "So the program runs only the local test network and rehearsals of a launch, and coins there have no value."
+        "text": "So the program runs only the local test network and rehearsals, and coins there have no value."
       }
     ]
   },

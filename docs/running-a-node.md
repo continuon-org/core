@@ -2,7 +2,7 @@
 
 - **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86)). Pre-launch: no coin exists yet.
 - **Scope:** the program `continuon-node`, which joins the parts of a node: block storage, the block and spending rules, the [peer protocol](./p2p-wire.md), the [waiting transactions](./mempool.md) and the [interface for local programs](./node-rpc.md).
-- **For tests only.** Testnet v0 has not started. So the program runs only the local test network and rehearsals of a launch, and coins there have no value.
+- **For tests only.** The [public test network](./testnet.md) is not open. So the program runs only the local test network and rehearsals, and coins there have no value.
 - **Code:** [`crates/node-cli`](../crates/node-cli).
 
 ## 1. Two computers
@@ -11,10 +11,10 @@
 cargo build --release -p node-cli -p devnet -p wallet
 
 # On the first computer, here 10.0.0.1:
-target/release/continuon-node run ./node-data --listen 0.0.0.0:19333
+target/release/continuon-node run ./node-data --local --listen 0.0.0.0:19333
 
 # On the second one:
-target/release/continuon-node run ./node-data --listen 0.0.0.0:19333 --seed 10.0.0.1:19333
+target/release/continuon-node run ./node-data --local --listen 0.0.0.0:19333 --seed 10.0.0.1:19333
 
 # On either, in another terminal:
 target/release/continuon-node status
@@ -25,12 +25,14 @@ The blocks appear on both. The wallet and `continuon-devnet mine` work with this
 
 | Option of `run` | Meaning |
 | --- | --- |
+| `--local` | Run the local test network. Without this option, `--network` or `--launch` the node would join the public test network, so today it stops and says that there is none |
+| `--network <file>` | Run the test network in this file, for example a [rehearsal](./testnet.md#3-the-network-file). The node connects to the first nodes in the file |
 | `--listen <address:port>` | Accept connections from other nodes. Without it the node only connects to others |
 | `--announce <address:port>` | The address at which others reach this node. It is passed on to them. Needs `--listen` |
-| `--seed <address:port[=operator]>` | A node to connect to first. Can be repeated. Seeds with the same operator name count as one source |
+| `--seed <address:port[=operator]>` | A node to connect to first. Can be repeated. Seeds with the same operator name count as one source. They take the place of the first nodes in the network's file |
 | `--rpc-port <port>` | The port for programs on this computer, 19332 if it is left out |
-| `--launch <file>` | Run a rehearsed launch instead of the local test network. The file is the answer of the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node). The node derives the genesis block itself and stops if it does not have the ID in the answer |
-| `--private` | With `--launch`: the nodes have private addresses, such as 10.0.0.1 |
+| `--launch <file>` | Run a rehearsed launch. The file is the answer of the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node). The node derives the genesis block itself and stops if it does not have the ID in the answer |
+| `--private` | With `--network` or `--launch`: the nodes have private addresses, such as 10.0.0.1 |
 
 A node without seeds and without known nodes takes itself for the first one of its network and starts with the chain it has. A node that names a seed looks for the best chain first. If two nodes name each other, the one that starts first tries again about once a minute, so the first contact can take that long.
 
@@ -58,10 +60,10 @@ Only one program can use the directory at a time.
 
 ## 3. What the node says
 
-`continuon-node status` shows the answers of [`getchaininfo`](./node-rpc.md#getchaininfo) and [`getnetworkinfo`](./node-rpc.md#getnetworkinfo). The program also prints a line when its height or its state changes, at most every five seconds.
+`continuon-node status` shows the answers of [`getchaininfo`](./node-rpc.md#getchaininfo) and [`getnetworkinfo`](./node-rpc.md#getnetworkinfo), among them the release and the name of the network. `continuon-node version` shows the release alone. The program also prints a line when its height or its state changes, at most every five seconds.
 
 ## 4. Limits of this draft
 
 - The interface for programs answers only on 127.0.0.1 and has no password. Any program on the computer can use it.
-- Without `--launch` the network counts as private, so the node accepts private addresses and tries a lost node again sooner. A rehearsed launch counts as public unless `--private` is there. Before a public testnet, no start may take a network for private without being told.
+- The local test network counts as private, so the node accepts private addresses and tries a lost node again sooner. Every other network counts as public unless `--private` is there.
 - Seeds are IP addresses, not names. There is no list of public seeds, because there is no public network.
