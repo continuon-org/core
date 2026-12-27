@@ -136,8 +136,9 @@ where
 /// data (e.g. a header or transaction field covered by the signature or PoW), never from the prover.
 ///
 /// Status: admitted under ARCHITECTURE.md §8(a) (`lean/consensus-registry.yaml`).
-/// `DomainMerkleSpec.lean` specifies and proves a Lean model of this function; CI compares the two on
-/// test vectors only, which use a toy hash.
+/// `DomainMerkleSpec.lean` specifies a Lean model of this function. For every input,
+/// `verification/rules-aeneas` proves that the Lean translation of this function gives the same
+/// answer. That proof trusts the translator. CI also compares the two on test vectors with a toy hash.
 pub fn verify_domain_merkle_proof<H>(
     hash_domain: H,
     leaf_bytes: &[u8],
@@ -207,17 +208,26 @@ where
 /// Reference builder: the domain-separated root of `leaves` (`None` for an empty tree).
 ///
 /// Status: admitted under ARCHITECTURE.md §8(a) (see [`verify_domain_merkle_proof`]).
-#[allow(clippy::question_mark)] // see the comment in `padded_leaf_level`
 pub fn domain_merkle_root<H, L>(hash_domain: H, leaves: &[L]) -> Option<[u8; 32]>
 where
     H: Fn(u8, &[u8]) -> [u8; 32],
     L: AsRef<[u8]>,
 {
-    let Some(mut level) = padded_leaf_level(&hash_domain, leaves) else {
+    padded_root(&hash_domain, leaves)
+}
+
+/// [`domain_merkle_root`] for a caller that has only a reference to the hash function.
+#[allow(clippy::question_mark)] // see the comment in `padded_leaf_level`
+pub(crate) fn padded_root<H, L>(hash_domain: &H, leaves: &[L]) -> Option<[u8; 32]>
+where
+    H: Fn(u8, &[u8]) -> [u8; 32],
+    L: AsRef<[u8]>,
+{
+    let Some(mut level) = padded_leaf_level(hash_domain, leaves) else {
         return None;
     };
     while level.len() > 1 {
-        level = next_level(&hash_domain, &level);
+        level = next_level(hash_domain, &level);
     }
     Some(level[0]) // The width is a power of two, so exactly one digest is left.
 }

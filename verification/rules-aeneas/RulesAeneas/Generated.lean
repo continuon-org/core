@@ -698,6 +698,2332 @@ def asert.asert_next_target
           asert.MIN_TARGET u
       ok (some u1)
 
+/-- [core_types::codec::CodecError]
+    Source: 'crates/core-types/src/codec.rs', lines 61:0-82:1
+    Visibility: public -/
+@[discriminant isize]
+inductive codec.CodecError where
+| UnexpectedEnd : codec.CodecError
+| TrailingBytes : codec.CodecError
+| NonMinimalCompactSize : codec.CodecError
+| CountOutOfRange : codec.CodecError
+| UnknownTag : codec.CodecError
+| TimestampOutOfRange : codec.CodecError
+| NonCanonicalNBits : codec.CodecError
+| AmountOutOfRange : codec.CodecError
+| InvalidCoinbaseOutputs : codec.CodecError
+| WitnessCountMismatch : codec.CodecError
+| SpentCountMismatch : codec.CodecError
+
+/-- [core_types::block::BodyError]
+    Source: 'crates/core-types/src/block.rs', lines 81:0-89:1
+    Visibility: public -/
+@[discriminant isize]
+inductive block.BodyError where
+| TooLong : block.BodyError
+| Codec : codec.CodecError → block.BodyError
+| TxRoot : block.BodyError
+| WitnessRoot : block.BodyError
+
+/-- [core_types::codec::tag::POW_OUTER]
+    Source: 'crates/core-types/src/codec.rs', lines 45:4-45:35
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.POW_OUTER : Std.U8 := 7#u8
+
+/-- [core_types::codec::pow_outer]:
+    Source: 'crates/core-types/src/codec.rs', lines 777:0-788:1
+    Visibility: public -/
+def codec.pow_outer
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (inner : Array Std.U8 32#usize) (nonce : Array Std.U8 32#usize)
+  (context : Array Std.U8 32#usize) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let data := Array.repeat 96#usize 0#u8
+  let (s, index_mut_back) ←
+    core.array.Array.index_mut (core.ops.index.IndexMutSlice
+      (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8)) data
+      { «end» := 32#usize }
+  let s1 ← lift (Array.to_slice inner)
+  let s2 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s s1
+  let data1 := index_mut_back s2
+  let (s3, index_mut_back1) ←
+    core.array.Array.index_mut (core.ops.index.IndexMutSlice
+      (core.slice.index.SliceIndexRangeUsizeSlice Std.U8)) data1
+      { start := 32#usize, «end» := 64#usize }
+  let s4 ← lift (Array.to_slice nonce)
+  let s5 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s3 s4
+  let data2 := index_mut_back1 s5
+  let (s6, index_mut_back2) ←
+    core.array.Array.index_mut (core.ops.index.IndexMutSlice
+      (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)) data2
+      { start := 64#usize }
+  let s7 ← lift (Array.to_slice context)
+  let s8 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s6 s7
+  let data3 := index_mut_back2 s8
+  let s9 ← lift (Array.to_slice data3)
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.POW_OUTER, s9)
+
+/-- [core_types::codec::VERSION_ONE]
+    Source: 'crates/core-types/src/codec.rs', lines 37:0-37:42 -/
+@[global_simps, irreducible]
+def codec.VERSION_ONE : Array Std.U8 4#usize :=
+  Array.make 4#usize [ 1#u8, 0#u8, 0#u8, 0#u8 ]
+
+/-- [core_types::codec::NBits]
+    Source: 'crates/core-types/src/codec.rs', lines 302:0-302:22
+    Visibility: public -/
+@[reducible]
+def codec.NBits := Std.U32
+
+/-- [core_types::codec::Timestamp]
+    Source: 'crates/core-types/src/codec.rs', lines 284:0-284:26
+    Visibility: public -/
+@[reducible]
+def codec.Timestamp := Std.U64
+
+/-- [core_types::codec::BlockHeader]
+    Source: 'crates/core-types/src/codec.rs', lines 387:0-394:1
+    Visibility: public -/
+structure codec.BlockHeader where
+  nonce : Array Std.U8 32#usize
+  prev_hash : Array Std.U8 32#usize
+  tx_merkle_root : Array Std.U8 32#usize
+  witness_commitment_root : Array Std.U8 32#usize
+  timestamp : codec.Timestamp
+  n_bits : codec.NBits
+
+/-- [core_types::codec::MAX_CONSENSUS_TIMESTAMP]
+    Source: 'crates/core-types/src/codec.rs', lines 21:0-21:49
+    Visibility: public -/
+@[global_simps, irreducible]
+def codec.MAX_CONSENSUS_TIMESTAMP : Result Std.U64 := 1#u64 <<< 40#i32
+
+/-- [core_types::codec::{core_types::codec::Timestamp}::new]:
+    Source: 'crates/core-types/src/codec.rs', lines 287:4-293:5
+    Visibility: public -/
+def codec.Timestamp.new
+  (seconds : Std.U64) :
+  Result (core.result.Result codec.Timestamp codec.CodecError)
+  := do
+  let i ← codec.MAX_CONSENSUS_TIMESTAMP
+  if seconds <= i
+  then ok (core.result.Result.Ok seconds)
+  else ok (core.result.Result.Err codec.CodecError.TimestampOutOfRange)
+
+/-- [core_types::codec::Reader]
+    Source: 'crates/core-types/src/codec.rs', lines 86:0-88:1
+    Visibility: public -/
+structure codec.Reader where
+  rest : Slice Std.U8
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::take]:
+    Source: 'crates/core-types/src/codec.rs', lines 104:4-111:5 -/
+def codec.Reader.take
+  (self : codec.Reader) (n : Std.Usize) :
+  Result ((core.result.Result (Slice Std.U8) codec.CodecError) × codec.Reader)
+  := do
+  let i := Slice.len self.rest
+  if i < n
+  then ok (core.result.Result.Err codec.CodecError.UnexpectedEnd, self)
+  else
+    let (head, rest) ← core.slice.Slice.split_at self.rest n
+    ok (core.result.Result.Ok head, { rest })
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::array]:
+    Source: 'crates/core-types/src/codec.rs', lines 113:4-117:5 -/
+def codec.Reader.array
+  (N : Std.Usize) (self : codec.Reader) :
+  Result ((core.result.Result (Array Std.U8 N) codec.CodecError) ×
+    codec.Reader)
+  := do
+  let out := Array.repeat N 0#u8
+  let (s, to_slice_mut_back) ← lift (Array.to_slice_mut out)
+  let (r, self1) ← codec.Reader.take self N
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let s1 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s val
+    let out1 := to_slice_mut_back s1
+    ok (core.result.Result.Ok out1, self1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        (Array Std.U8 N) (core.convert.FromSame codec.CodecError) residual
+    ok (r1, self1)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for u64}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 187:4-189:5
+    Visibility: public -/
+def U64.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result Std.U64 codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.Reader.array 8#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (core.num.U64.from_le_bytes val)
+    ok (core.result.Result.Ok i, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Std.U64 (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Timestamp}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 360:12-362:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.Timestamp.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.Timestamp codec.CodecError) ×
+    codec.Reader)
+  := do
+  let (r1, r2) ← U64.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let r3 ← codec.Timestamp.new val
+    ok (r3, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.Timestamp (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{core_types::codec::NBits}::new]:
+    Source: 'crates/core-types/src/codec.rs', lines 305:4-310:5
+    Visibility: public -/
+def codec.NBits.new
+  (n_bits : Std.U32) :
+  Result (core.result.Result codec.NBits codec.CodecError)
+  := do
+  let o ← asert.expand n_bits
+  match o with
+  | none => ok (core.result.Result.Err codec.CodecError.NonCanonicalNBits)
+  | some _ => ok (core.result.Result.Ok n_bits)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for u32}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 177:4-179:5
+    Visibility: public -/
+def U32.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result Std.U32 codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.Reader.array 4#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let i ← lift (core.num.U32.from_le_bytes val)
+    ok (core.result.Result.Ok i, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Std.U32 (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::NBits}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 360:12-362:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.NBits.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.NBits codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← U32.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let r3 ← codec.NBits.new val
+    ok (r3, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.NBits (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for [u8; N]}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 197:4-199:5
+    Visibility: public -/
+def ArrayU8N.Insts.Core_typesCodecWire.read
+  (N : Std.Usize) (r : codec.Reader) :
+  Result ((core.result.Result (Array Std.U8 N) codec.CodecError) ×
+    codec.Reader)
+  := do
+  codec.Reader.array N r
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::literal]:
+    Source: 'crates/core-types/src/codec.rs', lines 124:4-130:5 -/
+def codec.Reader.literal
+  (self : codec.Reader) (want : Slice Std.U8) :
+  Result ((core.result.Result Unit codec.CodecError) × codec.Reader)
+  := do
+  let i := Slice.len want
+  let (r, self1) ← codec.Reader.take self i
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let b ← core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU8 val want
+    if b
+    then ok (core.result.Result.Ok (), self1)
+    else ok (core.result.Result.Err codec.CodecError.UnknownTag, self1)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r1 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        Unit (core.convert.FromSame codec.CodecError) residual
+    ok (r1, self1)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BlockHeader}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 407:4-418:5
+    Visibility: public -/
+def codec.BlockHeader.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.BlockHeader codec.CodecError) ×
+    codec.Reader)
+  := do
+  let (r1, r2) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let (r5, r6) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r4
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val2 =>
+        let (r7, r8) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r6
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val3 =>
+          let (r9, r10) ← codec.Timestamp.Insts.Core_typesCodecWire.read r8
+          let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r9
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue val4 =>
+            let (r11, r12) ← codec.NBits.Insts.Core_typesCodecWire.read r10
+            let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r11
+            match cf5 with
+            | core.ops.control_flow.ControlFlow.Continue val5 =>
+              let s ← lift (Array.to_slice codec.VERSION_ONE)
+              let (r13, r14) ← codec.Reader.literal r12 s
+              let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r13
+              match cf6 with
+              | core.ops.control_flow.ControlFlow.Continue _ =>
+                ok (core.result.Result.Ok
+                  {
+                    nonce := val,
+                    prev_hash := val1,
+                    tx_merkle_root := val2,
+                    witness_commitment_root := val3,
+                    timestamp := val4,
+                    n_bits := val5
+                  }, r14)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r15 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    codec.BlockHeader (core.convert.FromSame codec.CodecError)
+                    residual
+                ok (r15, r14)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r13 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  codec.BlockHeader (core.convert.FromSame codec.CodecError)
+                  residual
+              ok (r13, r12)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r11 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                codec.BlockHeader (core.convert.FromSame codec.CodecError)
+                residual
+            ok (r11, r10)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r9 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              codec.BlockHeader (core.convert.FromSame codec.CodecError)
+              residual
+          ok (r9, r8)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r7 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.BlockHeader (core.convert.FromSame codec.CodecError) residual
+        ok (r7, r6)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.BlockHeader (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.BlockHeader (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for u64}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 183:4-185:5
+    Visibility: public -/
+def U64.Insts.Core_typesCodecWire.write
+  (self : Std.U64) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let a ← lift (core.num.U64.to_le_bytes self)
+  let s ← lift (Array.to_slice a)
+  alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out s
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Timestamp}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 356:12-358:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.Timestamp.Insts.Core_typesCodecWire.write
+  (self : codec.Timestamp) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  U64.Insts.Core_typesCodecWire.write self out
+
+/-- [core_types::codec::{impl core_types::codec::Wire for u32}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 173:4-175:5
+    Visibility: public -/
+def U32.Insts.Core_typesCodecWire.write
+  (self : Std.U32) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let a ← lift (core.num.U32.to_le_bytes self)
+  let s ← lift (Array.to_slice a)
+  alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out s
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::NBits}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 356:12-358:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.NBits.Insts.Core_typesCodecWire.write
+  (self : codec.NBits) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  U32.Insts.Core_typesCodecWire.write self out
+
+/-- [core_types::codec::{impl core_types::codec::Wire for [u8; N]}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 193:4-195:5
+    Visibility: public -/
+def ArrayU8N.Insts.Core_typesCodecWire.write
+  {N : Std.Usize} (self : Array Std.U8 N) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let s ← lift (Array.to_slice self)
+  alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out s
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BlockHeader}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 397:4-405:5
+    Visibility: public -/
+def codec.BlockHeader.Insts.Core_typesCodecWire.write
+  (self : codec.BlockHeader) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← ArrayU8N.Insts.Core_typesCodecWire.write self.nonce out
+  let out2 ← ArrayU8N.Insts.Core_typesCodecWire.write self.prev_hash out1
+  let out3 ←
+    ArrayU8N.Insts.Core_typesCodecWire.write self.tx_merkle_root out2
+  let out4 ←
+    ArrayU8N.Insts.Core_typesCodecWire.write self.witness_commitment_root out3
+  let out5 ←
+    codec.Timestamp.Insts.Core_typesCodecWire.write self.timestamp out4
+  let out6 ← codec.NBits.Insts.Core_typesCodecWire.write self.n_bits out5
+  let s ← lift (Array.to_slice codec.VERSION_ONE)
+  alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out6 s
+
+/-- Trait declaration: [core_types::codec::Wire]
+    Source: 'crates/core-types/src/codec.rs', lines 134:0-160:1
+    Visibility: public -/
+structure codec.Wire (Self : Type _) where
+  write : Self → alloc.vec.Vec Std.U8 → Result (alloc.vec.Vec Std.U8)
+  read : codec.Reader → Result ((core.result.Result Self codec.CodecError) ×
+    codec.Reader)
+  encode : Self → Result (alloc.vec.Vec Std.U8)
+  decode : Slice Std.U8 → Result (core.result.Result Self codec.CodecError)
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::finish]:
+    Source: 'crates/core-types/src/codec.rs', lines 96:4-102:5
+    Visibility: public -/
+def codec.Reader.finish
+  (self : codec.Reader) :
+  Result (core.result.Result Unit codec.CodecError)
+  := do
+  let b ← core.slice.Slice.is_empty self.rest
+  if b
+  then ok (core.result.Result.Ok ())
+  else ok (core.result.Result.Err codec.CodecError.TrailingBytes)
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::new]:
+    Source: 'crates/core-types/src/codec.rs', lines 91:4-93:5
+    Visibility: public -/
+def codec.Reader.new (bytes : Slice Std.U8) : Result codec.Reader := do
+  ok { rest := bytes }
+
+/-- [core_types::codec::Wire::decode]:
+    Source: 'crates/core-types/src/codec.rs', lines 149:4-159:5
+    Visibility: public -/
+@[trait_default]
+def codec.Wire.decode.default
+  {Self : Type _} (WireInst : codec.Wire Self) (bytes : Slice Std.U8) :
+  Result (core.result.Result Self codec.CodecError)
+  := do
+  let r ← codec.Reader.new bytes
+  let (r1, r2) ← WireInst.read r
+  match r1 with
+  | core.result.Result.Ok _ =>
+    let r3 ← codec.Reader.finish r2
+    match r3 with
+    | core.result.Result.Ok _ => ok r1
+    | core.result.Result.Err e => ok (core.result.Result.Err e)
+  | core.result.Result.Err _ => ok r1
+
+/-- [core_types::codec::Wire::encode]:
+    Source: 'crates/core-types/src/codec.rs', lines 141:4-145:5
+    Visibility: public -/
+@[trait_default]
+def codec.Wire.encode.default
+  {Self : Type _} (WireInst : codec.Wire Self) (self : Self) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  WireInst.write self (alloc.vec.Vec.new Std.U8)
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BlockHeader}]
+    Source: 'crates/core-types/src/codec.rs', lines 396:0-419:1 -/
+@[reducible]
+impl_def codec.BlockHeader.Insts.Core_typesCodecWire : codec.Wire
+  codec.BlockHeader := {
+  write := codec.BlockHeader.Insts.Core_typesCodecWire.write
+  read := codec.BlockHeader.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default
+    codec.BlockHeader.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default
+    codec.BlockHeader.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::tag::POW_CONTEXT]
+    Source: 'crates/core-types/src/codec.rs', lines 46:4-46:37
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.POW_CONTEXT : Std.U8 := 8#u8
+
+/-- [core_types::codec::pow_context]:
+    Source: 'crates/core-types/src/codec.rs', lines 769:0-772:1
+    Visibility: public -/
+def codec.pow_context
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (header : codec.BlockHeader) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let bytes ←
+    codec.Wire.encode.default codec.BlockHeader.Insts.Core_typesCodecWire
+      header
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+      bytes { start := 32#usize }
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.POW_CONTEXT, s)
+
+/-- [core_types::block::pow_hash]:
+    Source: 'crates/core-types/src/block.rs', lines 123:0-131:1
+    Visibility: public -/
+def block.pow_hash
+  {H : Type _} {B : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnBTupleShared0SliceU8ArrayU832Inst : core.ops.function.Fn B
+  (Slice Std.U8) (Array Std.U8 32#usize)) (hash : H) (blake3 : B)
+  (header : codec.BlockHeader) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let v ←
+    codec.Wire.encode.default codec.BlockHeader.Insts.Core_typesCodecWire
+      header
+  let s := alloc.vec.Vec.deref v
+  let inner ←
+    coreopsfunctionFnBTupleShared0SliceU8ArrayU832Inst.call blake3 s
+  let context ←
+    codec.pow_context coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+      header
+  codec.pow_outer coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+    inner header.nonce context
+
+/-- [core_types::weight::W_MAX]
+    Source: 'crates/core-types/src/weight.rs', lines 19:0-19:33
+    Visibility: public -/
+@[global_simps, irreducible] def weight.W_MAX : Std.U64 := 2097152#u64
+
+/-- [core_types::merkle::NODE_DOMAIN_TAG]
+    Source: 'crates/core-types/src/merkle.rs', lines 76:0-76:37
+    Visibility: public -/
+@[global_simps, irreducible] def merkle.NODE_DOMAIN_TAG : Std.U8 := 1#u8
+
+/-- [core_types::merkle::hash_internal_node]:
+    Source: 'crates/core-types/src/merkle.rs', lines 106:0-114:1
+    Visibility: public -/
+def merkle.hash_internal_node
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) (left : Array Std.U8 32#usize)
+  (right : Array Std.U8 32#usize) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let buf := Array.repeat 64#usize 0#u8
+  let (s, index_mut_back) ←
+    core.array.Array.index_mut (core.ops.index.IndexMutSlice
+      (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8)) buf
+      { «end» := 32#usize }
+  let s1 ← lift (Array.to_slice left)
+  let s2 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s s1
+  let buf1 := index_mut_back s2
+  let (s3, index_mut_back1) ←
+    core.array.Array.index_mut (core.ops.index.IndexMutSlice
+      (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)) buf1
+      { start := 32#usize }
+  let s4 ← lift (Array.to_slice right)
+  let s5 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s3 s4
+  let buf2 := index_mut_back1 s5
+  let s6 ← lift (Array.to_slice buf2)
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash_domain
+    (merkle.NODE_DOMAIN_TAG, s6)
+
+/-- [core_types::merkle::next_level]: loop body 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 202:4-204:5 -/
+@[rust_loop_body]
+def merkle.next_level_loop.body
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H)
+  (iter : core.slice.iter.ChunksExact (Array Std.U8 32#usize))
+  (next : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result (ControlFlow ((core.slice.iter.ChunksExact (Array Std.U8 32#usize)) ×
+    (alloc.vec.Vec (Array Std.U8 32#usize))) (alloc.vec.Vec (Array Std.U8
+    32#usize)))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorChunksExact.next iter
+  match o with
+  | none => ok (done next)
+  | some pair =>
+    let a ← Slice.index_usize pair 0#usize
+    let a1 ← Slice.index_usize pair 1#usize
+    let a2 ←
+      merkle.hash_internal_node
+        coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain a a1
+    let next1 ← alloc.vec.Vec.push next a2
+    ok (cont (iter1, next1))
+
+/-- [core_types::merkle::next_level]: loop 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 202:4-204:5 -/
+@[rust_loop]
+def merkle.next_level_loop
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (iter : core.slice.iter.ChunksExact (Array Std.U8 32#usize))
+  (hash_domain : H) (next : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  loop
+    (fun (iter1, next1) => merkle.next_level_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain iter1
+      next1)
+    (iter, next)
+
+/-- [core_types::merkle::next_level]:
+    Source: 'crates/core-types/src/merkle.rs', lines 197:0-206:1 -/
+def merkle.next_level
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) (level : Slice (Array Std.U8 32#usize)) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  let iter ← core.slice.Slice.chunks_exact level 2#usize
+  merkle.next_level_loop coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+    iter hash_domain (alloc.vec.Vec.new (Array Std.U8 32#usize))
+
+/-- [core_types::merkle::expected_merkle_depth]:
+    Source: 'crates/core-types/src/merkle.rs', lines 94:0-102:1
+    Visibility: public -/
+def merkle.expected_merkle_depth
+  (leaf_count : Std.U64) : Result (Option Std.Usize) := do
+  if leaf_count = 0#u64
+  then ok none
+  else
+    if leaf_count = 1#u64
+    then ok (some 0#usize)
+    else
+      let i ← leaf_count - 1#u64
+      let i1 ← lift (core.num.U64.leading_zeros i)
+      let i2 ← 64#u32 - i1
+      let i3 ← lift (UScalar.cast .Usize i2)
+      ok (some i3)
+
+/-- [core_types::merkle::PADDING_DOMAIN_TAG]
+    Source: 'crates/core-types/src/merkle.rs', lines 79:0-79:40
+    Visibility: public -/
+@[global_simps, irreducible] def merkle.PADDING_DOMAIN_TAG : Std.U8 := 2#u8
+
+/-- [core_types::merkle::padding_digest]:
+    Source: 'crates/core-types/src/merkle.rs', lines 83:0-88:1
+    Visibility: public -/
+def merkle.padding_digest
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let s ← lift (Array.to_slice (Std.Array.empty Std.U8))
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash_domain
+    (merkle.PADDING_DOMAIN_TAG, s)
+
+/-- [core_types::merkle::LEAF_DOMAIN_TAG]
+    Source: 'crates/core-types/src/merkle.rs', lines 73:0-73:37
+    Visibility: public -/
+@[global_simps, irreducible] def merkle.LEAF_DOMAIN_TAG : Std.U8 := 0#u8
+
+/-- [core_types::merkle::padded_leaf_level]: loop body 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 190:4-192:5 -/
+@[rust_loop_body]
+def merkle.padded_leaf_level_loop.body
+  {H : Type _} {L : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+  : core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
+  (hash_domain : H) (iter : core.slice.iter.Iter L)
+  (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result (ControlFlow ((core.slice.iter.Iter L) × (alloc.vec.Vec (Array Std.U8
+    32#usize))) (alloc.vec.Vec (Array Std.U8 32#usize)))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done level)
+  | some leaf =>
+    let s ← coreconvertAsRefLSliceU8Inst.as_ref leaf
+    let a ←
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst.call hash_domain
+        (merkle.LEAF_DOMAIN_TAG, s)
+    let level1 ← alloc.vec.Vec.push level a
+    ok (cont (iter1, level1))
+
+/-- [core_types::merkle::padded_leaf_level]: loop 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 190:4-192:5 -/
+@[rust_loop]
+def merkle.padded_leaf_level_loop
+  {H : Type _} {L : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+  : core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
+  (iter : core.slice.iter.Iter L) (hash_domain : H)
+  (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  loop
+    (fun (iter1, level1) => merkle.padded_leaf_level_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+      coreconvertAsRefLSliceU8Inst hash_domain iter1 level1)
+    (iter, level)
+
+/-- [core_types::merkle::padded_leaf_level]:
+    Source: 'crates/core-types/src/merkle.rs', lines 175:0-195:1 -/
+def merkle.padded_leaf_level
+  {H : Type _} {L : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
+  (hash_domain : H) (leaves : Slice L) :
+  Result (Option (alloc.vec.Vec (Array Std.U8 32#usize)))
+  := do
+  let i := Slice.len leaves
+  let i1 ← lift (UScalar.cast .U64 i)
+  let o ← merkle.expected_merkle_depth i1
+  match o with
+  | none => ok none
+  | some depth =>
+    let i2 ← lift (UScalar.cast .Usize core.num.Usize.BITS)
+    if depth >= i2
+    then ok none
+    else
+      let width ← 1#usize <<< depth
+      let iter ←
+        SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+          leaves
+      let level ←
+        merkle.padded_leaf_level_loop
+          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+          coreconvertAsRefLSliceU8Inst iter hash_domain (alloc.vec.Vec.new
+          (Array Std.U8 32#usize))
+      let a ←
+        merkle.padding_digest
+          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash_domain
+      let level1 ←
+        alloc.vec.Vec.resize (core.clone.CloneArray 32#usize
+          core.clone.CloneU8) level width a
+      ok (some level1)
+
+/-- [core_types::merkle::padded_root]: loop body 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 229:4-231:5 -/
+@[rust_loop_body]
+def merkle.padded_root_loop.body
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result (ControlFlow (alloc.vec.Vec (Array Std.U8 32#usize)) (alloc.vec.Vec
+    (Array Std.U8 32#usize)))
+  := do
+  let i := alloc.vec.Vec.len level
+  if i > 1#usize
+  then
+    let s := alloc.vec.Vec.deref level
+    let level1 ←
+      merkle.next_level coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+        hash_domain s
+    ok (cont level1)
+  else ok (done level)
+
+/-- [core_types::merkle::padded_root]: loop 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 229:4-231:5 -/
+@[rust_loop]
+def merkle.padded_root_loop
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  := do
+  loop
+    (fun level1 => merkle.padded_root_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain level1)
+    level
+
+/-- [core_types::merkle::padded_root]:
+    Source: 'crates/core-types/src/merkle.rs', lines 221:0-233:1 -/
+def merkle.padded_root
+  {H : Type _} {L : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
+  (hash_domain : H) (leaves : Slice L) :
+  Result (Option (Array Std.U8 32#usize))
+  := do
+  let o ←
+    merkle.padded_leaf_level
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+      coreconvertAsRefLSliceU8Inst hash_domain leaves
+  match o with
+  | none => ok none
+  | some level =>
+    let level1 ←
+      merkle.padded_root_loop
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash_domain level
+    let a ←
+      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Array Std.U8
+        32#usize)) level1 0#usize
+    ok (some a)
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for u64}]
+    Source: 'crates/core-types/src/codec.rs', lines 182:0-190:1 -/
+@[reducible]
+impl_def U64.Insts.Core_typesCodecWire : codec.Wire Std.U64 := {
+  write := U64.Insts.Core_typesCodecWire.write
+  read := U64.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default U64.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default U64.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::MAX_BLOCK_TXS]
+    Source: 'crates/core-types/src/codec.rs', lines 30:0-30:38
+    Visibility: public -/
+@[global_simps, irreducible] def codec.MAX_BLOCK_TXS : Std.Usize := 4096#usize
+
+/-- [core_types::codec::counted_root]:
+    Source: 'crates/core-types/src/codec.rs', lines 815:0-827:1 -/
+def codec.counted_root
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (root_tag : Std.U8) (ids : Slice (Array Std.U8 32#usize)) :
+  Result (core.result.Result (Array Std.U8 32#usize) codec.CodecError)
+  := do
+  let i := Slice.len ids
+  if i > codec.MAX_BLOCK_TXS
+  then ok (core.result.Result.Err codec.CodecError.CountOutOfRange)
+  else
+    let o ←
+      merkle.padded_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+        (Array.Insts.CoreConvertAsRefSlice Std.U8 32#usize) hash ids
+    let r ← core.option.Option.ok_or o codec.CodecError.CountOutOfRange
+    let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+    match cf with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let i1 := Slice.len ids
+      let i2 ← lift (UScalar.cast .U64 i1)
+      let data ← codec.Wire.encode.default U64.Insts.Core_typesCodecWire i2
+      let s ← lift (Array.to_slice val)
+      let data1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 data s
+      let s1 := alloc.vec.Vec.deref data1
+      let a ←
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+          (root_tag, s1)
+      ok (core.result.Result.Ok a)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        (Array Std.U8 32#usize) (core.convert.FromSame codec.CodecError)
+        residual
+
+/-- [core_types::codec::tag::WITNESS_ROOT]
+    Source: 'crates/core-types/src/codec.rs', lines 43:4-43:38
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.WITNESS_ROOT : Std.U8 := 4#u8
+
+/-- [core_types::codec::witness_commitment_root]:
+    Source: 'crates/core-types/src/codec.rs', lines 840:0-845:1
+    Visibility: public -/
+def codec.witness_commitment_root
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (wtxids : Slice (Array Std.U8 32#usize)) :
+  Result (core.result.Result (Array Std.U8 32#usize) codec.CodecError)
+  := do
+  codec.counted_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+    codec.tag.WITNESS_ROOT wtxids
+
+/-- [core_types::codec::tag::TX_ROOT]
+    Source: 'crates/core-types/src/codec.rs', lines 42:4-42:33
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.TX_ROOT : Std.U8 := 3#u8
+
+/-- [core_types::codec::tx_merkle_root]:
+    Source: 'crates/core-types/src/codec.rs', lines 831:0-836:1
+    Visibility: public -/
+def codec.tx_merkle_root
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (txids : Slice (Array Std.U8 32#usize)) :
+  Result (core.result.Result (Array Std.U8 32#usize) codec.CodecError)
+  := do
+  codec.counted_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+    codec.tag.TX_ROOT txids
+
+/-- [core_types::codec::SchemeId]
+    Source: 'crates/core-types/src/codec.rs', lines 586:0-591:1
+    Visibility: public -/
+@[discriminant isize]
+inductive codec.SchemeId where
+| Sha2_128s : codec.SchemeId
+| Shake128s : codec.SchemeId
+
+/-- [core_types::codec::InputWitness]
+    Source: 'crates/core-types/src/codec.rs', lines 619:0-623:1
+    Visibility: public -/
+structure codec.InputWitness where
+  scheme : codec.SchemeId
+  pubkey : Array Std.U8 32#usize
+  signature : Array Std.U8 7856#usize
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::byte::{closure}]
+    Source: 'crates/core-types/src/codec.rs', lines 120:30-120:37 -/
+@[reducible]
+def codec.Reader.byte.closure := Unit
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::byte::{impl core::ops::function::FnOnce<([u8; 1usize],), u8> for core_types::codec::{core_types::codec::Reader<'a>}::byte::{closure}<'a, '_1>}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 120:30-120:37 -/
+def
+  codec.Reader.byte.closure.Insts.CoreOpsFunctionFnOnceTupleArrayU81U8.call_once
+  (c : codec.Reader.byte.closure) (tupled_args : Array Std.U8 1#usize) :
+  Result Std.U8
+  := do
+  Array.index_usize tupled_args 0#usize
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::Reader<'a>}::byte::{impl core::ops::function::FnOnce<([u8; 1usize],), u8> for core_types::codec::{core_types::codec::Reader<'a>}::byte::{closure}<'a, '_1>}]
+    Source: 'crates/core-types/src/codec.rs', lines 120:30-120:37 -/
+@[reducible]
+def codec.Reader.byte.closure.Insts.CoreOpsFunctionFnOnceTupleArrayU81U8 :
+  core.ops.function.FnOnce codec.Reader.byte.closure (Array Std.U8 1#usize)
+  Std.U8 := {
+  call_once :=
+    codec.Reader.byte.closure.Insts.CoreOpsFunctionFnOnceTupleArrayU81U8.call_once
+}
+
+/-- [core_types::codec::{core_types::codec::Reader<'a>}::byte]:
+    Source: 'crates/core-types/src/codec.rs', lines 119:4-121:5 -/
+def codec.Reader.byte
+  (self : codec.Reader) :
+  Result ((core.result.Result Std.U8 codec.CodecError) × codec.Reader)
+  := do
+  let (r, self1) ← codec.Reader.array 1#usize self
+  let r1 ←
+    core.result.Result.map
+      codec.Reader.byte.closure.Insts.CoreOpsFunctionFnOnceTupleArrayU81U8 r ()
+  ok (r1, self1)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SchemeId}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 607:4-613:5
+    Visibility: public -/
+def codec.SchemeId.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.SchemeId codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.Reader.byte r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    match val with
+    | 1#uscalar => ok (core.result.Result.Ok codec.SchemeId.Sha2_128s, r2)
+    | 2#uscalar => ok (core.result.Result.Ok codec.SchemeId.Shake128s, r2)
+    | _ => ok (core.result.Result.Err codec.CodecError.UnknownTag, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.SchemeId (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::InputWitness}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 633:4-640:5
+    Visibility: public -/
+def codec.InputWitness.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.InputWitness codec.CodecError) ×
+    codec.Reader)
+  := do
+  let s ← lift (Array.to_slice (Array.make 1#usize [ 0#u8 ]))
+  let (r1, r2) ← codec.Reader.literal r s
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let (r3, r4) ← codec.SchemeId.Insts.Core_typesCodecWire.read r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let (r5, r6) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r4
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let (r7, r8) ← codec.Reader.array 7856#usize r6
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          ok (core.result.Result.Ok
+            { scheme := val, pubkey := val1, signature := val2 }, r8)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r9 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              codec.InputWitness (core.convert.FromSame codec.CodecError)
+              residual
+          ok (r9, r8)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r7 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.InputWitness (core.convert.FromSame codec.CodecError)
+            residual
+        ok (r7, r6)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.InputWitness (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.InputWitness (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{core_types::codec::SchemeId}::byte]:
+    Source: 'crates/core-types/src/codec.rs', lines 594:4-599:5
+    Visibility: public -/
+def codec.SchemeId.byte (self : codec.SchemeId) : Result Std.U8 := do
+  match self with
+  | codec.SchemeId.Sha2_128s => ok 1#u8
+  | codec.SchemeId.Shake128s => ok 2#u8
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SchemeId}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 603:4-605:5
+    Visibility: public -/
+def codec.SchemeId.Insts.Core_typesCodecWire.write
+  (self : codec.SchemeId) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i ← codec.SchemeId.byte self
+  alloc.vec.Vec.push out i
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::InputWitness}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 626:4-631:5
+    Visibility: public -/
+def codec.InputWitness.Insts.Core_typesCodecWire.write
+  (self : codec.InputWitness) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← alloc.vec.Vec.push out 0#u8
+  let out2 ← codec.SchemeId.Insts.Core_typesCodecWire.write self.scheme out1
+  let out3 ← ArrayU8N.Insts.Core_typesCodecWire.write self.pubkey out2
+  let s ← lift (Array.to_slice self.signature)
+  alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out3 s
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::InputWitness}]
+    Source: 'crates/core-types/src/codec.rs', lines 625:0-641:1 -/
+@[reducible]
+impl_def codec.InputWitness.Insts.Core_typesCodecWire : codec.Wire
+  codec.InputWitness := {
+  write := codec.InputWitness.Insts.Core_typesCodecWire.write
+  read := codec.InputWitness.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default
+    codec.InputWitness.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default
+    codec.InputWitness.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::BoundedVec]
+    Source: 'crates/core-types/src/codec.rs', lines 239:0-239:67
+    Visibility: public -/
+@[reducible]
+def codec.BoundedVec (T : Type _) (LO : Std.Usize) (HI : Std.Usize) :=
+  alloc.vec.Vec T
+
+/-- [core_types::codec::CompactSize]
+    Source: 'crates/core-types/src/codec.rs', lines 204:0-204:32
+    Visibility: public -/
+@[reducible]
+def codec.CompactSize := Std.U64
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::CompactSize}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 223:4-234:5
+    Visibility: public -/
+def codec.CompactSize.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.CompactSize codec.CodecError) ×
+    codec.Reader)
+  := do
+  let (r1, r2) ← codec.Reader.byte r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    match val with
+    | 253#uscalar =>
+      let (r3, r4) ← codec.Reader.array 2#usize r2
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let i ← lift (core.num.U16.from_le_bytes val1)
+        let value ← lift (core.convert.num.FromU64U16.from i)
+        if value < 253#u64
+        then
+          ok (core.result.Result.Err codec.CodecError.NonMinimalCompactSize,
+            r4)
+        else ok (core.result.Result.Ok value, r4)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r5 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.CompactSize (core.convert.FromSame codec.CodecError) residual
+        ok (r5, r4)
+    | 254#uscalar =>
+      let (r3, r4) ← codec.Reader.array 4#usize r2
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let i ← lift (core.num.U32.from_le_bytes val1)
+        let value ← lift (core.convert.num.FromU64U32.from i)
+        if value < 65536#u64
+        then
+          ok (core.result.Result.Err codec.CodecError.NonMinimalCompactSize,
+            r4)
+        else ok (core.result.Result.Ok value, r4)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r5 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.CompactSize (core.convert.FromSame codec.CodecError) residual
+        ok (r5, r4)
+    | 255#uscalar =>
+      let (r3, r4) ← codec.Reader.array 8#usize r2
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let value ← lift (core.num.U64.from_le_bytes val1)
+        if value < 4294967296#u64
+        then
+          ok (core.result.Result.Err codec.CodecError.NonMinimalCompactSize,
+            r4)
+        else ok (core.result.Result.Ok value, r4)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r5 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.CompactSize (core.convert.FromSame codec.CodecError) residual
+        ok (r5, r4)
+    | _ =>
+      let value ← lift (core.convert.num.FromU64U8.from val)
+      if value < 0#u64
+      then
+        ok (core.result.Result.Err codec.CodecError.NonMinimalCompactSize, r2)
+      else ok (core.result.Result.Ok value, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.CompactSize (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BoundedVec<T, LO, HI>}::read]: loop body 0:
+    Source: 'crates/core-types/src/codec.rs', lines 272:8-279:5
+    Visibility: public -/
+@[rust_loop_body]
+def codec.BoundedVec.Insts.Core_typesCodecWire.read_loop.body
+  {T : Type _} (LO : Std.Usize) (HI : Std.Usize) (WireInst : codec.Wire T)
+  (iter : core.ops.range.Range Std.U64) (r : codec.Reader)
+  (items : alloc.vec.Vec T) :
+  Result (ControlFlow ((core.ops.range.Range Std.U64) × codec.Reader ×
+    (alloc.vec.Vec T)) ((core.result.Result (codec.BoundedVec T LO HI)
+    codec.CodecError) × codec.Reader))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepU64 iter
+  match o with
+  | none => ok (done (core.result.Result.Ok items, r))
+  | some _ =>
+    let (r1, r2) ← WireInst.read r
+    match r1 with
+    | core.result.Result.Ok item =>
+      let items1 ← alloc.vec.Vec.push items item
+      ok (cont (iter1, r2, items1))
+    | core.result.Result.Err e => ok (done (core.result.Result.Err e, r2))
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BoundedVec<T, LO, HI>}::read]: loop 0:
+    Source: 'crates/core-types/src/codec.rs', lines 272:8-279:5
+    Visibility: public -/
+@[rust_loop]
+def codec.BoundedVec.Insts.Core_typesCodecWire.read_loop
+  {T : Type _} (LO : Std.Usize) (HI : Std.Usize) (WireInst : codec.Wire T)
+  (iter : core.ops.range.Range Std.U64) (r : codec.Reader)
+  (items : alloc.vec.Vec T) :
+  Result ((core.result.Result (codec.BoundedVec T LO HI) codec.CodecError) ×
+    codec.Reader)
+  := do
+  loop
+    (fun (iter1, r1, items1) =>
+      codec.BoundedVec.Insts.Core_typesCodecWire.read_loop.body LO HI WireInst
+      iter1 r1 items1)
+    (iter, r, items)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BoundedVec<T, LO, HI>}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 262:4-279:5
+    Visibility: public -/
+def codec.BoundedVec.Insts.Core_typesCodecWire.read
+  {T : Type _} (LO : Std.Usize) (HI : Std.Usize) (WireInst : codec.Wire T)
+  (r : codec.Reader) :
+  Result ((core.result.Result (codec.BoundedVec T LO HI) codec.CodecError) ×
+    codec.Reader)
+  := do
+  let (r1, r2) ← codec.CompactSize.Insts.Core_typesCodecWire.read r
+  match r1 with
+  | core.result.Result.Ok cs =>
+    let i ← lift (UScalar.cast .U64 LO)
+    if cs < i
+    then ok (core.result.Result.Err codec.CodecError.CountOutOfRange, r2)
+    else
+      let i1 ← lift (UScalar.cast .U64 HI)
+      if cs > i1
+      then ok (core.result.Result.Err codec.CodecError.CountOutOfRange, r2)
+      else
+        codec.BoundedVec.Insts.Core_typesCodecWire.read_loop LO HI WireInst
+          { start := 0#u64, «end» := cs } r2 (alloc.vec.Vec.new T)
+  | core.result.Result.Err e => ok (core.result.Result.Err e, r2)
+
+/-- [core_types::codec::{core_types::codec::BoundedVec<T, LO, HI>}::as_slice]:
+    Source: 'crates/core-types/src/codec.rs', lines 249:4-251:5
+    Visibility: public -/
+def codec.BoundedVec.as_slice
+  {T : Type _} {LO : Std.Usize} {HI : Std.Usize}
+  (self : codec.BoundedVec T LO HI) :
+  Result (Slice T)
+  := do
+  ok (alloc.vec.Vec.deref self)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::CompactSize}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 207:4-221:5
+    Visibility: public -/
+def codec.CompactSize.Insts.Core_typesCodecWire.write
+  (self : codec.CompactSize) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let le ← lift (core.num.U64.to_le_bytes self)
+  if self < 253#u64
+  then let i ← Array.index_usize le 0#usize
+       alloc.vec.Vec.push out i
+  else
+    if self <= 65535#u64
+    then
+      let out1 ← alloc.vec.Vec.push out 253#u8
+      let s ←
+        core.array.Array.index (core.ops.index.IndexSlice
+          (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8)) le
+          { «end» := 2#usize }
+      alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out1 s
+    else
+      if self <= 4294967295#u64
+      then
+        let out1 ← alloc.vec.Vec.push out 254#u8
+        let s ←
+          core.array.Array.index (core.ops.index.IndexSlice
+            (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8)) le
+            { «end» := 4#usize }
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out1 s
+      else
+        let out1 ← alloc.vec.Vec.push out 255#u8
+        let s ← lift (Array.to_slice le)
+        alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out1 s
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BoundedVec<T, LO, HI>}::write]: loop body 0:
+    Source: 'crates/core-types/src/codec.rs', lines 257:8-259:9
+    Visibility: public -/
+@[rust_loop_body]
+def codec.BoundedVec.Insts.Core_typesCodecWire.write_loop.body
+  {T : Type _} (WireInst : codec.Wire T) (iter : core.slice.iter.Iter T)
+  (out : alloc.vec.Vec Std.U8) :
+  Result (ControlFlow ((core.slice.iter.Iter T) × (alloc.vec.Vec Std.U8))
+    (alloc.vec.Vec Std.U8))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done out)
+  | some item => let out1 ← WireInst.write item out
+                 ok (cont (iter1, out1))
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BoundedVec<T, LO, HI>}::write]: loop 0:
+    Source: 'crates/core-types/src/codec.rs', lines 257:8-259:9
+    Visibility: public -/
+@[rust_loop]
+def codec.BoundedVec.Insts.Core_typesCodecWire.write_loop
+  {T : Type _} (WireInst : codec.Wire T) (iter : core.slice.iter.Iter T)
+  (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (iter1, out1) =>
+      codec.BoundedVec.Insts.Core_typesCodecWire.write_loop.body WireInst iter1
+      out1)
+    (iter, out)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BoundedVec<T, LO, HI>}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 255:4-260:5
+    Visibility: public -/
+def codec.BoundedVec.Insts.Core_typesCodecWire.write
+  {T : Type _} {LO : Std.Usize} {HI : Std.Usize} (WireInst : codec.Wire T)
+  (self : codec.BoundedVec T LO HI) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := alloc.vec.Vec.len self
+  let i1 ← lift (UScalar.cast .U64 i)
+  let out1 ← codec.CompactSize.Insts.Core_typesCodecWire.write i1 out
+  let s ← codec.BoundedVec.as_slice self
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter s
+  codec.BoundedVec.Insts.Core_typesCodecWire.write_loop WireInst iter out1
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BoundedVec<T, LO, HI>}]
+    Source: 'crates/core-types/src/codec.rs', lines 254:0-280:1 -/
+@[reducible]
+impl_def codec.BoundedVec.Insts.Core_typesCodecWire {T : Type _} (LO :
+  Std.Usize) (HI : Std.Usize) (WireInst : codec.Wire T) : codec.Wire
+  (codec.BoundedVec T LO HI) := {
+  write := codec.BoundedVec.Insts.Core_typesCodecWire.write WireInst
+  read := codec.BoundedVec.Insts.Core_typesCodecWire.read LO HI WireInst
+  encode := codec.Wire.encode.default
+    (codec.BoundedVec.Insts.Core_typesCodecWire LO HI WireInst)
+  decode := codec.Wire.decode.default
+    (codec.BoundedVec.Insts.Core_typesCodecWire LO HI WireInst)
+}
+
+/-- [core_types::codec::tag::WITNESS_HASH]
+    Source: 'crates/core-types/src/codec.rs', lines 48:4-48:38
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.WITNESS_HASH : Std.U8 := 17#u8
+
+/-- [core_types::codec::witness_hash]:
+    Source: 'crates/core-types/src/codec.rs', lines 794:0-796:1
+    Visibility: public -/
+def codec.witness_hash
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (witness : codec.BoundedVec codec.InputWitness 0#usize 1024#usize)
+  :
+  Result (Array Std.U8 32#usize)
+  := do
+  let v ←
+    codec.Wire.encode.default (codec.BoundedVec.Insts.Core_typesCodecWire
+      0#usize 1024#usize codec.InputWitness.Insts.Core_typesCodecWire) witness
+  let s := alloc.vec.Vec.deref v
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.WITNESS_HASH, s)
+
+/-- [core_types::codec::OutPoint]
+    Source: 'crates/core-types/src/codec.rs', lines 473:0-476:1
+    Visibility: public -/
+structure codec.OutPoint where
+  txid : Array Std.U8 32#usize
+  vout : Std.U32
+
+/-- [core_types::codec::TxIn]
+    Source: 'crates/core-types/src/codec.rs', lines 481:0-484:1
+    Visibility: public -/
+structure codec.TxIn where
+  prevout : codec.OutPoint
+  min_input_age_blocks : Std.U32
+
+/-- [core_types::codec::BurnAmount]
+    Source: 'crates/core-types/src/codec.rs', lines 336:0-336:27
+    Visibility: public -/
+@[reducible]
+def codec.BurnAmount := Std.U64
+
+/-- [core_types::codec::Burn]
+    Source: 'crates/core-types/src/codec.rs', lines 435:0-438:1
+    Visibility: public -/
+structure codec.Burn where
+  amount : codec.BurnAmount
+  payload : codec.BoundedVec Std.U8 0#usize 80#usize
+
+/-- [core_types::codec::Amount]
+    Source: 'crates/core-types/src/codec.rs', lines 319:0-319:23
+    Visibility: public -/
+@[reducible]
+def codec.Amount := Std.U64
+
+/-- [core_types::codec::Spendable]
+    Source: 'crates/core-types/src/codec.rs', lines 423:0-426:1
+    Visibility: public -/
+structure codec.Spendable where
+  amount : codec.Amount
+  locking_digest : Array Std.U8 32#usize
+
+/-- [core_types::codec::TxOut]
+    Source: 'crates/core-types/src/codec.rs', lines 443:0-446:1
+    Visibility: public -/
+@[discriminant isize]
+inductive codec.TxOut where
+| Spendable : codec.Spendable → codec.TxOut
+| BurnData : codec.Burn → codec.TxOut
+
+/-- [core_types::codec::Spend]
+    Source: 'crates/core-types/src/codec.rs', lines 534:0-538:1
+    Visibility: public -/
+structure codec.Spend where
+  min_spend_height : Std.U64
+  inputs : codec.BoundedVec codec.TxIn 1#usize 1024#usize
+  outputs : codec.BoundedVec codec.TxOut 1#usize 1024#usize
+
+/-- [core_types::codec::Coinbase]
+    Source: 'crates/core-types/src/codec.rs', lines 493:0-497:1
+    Visibility: public -/
+structure codec.Coinbase where
+  block_height : Std.U64
+  miner_tag : codec.BoundedVec Std.U8 0#usize 100#usize
+  outputs : codec.BoundedVec codec.TxOut 0#usize 1024#usize
+
+/-- [core_types::codec::BaseTx]
+    Source: 'crates/core-types/src/codec.rs', lines 542:0-545:1
+    Visibility: public -/
+@[discriminant isize]
+inductive codec.BaseTx where
+| Coinbase : codec.Coinbase → codec.BaseTx
+| Spend : codec.Spend → codec.BaseTx
+
+/-- [core_types::codec::BaseTx::Coinbase]:
+    Source: 'crates/core-types/src/codec.rs', lines 543:4-543:22 -/
+def codec.BaseTx.Coinbase.constructor
+  (c : codec.Coinbase) : Result codec.BaseTx := do
+  ok (codec.BaseTx.Coinbase c)
+
+/-- [core_types::codec::BaseTx::{impl core::ops::function::FnOnce<(core_types::codec::Coinbase,), core_types::codec::BaseTx> for core_types::codec::BaseTx::Coinbase}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 543:4-543:22 -/
+def P.Insts.CoreOpsFunctionFnOnceTupleCoinbaseBaseTx.call_once
+  (f : codec.Coinbase → Result codec.BaseTx) (c : codec.Coinbase) :
+  Result codec.BaseTx
+  := do
+  codec.BaseTx.Coinbase.constructor c
+
+/-- Trait implementation: [core_types::codec::BaseTx::{impl core::ops::function::FnOnce<(core_types::codec::Coinbase,), core_types::codec::BaseTx> for core_types::codec::BaseTx::Coinbase}]
+    Source: 'crates/core-types/src/codec.rs', lines 543:4-543:22 -/
+@[reducible]
+def P.Insts.CoreOpsFunctionFnOnceTupleCoinbaseBaseTx : core.ops.function.FnOnce
+  (codec.Coinbase → Result codec.BaseTx) codec.Coinbase codec.BaseTx := {
+  call_once := P.Insts.CoreOpsFunctionFnOnceTupleCoinbaseBaseTx.call_once
+}
+
+/-- [core_types::codec::{core_types::codec::Coinbase}::new]: loop body 0:
+    Source: 'crates/core-types/src/codec.rs', lines 505:8-516:5
+    Visibility: public -/
+@[rust_loop_body]
+def codec.Coinbase.new_loop.body
+  (block_height : Std.U64)
+  (miner_tag : codec.BoundedVec Std.U8 0#usize 100#usize)
+  (outputs : codec.BoundedVec codec.TxOut 0#usize 1024#usize)
+  (iter : core.slice.iter.Iter codec.TxOut) :
+  Result (ControlFlow (core.slice.iter.Iter codec.TxOut) (core.result.Result
+    codec.Coinbase codec.CodecError))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none =>
+    ok (done (core.result.Result.Ok { block_height, miner_tag, outputs }))
+  | some output =>
+    if block_height = 0#u64
+    then
+      ok (done (core.result.Result.Err
+        codec.CodecError.InvalidCoinbaseOutputs))
+    else
+      let b ←
+        match output with
+        | codec.TxOut.Spendable _ => ok false
+        | codec.TxOut.BurnData _ => ok true
+      if b
+      then
+        ok (done (core.result.Result.Err
+          codec.CodecError.InvalidCoinbaseOutputs))
+      else ok (cont iter1)
+
+/-- [core_types::codec::{core_types::codec::Coinbase}::new]: loop 0:
+    Source: 'crates/core-types/src/codec.rs', lines 505:8-516:5
+    Visibility: public -/
+@[rust_loop]
+def codec.Coinbase.new_loop
+  (iter : core.slice.iter.Iter codec.TxOut) (block_height : Std.U64)
+  (miner_tag : codec.BoundedVec Std.U8 0#usize 100#usize)
+  (outputs : codec.BoundedVec codec.TxOut 0#usize 1024#usize) :
+  Result (core.result.Result codec.Coinbase codec.CodecError)
+  := do
+  loop
+    (fun iter1 => codec.Coinbase.new_loop.body block_height miner_tag outputs
+      iter1)
+    iter
+
+/-- [core_types::codec::{core_types::codec::Coinbase}::new]:
+    Source: 'crates/core-types/src/codec.rs', lines 500:4-516:5
+    Visibility: public -/
+def codec.Coinbase.new
+  (block_height : Std.U64)
+  (miner_tag : codec.BoundedVec Std.U8 0#usize 100#usize)
+  (outputs : codec.BoundedVec codec.TxOut 0#usize 1024#usize) :
+  Result (core.result.Result codec.Coinbase codec.CodecError)
+  := do
+  let s ← codec.BoundedVec.as_slice outputs
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter s
+  codec.Coinbase.new_loop iter block_height miner_tag outputs
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::OutPoint}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 478:0-478:37
+    Visibility: public -/
+def codec.OutPoint.Insts.Core_typesCodecWire.write
+  (self : codec.OutPoint) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← ArrayU8N.Insts.Core_typesCodecWire.write self.txid out
+  U32.Insts.Core_typesCodecWire.write self.vout out1
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::TxIn}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 486:0-489:2
+    Visibility: public -/
+def codec.TxIn.Insts.Core_typesCodecWire.write
+  (self : codec.TxIn) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← codec.OutPoint.Insts.Core_typesCodecWire.write self.prevout out
+  U32.Insts.Core_typesCodecWire.write self.min_input_age_blocks out1
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::OutPoint}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 377:12-380:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 478:0-478:37
+    Visibility: public -/
+def codec.OutPoint.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.OutPoint codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← U32.Insts.Core_typesCodecWire.read r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      ok (core.result.Result.Ok { txid := val, vout := val1 }, r4)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.OutPoint (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.OutPoint (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::TxIn}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 377:12-380:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 486:0-489:2
+    Visibility: public -/
+def codec.TxIn.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.TxIn codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.OutPoint.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← U32.Insts.Core_typesCodecWire.read r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      ok (core.result.Result.Ok
+        { prevout := val, min_input_age_blocks := val1 }, r4)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.TxIn (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.TxIn (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::TxIn}]
+    Source: 'crates/core-types/src/codec.rs', lines 372:8-381:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 486:0-489:2 -/
+@[reducible]
+impl_def codec.TxIn.Insts.Core_typesCodecWire : codec.Wire codec.TxIn := {
+  write := codec.TxIn.Insts.Core_typesCodecWire.write
+  read := codec.TxIn.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.TxIn.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.TxIn.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::TxOut::BurnData]:
+    Source: 'crates/core-types/src/codec.rs', lines 445:4-445:18 -/
+def codec.TxOut.BurnData.constructor
+  (b : codec.Burn) : Result codec.TxOut := do
+  ok (codec.TxOut.BurnData b)
+
+/-- [core_types::codec::TxOut::{impl core::ops::function::FnOnce<(core_types::codec::Burn,), core_types::codec::TxOut> for core_types::codec::TxOut::BurnData}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 445:4-445:18 -/
+def P.Insts.CoreOpsFunctionFnOnceTupleBurnTxOut.call_once
+  (f : codec.Burn → Result codec.TxOut) (b : codec.Burn) :
+  Result codec.TxOut
+  := do
+  codec.TxOut.BurnData.constructor b
+
+/-- Trait implementation: [core_types::codec::TxOut::{impl core::ops::function::FnOnce<(core_types::codec::Burn,), core_types::codec::TxOut> for core_types::codec::TxOut::BurnData}]
+    Source: 'crates/core-types/src/codec.rs', lines 445:4-445:18 -/
+@[reducible]
+def P.Insts.CoreOpsFunctionFnOnceTupleBurnTxOut : core.ops.function.FnOnce
+  (codec.Burn → Result codec.TxOut) codec.Burn codec.TxOut := {
+  call_once := P.Insts.CoreOpsFunctionFnOnceTupleBurnTxOut.call_once
+}
+
+/-- [core_types::codec::TxOut::Spendable]:
+    Source: 'crates/core-types/src/codec.rs', lines 444:4-444:24 -/
+def codec.TxOut.Spendable.constructor
+  (s : codec.Spendable) : Result codec.TxOut := do
+  ok (codec.TxOut.Spendable s)
+
+/-- [core_types::codec::TxOut::{impl core::ops::function::FnOnce<(core_types::codec::Spendable,), core_types::codec::TxOut> for core_types::codec::TxOut::Spendable}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 444:4-444:24 -/
+def P.Insts.CoreOpsFunctionFnOnceTupleSpendableTxOut.call_once
+  (f : codec.Spendable → Result codec.TxOut) (s : codec.Spendable) :
+  Result codec.TxOut
+  := do
+  codec.TxOut.Spendable.constructor s
+
+/-- Trait implementation: [core_types::codec::TxOut::{impl core::ops::function::FnOnce<(core_types::codec::Spendable,), core_types::codec::TxOut> for core_types::codec::TxOut::Spendable}]
+    Source: 'crates/core-types/src/codec.rs', lines 444:4-444:24 -/
+@[reducible]
+def P.Insts.CoreOpsFunctionFnOnceTupleSpendableTxOut : core.ops.function.FnOnce
+  (codec.Spendable → Result codec.TxOut) codec.Spendable codec.TxOut := {
+  call_once := P.Insts.CoreOpsFunctionFnOnceTupleSpendableTxOut.call_once
+}
+
+/-- [core_types::codec::MAX_SUPPLY_ATOMS]
+    Source: 'crates/core-types/src/codec.rs', lines 23:0-23:56
+    Visibility: public -/
+@[global_simps, irreducible]
+def codec.MAX_SUPPLY_ATOMS : Std.U64 := 2100000000000000#u64
+
+/-- [core_types::codec::{core_types::codec::BurnAmount}::new]:
+    Source: 'crates/core-types/src/codec.rs', lines 339:4-345:5
+    Visibility: public -/
+def codec.BurnAmount.new
+  (atoms : Std.U64) :
+  Result (core.result.Result codec.BurnAmount codec.CodecError)
+  := do
+  if atoms <= codec.MAX_SUPPLY_ATOMS
+  then ok (core.result.Result.Ok atoms)
+  else ok (core.result.Result.Err codec.CodecError.AmountOutOfRange)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BurnAmount}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 360:12-362:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.BurnAmount.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.BurnAmount codec.CodecError) ×
+    codec.Reader)
+  := do
+  let (r1, r2) ← U64.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let r3 ← codec.BurnAmount.new val
+    ok (r3, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.BurnAmount (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for u8}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 167:4-169:5
+    Visibility: public -/
+def U8.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result Std.U8 codec.CodecError) × codec.Reader)
+  := do
+  codec.Reader.byte r
+
+/-- [core_types::codec::{impl core_types::codec::Wire for u8}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 163:4-165:5
+    Visibility: public -/
+def U8.Insts.Core_typesCodecWire.write
+  (self : Std.U8) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  alloc.vec.Vec.push out self
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for u8}]
+    Source: 'crates/core-types/src/codec.rs', lines 162:0-170:1 -/
+@[reducible]
+impl_def U8.Insts.Core_typesCodecWire : codec.Wire Std.U8 := {
+  write := U8.Insts.Core_typesCodecWire.write
+  read := U8.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default U8.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default U8.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Burn}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 377:12-380:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 440:0-440:38
+    Visibility: public -/
+def codec.Burn.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.Burn codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.BurnAmount.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ←
+      codec.BoundedVec.Insts.Core_typesCodecWire.read 0#usize 80#usize
+        U8.Insts.Core_typesCodecWire r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      ok (core.result.Result.Ok { amount := val, payload := val1 }, r4)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.Burn (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.Burn (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::MIN_SPENDABLE_ATOMS]
+    Source: 'crates/core-types/src/codec.rs', lines 25:0-25:43
+    Visibility: public -/
+@[global_simps, irreducible]
+def codec.MIN_SPENDABLE_ATOMS : Std.U64 := 1000#u64
+
+/-- [core_types::codec::{core_types::codec::Amount}::new]:
+    Source: 'crates/core-types/src/codec.rs', lines 322:4-327:5
+    Visibility: public -/
+def codec.Amount.new
+  (atoms : Std.U64) :
+  Result (core.result.Result codec.Amount codec.CodecError)
+  := do
+  if atoms < codec.MIN_SPENDABLE_ATOMS
+  then ok (core.result.Result.Err codec.CodecError.AmountOutOfRange)
+  else
+    if atoms > codec.MAX_SUPPLY_ATOMS
+    then ok (core.result.Result.Err codec.CodecError.AmountOutOfRange)
+    else ok (core.result.Result.Ok atoms)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Amount}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 360:12-362:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.Amount.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.Amount codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← U64.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let r3 ← codec.Amount.new val
+    ok (r3, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.Amount (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Spendable}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 377:12-380:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 428:0-431:2
+    Visibility: public -/
+def codec.Spendable.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.Spendable codec.CodecError) ×
+    codec.Reader)
+  := do
+  let (r1, r2) ← codec.Amount.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      ok (core.result.Result.Ok { amount := val, locking_digest := val1 }, r4)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.Spendable (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.Spendable (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::TxOut}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 462:4-468:5
+    Visibility: public -/
+def codec.TxOut.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.TxOut codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.Reader.byte r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    match val with
+    | 0#uscalar =>
+      let (r3, r4) ← codec.Spendable.Insts.Core_typesCodecWire.read r2
+      let r5 ←
+        core.result.Result.map P.Insts.CoreOpsFunctionFnOnceTupleSpendableTxOut
+          r3 (codec.TxOut.Spendable.constructor)
+      ok (r5, r4)
+    | 1#uscalar =>
+      let (r3, r4) ← codec.Burn.Insts.Core_typesCodecWire.read r2
+      let r5 ←
+        core.result.Result.map P.Insts.CoreOpsFunctionFnOnceTupleBurnTxOut r3
+          (codec.TxOut.BurnData.constructor)
+      ok (r5, r4)
+    | _ => ok (core.result.Result.Err codec.CodecError.UnknownTag, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.TxOut (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BurnAmount}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 356:12-358:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.BurnAmount.Insts.Core_typesCodecWire.write
+  (self : codec.BurnAmount) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  U64.Insts.Core_typesCodecWire.write self out
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Burn}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 440:0-440:38
+    Visibility: public -/
+def codec.Burn.Insts.Core_typesCodecWire.write
+  (self : codec.Burn) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← codec.BurnAmount.Insts.Core_typesCodecWire.write self.amount out
+  codec.BoundedVec.Insts.Core_typesCodecWire.write U8.Insts.Core_typesCodecWire
+    self.payload out1
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Amount}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 356:12-358:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54
+    Visibility: public -/
+def codec.Amount.Insts.Core_typesCodecWire.write
+  (self : codec.Amount) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  U64.Insts.Core_typesCodecWire.write self out
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Spendable}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 428:0-431:2
+    Visibility: public -/
+def codec.Spendable.Insts.Core_typesCodecWire.write
+  (self : codec.Spendable) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← codec.Amount.Insts.Core_typesCodecWire.write self.amount out
+  ArrayU8N.Insts.Core_typesCodecWire.write self.locking_digest out1
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::TxOut}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 449:4-460:5
+    Visibility: public -/
+def codec.TxOut.Insts.Core_typesCodecWire.write
+  (self : codec.TxOut) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  match self with
+  | codec.TxOut.Spendable o =>
+    let out1 ← alloc.vec.Vec.push out 0#u8
+    codec.Spendable.Insts.Core_typesCodecWire.write o out1
+  | codec.TxOut.BurnData b =>
+    let out1 ← alloc.vec.Vec.push out 1#u8
+    codec.Burn.Insts.Core_typesCodecWire.write b out1
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::TxOut}]
+    Source: 'crates/core-types/src/codec.rs', lines 448:0-469:1 -/
+@[reducible]
+impl_def codec.TxOut.Insts.Core_typesCodecWire : codec.Wire codec.TxOut := {
+  write := codec.TxOut.Insts.Core_typesCodecWire.write
+  read := codec.TxOut.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.TxOut.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.TxOut.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BaseTx}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 566:4-581:5
+    Visibility: public -/
+def codec.BaseTx.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.BaseTx codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.Reader.byte r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    match val with
+    | 0#uscalar =>
+      let (r3, r4) ← U64.Insts.Core_typesCodecWire.read r2
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue val1 =>
+        let (r5, r6) ←
+          codec.BoundedVec.Insts.Core_typesCodecWire.read 0#usize 100#usize
+            U8.Insts.Core_typesCodecWire r4
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val2 =>
+          let (r7, r8) ←
+            codec.BoundedVec.Insts.Core_typesCodecWire.read 0#usize 1024#usize
+              codec.TxOut.Insts.Core_typesCodecWire r6
+          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue val3 =>
+            let r9 ← codec.Coinbase.new val1 val2 val3
+            let r10 ←
+              core.result.Result.map
+                P.Insts.CoreOpsFunctionFnOnceTupleCoinbaseBaseTx r9
+                (codec.BaseTx.Coinbase.constructor)
+            ok (r10, r8)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r9 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                codec.BaseTx (core.convert.FromSame codec.CodecError) residual
+            ok (r9, r8)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r7 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              codec.BaseTx (core.convert.FromSame codec.CodecError) residual
+          ok (r7, r6)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r5 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.BaseTx (core.convert.FromSame codec.CodecError) residual
+        ok (r5, r4)
+    | 1#uscalar =>
+      let s ← lift (Array.to_slice codec.VERSION_ONE)
+      let (r3, r4) ← codec.Reader.literal r2 s
+      let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+      match cf1 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let (r5, r6) ← U64.Insts.Core_typesCodecWire.read r4
+        let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+        match cf2 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let (r7, r8) ←
+            codec.BoundedVec.Insts.Core_typesCodecWire.read 1#usize 1024#usize
+              codec.TxIn.Insts.Core_typesCodecWire r6
+          let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+          match cf3 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let (r9, r10) ←
+              codec.BoundedVec.Insts.Core_typesCodecWire.read 1#usize
+                1024#usize codec.TxOut.Insts.Core_typesCodecWire r8
+            let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r9
+            match cf4 with
+            | core.ops.control_flow.ControlFlow.Continue val3 =>
+              ok (core.result.Result.Ok (codec.BaseTx.Spend
+                { min_spend_height := val1, inputs := val2, outputs := val3 }),
+                r10)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r11 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  codec.BaseTx (core.convert.FromSame codec.CodecError)
+                  residual
+              ok (r11, r10)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r9 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                codec.BaseTx (core.convert.FromSame codec.CodecError) residual
+            ok (r9, r8)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r7 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              codec.BaseTx (core.convert.FromSame codec.CodecError) residual
+          ok (r7, r6)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r5 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.BaseTx (core.convert.FromSame codec.CodecError) residual
+        ok (r5, r4)
+    | _ => ok (core.result.Result.Err codec.CodecError.UnknownTag, r2)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.BaseTx (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BaseTx}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 548:4-564:5
+    Visibility: public -/
+def codec.BaseTx.Insts.Core_typesCodecWire.write
+  (self : codec.BaseTx) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  match self with
+  | codec.BaseTx.Coinbase c =>
+    let out1 ← alloc.vec.Vec.push out 0#u8
+    let out2 ← U64.Insts.Core_typesCodecWire.write c.block_height out1
+    let out3 ←
+      codec.BoundedVec.Insts.Core_typesCodecWire.write
+        U8.Insts.Core_typesCodecWire c.miner_tag out2
+    codec.BoundedVec.Insts.Core_typesCodecWire.write
+      codec.TxOut.Insts.Core_typesCodecWire c.outputs out3
+  | codec.BaseTx.Spend s =>
+    let out1 ← alloc.vec.Vec.push out 1#u8
+    let s1 ← lift (Array.to_slice codec.VERSION_ONE)
+    let out2 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out1 s1
+    let out3 ← U64.Insts.Core_typesCodecWire.write s.min_spend_height out2
+    let out4 ←
+      codec.BoundedVec.Insts.Core_typesCodecWire.write
+        codec.TxIn.Insts.Core_typesCodecWire s.inputs out3
+    codec.BoundedVec.Insts.Core_typesCodecWire.write
+      codec.TxOut.Insts.Core_typesCodecWire s.outputs out4
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BaseTx}]
+    Source: 'crates/core-types/src/codec.rs', lines 547:0-582:1 -/
+@[reducible]
+impl_def codec.BaseTx.Insts.Core_typesCodecWire : codec.Wire codec.BaseTx := {
+  write := codec.BaseTx.Insts.Core_typesCodecWire.write
+  read := codec.BaseTx.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.BaseTx.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.BaseTx.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::tag::TXID]
+    Source: 'crates/core-types/src/codec.rs', lines 47:4-47:30
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.TXID : Std.U8 := 16#u8
+
+/-- [core_types::codec::txid]:
+    Source: 'crates/core-types/src/codec.rs', lines 790:0-792:1
+    Visibility: public -/
+def codec.txid
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (base : codec.BaseTx) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let v ←
+    codec.Wire.encode.default codec.BaseTx.Insts.Core_typesCodecWire base
+  let s := alloc.vec.Vec.deref v
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.TXID, s)
+
+/-- [core_types::codec::Transaction]
+    Source: 'crates/core-types/src/codec.rs', lines 647:0-650:1
+    Visibility: public -/
+structure codec.Transaction where
+  base : codec.BaseTx
+  witness : codec.BoundedVec codec.InputWitness 0#usize 1024#usize
+
+/-- [core_types::codec::tag::WTXID]
+    Source: 'crates/core-types/src/codec.rs', lines 49:4-49:31
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.WTXID : Std.U8 := 18#u8
+
+/-- [core_types::codec::wtxid]:
+    Source: 'crates/core-types/src/codec.rs', lines 798:0-802:1
+    Visibility: public -/
+def codec.wtxid
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (tx : codec.Transaction) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let a ←
+    codec.txid coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash tx.base
+  let s ← lift (Array.to_slice a)
+  let data ← alloc.slice.Slice.to_vec core.clone.CloneU8 s
+  let a1 ←
+    codec.witness_hash coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+      tx.witness
+  let s1 ← lift (Array.to_slice a1)
+  let data1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 data s1
+  let s2 := alloc.vec.Vec.deref data1
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.WTXID, s2)
+
+/-- [core_types::codec::Block]
+    Source: 'crates/core-types/src/codec.rs', lines 686:0-689:1
+    Visibility: public -/
+structure codec.Block where
+  header : codec.BlockHeader
+  txs : codec.BoundedVec codec.Transaction 1#usize 4096#usize
+
+/-- [core_types::codec::{core_types::codec::Transaction}::new]:
+    Source: 'crates/core-types/src/codec.rs', lines 653:4-663:5
+    Visibility: public -/
+def codec.Transaction.new
+  (base : codec.BaseTx)
+  (witness : codec.BoundedVec codec.InputWitness 0#usize 1024#usize) :
+  Result (core.result.Result codec.Transaction codec.CodecError)
+  := do
+  let (base1, want) ←
+    match base with
+    | codec.BaseTx.Coinbase _ => ok (base, 0#usize)
+    | codec.BaseTx.Spend s =>
+      do
+      let s1 ← codec.BoundedVec.as_slice s.inputs
+      let want1 := Slice.len s1
+      ok (base, want1)
+  let s ← codec.BoundedVec.as_slice witness
+  let i := Slice.len s
+  if i = want
+  then ok (core.result.Result.Ok { base := base1, witness })
+  else ok (core.result.Result.Err codec.CodecError.WitnessCountMismatch)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Transaction}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 680:4-682:5
+    Visibility: public -/
+def codec.Transaction.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.Transaction codec.CodecError) ×
+    codec.Reader)
+  := do
+  let (r1, r2) ← codec.BaseTx.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ←
+      codec.BoundedVec.Insts.Core_typesCodecWire.read 0#usize 1024#usize
+        codec.InputWitness.Insts.Core_typesCodecWire r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      let r5 ← codec.Transaction.new val val1
+      ok (r5, r4)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.Transaction (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.Transaction (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Transaction}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 675:4-678:5
+    Visibility: public -/
+def codec.Transaction.Insts.Core_typesCodecWire.write
+  (self : codec.Transaction) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← codec.BaseTx.Insts.Core_typesCodecWire.write self.base out
+  codec.BoundedVec.Insts.Core_typesCodecWire.write
+    codec.InputWitness.Insts.Core_typesCodecWire self.witness out1
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Transaction}]
+    Source: 'crates/core-types/src/codec.rs', lines 674:0-683:1 -/
+@[reducible]
+impl_def codec.Transaction.Insts.Core_typesCodecWire : codec.Wire
+  codec.Transaction := {
+  write := codec.Transaction.Insts.Core_typesCodecWire.write
+  read := codec.Transaction.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default
+    codec.Transaction.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default
+    codec.Transaction.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Block}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 691:0-691:35
+    Visibility: public -/
+def codec.Block.Insts.Core_typesCodecWire.write
+  (self : codec.Block) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ←
+    codec.BlockHeader.Insts.Core_typesCodecWire.write self.header out
+  codec.BoundedVec.Insts.Core_typesCodecWire.write
+    codec.Transaction.Insts.Core_typesCodecWire self.txs out1
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Block}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 377:12-380:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 691:0-691:35
+    Visibility: public -/
+def codec.Block.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.Block codec.CodecError) × codec.Reader)
+  := do
+  let (r1, r2) ← codec.BlockHeader.Insts.Core_typesCodecWire.read r
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue val =>
+    let (r3, r4) ←
+      codec.BoundedVec.Insts.Core_typesCodecWire.read 1#usize 4096#usize
+        codec.Transaction.Insts.Core_typesCodecWire r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val1 =>
+      ok (core.result.Result.Ok { header := val, txs := val1 }, r4)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.Block (core.convert.FromSame codec.CodecError) residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.Block (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Block}]
+    Source: 'crates/core-types/src/codec.rs', lines 372:8-381:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 691:0-691:35 -/
+@[reducible]
+impl_def codec.Block.Insts.Core_typesCodecWire : codec.Wire codec.Block := {
+  write := codec.Block.Insts.Core_typesCodecWire.write
+  read := codec.Block.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.Block.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.Block.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::{core_types::codec::Transaction}::base]:
+    Source: 'crates/core-types/src/codec.rs', lines 665:4-667:5
+    Visibility: public -/
+def codec.Transaction.impl.base
+  (self : codec.Transaction) : Result codec.BaseTx := do
+  ok self.base
+
+/-- [core_types::block::read_block]: loop body 0:
+    Source: 'crates/core-types/src/block.rs', lines 245:4-248:5
+    Visibility: public -/
+@[rust_loop_body]
+def block.read_block_loop.body
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (iter : core.slice.iter.Iter codec.Transaction)
+  (txids : alloc.vec.Vec (Array Std.U8 32#usize))
+  (wtxids : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.Transaction) ×
+    (alloc.vec.Vec (Array Std.U8 32#usize)) × (alloc.vec.Vec (Array Std.U8
+    32#usize))) ((alloc.vec.Vec (Array Std.U8 32#usize)) × (alloc.vec.Vec
+    (Array Std.U8 32#usize))))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (txids, wtxids))
+  | some tx =>
+    let bt ← codec.Transaction.impl.base tx
+    let a ←
+      codec.txid coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash bt
+    let txids1 ← alloc.vec.Vec.push txids a
+    let a1 ←
+      codec.wtxid coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash tx
+    let wtxids1 ← alloc.vec.Vec.push wtxids a1
+    ok (cont (iter1, txids1, wtxids1))
+
+/-- [core_types::block::read_block]: loop 0:
+    Source: 'crates/core-types/src/block.rs', lines 245:4-248:5
+    Visibility: public -/
+@[rust_loop]
+def block.read_block_loop
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (iter : core.slice.iter.Iter codec.Transaction) (hash : H)
+  (txids : alloc.vec.Vec (Array Std.U8 32#usize))
+  (wtxids : alloc.vec.Vec (Array Std.U8 32#usize)) :
+  Result ((alloc.vec.Vec (Array Std.U8 32#usize)) × (alloc.vec.Vec (Array
+    Std.U8 32#usize)))
+  := do
+  loop
+    (fun (iter1, txids1, wtxids1) => block.read_block_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash iter1 txids1
+      wtxids1)
+    (iter, txids, wtxids)
+
+/-- [core_types::block::read_block]:
+    Source: 'crates/core-types/src/block.rs', lines 231:0-258:1
+    Visibility: public -/
+def block.read_block
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (bytes : Slice Std.U8) :
+  Result (core.result.Result codec.Block block.BodyError)
+  := do
+  let i := Slice.len bytes
+  let i1 ← lift (UScalar.cast .U64 i)
+  if i1 > weight.W_MAX
+  then ok (core.result.Result.Err block.BodyError.TooLong)
+  else
+    let r ←
+      codec.Wire.decode.default codec.Block.Insts.Core_typesCodecWire bytes
+    match r with
+    | core.result.Result.Ok decoded =>
+      let s ← codec.BoundedVec.as_slice decoded.txs
+      let iter ←
+        SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+          s
+      let (txids, wtxids) ←
+        block.read_block_loop
+          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst iter hash
+          (alloc.vec.Vec.new (Array Std.U8 32#usize)) (alloc.vec.Vec.new (Array
+          Std.U8 32#usize))
+      let s1 := alloc.vec.Vec.deref txids
+      let r1 ←
+        codec.tx_merkle_root
+          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash s1
+      match r1 with
+      | core.result.Result.Ok root =>
+        let b ←
+          core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 root
+            decoded.header.tx_merkle_root
+        if b
+        then
+          let s2 := alloc.vec.Vec.deref wtxids
+          let r2 ←
+            codec.witness_commitment_root
+              coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash s2
+          match r2 with
+          | core.result.Result.Ok root1 =>
+            let b1 ←
+              core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 root1
+                decoded.header.witness_commitment_root
+            if b1
+            then ok (core.result.Result.Ok decoded)
+            else ok (core.result.Result.Err block.BodyError.WitnessRoot)
+          | core.result.Result.Err _ =>
+            ok (core.result.Result.Err block.BodyError.WitnessRoot)
+        else ok (core.result.Result.Err block.BodyError.TxRoot)
+      | core.result.Result.Err _ =>
+        ok (core.result.Result.Err block.BodyError.TxRoot)
+    | core.result.Result.Err e =>
+      ok (core.result.Result.Err (block.BodyError.Codec e))
+
 /-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop body 0:
     Source: 'crates/core-types/src/u256.rs', lines 102:8-107:9
     Visibility: public -/
@@ -1016,237 +3342,152 @@ def chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork.partial_cmp
   let o ← chainwork.ChainWork.Insts.CoreCmpOrd.cmp self other
   ok (some o)
 
-/-- [core_types::codec::MAX_CONSENSUS_TIMESTAMP]
-    Source: 'crates/core-types/src/codec.rs', lines 20:0-20:49
+/-- [core_types::codec::tag::BLOCK_ID]
+    Source: 'crates/core-types/src/codec.rs', lines 44:4-44:34
     Visibility: public -/
-@[global_simps, irreducible]
-def codec.MAX_CONSENSUS_TIMESTAMP : Result Std.U64 := 1#u64 <<< 40#i32
+@[global_simps, irreducible] def codec.tag.BLOCK_ID : Std.U8 := 6#u8
 
-/-- [core_types::codec::VERSION_ONE]
-    Source: 'crates/core-types/src/codec.rs', lines 36:0-36:42 -/
-@[global_simps, irreducible]
-def codec.VERSION_ONE : Array Std.U8 4#usize :=
-  Array.make 4#usize [ 1#u8, 0#u8, 0#u8, 0#u8 ]
-
-/-- [core_types::codec::CodecError]
-    Source: 'crates/core-types/src/codec.rs', lines 60:0-81:1
+/-- [core_types::codec::tag::SIGHASH]
+    Source: 'crates/core-types/src/codec.rs', lines 50:4-50:33
     Visibility: public -/
-@[discriminant isize]
-inductive codec.CodecError where
-| UnexpectedEnd : codec.CodecError
-| TrailingBytes : codec.CodecError
-| NonMinimalCompactSize : codec.CodecError
-| CountOutOfRange : codec.CodecError
-| UnknownTag : codec.CodecError
-| TimestampOutOfRange : codec.CodecError
-| NonCanonicalNBits : codec.CodecError
-| AmountOutOfRange : codec.CodecError
-| InvalidCoinbaseOutputs : codec.CodecError
-| WitnessCountMismatch : codec.CodecError
-| SpentCountMismatch : codec.CodecError
+@[global_simps, irreducible] def codec.tag.SIGHASH : Std.U8 := 32#u8
 
-/-- [core_types::codec::Reader]
-    Source: 'crates/core-types/src/codec.rs', lines 85:0-87:1
+/-- [core_types::codec::tag::PREVOUTS]
+    Source: 'crates/core-types/src/codec.rs', lines 51:4-51:34
     Visibility: public -/
-structure codec.Reader where
-  rest : Slice Std.U8
+@[global_simps, irreducible] def codec.tag.PREVOUTS : Std.U8 := 33#u8
 
-/-- [core_types::codec::{core_types::codec::Reader<'a>}::take]:
-    Source: 'crates/core-types/src/codec.rs', lines 103:4-110:5 -/
-def codec.Reader.take
-  (self : codec.Reader) (n : Std.Usize) :
-  Result ((core.result.Result (Slice Std.U8) codec.CodecError) × codec.Reader)
-  := do
-  let i := Slice.len self.rest
-  if i < n
-  then ok (core.result.Result.Err codec.CodecError.UnexpectedEnd, self)
-  else
-    let (head, rest) ← core.slice.Slice.split_at self.rest n
-    ok (core.result.Result.Ok head, { rest })
-
-/-- [core_types::codec::{core_types::codec::Reader<'a>}::array]:
-    Source: 'crates/core-types/src/codec.rs', lines 112:4-116:5 -/
-def codec.Reader.array
-  (N : Std.Usize) (self : codec.Reader) :
-  Result ((core.result.Result (Array Std.U8 N) codec.CodecError) ×
-    codec.Reader)
-  := do
-  let out := Array.repeat N 0#u8
-  let (s, to_slice_mut_back) ← lift (Array.to_slice_mut out)
-  let (r, self1) ← codec.Reader.take self N
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let s1 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s val
-    let out1 := to_slice_mut_back s1
-    ok (core.result.Result.Ok out1, self1)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        (Array Std.U8 N) (core.convert.FromSame codec.CodecError) residual
-    ok (r1, self1)
-
-/-- [core_types::codec::{core_types::codec::Reader<'a>}::literal]:
-    Source: 'crates/core-types/src/codec.rs', lines 123:4-129:5 -/
-def codec.Reader.literal
-  (self : codec.Reader) (want : Slice Std.U8) :
-  Result ((core.result.Result Unit codec.CodecError) × codec.Reader)
-  := do
-  let i := Slice.len want
-  let (r, self1) ← codec.Reader.take self i
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let b ← core.slice.cmp.PartialEqSlice.eq core.cmp.PartialEqU8 val want
-    if b
-    then ok (core.result.Result.Ok (), self1)
-    else ok (core.result.Result.Err codec.CodecError.UnknownTag, self1)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r1 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Unit (core.convert.FromSame codec.CodecError) residual
-    ok (r1, self1)
-
-/-- [core_types::codec::{impl core_types::codec::Wire for u32}::read]:
-    Source: 'crates/core-types/src/codec.rs', lines 170:4-172:5
+/-- [core_types::codec::tag::AMOUNTS]
+    Source: 'crates/core-types/src/codec.rs', lines 52:4-52:33
     Visibility: public -/
-def U32.Insts.Core_typesCodecWire.read
-  (r : codec.Reader) :
-  Result ((core.result.Result Std.U32 codec.CodecError) × codec.Reader)
-  := do
-  let (r1, r2) ← codec.Reader.array 4#usize r
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let i ← lift (core.num.U32.from_le_bytes val)
-    ok (core.result.Result.Ok i, r2)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r3 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Std.U32 (core.convert.FromSame codec.CodecError) residual
-    ok (r3, r2)
+@[global_simps, irreducible] def codec.tag.AMOUNTS : Std.U8 := 34#u8
 
-/-- [core_types::codec::{impl core_types::codec::Wire for u64}::read]:
-    Source: 'crates/core-types/src/codec.rs', lines 180:4-182:5
+/-- [core_types::codec::tag::LOCKING_DIGESTS]
+    Source: 'crates/core-types/src/codec.rs', lines 53:4-53:41
     Visibility: public -/
-def U64.Insts.Core_typesCodecWire.read
-  (r : codec.Reader) :
-  Result ((core.result.Result Std.U64 codec.CodecError) × codec.Reader)
-  := do
-  let (r1, r2) ← codec.Reader.array 8#usize r
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let i ← lift (core.num.U64.from_le_bytes val)
-    ok (core.result.Result.Ok i, r2)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r3 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        Std.U64 (core.convert.FromSame codec.CodecError) residual
-    ok (r3, r2)
+@[global_simps, irreducible] def codec.tag.LOCKING_DIGESTS : Std.U8 := 35#u8
 
-/-- [core_types::codec::{impl core_types::codec::Wire for [u8; N]}::read]:
-    Source: 'crates/core-types/src/codec.rs', lines 190:4-192:5
+/-- [core_types::codec::tag::INPUT_AGES]
+    Source: 'crates/core-types/src/codec.rs', lines 54:4-54:36
     Visibility: public -/
-def ArrayU8N.Insts.Core_typesCodecWire.read
-  (N : Std.Usize) (r : codec.Reader) :
-  Result ((core.result.Result (Array Std.U8 N) codec.CodecError) ×
-    codec.Reader)
-  := do
-  codec.Reader.array N r
+@[global_simps, irreducible] def codec.tag.INPUT_AGES : Std.U8 := 36#u8
 
-/-- [core_types::codec::Timestamp]
-    Source: 'crates/core-types/src/codec.rs', lines 276:0-276:26
+/-- [core_types::codec::tag::OUTPUTS]
+    Source: 'crates/core-types/src/codec.rs', lines 55:4-55:33
     Visibility: public -/
+@[global_simps, irreducible] def codec.tag.OUTPUTS : Std.U8 := 37#u8
+
+/-- [core_types::codec::tag::LOCKING_DIGEST]
+    Source: 'crates/core-types/src/codec.rs', lines 56:4-56:40
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.LOCKING_DIGEST : Std.U8 := 48#u8
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for u32}]
+    Source: 'crates/core-types/src/codec.rs', lines 172:0-180:1 -/
 @[reducible]
-def codec.Timestamp := Std.U64
+impl_def U32.Insts.Core_typesCodecWire : codec.Wire Std.U32 := {
+  write := U32.Insts.Core_typesCodecWire.write
+  read := U32.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default U32.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default U32.Insts.Core_typesCodecWire
+}
 
-/-- [core_types::codec::{core_types::codec::Timestamp}::new]:
-    Source: 'crates/core-types/src/codec.rs', lines 279:4-285:5
-    Visibility: public -/
-def codec.Timestamp.new
-  (seconds : Std.U64) :
-  Result (core.result.Result codec.Timestamp codec.CodecError)
-  := do
-  let i ← codec.MAX_CONSENSUS_TIMESTAMP
-  if seconds <= i
-  then ok (core.result.Result.Ok seconds)
-  else ok (core.result.Result.Err codec.CodecError.TimestampOutOfRange)
-
-/-- [core_types::codec::NBits]
-    Source: 'crates/core-types/src/codec.rs', lines 294:0-294:22
-    Visibility: public -/
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for [u8; N]}]
+    Source: 'crates/core-types/src/codec.rs', lines 192:0-200:1 -/
 @[reducible]
-def codec.NBits := Std.U32
+impl_def ArrayU8N.Insts.Core_typesCodecWire (N : Std.Usize) : codec.Wire (Array
+  Std.U8 N) := {
+  write := ArrayU8N.Insts.Core_typesCodecWire.write
+  read := ArrayU8N.Insts.Core_typesCodecWire.read N
+  encode := codec.Wire.encode.default (ArrayU8N.Insts.Core_typesCodecWire N)
+  decode := codec.Wire.decode.default (ArrayU8N.Insts.Core_typesCodecWire N)
+}
 
-/-- [core_types::codec::{core_types::codec::NBits}::new]:
-    Source: 'crates/core-types/src/codec.rs', lines 297:4-302:5
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::BoundedVec<T, LO, HI>}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 238:16-238:21
     Visibility: public -/
-def codec.NBits.new
-  (n_bits : Std.U32) :
-  Result (core.result.Result codec.NBits codec.CodecError)
+def codec.BoundedVec.Insts.CoreCloneClone.clone
+  {T : Type _} {LO : Std.Usize} {HI : Std.Usize} (corecloneCloneInst :
+  core.clone.Clone T) (self : codec.BoundedVec T LO HI) :
+  Result (codec.BoundedVec T LO HI)
   := do
-  let o ← asert.expand n_bits
-  match o with
-  | none => ok (core.result.Result.Err codec.CodecError.NonCanonicalNBits)
-  | some _ => ok (core.result.Result.Ok n_bits)
+  let v ← alloc.vec.CloneVec.clone corecloneCloneInst self
+  ok v
 
-/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::NBits}::read]:
-    Source: 'crates/core-types/src/codec.rs', lines 353:12-355:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 360:0-360:54
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::BurnAmount}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 335:16-335:21
     Visibility: public -/
-def codec.NBits.Insts.Core_typesCodecWire.read
+def codec.BurnAmount.Insts.CoreCloneClone.clone
+  (self : codec.BurnAmount) : Result codec.BurnAmount := do
+  ok self
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Amount}]
+    Source: 'crates/core-types/src/codec.rs', lines 355:8-363:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54 -/
+@[reducible]
+impl_def codec.Amount.Insts.Core_typesCodecWire : codec.Wire codec.Amount := {
+  write := codec.Amount.Insts.Core_typesCodecWire.write
+  read := codec.Amount.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.Amount.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.Amount.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::Spendable}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 422:16-422:21
+    Visibility: public -/
+def codec.Spendable.Insts.CoreCloneClone.clone
+  (self : codec.Spendable) : Result codec.Spendable := do
+  ok self
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::Burn}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 434:16-434:21
+    Visibility: public -/
+def codec.Burn.Insts.CoreCloneClone.clone
+  (self : codec.Burn) : Result codec.Burn := do
+  let ba ← codec.BurnAmount.Insts.CoreCloneClone.clone self.amount
+  let bv ←
+    codec.BoundedVec.Insts.CoreCloneClone.clone core.clone.CloneU8 self.payload
+  ok { amount := ba, payload := bv }
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::TxOut}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 442:16-442:21
+    Visibility: public -/
+def codec.TxOut.Insts.CoreCloneClone.clone
+  (self : codec.TxOut) : Result codec.TxOut := do
+  match self with
+  | codec.TxOut.Spendable __self_0 =>
+    let s ← codec.Spendable.Insts.CoreCloneClone.clone __self_0
+    ok (codec.TxOut.Spendable s)
+  | codec.TxOut.BurnData __self_0 =>
+    let b ← codec.Burn.Insts.CoreCloneClone.clone __self_0
+    ok (codec.TxOut.BurnData b)
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::OutPoint}]
+    Source: 'crates/core-types/src/codec.rs', lines 372:8-381:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 478:0-478:37 -/
+@[reducible]
+impl_def codec.OutPoint.Insts.Core_typesCodecWire : codec.Wire codec.OutPoint
+  := {
+  write := codec.OutPoint.Insts.Core_typesCodecWire.write
+  read := codec.OutPoint.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.OutPoint.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.OutPoint.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::SpendDigests]
+    Source: 'crates/core-types/src/codec.rs', lines 695:0-701:1
+    Visibility: public -/
+structure codec.SpendDigests where
+  prevouts : Array Std.U8 32#usize
+  amounts : Array Std.U8 32#usize
+  locking_digests : Array Std.U8 32#usize
+  input_ages : Array Std.U8 32#usize
+  outputs : Array Std.U8 32#usize
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SpendDigests}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 377:12-380:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 703:0-709:2
+    Visibility: public -/
+def codec.SpendDigests.Insts.Core_typesCodecWire.read
   (r : codec.Reader) :
-  Result ((core.result.Result codec.NBits codec.CodecError) × codec.Reader)
-  := do
-  let (r1, r2) ← U32.Insts.Core_typesCodecWire.read r
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let r3 ← codec.NBits.new val
-    ok (r3, r2)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r3 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        codec.NBits (core.convert.FromSame codec.CodecError) residual
-    ok (r3, r2)
-
-/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Timestamp}::read]:
-    Source: 'crates/core-types/src/codec.rs', lines 353:12-355:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 360:0-360:54
-    Visibility: public -/
-def codec.Timestamp.Insts.Core_typesCodecWire.read
-  (r : codec.Reader) :
-  Result ((core.result.Result codec.Timestamp codec.CodecError) ×
-    codec.Reader)
-  := do
-  let (r1, r2) ← U64.Insts.Core_typesCodecWire.read r
-  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
-  match cf with
-  | core.ops.control_flow.ControlFlow.Continue val =>
-    let r3 ← codec.Timestamp.new val
-    ok (r3, r2)
-  | core.ops.control_flow.ControlFlow.Break residual =>
-    let r3 ←
-      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        codec.Timestamp (core.convert.FromSame codec.CodecError) residual
-    ok (r3, r2)
-
-/-- [core_types::codec::BlockHeader]
-    Source: 'crates/core-types/src/codec.rs', lines 380:0-387:1
-    Visibility: public -/
-structure codec.BlockHeader where
-  nonce : Array Std.U8 32#usize
-  prev_hash : Array Std.U8 32#usize
-  tx_merkle_root : Array Std.U8 32#usize
-  witness_commitment_root : Array Std.U8 32#usize
-  timestamp : codec.Timestamp
-  n_bits : codec.NBits
-
-/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::BlockHeader}::read]:
-    Source: 'crates/core-types/src/codec.rs', lines 400:4-411:5
-    Visibility: public -/
-def codec.BlockHeader.Insts.Core_typesCodecWire.read
-  (r : codec.Reader) :
-  Result ((core.result.Result codec.BlockHeader codec.CodecError) ×
+  Result ((core.result.Result codec.SpendDigests codec.CodecError) ×
     codec.Reader)
   := do
   let (r1, r2) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r
@@ -1265,67 +3506,859 @@ def codec.BlockHeader.Insts.Core_typesCodecWire.read
         let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
         match cf3 with
         | core.ops.control_flow.ControlFlow.Continue val3 =>
-          let (r9, r10) ← codec.Timestamp.Insts.Core_typesCodecWire.read r8
+          let (r9, r10) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r8
           let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r9
           match cf4 with
           | core.ops.control_flow.ControlFlow.Continue val4 =>
-            let (r11, r12) ← codec.NBits.Insts.Core_typesCodecWire.read r10
-            let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r11
-            match cf5 with
-            | core.ops.control_flow.ControlFlow.Continue val5 =>
-              let s ← lift (Array.to_slice codec.VERSION_ONE)
-              let (r13, r14) ← codec.Reader.literal r12 s
-              let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r13
-              match cf6 with
-              | core.ops.control_flow.ControlFlow.Continue _ =>
-                ok (core.result.Result.Ok
-                  {
-                    nonce := val,
-                    prev_hash := val1,
-                    tx_merkle_root := val2,
-                    witness_commitment_root := val3,
-                    timestamp := val4,
-                    n_bits := val5
-                  }, r14)
-              | core.ops.control_flow.ControlFlow.Break residual =>
-                let r15 ←
-                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                    codec.BlockHeader (core.convert.FromSame codec.CodecError)
-                    residual
-                ok (r15, r14)
-            | core.ops.control_flow.ControlFlow.Break residual =>
-              let r13 ←
-                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                  codec.BlockHeader (core.convert.FromSame codec.CodecError)
-                  residual
-              ok (r13, r12)
+            ok (core.result.Result.Ok
+              {
+                prevouts := val,
+                amounts := val1,
+                locking_digests := val2,
+                input_ages := val3,
+                outputs := val4
+              }, r10)
           | core.ops.control_flow.ControlFlow.Break residual =>
             let r11 ←
               core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-                codec.BlockHeader (core.convert.FromSame codec.CodecError)
+                codec.SpendDigests (core.convert.FromSame codec.CodecError)
                 residual
             ok (r11, r10)
         | core.ops.control_flow.ControlFlow.Break residual =>
           let r9 ←
             core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-              codec.BlockHeader (core.convert.FromSame codec.CodecError)
+              codec.SpendDigests (core.convert.FromSame codec.CodecError)
               residual
           ok (r9, r8)
       | core.ops.control_flow.ControlFlow.Break residual =>
         let r7 ←
           core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-            codec.BlockHeader (core.convert.FromSame codec.CodecError) residual
+            codec.SpendDigests (core.convert.FromSame codec.CodecError)
+            residual
         ok (r7, r6)
     | core.ops.control_flow.ControlFlow.Break residual =>
       let r5 ←
         core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-          codec.BlockHeader (core.convert.FromSame codec.CodecError) residual
+          codec.SpendDigests (core.convert.FromSame codec.CodecError) residual
       ok (r5, r4)
   | core.ops.control_flow.ControlFlow.Break residual =>
     let r3 ←
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
-        codec.BlockHeader (core.convert.FromSame codec.CodecError) residual
+        codec.SpendDigests (core.convert.FromSame codec.CodecError) residual
     ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SpendDigests}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 703:0-709:2
+    Visibility: public -/
+def codec.SpendDigests.Insts.Core_typesCodecWire.write
+  (self : codec.SpendDigests) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← ArrayU8N.Insts.Core_typesCodecWire.write self.prevouts out
+  let out2 ← ArrayU8N.Insts.Core_typesCodecWire.write self.amounts out1
+  let out3 ←
+    ArrayU8N.Insts.Core_typesCodecWire.write self.locking_digests out2
+  let out4 ← ArrayU8N.Insts.Core_typesCodecWire.write self.input_ages out3
+  ArrayU8N.Insts.Core_typesCodecWire.write self.outputs out4
+
+/-- [core_types::codec::SighashPreimage]
+    Source: 'crates/core-types/src/codec.rs', lines 717:0-725:1
+    Visibility: public -/
+structure codec.SighashPreimage where
+  genesis_id : Array Std.U8 32#usize
+  min_spend_height : Std.U64
+  digests : codec.SpendDigests
+  total_input_atoms : Std.U64
+  fee_atoms : Std.U64
+  input_index : Std.U32
+  scheme : codec.SchemeId
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SighashPreimage}::read]:
+    Source: 'crates/core-types/src/codec.rs', lines 742:4-757:5
+    Visibility: public -/
+def codec.SighashPreimage.Insts.Core_typesCodecWire.read
+  (r : codec.Reader) :
+  Result ((core.result.Result codec.SighashPreimage codec.CodecError) ×
+    codec.Reader)
+  := do
+  let s ← lift (Array.to_slice (Array.make 1#usize [ codec.tag.SIGHASH ]))
+  let (r1, r2) ← codec.Reader.literal r s
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r1
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let (r3, r4) ← ArrayU8N.Insts.Core_typesCodecWire.read 32#usize r2
+    let cf1 ← core.result.Result.Insts.CoreOpsTry.branch r3
+    match cf1 with
+    | core.ops.control_flow.ControlFlow.Continue val =>
+      let s1 ← lift (Array.to_slice codec.VERSION_ONE)
+      let (r5, r6) ← codec.Reader.literal r4 s1
+      let cf2 ← core.result.Result.Insts.CoreOpsTry.branch r5
+      match cf2 with
+      | core.ops.control_flow.ControlFlow.Continue _ =>
+        let (r7, r8) ← U64.Insts.Core_typesCodecWire.read r6
+        let cf3 ← core.result.Result.Insts.CoreOpsTry.branch r7
+        match cf3 with
+        | core.ops.control_flow.ControlFlow.Continue val1 =>
+          let (r9, r10) ←
+            codec.SpendDigests.Insts.Core_typesCodecWire.read r8
+          let cf4 ← core.result.Result.Insts.CoreOpsTry.branch r9
+          match cf4 with
+          | core.ops.control_flow.ControlFlow.Continue val2 =>
+            let (r11, r12) ← U64.Insts.Core_typesCodecWire.read r10
+            let cf5 ← core.result.Result.Insts.CoreOpsTry.branch r11
+            match cf5 with
+            | core.ops.control_flow.ControlFlow.Continue val3 =>
+              let (r13, r14) ← U64.Insts.Core_typesCodecWire.read r12
+              let cf6 ← core.result.Result.Insts.CoreOpsTry.branch r13
+              match cf6 with
+              | core.ops.control_flow.ControlFlow.Continue val4 =>
+                let (r15, r16) ← U32.Insts.Core_typesCodecWire.read r14
+                let cf7 ← core.result.Result.Insts.CoreOpsTry.branch r15
+                match cf7 with
+                | core.ops.control_flow.ControlFlow.Continue val5 =>
+                  let (r17, r18) ←
+                    codec.SchemeId.Insts.Core_typesCodecWire.read r16
+                  let cf8 ← core.result.Result.Insts.CoreOpsTry.branch r17
+                  match cf8 with
+                  | core.ops.control_flow.ControlFlow.Continue val6 =>
+                    let a := Array.repeat 2#usize 0#u8
+                    let s2 ← lift (Array.to_slice a)
+                    let (r19, r20) ← codec.Reader.literal r18 s2
+                    let cf9 ← core.result.Result.Insts.CoreOpsTry.branch r19
+                    match cf9 with
+                    | core.ops.control_flow.ControlFlow.Continue _ =>
+                      ok (core.result.Result.Ok
+                        {
+                          genesis_id := val,
+                          min_spend_height := val1,
+                          digests := val2,
+                          total_input_atoms := val3,
+                          fee_atoms := val4,
+                          input_index := val5,
+                          scheme := val6
+                        }, r20)
+                    | core.ops.control_flow.ControlFlow.Break residual =>
+                      let r21 ←
+                        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                          codec.SighashPreimage (core.convert.FromSame
+                          codec.CodecError) residual
+                      ok (r21, r20)
+                  | core.ops.control_flow.ControlFlow.Break residual =>
+                    let r19 ←
+                      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                        codec.SighashPreimage (core.convert.FromSame
+                        codec.CodecError) residual
+                    ok (r19, r18)
+                | core.ops.control_flow.ControlFlow.Break residual =>
+                  let r17 ←
+                    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                      codec.SighashPreimage (core.convert.FromSame
+                      codec.CodecError) residual
+                  ok (r17, r16)
+              | core.ops.control_flow.ControlFlow.Break residual =>
+                let r15 ←
+                  core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                    codec.SighashPreimage (core.convert.FromSame
+                    codec.CodecError) residual
+                ok (r15, r14)
+            | core.ops.control_flow.ControlFlow.Break residual =>
+              let r13 ←
+                core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                  codec.SighashPreimage (core.convert.FromSame
+                  codec.CodecError) residual
+              ok (r13, r12)
+          | core.ops.control_flow.ControlFlow.Break residual =>
+            let r11 ←
+              core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+                codec.SighashPreimage (core.convert.FromSame codec.CodecError)
+                residual
+            ok (r11, r10)
+        | core.ops.control_flow.ControlFlow.Break residual =>
+          let r9 ←
+            core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+              codec.SighashPreimage (core.convert.FromSame codec.CodecError)
+              residual
+          ok (r9, r8)
+      | core.ops.control_flow.ControlFlow.Break residual =>
+        let r7 ←
+          core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+            codec.SighashPreimage (core.convert.FromSame codec.CodecError)
+            residual
+        ok (r7, r6)
+    | core.ops.control_flow.ControlFlow.Break residual =>
+      let r5 ←
+        core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+          codec.SighashPreimage (core.convert.FromSame codec.CodecError)
+          residual
+      ok (r5, r4)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    let r3 ←
+      core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+        codec.SighashPreimage (core.convert.FromSame codec.CodecError) residual
+    ok (r3, r2)
+
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SighashPreimage}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 728:4-740:5
+    Visibility: public -/
+def codec.SighashPreimage.Insts.Core_typesCodecWire.write
+  (self : codec.SighashPreimage) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← alloc.vec.Vec.push out codec.tag.SIGHASH
+  let out2 ← ArrayU8N.Insts.Core_typesCodecWire.write self.genesis_id out1
+  let s ← lift (Array.to_slice codec.VERSION_ONE)
+  let out3 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out2 s
+  let out4 ← U64.Insts.Core_typesCodecWire.write self.min_spend_height out3
+  let out5 ←
+    codec.SpendDigests.Insts.Core_typesCodecWire.write self.digests out4
+  let out6 ← U64.Insts.Core_typesCodecWire.write self.total_input_atoms out5
+  let out7 ← U64.Insts.Core_typesCodecWire.write self.fee_atoms out6
+  let out8 ← U32.Insts.Core_typesCodecWire.write self.input_index out7
+  let out9 ← codec.SchemeId.Insts.Core_typesCodecWire.write self.scheme out8
+  let a := Array.repeat 2#usize 0#u8
+  let s1 ← lift (Array.to_slice a)
+  alloc.vec.Vec.extend_from_slice core.clone.CloneU8 out9 s1
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SighashPreimage}]
+    Source: 'crates/core-types/src/codec.rs', lines 727:0-758:1 -/
+@[reducible]
+impl_def codec.SighashPreimage.Insts.Core_typesCodecWire : codec.Wire
+  codec.SighashPreimage := {
+  write := codec.SighashPreimage.Insts.Core_typesCodecWire.write
+  read := codec.SighashPreimage.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default
+    codec.SighashPreimage.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default
+    codec.SighashPreimage.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::block_id]:
+    Source: 'crates/core-types/src/codec.rs', lines 763:0-765:1
+    Visibility: public -/
+def codec.block_id
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (header : codec.BlockHeader) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let v ←
+    codec.Wire.encode.default codec.BlockHeader.Insts.Core_typesCodecWire
+      header
+  let s := alloc.vec.Vec.deref v
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.BLOCK_ID, s)
+
+/-- [core_types::codec::single_sig_locking_digest]:
+    Source: 'crates/core-types/src/codec.rs', lines 805:0-813:1
+    Visibility: public -/
+def codec.single_sig_locking_digest
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (scheme : codec.SchemeId) (pubkey : Array Std.U8 32#usize) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let i ← codec.SchemeId.byte scheme
+  let s ← lift (Array.to_slice (Array.make 2#usize [ 0#u8, i ]))
+  let data ← alloc.slice.Slice.to_vec core.clone.CloneU8 s
+  let s1 ← lift (Array.to_slice pubkey)
+  let data1 ← alloc.vec.Vec.extend_from_slice core.clone.CloneU8 data s1
+  let s2 := alloc.vec.Vec.deref data1
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.LOCKING_DIGEST, s2)
+
+/-- [core_types::codec::counted]: loop body 0:
+    Source: 'crates/core-types/src/codec.rs', lines 851:4-853:5 -/
+@[rust_loop_body]
+def codec.counted_loop.body
+  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
+  (coreopsfunctionFnFTupleSharedETInst : core.ops.function.Fn F E T)
+  (field : F) (iter : core.slice.iter.Iter E) (out : alloc.vec.Vec Std.U8) :
+  Result (ControlFlow ((core.slice.iter.Iter E) × (alloc.vec.Vec Std.U8))
+    (alloc.vec.Vec Std.U8))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done out)
+  | some item =>
+    let t ← coreopsfunctionFnFTupleSharedETInst.call field item
+    let out1 ← WireInst.write t out
+    ok (cont (iter1, out1))
+
+/-- [core_types::codec::counted]: loop 0:
+    Source: 'crates/core-types/src/codec.rs', lines 851:4-853:5 -/
+@[rust_loop]
+def codec.counted_loop
+  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
+  (coreopsfunctionFnFTupleSharedETInst : core.ops.function.Fn F E T)
+  (iter : core.slice.iter.Iter E) (field : F) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (iter1, out1) => codec.counted_loop.body WireInst
+      coreopsfunctionFnFTupleSharedETInst field iter1 out1)
+    (iter, out)
+
+/-- [core_types::codec::counted]:
+    Source: 'crates/core-types/src/codec.rs', lines 848:0-855:1 -/
+def codec.counted
+  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
+  (coreopsfunctionFnFTupleShared0ETInst : core.ops.function.Fn F E T)
+  (items : Slice E) (field : F) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := Slice.len items
+  let i1 ← lift (UScalar.cast .U32 i)
+  let out ← codec.Wire.encode.default U32.Insts.Core_typesCodecWire i1
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      items
+  codec.counted_loop WireInst coreopsfunctionFnFTupleShared0ETInst iter field
+    out
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}]
+    Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
+@[reducible]
+def codec.SpendDigests.compute.closure_4 (H : Type _) := Unit
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::TxOut,), core_types::codec::TxOut> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}<'_0, '_1, '_2, H>}::call]:
+    Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
+def
+  codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnTupleShared3TxOutTxOut.call
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_4 H) (tupled_args : codec.TxOut) :
+  Result codec.TxOut
+  := do
+  codec.TxOut.Insts.CoreCloneClone.clone tupled_args
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::TxOut,), core_types::codec::TxOut> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}<'_0, '_1, '_2, H>}::call_mut]:
+    Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
+def
+  codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnMutTupleShared3TxOutTxOut.call_mut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (state : codec.SpendDigests.compute.closure_4 H) (args : codec.TxOut) :
+  Result (codec.TxOut × (codec.SpendDigests.compute.closure_4 H))
+  := do
+  let «to» ←
+    codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnTupleShared3TxOutTxOut.call
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () args
+  ok («to», ())
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::TxOut,), core_types::codec::TxOut> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}<'_0, '_1, '_2, H>}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
+def
+  codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared3TxOutTxOut.call_once
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_4 H) («to» : codec.TxOut) :
+  Result codec.TxOut
+  := do
+  let (to1, _) ←
+    codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnMutTupleShared3TxOutTxOut.call_mut
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () «to»
+  ok to1
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::TxOut,), core_types::codec::TxOut> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared3TxOutTxOut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnOnce (codec.SpendDigests.compute.closure_4 H) codec.TxOut
+  codec.TxOut := {
+  call_once :=
+    codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared3TxOutTxOut.call_once
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::TxOut,), core_types::codec::TxOut> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnMutTupleShared3TxOutTxOut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnMut (codec.SpendDigests.compute.closure_4 H) codec.TxOut
+  codec.TxOut := {
+  FnOnceInst :=
+    codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnOnceTupleShared3TxOutTxOut
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call_mut :=
+    codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnMutTupleShared3TxOutTxOut.call_mut
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::TxOut,), core_types::codec::TxOut> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnTupleShared3TxOutTxOut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.Fn (codec.SpendDigests.compute.closure_4 H) codec.TxOut
+  codec.TxOut := {
+  FnMutInst :=
+    codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnMutTupleShared3TxOutTxOut
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call :=
+    codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnTupleShared3TxOutTxOut.call
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#3}]
+    Source: 'crates/core-types/src/codec.rs', lines 873:63-873:89 -/
+@[reducible]
+def codec.SpendDigests.compute.closure_3 (H : Type _) := Unit
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::TxIn,), u32> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#3}<'_0, '_1, '_2, H>}::call]:
+    Source: 'crates/core-types/src/codec.rs', lines 873:63-873:89 -/
+def
+  codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnTupleShared3TxInU32.call
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_3 H) (tupled_args : codec.TxIn) :
+  Result Std.U32
+  := do
+  ok tupled_args.min_input_age_blocks
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::TxIn,), u32> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#3}<'_0, '_1, '_2, H>}::call_mut]:
+    Source: 'crates/core-types/src/codec.rs', lines 873:63-873:89 -/
+def
+  codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnMutTupleShared3TxInU32.call_mut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (state : codec.SpendDigests.compute.closure_3 H) (args : codec.TxIn) :
+  Result (Std.U32 × (codec.SpendDigests.compute.closure_3 H))
+  := do
+  let i ←
+    codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnTupleShared3TxInU32.call
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () args
+  ok (i, ())
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::TxIn,), u32> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#3}<'_0, '_1, '_2, H>}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 873:63-873:89 -/
+def
+  codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared3TxInU32.call_once
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_3 H) (ti : codec.TxIn) :
+  Result Std.U32
+  := do
+  let (i, _) ←
+    codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnMutTupleShared3TxInU32.call_mut
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () ti
+  ok i
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::TxIn,), u32> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#3}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 873:63-873:89 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared3TxInU32
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnOnce (codec.SpendDigests.compute.closure_3 H) codec.TxIn
+  Std.U32 := {
+  call_once :=
+    codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared3TxInU32.call_once
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::TxIn,), u32> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#3}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 873:63-873:89 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnMutTupleShared3TxInU32
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnMut (codec.SpendDigests.compute.closure_3 H) codec.TxIn
+  Std.U32 := {
+  FnOnceInst :=
+    codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnOnceTupleShared3TxInU32
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call_mut :=
+    codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnMutTupleShared3TxInU32.call_mut
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::TxIn,), u32> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#3}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 873:63-873:89 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnTupleShared3TxInU32
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.Fn (codec.SpendDigests.compute.closure_3 H) codec.TxIn
+  Std.U32 := {
+  FnMutInst :=
+    codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnMutTupleShared3TxInU32
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call :=
+    codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnTupleShared3TxInU32.call
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#2}]
+    Source: 'crates/core-types/src/codec.rs', lines 872:72-872:92 -/
+@[reducible]
+def codec.SpendDigests.compute.closure_2 (H : Type _) := Unit
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::Spendable,), [u8; 32usize]> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#2}<'_0, '_1, '_2, H>}::call]:
+    Source: 'crates/core-types/src/codec.rs', lines 872:72-872:92 -/
+def
+  codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnTupleShared3SpendableArrayU832.call
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_2 H) (tupled_args : codec.Spendable)
+  :
+  Result (Array Std.U8 32#usize)
+  := do
+  ok tupled_args.locking_digest
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::Spendable,), [u8; 32usize]> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#2}<'_0, '_1, '_2, H>}::call_mut]:
+    Source: 'crates/core-types/src/codec.rs', lines 872:72-872:92 -/
+def
+  codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3SpendableArrayU832.call_mut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (state : codec.SpendDigests.compute.closure_2 H) (args : codec.Spendable) :
+  Result ((Array Std.U8 32#usize) × (codec.SpendDigests.compute.closure_2 H))
+  := do
+  let a ←
+    codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnTupleShared3SpendableArrayU832.call
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () args
+  ok (a, ())
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::Spendable,), [u8; 32usize]> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#2}<'_0, '_1, '_2, H>}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 872:72-872:92 -/
+def
+  codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableArrayU832.call_once
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_2 H) (s : codec.Spendable) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let (a, _) ←
+    codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3SpendableArrayU832.call_mut
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () s
+  ok a
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::Spendable,), [u8; 32usize]> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#2}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 872:72-872:92 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableArrayU832
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnOnce (codec.SpendDigests.compute.closure_2 H)
+  codec.Spendable (Array Std.U8 32#usize) := {
+  call_once :=
+    codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableArrayU832.call_once
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::Spendable,), [u8; 32usize]> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#2}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 872:72-872:92 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3SpendableArrayU832
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnMut (codec.SpendDigests.compute.closure_2 H)
+  codec.Spendable (Array Std.U8 32#usize) := {
+  FnOnceInst :=
+    codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableArrayU832
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call_mut :=
+    codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3SpendableArrayU832.call_mut
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::Spendable,), [u8; 32usize]> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#2}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 872:72-872:92 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnTupleShared3SpendableArrayU832
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.Fn (codec.SpendDigests.compute.closure_2 H) codec.Spendable
+  (Array Std.U8 32#usize) := {
+  FnMutInst :=
+    codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnMutTupleShared3SpendableArrayU832
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call :=
+    codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnTupleShared3SpendableArrayU832.call
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#1}]
+    Source: 'crates/core-types/src/codec.rs', lines 871:56-871:68 -/
+@[reducible]
+def codec.SpendDigests.compute.closure_1 (H : Type _) := Unit
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::Spendable,), core_types::codec::Amount> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#1}<'_0, '_1, '_2, H>}::call]:
+    Source: 'crates/core-types/src/codec.rs', lines 871:56-871:68 -/
+def
+  codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnTupleShared3SpendableAmount.call
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_1 H) (tupled_args : codec.Spendable)
+  :
+  Result codec.Amount
+  := do
+  ok tupled_args.amount
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::Spendable,), core_types::codec::Amount> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#1}<'_0, '_1, '_2, H>}::call_mut]:
+    Source: 'crates/core-types/src/codec.rs', lines 871:56-871:68 -/
+def
+  codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnMutTupleShared3SpendableAmount.call_mut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (state : codec.SpendDigests.compute.closure_1 H) (args : codec.Spendable) :
+  Result (codec.Amount × (codec.SpendDigests.compute.closure_1 H))
+  := do
+  let a ←
+    codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnTupleShared3SpendableAmount.call
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () args
+  ok (a, ())
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::Spendable,), core_types::codec::Amount> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#1}<'_0, '_1, '_2, H>}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 871:56-871:68 -/
+def
+  codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableAmount.call_once
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure_1 H) (s : codec.Spendable) :
+  Result codec.Amount
+  := do
+  let (a, _) ←
+    codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnMutTupleShared3SpendableAmount.call_mut
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () s
+  ok a
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::Spendable,), core_types::codec::Amount> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#1}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 871:56-871:68 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableAmount
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnOnce (codec.SpendDigests.compute.closure_1 H)
+  codec.Spendable codec.Amount := {
+  call_once :=
+    codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableAmount.call_once
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::Spendable,), core_types::codec::Amount> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#1}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 871:56-871:68 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnMutTupleShared3SpendableAmount
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnMut (codec.SpendDigests.compute.closure_1 H)
+  codec.Spendable codec.Amount := {
+  FnOnceInst :=
+    codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared3SpendableAmount
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call_mut :=
+    codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnMutTupleShared3SpendableAmount.call_mut
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::Spendable,), core_types::codec::Amount> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#1}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 871:56-871:68 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnTupleShared3SpendableAmount
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.Fn (codec.SpendDigests.compute.closure_1 H) codec.Spendable
+  codec.Amount := {
+  FnMutInst :=
+    codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnMutTupleShared3SpendableAmount
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call :=
+    codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnTupleShared3SpendableAmount.call
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{closure}]
+    Source: 'crates/core-types/src/codec.rs', lines 870:59-870:72 -/
+@[reducible]
+def codec.SpendDigests.compute.closure (H : Type _) := Unit
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::TxIn,), core_types::codec::OutPoint> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure}<'_0, '_1, '_2, H>}::call]:
+    Source: 'crates/core-types/src/codec.rs', lines 870:59-870:72 -/
+def
+  codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnTupleShared3TxInOutPoint.call
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure H) (tupled_args : codec.TxIn) :
+  Result codec.OutPoint
+  := do
+  ok tupled_args.prevout
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::TxIn,), core_types::codec::OutPoint> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure}<'_0, '_1, '_2, H>}::call_mut]:
+    Source: 'crates/core-types/src/codec.rs', lines 870:59-870:72 -/
+def
+  codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnMutTupleShared3TxInOutPoint.call_mut
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (state : codec.SpendDigests.compute.closure H) (args : codec.TxIn) :
+  Result (codec.OutPoint × (codec.SpendDigests.compute.closure H))
+  := do
+  let op ←
+    codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnTupleShared3TxInOutPoint.call
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () args
+  ok (op, ())
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::TxIn,), core_types::codec::OutPoint> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure}<'_0, '_1, '_2, H>}::call_once]:
+    Source: 'crates/core-types/src/codec.rs', lines 870:59-870:72 -/
+def
+  codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnOnceTupleShared3TxInOutPoint.call_once
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (c : codec.SpendDigests.compute.closure H) (ti : codec.TxIn) :
+  Result codec.OutPoint
+  := do
+  let (op, _) ←
+    codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnMutTupleShared3TxInOutPoint.call_mut
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst () ti
+  ok op
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnOnce<(&'_3 core_types::codec::TxIn,), core_types::codec::OutPoint> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 870:59-870:72 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnOnceTupleShared3TxInOutPoint
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnOnce (codec.SpendDigests.compute.closure H) codec.TxIn
+  codec.OutPoint := {
+  call_once :=
+    codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnOnceTupleShared3TxInOutPoint.call_once
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::FnMut<(&'_3 core_types::codec::TxIn,), core_types::codec::OutPoint> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 870:59-870:72 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnMutTupleShared3TxInOutPoint
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.FnMut (codec.SpendDigests.compute.closure H) codec.TxIn
+  codec.OutPoint := {
+  FnOnceInst :=
+    codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnOnceTupleShared3TxInOutPoint
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call_mut :=
+    codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnMutTupleShared3TxInOutPoint.call_mut
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- Trait implementation: [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::TxIn,), core_types::codec::OutPoint> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure}<'_0, '_1, '_2, H>}]
+    Source: 'crates/core-types/src/codec.rs', lines 870:59-870:72 -/
+@[reducible]
+def
+  codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnTupleShared3TxInOutPoint
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize)) :
+  core.ops.function.Fn (codec.SpendDigests.compute.closure H) codec.TxIn
+  codec.OutPoint := {
+  FnMutInst :=
+    codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnMutTupleShared3TxInOutPoint
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+  call :=
+    codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnTupleShared3TxInOutPoint.call
+    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+}
+
+/-- [core_types::codec::{core_types::codec::SpendDigests}::compute]:
+    Source: 'crates/core-types/src/codec.rs', lines 859:4-876:5
+    Visibility: public -/
+def codec.SpendDigests.compute
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (spend : codec.Spend) (spent : Slice codec.Spendable) :
+  Result (core.result.Result codec.SpendDigests codec.CodecError)
+  := do
+  let inputs ← codec.BoundedVec.as_slice spend.inputs
+  let i := Slice.len spent
+  let i1 := Slice.len inputs
+  if i != i1
+  then ok (core.result.Result.Err codec.CodecError.SpentCountMismatch)
+  else
+    let outputs ← codec.BoundedVec.as_slice spend.outputs
+    let v ←
+      codec.counted codec.OutPoint.Insts.Core_typesCodecWire
+        (codec.SpendDigests.compute.closure.Insts.CoreOpsFunctionFnTupleShared3TxInOutPoint
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst) inputs ()
+    let s := alloc.vec.Vec.deref v
+    let a ←
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+        (codec.tag.PREVOUTS, s)
+    let v1 ←
+      codec.counted codec.Amount.Insts.Core_typesCodecWire
+        (codec.SpendDigests.compute.closure_1.Insts.CoreOpsFunctionFnTupleShared3SpendableAmount
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst) spent ()
+    let s1 := alloc.vec.Vec.deref v1
+    let a1 ←
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+        (codec.tag.AMOUNTS, s1)
+    let v2 ←
+      codec.counted (ArrayU8N.Insts.Core_typesCodecWire 32#usize)
+        (codec.SpendDigests.compute.closure_2.Insts.CoreOpsFunctionFnTupleShared3SpendableArrayU832
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst) spent ()
+    let s2 := alloc.vec.Vec.deref v2
+    let a2 ←
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+        (codec.tag.LOCKING_DIGESTS, s2)
+    let v3 ←
+      codec.counted U32.Insts.Core_typesCodecWire
+        (codec.SpendDigests.compute.closure_3.Insts.CoreOpsFunctionFnTupleShared3TxInU32
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst) inputs ()
+    let s3 := alloc.vec.Vec.deref v3
+    let a3 ←
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+        (codec.tag.INPUT_AGES, s3)
+    let v4 ←
+      codec.counted codec.TxOut.Insts.Core_typesCodecWire
+        (codec.SpendDigests.compute.closure_4.Insts.CoreOpsFunctionFnTupleShared3TxOutTxOut
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst) outputs ()
+    let s4 := alloc.vec.Vec.deref v4
+    let a4 ←
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+        (codec.tag.OUTPUTS, s4)
+    ok (core.result.Result.Ok
+      {
+        prevouts := a,
+        amounts := a1,
+        locking_digests := a2,
+        input_ages := a3,
+        outputs := a4
+      })
+
+/-- [core_types::codec::{core_types::codec::SighashPreimage}::message]:
+    Source: 'crates/core-types/src/codec.rs', lines 881:4-884:5
+    Visibility: public -/
+def codec.SighashPreimage.message
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (self : codec.SighashPreimage) (hash : H) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let bytes ←
+    codec.Wire.encode.default codec.SighashPreimage.Insts.Core_typesCodecWire
+      self
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+      bytes { start := 1#usize }
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.SIGHASH, s)
 
 /-- [core_types::emission::MAX_SUPPLY_CAP]
     Source: 'crates/core-types/src/emission.rs', lines 12:0-12:57
@@ -1363,248 +4396,90 @@ def emission.subsidy_at_height (height : Std.U64) : Result Std.U64 := do
     let i1 ← emission.scheduled_supply_after parent
     i - i1
 
-/-- [core_types::merkle::LEAF_DOMAIN_TAG]
-    Source: 'crates/core-types/src/merkle.rs', lines 73:0-73:37
+/-- [core_types::merkle::verify_domain_merkle_proof]: loop body 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 162:4-169:5
     Visibility: public -/
-@[global_simps, irreducible] def merkle.LEAF_DOMAIN_TAG : Std.U8 := 0#u8
-
-/-- [core_types::merkle::NODE_DOMAIN_TAG]
-    Source: 'crates/core-types/src/merkle.rs', lines 76:0-76:37
-    Visibility: public -/
-@[global_simps, irreducible] def merkle.NODE_DOMAIN_TAG : Std.U8 := 1#u8
-
-/-- [core_types::merkle::PADDING_DOMAIN_TAG]
-    Source: 'crates/core-types/src/merkle.rs', lines 79:0-79:40
-    Visibility: public -/
-@[global_simps, irreducible] def merkle.PADDING_DOMAIN_TAG : Std.U8 := 2#u8
-
-/-- [core_types::merkle::padding_digest]:
-    Source: 'crates/core-types/src/merkle.rs', lines 83:0-88:1
-    Visibility: public -/
-def merkle.padding_digest
-  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H) :
-  Result (Array Std.U8 32#usize)
-  := do
-  let s ← lift (Array.to_slice (Std.Array.empty Std.U8))
-  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash_domain
-    (merkle.PADDING_DOMAIN_TAG, s)
-
-/-- [core_types::merkle::expected_merkle_depth]:
-    Source: 'crates/core-types/src/merkle.rs', lines 94:0-102:1
-    Visibility: public -/
-def merkle.expected_merkle_depth
-  (leaf_count : Std.U64) : Result (Option Std.Usize) := do
-  if leaf_count = 0#u64
-  then ok none
-  else
-    if leaf_count = 1#u64
-    then ok (some 0#usize)
-    else
-      let i ← leaf_count - 1#u64
-      let i1 ← lift (core.num.U64.leading_zeros i)
-      let i2 ← 64#u32 - i1
-      let i3 ← lift (UScalar.cast .Usize i2)
-      ok (some i3)
-
-/-- [core_types::merkle::hash_internal_node]:
-    Source: 'crates/core-types/src/merkle.rs', lines 106:0-114:1
-    Visibility: public -/
-def merkle.hash_internal_node
-  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H) (left : Array Std.U8 32#usize)
-  (right : Array Std.U8 32#usize) :
-  Result (Array Std.U8 32#usize)
-  := do
-  let buf := Array.repeat 64#usize 0#u8
-  let (s, index_mut_back) ←
-    core.array.Array.index_mut (core.ops.index.IndexMutSlice
-      (core.slice.index.SliceIndexRangeToUsizeSlice Std.U8)) buf
-      { «end» := 32#usize }
-  let s1 ← lift (Array.to_slice left)
-  let s2 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s s1
-  let buf1 := index_mut_back s2
-  let (s3, index_mut_back1) ←
-    core.array.Array.index_mut (core.ops.index.IndexMutSlice
-      (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)) buf1
-      { start := 32#usize }
-  let s4 ← lift (Array.to_slice right)
-  let s5 ← core.slice.Slice.copy_from_slice core.marker.CopyU8 s3 s4
-  let buf2 := index_mut_back1 s5
-  let s6 ← lift (Array.to_slice buf2)
-  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash_domain
-    (merkle.NODE_DOMAIN_TAG, s6)
-
-/-- [core_types::merkle::padded_leaf_level]: loop body 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 189:4-191:5 -/
 @[rust_loop_body]
-def merkle.padded_leaf_level_loop.body
-  {H : Type _} {L : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
-  : core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
-  (hash_domain : H) (iter : core.slice.iter.Iter L)
-  (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
-  Result (ControlFlow ((core.slice.iter.Iter L) × (alloc.vec.Vec (Array Std.U8
-    32#usize))) (alloc.vec.Vec (Array Std.U8 32#usize)))
+def merkle.verify_domain_merkle_proof_loop.body
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) (iter : core.slice.iter.Iter (Array Std.U8 32#usize))
+  (cur : Array Std.U8 32#usize) (idx : Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter (Array Std.U8 32#usize)) × (Array
+    Std.U8 32#usize) × Std.U64) (Array Std.U8 32#usize))
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
-  | none => ok (done level)
-  | some leaf =>
-    let s ← coreconvertAsRefLSliceU8Inst.as_ref leaf
-    let a ←
-      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst.call hash_domain
-        (merkle.LEAF_DOMAIN_TAG, s)
-    let level1 ← alloc.vec.Vec.push level a
-    ok (cont (iter1, level1))
+  | none => ok (done cur)
+  | some sibling =>
+    let i ← lift (idx &&& 1#u64)
+    let cur1 ←
+      if i = 0#u64
+      then
+        merkle.hash_internal_node
+          coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain cur
+          sibling
+      else
+        merkle.hash_internal_node
+          coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain
+          sibling cur
+    let idx1 ← idx >>> 1#i32
+    ok (cont (iter1, cur1, idx1))
 
-/-- [core_types::merkle::padded_leaf_level]: loop 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 189:4-191:5 -/
+/-- [core_types::merkle::verify_domain_merkle_proof]: loop 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 162:4-169:5
+    Visibility: public -/
 @[rust_loop]
-def merkle.padded_leaf_level_loop
-  {H : Type _} {L : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
-  : core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
-  (iter : core.slice.iter.Iter L) (hash_domain : H)
-  (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
-  Result (alloc.vec.Vec (Array Std.U8 32#usize))
-  := do
-  loop
-    (fun (iter1, level1) => merkle.padded_leaf_level_loop.body
-      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
-      coreconvertAsRefLSliceU8Inst hash_domain iter1 level1)
-    (iter, level)
-
-/-- [core_types::merkle::padded_leaf_level]:
-    Source: 'crates/core-types/src/merkle.rs', lines 174:0-194:1 -/
-def merkle.padded_leaf_level
-  {H : Type _} {L : Type _}
-  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
-  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
-  (hash_domain : H) (leaves : Slice L) :
-  Result (Option (alloc.vec.Vec (Array Std.U8 32#usize)))
-  := do
-  let i := Slice.len leaves
-  let i1 ← lift (UScalar.cast .U64 i)
-  let o ← merkle.expected_merkle_depth i1
-  match o with
-  | none => ok none
-  | some depth =>
-    let i2 ← lift (UScalar.cast .Usize core.num.Usize.BITS)
-    if depth >= i2
-    then ok none
-    else
-      let width ← 1#usize <<< depth
-      let iter ←
-        SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-          leaves
-      let level ←
-        merkle.padded_leaf_level_loop
-          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
-          coreconvertAsRefLSliceU8Inst iter hash_domain (alloc.vec.Vec.new
-          (Array Std.U8 32#usize))
-      let a ←
-        merkle.padding_digest
-          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash_domain
-      let level1 ←
-        alloc.vec.Vec.resize (core.clone.CloneArray 32#usize
-          core.clone.CloneU8) level width a
-      ok (some level1)
-
-/-- [core_types::merkle::next_level]: loop body 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 201:4-203:5 -/
-@[rust_loop_body]
-def merkle.next_level_loop.body
+def merkle.verify_domain_merkle_proof_loop
   {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
   core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H)
-  (iter : core.slice.iter.ChunksExact (Array Std.U8 32#usize))
-  (next : alloc.vec.Vec (Array Std.U8 32#usize)) :
-  Result (ControlFlow ((core.slice.iter.ChunksExact (Array Std.U8 32#usize)) ×
-    (alloc.vec.Vec (Array Std.U8 32#usize))) (alloc.vec.Vec (Array Std.U8
-    32#usize)))
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorChunksExact.next iter
-  match o with
-  | none => ok (done next)
-  | some pair =>
-    let a ← Slice.index_usize pair 0#usize
-    let a1 ← Slice.index_usize pair 1#usize
-    let a2 ←
-      merkle.hash_internal_node
-        coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain a a1
-    let next1 ← alloc.vec.Vec.push next a2
-    ok (cont (iter1, next1))
-
-/-- [core_types::merkle::next_level]: loop 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 201:4-203:5 -/
-@[rust_loop]
-def merkle.next_level_loop
-  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (iter : core.slice.iter.ChunksExact (Array Std.U8 32#usize))
-  (hash_domain : H) (next : alloc.vec.Vec (Array Std.U8 32#usize)) :
-  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  (iter : core.slice.iter.Iter (Array Std.U8 32#usize)) (hash_domain : H)
+  (cur : Array Std.U8 32#usize) (idx : Std.U64) :
+  Result (Array Std.U8 32#usize)
   := do
   loop
-    (fun (iter1, next1) => merkle.next_level_loop.body
-      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain iter1
-      next1)
-    (iter, next)
+    (fun (iter1, cur1, idx1) => merkle.verify_domain_merkle_proof_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain iter1 cur1
+      idx1)
+    (iter, cur, idx)
 
-/-- [core_types::merkle::next_level]:
-    Source: 'crates/core-types/src/merkle.rs', lines 196:0-205:1 -/
-def merkle.next_level
+/-- [core_types::merkle::verify_domain_merkle_proof]:
+    Source: 'crates/core-types/src/merkle.rs', lines 142:0-171:1
+    Visibility: public -/
+def merkle.verify_domain_merkle_proof
   {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
   core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H) (level : Slice (Array Std.U8 32#usize)) :
-  Result (alloc.vec.Vec (Array Std.U8 32#usize))
+  (hash_domain : H) (leaf_bytes : Slice Std.U8) (leaf_index : Std.U64)
+  (leaf_count : Std.U64) (proof : Slice (Array Std.U8 32#usize))
+  (expected_root : Array Std.U8 32#usize) :
+  Result Bool
   := do
-  let iter ← core.slice.Slice.chunks_exact level 2#usize
-  merkle.next_level_loop coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
-    iter hash_domain (alloc.vec.Vec.new (Array Std.U8 32#usize))
-
-/-- [core_types::merkle::domain_merkle_root]: loop body 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 219:4-221:5
-    Visibility: public -/
-@[rust_loop_body]
-def merkle.domain_merkle_root_loop.body
-  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H) (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
-  Result (ControlFlow (alloc.vec.Vec (Array Std.U8 32#usize)) (alloc.vec.Vec
-    (Array Std.U8 32#usize)))
-  := do
-  let i := alloc.vec.Vec.len level
-  if i > 1#usize
-  then
-    let s := alloc.vec.Vec.deref level
-    let level1 ←
-      merkle.next_level coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
-        hash_domain s
-    ok (cont level1)
-  else ok (done level)
-
-/-- [core_types::merkle::domain_merkle_root]: loop 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 219:4-221:5
-    Visibility: public -/
-@[rust_loop]
-def merkle.domain_merkle_root_loop
-  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H) (level : alloc.vec.Vec (Array Std.U8 32#usize)) :
-  Result (alloc.vec.Vec (Array Std.U8 32#usize))
-  := do
-  loop
-    (fun level1 => merkle.domain_merkle_root_loop.body
-      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain level1)
-    level
+  let o ← merkle.expected_merkle_depth leaf_count
+  match o with
+  | none => ok false
+  | some depth =>
+    if leaf_index >= leaf_count
+    then ok false
+    else
+      let i := Slice.len proof
+      if i != depth
+      then ok false
+      else
+        let cur ←
+          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash_domain
+            (merkle.LEAF_DOMAIN_TAG, leaf_bytes)
+        let iter ←
+          SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+            proof
+        let cur1 ←
+          merkle.verify_domain_merkle_proof_loop
+            coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst iter
+            hash_domain cur leaf_index
+        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 cur1
+          expected_root
 
 /-- [core_types::merkle::domain_merkle_root]:
-    Source: 'crates/core-types/src/merkle.rs', lines 211:0-223:1
+    Source: 'crates/core-types/src/merkle.rs', lines 211:0-217:1
     Visibility: public -/
 def merkle.domain_merkle_root
   {H : Type _} {L : Type _}
@@ -1614,20 +4489,8 @@ def merkle.domain_merkle_root
   (hash_domain : H) (leaves : Slice L) :
   Result (Option (Array Std.U8 32#usize))
   := do
-  let o ←
-    merkle.padded_leaf_level
-      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
-      coreconvertAsRefLSliceU8Inst hash_domain leaves
-  match o with
-  | none => ok none
-  | some level =>
-    let level1 ←
-      merkle.domain_merkle_root_loop
-        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash_domain level
-    let a ←
-      alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice (Array Std.U8
-        32#usize)) level1 0#usize
-    ok (some a)
+  merkle.padded_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+    coreconvertAsRefLSliceU8Inst hash_domain leaves
 
 /-- [core_types::timestamps::MAX_CONSENSUS_TIMESTAMP]
     Source: 'crates/core-types/src/timestamps.rs', lines 15:0-15:49

@@ -22,7 +22,9 @@
 //! `BLAKE3(data)`, as in [`crate::codec`].
 //!
 //! Status: its rules are admitted under `ARCHITECTURE.md` section 8(a). `ValidBlockSpec.lean` (#528)
-//! defines the rule that joins them. The proof of this code for every input is still open (#80).
+//! defines the rule that joins them. For every input, `verification/rules-aeneas` proves that the Lean
+//! translations of [`read_block`] and [`pow_hash`] follow their rules, and trusts the translator. The
+//! proofs of the other functions are still open (#80).
 
 use crate::asert::{asert_next_target, compress, expand};
 use crate::chainwork::{block_work, ChainWork};
@@ -233,25 +235,26 @@ where
     if bytes.len() as u64 > W_MAX {
         return Err(BodyError::TooLong);
     }
-    let block = match Block::decode(bytes) {
-        Ok(block) => block,
+    // Not named `block`: the Lean translation confuses that with this module.
+    let decoded = match Block::decode(bytes) {
+        Ok(decoded) => decoded,
         Err(e) => return Err(BodyError::Codec(e)),
     };
     let mut txids = Vec::new();
     let mut wtxids = Vec::new();
-    for tx in block.txs.as_slice() {
+    for tx in decoded.txs.as_slice() {
         txids.push(codec::txid(hash, tx.base()));
         wtxids.push(codec::wtxid(hash, tx));
     }
     match codec::tx_merkle_root(hash, &txids) {
-        Ok(root) if root == block.header.tx_merkle_root => {}
+        Ok(root) if root == decoded.header.tx_merkle_root => {}
         _ => return Err(BodyError::TxRoot),
     }
     match codec::witness_commitment_root(hash, &wtxids) {
-        Ok(root) if root == block.header.witness_commitment_root => {}
+        Ok(root) if root == decoded.header.witness_commitment_root => {}
         _ => return Err(BodyError::WitnessRoot),
     }
-    Ok(block)
+    Ok(decoded)
 }
 
 /// What the weight rule reads from `tx`. Every witness of Testnet v0 holds one signature.

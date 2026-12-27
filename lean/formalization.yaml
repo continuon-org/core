@@ -2515,7 +2515,7 @@ packages:
     editable_proof_files:
       - lean/wire-codec/WireCodec/CodecProofs.lean
     scopes:
-      codec: "Encodings of wave2 v5.7 sections 2.1 and 4.1 to 4.4 over byte lists. Contextual rules (coinbase position and height, value, maturity, signatures) belong to the #114 specifications. The Rust codec is sampled by vectors."
+      codec: "Encodings of wave2 v5.7 sections 2.1 and 4.1 to 4.4 over byte lists. Contextual rules (coinbase position and height, value, maturity, signatures) belong to the #114 specifications. verification/rules-aeneas proves that core-types reads and writes blocks, and computes the identifiers, commitments and signed messages, as defined here, for every input."
       hashing: "SHA3-256 is an arbitrary function H, and BLAKE3 inside pow_hash (section 2.2) an arbitrary function B. Binding statements return a named collision of H and never assume that H has none or anything about B. The SHA3-256 in ExportVectors.lean only produces vectors, and holds the BLAKE3 outputs of the pow rows as constants, which crates/crypto-diff checks, because Lean has no BLAKE3."
       nonvacuity: "Each locked predicate fails for a wrong definition, and the binding statements fail without their collision case (L-261216-qzii)."
     theorems:

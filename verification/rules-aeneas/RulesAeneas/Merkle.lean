@@ -296,14 +296,14 @@ theorem leaf_level_spec {L : Type} {ref : core.convert.AsRef L (Slice Std.U8)} {
 
 theorem root_loop_spec (hh : Hashes inst h M) (d : Nat) (level : alloc.vec.Vec Digest32)
     (hl : level.val.length = 2 ^ d) :
-    merkle.domain_merkle_root_loop inst h level
+    merkle.padded_root_loop inst h level
     ⦃ v => ∃ r : Digest32, v.val = [r] ∧ bytes r.val = DomainMerkle.rootFrom M d (digests level.val) ⦄ := by
-  unfold merkle.domain_merkle_root_loop
+  unfold merkle.padded_root_loop
   apply loop.spec_decr_nat (measure := fun (v : alloc.vec.Vec Digest32) => v.val.length)
     (inv := fun v => ∃ k, v.val.length = 2 ^ k ∧
       DomainMerkle.rootFrom M k (digests v.val) = DomainMerkle.rootFrom M d (digests level.val))
   · rintro v ⟨k, hk, hinv⟩
-    unfold merkle.domain_merkle_root_loop.body
+    unfold merkle.padded_root_loop.body
     have hlen : (alloc.vec.Vec.len v).val = v.val.length := by simp
     simp only
     by_cases h1 : 1 < v.val.length
@@ -332,13 +332,13 @@ theorem root_loop_spec (hh : Hashes inst h M) (d : Nat) (level : alloc.vec.Vec D
       rw [← hinv, hr]; rfl
   · exact ⟨d, hl, rfl⟩
 
-theorem merkle_root_spec {L : Type} {ref : core.convert.AsRef L (Slice Std.U8)} {f : L → List UInt8}
+theorem padded_root_spec {L : Type} {ref : core.convert.AsRef L (Slice Std.U8)} {f : L → List UInt8}
     (hh : Hashes inst h M) (hr : Reads ref f) (leaves : Slice L) :
-    merkle.domain_merkle_root inst ref h leaves
+    merkle.padded_root inst ref h leaves
     ⦃ o =>
       if leaves.val.length = 0 ∨ 2 ^ (System.Platform.numBits - 1) < leaves.val.length then o = none
       else ∃ r, o = some r ∧ bytes r.val = DomainMerkle.root M (leaves.val.map f) ⦄ := by
-  unfold merkle.domain_merkle_root
+  unfold merkle.padded_root
   step with leaf_level_spec hh hr as ⟨o, ho⟩
   by_cases hc : leaves.val.length = 0 ∨ 2 ^ (System.Platform.numBits - 1) < leaves.val.length
   · rw [ite_eq_left hc] at ho
@@ -356,6 +356,15 @@ theorem merkle_root_spec {L : Type} {ref : core.convert.AsRef L (Slice Std.U8)} 
     refine ⟨x, rfl, ?_⟩
     have : x = r := by rw [hx]; simp [hv']
     rw [this, hroot, hv, DomainMerkle.root, List.length_map]
+
+theorem merkle_root_spec {L : Type} {ref : core.convert.AsRef L (Slice Std.U8)} {f : L → List UInt8}
+    (hh : Hashes inst h M) (hr : Reads ref f) (leaves : Slice L) :
+    merkle.domain_merkle_root inst ref h leaves
+    ⦃ o =>
+      if leaves.val.length = 0 ∨ 2 ^ (System.Platform.numBits - 1) < leaves.val.length then o = none
+      else ∃ r, o = some r ∧ bytes r.val = DomainMerkle.root M (leaves.val.map f) ⦄ :=
+  padded_root_spec hh hr leaves
+
 end
 
 end RulesAeneas

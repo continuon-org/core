@@ -6,7 +6,7 @@ Every PR to `main` merges through a GitHub merge queue. The queue tests a PR on 
 
 1. Get the PR ready: the required checks pass, and any review passes in [AGENTS.md §1.7](../AGENTS.md) are in place. The queue does not enforce the review-pass status, so check it yourself.
 2. Click **Merge when ready**. With the API, use `PUT /repos/{owner}/{repo}/pulls/{number}/merge-async` and set `sha` to the reviewed head. The older `/merge` endpoint does not work with a queue.
-3. Wait for the five required checks to run again on the queued commit. If they pass, GitHub squashes and merges the PR. If one fails, GitHub removes the PR from the queue and says why on the PR.
+3. Wait for the six required checks to run again on the queued commit. If they pass, GitHub squashes and merges the PR. If one fails, GitHub removes the PR from the queue and says why on the PR.
 
 The queue writes the squash message from the PR's commits. Put `Assisted-by:` lines in the commits if they should appear on `main`.
 

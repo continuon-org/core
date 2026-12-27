@@ -6,6 +6,7 @@ import RulesAeneas.Merkle
 import RulesAeneas.Timestamps
 import RulesAeneas.Work
 import RulesAeneas.Asert
+import RulesAeneas.Signing
 
 /-! The proofs of the statements in `RustSpec.lean`. -/
 
@@ -50,5 +51,43 @@ theorem header_read_matches : HeaderReadMatchesStmt := fun r => returns (header_
 
 theorem merkle_root_matches : MerkleRootMatchesStmt :=
   fun _ _ _ _ _ hh hr leaves => returns (merkle_root_spec hh hr leaves)
+
+theorem read_block_matches : ReadBlockMatchesStmt :=
+  fun _ _ _ hh s => returns (read_block_spec hh s)
+
+theorem write_block_matches : WriteBlockMatchesStmt :=
+  fun b v out hv hl => returns (block_writes b v hv out hl)
+
+theorem verify_proof_matches : VerifyProofMatchesStmt :=
+  fun _ _ _ hh leaf index count proof root => by
+    obtain ⟨_, h, rfl⟩ := returns (verify_proof_spec hh leaf index count proof root)
+    exact h
+
+theorem block_id_matches : BlockIdMatchesStmt := fun _ _ _ hh _ _ hv => returns (block_id_spec hh hv)
+
+theorem pow_hash_matches : PowHashMatchesStmt := fun _ _ _ _ _ _ hh hb _ _ hv =>
+  returns (pow_hash_spec hh hb hv)
+
+theorem txid_matches : TxidMatchesStmt :=
+  fun _ _ _ hh b _ hv => returns (txid_spec hh hv ((base_tx_length_le b).trans (le_max (by decide))))
+
+theorem wtxid_matches : WtxidMatchesStmt :=
+  fun _ _ _ hh t _ hv => returns (wtxid_spec hh hv (le_max (transaction_length_le t)))
+
+theorem tx_root_matches : TxRootMatchesStmt := fun _ _ M hh ids v hv => by
+  unfold core_types.codec.tx_merkle_root core_types.codec.tag.TX_ROOT
+  exact returns (commitment_spec hh 3#u8 (WireCodec.txMerkleRoot M) (fun _ => rfl) ids v hv)
+
+theorem witness_root_matches : WitnessRootMatchesStmt := fun _ _ M hh ids v hv => by
+  unfold core_types.codec.witness_commitment_root core_types.codec.tag.WITNESS_ROOT
+  exact returns (commitment_spec hh 4#u8 (WireCodec.witnessCommitmentRoot M) (fun _ => rfl) ids v hv)
+
+theorem locking_digest_matches : LockingDigestMatchesStmt :=
+  fun _ _ _ hh _ _ _ _ hs hk => returns (locking_digest_spec hh hs hk)
+
+theorem spend_digests_matches : SpendDigestsMatchesStmt :=
+  fun _ _ _ hh _ _ _ _ hs hw => returns (spend_digests_spec hh hs hw)
+
+theorem sighash_matches : SighashMatchesStmt := fun _ _ _ hh _ _ hv => returns (message_spec hh hv)
 
 end RulesAeneas

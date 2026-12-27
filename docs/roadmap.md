@@ -123,20 +123,20 @@ After Mainnet there is no later ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §1), s
 
 ### Proofs of the Rust rule code
 
-The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. The trial in step 2 puts the rest at 5 to 8 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)).
+The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. What is left is estimated at 3 to 5 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)).
 
-Translation alone proves nothing. The axiom counts below are standard-library functions that the translator has no model for; each must go, usually by a small change to the Rust. They come from trial runs with the tool versions in [`install.sh`](../verification/rules-aeneas/install.sh), the latest on 2026-12-24, with each rule function named as the start. Naming a whole file also brings in its derived `Hash`, which adds 2.
+Translation alone proves nothing. Where the translator has no model for a standard-library function, it writes an axiom instead. Each axiom must go, usually by a small change to the Rust.
 
 | Step | Code | State | What is left |
 | --- | --- | --- | --- |
-| 1 | `emission.rs` | Proved equal to `EmissionSpec` for every `u64` height (#541), in [`verification/rules-aeneas`](../verification/rules-aeneas/README.md) | Only to make its job a required check |
-| 2 | Trial on the parts with the largest unknowns: `domain_merkle_root`, `BlockHeader::read` and the `div_rem` loop of `u256.rs` | Proved for every input in the same package (#594), with `expand` and `compress` of `asert.rs`. No axioms from the translation | Only to make its job a required check |
-| 3 | `timestamps.rs`, `chainwork.rs` | Proved for every input in the same package: the timestamp rule, the template timestamp, the exact value of `block_work`, and the sum and order of chain work. No axioms from the translation | Only to make its job a required check |
-| 4 | The rest of `u256.rs` and `asert.rs` | Proved for every input in the same package: the full 512-bit product, and `asert_next_target` equal to `asertNextTarget` for every anchor, height and time. No axioms from the translation | Only to make its job a required check |
-| 5 | The rest of `codec.rs` and `merkle.rs` | The `Block` decoder, `txid` and `wtxid` translate with 5 axioms, the two root functions with 3, `block_id` and `verify_domain_merkle_proof` with none. The translator stops on `codec.rs` when given the whole file | The Rust changes, then the proofs, including the encoders that the ids hash |
-| 6 | Weight, spending and the four `ChainRules` methods (#528) | `block.rs` has the header, genesis and block-reading rules. They translate and add no axioms to those of steps 3 to 5. The spending rules (`spend.rs`, #619) and the node methods (`chain_rules.rs`, #639) are merged. They take the hash and signature functions as arguments. `weight.rs` stops the translator, because it uses `try_fold` | A small change to `weight.rs`, then the proofs |
+| 1 | `emission.rs` | Proved equal to `EmissionSpec` for every `u64` height (#541), in [`verification/rules-aeneas`](../verification/rules-aeneas/README.md) | Nothing |
+| 2 | Trial on the parts with the largest unknowns: `domain_merkle_root`, `BlockHeader::read` and the `div_rem` loop of `u256.rs` | Proved for every input in the same package (#594), with `expand` and `compress` of `asert.rs`. No axioms from the translation | Nothing |
+| 3 | `timestamps.rs`, `chainwork.rs` | Proved for every input in the same package: the timestamp rule, the template timestamp, the exact value of `block_work`, and the sum and order of chain work. No axioms from the translation | Nothing |
+| 4 | The rest of `u256.rs` and `asert.rs` | Proved for every input in the same package: the full 512-bit product, and `asert_next_target` equal to `asertNextTarget` for every anchor, height and time. No axioms from the translation | Nothing |
+| 5 | The rest of `codec.rs` and `merkle.rs` | Proved for every input in the same package: `read_block` accepts exactly the encodings that `CodecSpec` allows and that commit to their transactions and witnesses, the bytes that a block is written as, every identifier and commitment, the Merkle proof check, and the message that a signature signs. No axioms from the translation | Nothing. Reading a sighash preimage and building a Merkle proof have no proof, because no rule uses them |
+| 6 | Weight, spending and the four `ChainRules` methods (#528) | `block.rs` has the header and genesis rules, and its `read_block` is proved in step 5. The rest translates without axioms. The spending rules (`spend.rs`, #619) and the node methods (`chain_rules.rs`, #639) are merged. They take the hash and signature functions as arguments. `weight.rs` stops the translator, because it uses `try_fold` | A small change to `weight.rs`, then the proofs |
 
-[`rust-rule-coverage.md`](./rust-rule-coverage.md) shows for each rule what is proved, and lists the functions that are left. The statements are in one G1-locked file, `RustSpec.lean`, and the `Rule Code Proofs` job checks them on every pull request that changes an input. The maintainer still has to make that job a required check. The merge queue waits 90 minutes for a check, and the job stops after 60. Full runs took 15 to 24 minutes in December 2026.
+[`rust-rule-coverage.md`](./rust-rule-coverage.md) shows for each rule what is proved, and lists the functions that are left. The statements are in one G1-locked file, `RustSpec.lean`, and the `Rule Code Proofs` job checks them on every pull request that changes an input. It has been a required check since 2026-12-27. The merge queue waits 90 minutes for a check, and the job stops after 60. Full runs took 15 to 24 minutes in December 2026.
 
 Slice N1 should therefore keep the rule functions apart from storage and networking. They take plain data and the coin and ancestor lookups, and return the verdict together with every coin removed or added.
 
@@ -159,9 +159,8 @@ Slice N1 should therefore keep the rule functions apart from storage and network
 
 | # | Item | Pending action | Unblocks |
 | --- | --- | --- | --- |
-| 1 | #600 | After it has merged, make its `Rule Code Proofs` job a required check. `spec-lock-approved` is already on it | A failed Rust proof blocks a merge |
-| 2 | #126 | Outside review of the economics, before the freeze | Mainnet emission sign-off |
-| 3 | Red-team window | Final length, funding for the model runs and the bounty | Mainnet date |
+| 1 | #126 | Outside review of the economics, before the freeze | Mainnet emission sign-off |
+| 2 | Red-team window | Final length, funding for the model runs and the bounty | Mainnet date |
 
 ## 6. Not on the critical path
 

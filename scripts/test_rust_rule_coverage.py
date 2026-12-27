@@ -206,18 +206,18 @@ class RustRuleCoverageTests(unittest.TestCase):
     def test_a_function_without_a_proof_is_not_called_proved(self):
         row = "| `chain_rules::link` | — | A1"
         self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`subsidy_matches`")))
-        row = "| 2.2 | `block_id` | `codec::block_id` | — |"
+        row = "`block::genesis_body_valid` | — |"
         self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`header_read_matches`")))
-        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`block_id_matches`")))
-        self.assertIn("'Proved by' should be —, —, —", self.edited(DOC, "`codec::pow_context`, `codec::pow_outer` | —, —, — |\n| 2.3",
-                                                                  "`codec::pow_context`, `codec::pow_outer` | — |\n| 2.3"))
-        line = next(line for line in self.files[LIST].splitlines() if line.endswith("::block_id"))
+        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`genesis_body_valid_matches`")))
+        row = "`spend::name_inputs`, `spend::is_named`, `spend::take_inputs` | —, —, —, — |"
+        self.assertIn("'Proved by' should be —, —, —, —", self.edited(DOC, row, row.replace("—, —, —, —", "—")))
+        line = next(line for line in self.files[LIST].splitlines() if line.endswith("::genesis_body_valid"))
         self.assertIn("is proved in", self.edited(LIST, line, line.replace("unproved", "proved  ")))
-        self.assertIn("is unproved in", self.edited(LIST, "proved    link                            core_types::merkle",
-                                                    "unproved  link                            core_types::merkle"))
+        self.assertIn("is unproved in", self.edited(LIST, "proved    link                            core_types::block",
+                                                    "unproved  link                            core_types::block"))
 
     def test_names_that_do_not_exist(self):
-        self.assertIn("block_idx is not in", self.edited(DOC, "| `codec::block_id` | —", "| `codec::block_idx` | —"))
+        self.assertIn("block_idx is not in", self.edited(DOC, "| 2.2 | `block_id` | `codec::block_id`", "| 2.2 | `block_id` | `codec::block_idx`"))
         self.assertIn("should be those of Axioms.lean",
                       self.edited(DOC, "| `div_rem_matches` | `u256", "| `div_matches` | `u256"))
         self.assertIn("should be those of Axioms.lean",

@@ -392,10 +392,13 @@ fn signed_messages() {
         };
         assert_eq!(preimage.encode(), row.get("preimage").bytes());
         assert_eq!(preimage.message(&hash), row.get("message").hash());
-        assert_eq!(
-            SpendDigests::compute(&hash, &spend, &spent[1..]),
-            Err(CodecError::SpentCountMismatch)
-        );
+        let one_more = [&spent[..], &spent[..1]].concat();
+        for wrong in [&spent[1..], &one_more] {
+            assert_eq!(
+                SpendDigests::compute(&hash, &spend, wrong),
+                Err(CodecError::SpentCountMismatch)
+            );
+        }
     }
 }
 
