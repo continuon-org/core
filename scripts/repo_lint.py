@@ -2788,7 +2788,7 @@ EMOJI_OUTSIDE_SO = "\u203c\u2049\u2139\u2194\u2934\u2935\u25fb\u25fc\u25fd\u25fe
 EMOJI_RE = re.compile("([^\x00-\x7f\u2800])\ufe0f|[0-9#*]\ufe0f\u20e3")
 PYTHON_SUFFIXES = (".py", ".pyi", ".pyw")
 # Python reads such a file in another encoding than every check does (PEP 263).
-PYTHON_CODING_RE = re.compile(r"(?:[^\n]*\n)?[ \t]*#[^\n]*coding[:=][ \t]*[-\w.]")
+PYTHON_CODING_RE = re.compile(r"(?:[ \t]*(?:#[^\n]*)?\n)?[ \t]*#[^\n]*coding[:=][ \t]*[-\w.]")
 
 
 def _files_to_read(root: Path) -> list[Path]:
@@ -2796,7 +2796,8 @@ def _files_to_read(root: Path) -> list[Path]:
     if os.path.lexists(root / ".git"):
         command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
         listed = subprocess.run(command, capture_output=True, check=True).stdout
-        paths = {root / os.fsdecode(name) for name in listed.split(b"\0") if name}
+        # A name that ends in "/" is another checkout inside this one, such as a worktree; git add skips its files.
+        paths = {root / os.fsdecode(name) for name in listed.split(b"\0") if name and not name.endswith(b"/")}
     else:
         paths = set()
         for folder, folders, names in os.walk(root):
@@ -2858,8 +2859,9 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
             continue
         if rel in CRLF_FILES:
             text = text.replace("\r\n", "\n")
-        if _is_python(rel, text) and PYTHON_CODING_RE.match(text):
-            findings.append(LintFinding("TEXT", rel, 1, "Remove the encoding declaration. Python reads UTF-8 without it."))
+        if _is_python(rel, text) and (coding := PYTHON_CODING_RE.match(text)):
+            line = coding.group().count("\n") + 1
+            findings.append(LintFinding("TEXT", rel, line, "Remove the encoding declaration. Python reads UTF-8 without it."))
         bad = {c: place for c, place in _hidden_characters(text).items() if c not in "\t\n"}
         if bad:
             first = min(bad.values())

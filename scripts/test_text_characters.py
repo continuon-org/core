@@ -85,17 +85,18 @@ class TextCharacters(unittest.TestCase):
     def test_a_python_file_in_another_encoding(self) -> None:
         """Python runs the exec. A check that reads UTF-8 sees a comment."""
         planted = b"# coding: raw_unicode_escape\n# text \\u000aexec('')\n"
-        for name, text in (
-            ("a.py", planted),
-            ("a.py", b"#!/usr/bin/env python3\n" + planted),
-            ("a.py", b"\n  # vim: set fileencoding=utf-7 :\n"),
-            ("tool", b"#!/usr/bin/env python3\n# -*- coding: utf-7 -*-\n"),
+        for name, line, text in (
+            ("a.py", 1, planted),
+            ("a.py", 2, b"#!/usr/bin/env python3\n" + planted),
+            ("a.py", 2, b"\n  # vim: set fileencoding=utf-7 :\n"),
+            ("tool", 2, b"#!/usr/bin/env python3\n# -*- coding: utf-7 -*-\n"),
         ):
             with self.subTest(name=name, text=text):
-                self.assertEqual(self.lint({name: text}), [(name, 1)])
+                self.assertEqual(self.lint({name: text}), [(name, line)])
         for name, text in (
             ("a.md", b"# Address coding: text\n"),
             ("a.py", b"import x\n\n# coding: text\n"),
+            ("a.py", b"import x\n# coding: text\n"),
             ("a.py", b'VALUE = "# not coding: here"\n'),
             ("a.py", b'# opened with encoding="utf-8"\n'),
         ):
@@ -120,6 +121,9 @@ class TextCharacters(unittest.TestCase):
             (Path(td) / ".gitignore").write_bytes(b"ignored\n")
             for name in ("new", "ignored"):
                 (Path(td) / name).write_bytes(b"\r")
+            # A worktree or clone inside the checkout has its own files.
+            subprocess.run(["git", "init", "-q", f"{td}/other"], check=True)
+            (Path(td) / "other/a").write_bytes(b"\r")
             self.assertEqual([f.path for f in repo_lint.check_text_characters(Path(td))], ["new"])
 
     def test_links(self) -> None:
