@@ -137,9 +137,9 @@ SHA_LINE = re.compile(r"(?im)^Commit Reviewed:\s*`?([0-9a-f]{40})`?\s*$")
 # Markdown marks around the label or the verdict are fine, except ">": a quoted verdict is not the
 # reviewer's own. One class for blanks and marks
 # after the colon: "\s*\**\s*" took a minute on a comment of 65,000 line feeds.
-# The template's "APPROVE | COMMENT | REQUEST CHANGES" is no verdict.
-VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`+\-\d.)]*Verdict[*_`]*:[\s*_`]*(APPROVE|COMMENT|REQUEST CHANGES)"
-                          r"(?!.*\|[ \t]*(?:APPROVE|COMMENT|REQUEST))")
+# The template's "APPROVE | COMMENT | REQUEST CHANGES" is no verdict; an objection always is one.
+VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`+\-\d.)]*Verdict[*_`]*:[\s*_`]*(REQUEST CHANGES|(?:APPROVE|COMMENT)"
+                          r"(?!.*[|/][ \t*_`]*(?:APPROVE|COMMENT|REQUEST CHANGES)(?![a-z])))")
 # Disclosure lines match anywhere on a line, in any Markdown form (list, heading,
 # quote, table). Over-matching prose only excludes more families, which is the
 # safe direction; anchoring kept missing valid forms.
@@ -248,8 +248,9 @@ def lines_below(text: str, start: int, end: int) -> list[str]:
         end = text.find("\n", at)
         end = len(text) if end < 0 else end
         line = text[at:end].rstrip()
-        # A deeper line may name its tool as "Tool: model"; a level one with a colon is the next field.
-        if NEW_BLOCK.match(line) or indent(at) <= level and OTHER_FIELD.match(line):
+        # A level line with a colon is the next field, unless a model stands before the colon.
+        field = OTHER_FIELD.match(line) if indent(at) <= level else None
+        if NEW_BLOCK.match(line) or field and not families_in(field[0]):
             break
         out.append(line)
     return out

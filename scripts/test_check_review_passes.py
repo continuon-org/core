@@ -352,6 +352,7 @@ class RequiredFamilyTests(unittest.TestCase):
         """Opus on #684: "**Verdict:** REQUEST CHANGES" was left out, and the count turned green."""
         for line in ("**Verdict:** REQUEST CHANGES", "**Verdict: REQUEST CHANGES (blocking)**", "## Verdict: REQUEST CHANGES",
                      "- Verdict: REQUEST CHANGES", "+ Verdict: REQUEST CHANGES", "1. Verdict: REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES | COMMENT", "Verdict: REQUEST CHANGES (blocking) | Comments: 3 open",
                      "`Verdict: REQUEST CHANGES`",
                      "__Verdict__: request changes", "Verdict: `REQUEST CHANGES`", "Verdict: _REQUEST CHANGES_"):
             with self.subTest(line=line):
@@ -361,7 +362,9 @@ class RequiredFamilyTests(unittest.TestCase):
         for line in ("Verdict: CHANGES REQUESTED", "Verdict: REQUEST_CHANGES", "Verdict : REQUEST CHANGES", "",
                      "> Verdict: REQUEST CHANGES", "- Verdict: APPROVE (last round)\nVerdict: REQUEST CHANGES",
                      "Verdict: REQUEST CHANGES\n`Verdict: APPROVE`",
-                     "Verdict: APPROVE | COMMENT | REQUEST CHANGES",
+                     "Verdict: APPROVE | COMMENT | REQUEST CHANGES", "Verdict: `APPROVE` | `COMMENT` | `REQUEST CHANGES`",
+                     "Verdict: APPROVE / COMMENT / REQUEST CHANGES", "Verdict: COMMENT | REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES (blocking) | Comments: 3 open\n\n- Verdict: APPROVE (last round)",
                      "Verdict: APPROVE (non-blocking) | COMMENT (minor) | REQUEST CHANGES (blocking)"):
             with self.subTest(line=line):
                 result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
@@ -374,7 +377,7 @@ class RequiredFamilyTests(unittest.TestCase):
                             verdict="> Verdict: APPROVE\n\nVerdict: REQUEST CHANGES")
         self.assertEqual(result["description"], "1 pass(es) on head request changes")
         for line in ("> Verdict: REQUEST CHANGES\n\nVerdict: APPROVE", "Verdict: APPROVE\n**Verdict:** approve",
-                     "**Verdict:** APPROVE", "**Verdict: COMMENT (minor)**"):
+                     "Verdict: APPROVE | Comments: none", "**Verdict:** APPROVE", "**Verdict: COMMENT (minor)**"):
             with self.subTest(line=line):
                 self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini"), verdict=line)["state"], "success")
         # On an older head it no longer blocks.
@@ -936,6 +939,7 @@ class DisclosureTests(unittest.TestCase):
         for text in (f"- **Assisted-by:** {claude}\n  - {gemini}", f"Assisted-by: {claude}\n  - {gemini}",
                      f"- **Assisted-by:**\n- {claude}\n- {gemini}", f"Assisted-by: {claude};\n  {gemini}",
                      f"Assisted-by:\r\n- {claude}\r\nand for the tests\r\n- {gemini}",
+                     f"Assisted-by: {claude}\n- {gemini}: the tests", f"Assisted-by: {claude}\n{gemini} https://example.org",
                      f"- **Assisted-by:** {claude}\n  - Tests: {gemini}\n- **Tier:** T1"):
             with self.subTest(text=text):
                 self.assertEqual(scan(text), (both, []))
