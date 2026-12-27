@@ -3,12 +3,12 @@
 //!
 //! `block_work` and `chains` replay `core_types::chainwork`, and `pow` replays
 //! `core_types::block::pow_valid`. `pow_chains` applies it to whole chains, where only genesis is
-//! exempt. This crate has no fork-choice function: `crates/node` leaves the choice to its
-//! `ChainRules` interface, which only tests implement. So `forks` checks only that the order of
-//! `ChainWork` picks the chains Lean allows.
+//! exempt. `forks` checks that `core_types::chain_rules::outworks`, which the node asks whether a
+//! chain is better, picks the chains Lean allows.
 
 use core_types::asert::expand;
 use core_types::block::pow_valid;
+use core_types::chain_rules::outworks;
 use core_types::chainwork::{block_work, ChainWork};
 use core_types::u256::U256;
 
@@ -333,8 +333,8 @@ fn lean_fork_vectors_match_rust_work_order() {
             .iter()
             .map(|c| *work_by_height(&n_bits_list(c)).last().unwrap())
             .collect();
-        let best = *tips.iter().max().unwrap();
-        let actual: Vec<bool> = tips.iter().map(|w| *w == best).collect();
+        let beaten = |w| tips.iter().any(|other| outworks(other, w));
+        let actual: Vec<bool> = tips.iter().map(|w| !beaten(w)).collect();
         let allowed: Vec<bool> = row
             .get("allowed")
             .as_arr()
