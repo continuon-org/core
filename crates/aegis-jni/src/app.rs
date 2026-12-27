@@ -688,10 +688,11 @@ impl App {
             .enrollment
             .as_ref()
             .ok_or("Enroll an account first.")?;
-        let account: Account = e.account(chain.highest_used, self.state.settled(Clocks::new(now, chain.chain.mtp)).window);
+        let mut account: Account = e.account(chain.highest_used, self.state.settled(Clocks::new(now, chain.chain.mtp)).window);
         if let Some(name) = self.state.own_payee(&account) {
             return Err(describe::own_payee(name));
         }
+        account.drop_lost_change(&chain.chain.used);
         Ok(External {
             now,
             account,

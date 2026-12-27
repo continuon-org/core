@@ -546,6 +546,8 @@ pub aegis_check::rules::Account::highest_used: aegis_check::rules::PerChain<core
 pub aegis_check::rules::Account::keys: alloc::vec::Vec<aegis_check::rules::DerivedKey>
 pub aegis_check::rules::Account::kind: aegis_check::rules::ScriptKind
 pub aegis_check::rules::Account::window: aegis_check::rules::PerChain<u32>
+impl aegis_check::rules::Account
+pub fn aegis_check::rules::Account::drop_lost_change(&mut self, &[aegis_check::rules::Bytes])
 impl core::clone::Clone for aegis_check::rules::Account
 pub fn aegis_check::rules::Account::clone(&self) -> Self
 impl core::cmp::Eq for aegis_check::rules::Account

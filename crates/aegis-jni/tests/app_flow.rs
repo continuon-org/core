@@ -3701,6 +3701,24 @@ fn a_change_window_turned_down_refuses_a_payment_shown_before() {
     assert_eq!((&r["decision"], &r["tampering"]), (&json!("REJECT"), &json!(true)), "{r}");
 }
 
+/// One payment to a change address far ahead, which anyone can make, does not
+/// move the window: a restored wallet would not find it, nor what follows it.
+#[test]
+fn a_lone_payment_far_ahead_does_not_move_the_change_window() {
+    let key = |i| hex(&parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script);
+    // The change addresses that a block has paid, and the last one allowed.
+    for (paid, last) in [(vec![], 9), (vec![19], 9), (vec![9], 19), (vec![10], 9), (vec![2, 12, 23], 22), (vec![2, 11, 21], 31)] {
+        let mut c = chain(NOW);
+        c.highest_used.internal = paid.last().copied();
+        c.chain.used.extend(paid.iter().map(|&i| unhex(&key(i)).unwrap()));
+        for (i, is) in [(last, "MATCH"), (last + 1, "REJECT"), (paid.last().map_or(10, |h| h + 11), "REJECT")] {
+            let (app, _) = enrolled();
+            let p = wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0;
+            assert_eq!(app.check(&p, &c, NOW, None)["decision"], is, "paid {paid:?}, change to {i}");
+        }
+    }
+}
+
 // ---------------------------------------------- The phone's running timer (#631)
 
 /// When the clock was set back to: the last honest sync, 26 hours before NOW.

@@ -598,7 +598,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         must(3, fee(t) <= minOf(rule("fee_cap"), rule("fee_rate_cap") * t.vsize)) { "a fee of ${fee(t)} for ${t.vsize} vB" }
         for (o in t.outs.mapNotNull { Account.find(it.hex) }) {
             must(4, o.chain == 1 || paid(t).isEmpty()) { "change goes to a receive address" }
-            must(4, o.index <= w.highest(o.chain) + rule(if (o.chain == 1) "window internal" else "window external")) { "change goes to ${o.chain}/${o.index}, too far for other wallets" }
+            must(4, o.index <= if (o.chain == 1) rule("window internal").toInt().let { w.reach(it) + it } else w.highest(0) + rule("window external").toInt()) { "change goes to ${o.chain}/${o.index}, too far for other wallets" }
             must(4, kept || !truthful || o.hex !in used) { "change goes to ${o.chain}/${o.index}, which was already used" }
         }
     }

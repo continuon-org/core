@@ -330,3 +330,26 @@ impl Enrollment {
         a
     }
 }
+
+impl Account {
+    /// Takes out the unpaid change addresses that another wallet would not find
+    /// again (§5.3). It looks at most the change window past the last used
+    /// address that it has found so far, and a single payment further out, which
+    /// anyone can make, does not help it. `highest_used` counts that payment, so
+    /// that the coins there are the owner's. Not in Lean: the rules read an
+    /// address that is not in the table as nobody's.
+    pub fn drop_lost_change(&mut self, used: &[crate::rules::Bytes]) {
+        let used: alloc::collections::BTreeSet<&[u8]> = used.iter().map(|s| s.as_slice()).collect();
+        let window = u64::from(self.window.internal);
+        // One past the last index that the other wallet looks at.
+        let mut end = window;
+        self.keys.retain(|k| {
+            let index = u64::from(k.index);
+            let paid = used.contains(k.script.as_slice());
+            if k.chain == Chain::Internal && paid && index < end {
+                end = index + 1 + window;
+            }
+            k.chain == Chain::External || paid || index < end
+        });
+    }
+}
