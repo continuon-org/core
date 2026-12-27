@@ -1,5 +1,9 @@
 {
   "veil": "d880bc9d92c9c53a510c72edae84d88a34c16e5e",
+  "solver": {
+    "folder": ".lake/packages/cvc5/cvc5-Linux-x86_64-static",
+    "sha256": "9ad5131baa0b89e9d91f2401ab3d52b5dc7f091b1fb9d67fcce95fd503955418"
+  },
   "models": {
     "News.lean": {
       "sections": {
@@ -7,6 +11,9 @@
         "docs/p2p-wire.md ### 8.3 Choices of our node": "a66060c4e1873b02210c502e364cf07ee05d259b717cd02114dd4eb94d2b298e",
         "docs/p2p-wire.md ### 7.3 Choices of our node": "dc418cefcfca367d8abae89c65069987b81feaddbd2b331a84cb37b91d293271"
       },
+      "claims": [
+        "all_learn"
+      ],
       "mistakes": {
         "dialerSilent": "all_learn",
         "servingSilent": "all_learn"
@@ -14,14 +21,24 @@
     },
     "PushCross.lean": {
       "sections": {
-        "docs/p2p-wire.md ### 8.1 Compact blocks": "670f1958e2d7839d75e0327dfc31fc125d3241b0cc587ea5d09b035e406a5bd6"
+        "docs/p2p-wire.md ## 5. Messages": "1ded0e861f950e0d2152c912efc7d391101799def7f98ba8a1a30822ae3e7c22",
+        "docs/p2p-wire.md ### 8.1 Compact blocks": "0efda698edc478366eb8d4c4ada78d99e63c3bd9abe0f2c5335eb2b6e3b82a5b"
       },
+      "claims": [
+        "honest_peer_is_kept",
+        "push_and_answer_are_told_apart"
+      ],
       "mistakes": {}
     },
     "PushRun.lean": {
       "sections": {
-        "docs/p2p-wire.md ### 8.1 Compact blocks": "670f1958e2d7839d75e0327dfc31fc125d3241b0cc587ea5d09b035e406a5bd6"
+        "docs/p2p-wire.md ## 5. Messages": "1ded0e861f950e0d2152c912efc7d391101799def7f98ba8a1a30822ae3e7c22",
+        "docs/p2p-wire.md ### 8.1 Compact blocks": "0efda698edc478366eb8d4c4ada78d99e63c3bd9abe0f2c5335eb2b6e3b82a5b"
       },
+      "claims": [
+        "honest_peer_is_kept",
+        "push_and_answer_are_told_apart"
+      ],
       "mistakes": {
         "lateP": "honest_peer_is_kept",
         "noGrace": "honest_peer_is_kept",

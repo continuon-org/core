@@ -59,11 +59,15 @@ jobs:
           scripts/install_lean.sh "$RUNNER_TEMP/lean"
           # Last, because Lean brings a clang of its own that cannot compile the solver's binding.
           export PATH="$PATH:$RUNNER_TEMP/lean/bin"
+          repo=$PWD
           commit=$(python3 -I -c 'import json; print(json.load(open("models/models.json"))["veil"])')
           git init -q "$RUNNER_TEMP/veil"
           cd "$RUNNER_TEMP/veil"
           git fetch -q --depth 1 https://github.com/verse-lab/veil "$commit"
           git checkout -q FETCH_HEAD
+          # Downloads the solver without running it. Its own build compares it with nothing.
+          lake --no-cache build cvc5/cvc5Enums
+          python3 -I "$repo/models/check_models.py" solver .
           lake --no-cache build Veil
       - name: Run the models and their planted mistakes
         run: PATH="$PATH:$RUNNER_TEMP/lean/bin" python3 -I models/check_models.py run "$RUNNER_TEMP/veil"

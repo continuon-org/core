@@ -3,11 +3,14 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "models"))
@@ -18,6 +21,7 @@ DOC = "# A\n\n## 1. One\n\nfirst\n\n```\n## not a heading\n```\n\n### 1.1 Sub\n\
 MODEL = ("module\n\npublic import Veil\n\nimmutable individual bad : Bool\nimmutable individual worse : Bool\n"
          "safety [kept] true\nassumption [no_mistake] ¬ bad\n#check_invariants\n"
          "#model_check interpreted { n := Fin 2 } { bad := false, worse := false }\nend M\n")
+ENTRY = {"claims": ["kept"], "mistakes": {"bad": "x", "worse": "x"}}
 RESULT = "  kept ... ✅\nNo violation (explored 5 states)\nCHECKED 4 theorems, axioms: [propext, Quot.sound]"
 
 
@@ -50,16 +54,35 @@ class Models(unittest.TestCase):
         self.assertNotIn("#check_invariants", planted)
 
     def test_every_mistake_in_a_file_must_be_run(self) -> None:
-        self.assertEqual(len(check.jobs("M", MODEL, {"bad": "x", "worse": "x"})), 3)
+        self.assertEqual(len(check.jobs("M", MODEL, ENTRY)), 3)
         for mistakes in ({"bad": "x"}, {"bad": "x", "worse": ""}, {"bad": "x", "worse": "x", "other": "x"}):
             with self.assertRaises(ValueError):
-                check.jobs("M", MODEL, mistakes)
+                check.jobs("M", MODEL, {**ENTRY, "mistakes": mistakes})
 
     def test_a_check_that_would_not_run_is_refused(self) -> None:
         for old, new in (("#check_invariants", "-- #check_invariants"), ("#check_invariants", "#check_invariants -- all"),
                          ("#model_check", "-- #model_check"), ("#model_check interpreted", "#model_check")):
             with self.subTest(new), self.assertRaises(ValueError):
-                check.jobs("M", MODEL.replace(old, new), {"bad": "x", "worse": "x"})
+                check.jobs("M", MODEL.replace(old, new), ENTRY)
+
+    def test_a_claim_cannot_disappear(self) -> None:
+        for claims in (["kept", "gone"], []):
+            with self.assertRaises(ValueError):
+                check.jobs("M", MODEL, {**ENTRY, "claims": claims})
+
+    def test_another_solver_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "lib").mkdir()
+            (Path(tmp) / "lib" / "a").write_text("solver")
+            config = {"solver": {"folder": "lib", "sha256": "0"}}
+            config["solver"]["sha256"] = check.solver(config, Path(tmp))[0].split(": ")[1].split(".")[0]
+            self.assertEqual(check.solver(config, Path(tmp)), [])
+            (Path(tmp) / "lib" / "a").write_text("other")
+            self.assertEqual(len(check.solver(config, Path(tmp))), 1)
+
+    def test_a_problem_fails_the_job(self) -> None:
+        with mock.patch.object(check, "changed_sections", return_value=["changed"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(check.main(["sections"]), 1)
 
     def test_results(self) -> None:
         self.assertIsNone(check.problem(MODEL, None, 0, RESULT))
@@ -86,7 +109,7 @@ class Repository(unittest.TestCase):
         files = {path.name for path in check.HERE.glob("*.lean")}
         self.assertEqual(files, set(self.config["models"]))
         for name, entry in self.config["models"].items():
-            check.jobs(name, (check.HERE / name).read_text(encoding="utf-8"), entry["mistakes"])
+            check.jobs(name, (check.HERE / name).read_text(encoding="utf-8"), entry)
 
     def test_the_workflow_starts_for_every_described_document(self) -> None:
         workflow = (ROOT / ".github/workflows/protocol-models.yml").read_text(encoding="utf-8")

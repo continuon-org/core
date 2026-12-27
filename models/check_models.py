@@ -2,6 +2,7 @@
 """Checks the Veil models in this folder (README.md).
 
     check_models.py sections [--bless]    has a section that a model describes changed? (needs only Python)
+    check_models.py solver <Veil checkout> is the downloaded solver the one that models.json names? (x86-64 Linux)
     check_models.py run <Veil checkout>   run every model, then each of its planted mistakes
 """
 
@@ -86,12 +87,16 @@ def with_mistake(source: str, flag: str) -> str:
     return source
 
 
-def jobs(name: str, source: str, mistakes: dict[str, str]) -> list[tuple[str, str, str | None]]:
+def jobs(name: str, source: str, entry: dict) -> list[tuple[str, str, str | None]]:
     """(label, file to run, clause that must fail)"""
     proofs, runs = len(re.findall(rf"(?m)^{PROOF}", source)), len(re.findall(rf"(?m)^{re.escape(RUN)}", source))
     if not proofs + runs or proofs != source.count(PROOF.strip()) or runs != source.count(RUN.split()[0]):
         raise ValueError(f"{name}: write {PROOF.strip()!r} alone on a line, or a line that starts with {RUN!r}, "
                          "and name neither anywhere else")
+    mistakes, claims = entry["mistakes"], entry["claims"]
+    missing = set(claims) - set(re.findall(r"(?m)^safety \[(\w+)\]", source))
+    if missing or not claims:
+        raise ValueError(f"{name}: the claims in models.json must be there: {sorted(missing)}")
     flags = set(re.findall(r"(?m)^immutable individual (\w+) : Bool", source))
     if flags != set(mistakes) or not all(mistakes.values()):
         raise ValueError(f"{name}: models.json must name each mistake in the file {sorted(flags)} and the clause it breaks")
@@ -121,6 +126,14 @@ def problem(source: str, clause: str | None, code: int, output: str) -> str | No
     return None
 
 
+def solver(config: dict, veil: Path) -> list[str]:
+    folder = veil / config["solver"]["folder"]
+    files = sorted("./" + file.relative_to(folder).as_posix() for file in folder.rglob("*") if file.is_file())
+    listed = "".join(f"{hashlib.sha256((folder / file).read_bytes()).hexdigest()}  {file}\n" for file in files)
+    found = hashlib.sha256(listed.encode()).hexdigest()
+    return [] if found == config["solver"]["sha256"] else [f"the solver in {folder} is another one: {found}. Do not build Veil with it."]
+
+
 def run(config: dict, veil: Path) -> list[str]:
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=veil, capture_output=True, text=True, check=True).stdout.strip()
     if head != config["veil"]:
@@ -128,7 +141,7 @@ def run(config: dict, veil: Path) -> list[str]:
     work = veil / "Examples" / "ContinuonModels"
     work.mkdir(exist_ok=True)
     todo = [job for name, entry in config["models"].items()
-            for job in jobs(name, (HERE / name).read_text("utf-8"), entry["mistakes"])]
+            for job in jobs(name, (HERE / name).read_text("utf-8"), entry)]
 
     def one(number: int) -> tuple[str, str | None, str]:
         label, source, clause = todo[number]
@@ -161,6 +174,8 @@ def main(args: list[str]) -> int:
             CONFIG.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     elif len(args) == 2 and args[0] == "run":
         problems = run(config, Path(args[1]).resolve())
+    elif len(args) == 2 and args[0] == "solver":
+        problems = solver(config, Path(args[1]).resolve())
     else:
         print(__doc__, file=sys.stderr)
         return 2

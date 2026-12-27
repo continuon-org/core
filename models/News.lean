@@ -15,8 +15,9 @@ if both serve, neither is behind and both have validated every header they know.
 Simplified: an answer carries the sender's validated chain, in one message. The text answers with its best headers, up to
 2,000 at a time. A node here may ask a peer before its first sync is over.
 
-Left out: limits that delay or refuse a question (C22, G24, G11), the work threshold, restarts, a sync that is replaced by a faster one,
-temporary peers, headers from the future, invalid blocks, dishonest nodes.
+Left out: limits that delay or refuse a question (C22, G24, G11), an announcement that is dropped because too much waits for a
+slow peer (C24), the work threshold, restarts, a sync that is replaced by a faster one, temporary peers, headers from the future,
+invalid blocks, dishonest nodes.
 -/
 
 set_option veil.warnHybridFields false
