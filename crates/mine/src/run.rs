@@ -188,6 +188,14 @@ impl Miner {
     }
 }
 
+/// What an event says about the work.
+enum Said {
+    Mines,
+    /// Paused, or without a job.
+    Rests,
+    Nothing,
+}
+
 /// Why the run ended without a failure.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum End {
@@ -222,6 +230,7 @@ pub fn run(setup: &Setup, out: impl Write + Send + 'static, stop: &AtomicBool) -
         permit,
         usage,
         stop,
+        stopping: None,
         output: Output::new(out),
         looked: Instant::now(),
         told: None,
@@ -244,6 +253,8 @@ struct Watch<'a> {
     permit: Permit,
     usage: Usage,
     stop: &'a AtomicBool,
+    /// When the miner said that it stops.
+    stopping: Option<Instant>,
     output: Output,
     looked: Instant,
     told: Option<Instant>,
@@ -399,37 +410,33 @@ impl Watch<'_> {
         let mut paid_until = Instant::now();
         let mut paused_by = None;
         let mut heard = Instant::now();
-        let mut stopped = false;
         loop {
             match miner.events.recv_timeout(TICK) {
                 Ok(event) => {
                     heard = Instant::now();
                     match self.event(event, allowed)? {
-                        Some(true) => paused_by = None,
-                        Some(false) if !allowed || stopped => {
+                        Said::Mines if !allowed => {
                             paused_by.get_or_insert_with(|| Instant::now() + OBEY);
                         }
+                        Said::Rests => paused_by = None,
                         _ => {}
                     }
-                    stopped |= self.state == "stopping";
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return self.ended(miner, stopped),
+                Err(RecvTimeoutError::Disconnected) => return self.ended(miner),
             }
             if let Some(end) = self.look()? {
                 self.finish(miner)?;
                 return Ok(end);
             }
+            if self.stopping.is_some() {
+                // It has reached its count, and may still check a pool's log.
+                self.ends_in_time()?;
+                continue;
+            }
             if paused_by.is_some_and(|by| Instant::now() > by) {
                 let message = "the miner did not pause, so it was ended";
                 return Err(Failure::new("miner_failed", message));
-            }
-            if stopped {
-                // It has reached its count, and may still check a pool's log.
-                if heard.elapsed() > LAST_CHECK {
-                    return Err(Failure::new("miner_failed", "the miner does not end"));
-                }
-                continue;
             }
             self.node_lives(node)?;
             if heard.elapsed() > SILENCE {
@@ -474,8 +481,16 @@ impl Watch<'_> {
         }
     }
 
-    /// Takes in what the miner says. If it says whether it is paused, returns that.
-    fn event(&mut self, event: Option<Value>, allowed: bool) -> Result<Option<bool>> {
+    /// Fails if the miner takes too long after it has said that it stops.
+    fn ends_in_time(&self) -> Result<()> {
+        if self.stopping.is_some_and(|at| at.elapsed() > LAST_CHECK) {
+            return Err(Failure::new("miner_failed", "the miner does not end"));
+        }
+        Ok(())
+    }
+
+    /// Takes in what the miner says.
+    fn event(&mut self, event: Option<Value>, allowed: bool) -> Result<Said> {
         let Some(event) = event else {
             let message = "the miner says something that is no event, so it was ended";
             return Err(Failure::new("miner_failed", message));
@@ -486,11 +501,19 @@ impl Watch<'_> {
                 self.hashes = event.get("hashes").cloned().unwrap_or_default();
                 let state = text("state");
                 // Its reason for a pause is known better here.
-                if allowed && state != "paused" {
+                if allowed && state != "paused" && self.stopping.is_none() {
                     let reason = Some(text("reason")).filter(|reason| !reason.is_empty());
                     self.change(state, reason);
                 }
-                return Ok(Some(state == "paused"));
+                if state != "mining" {
+                    return Ok(Said::Rests);
+                }
+                // One can still be on its way when it stops.
+                if self.stopping.is_some_and(|at| at.elapsed() > OBEY) {
+                    let message = "the miner said that it stops and mined on, so it was ended";
+                    return Err(Failure::new("miner_failed", message));
+                }
+                return Ok(Said::Mines);
             }
             "block" => {
                 self.blocks += 1;
@@ -501,18 +524,21 @@ impl Watch<'_> {
                 self.output.say(&event);
             }
             "warning" => self.output.say(&event),
-            "stopping" => self.change("stopping", None),
+            "stopping" => {
+                self.stopping.get_or_insert_with(Instant::now);
+                self.change("stopping", None);
+            }
             "error" => {
                 let message = format!("{} ({})", text("message"), text("code"));
                 return Err(Failure::new("miner_failed", message));
             }
             _ => {}
         }
-        Ok(None)
+        Ok(Said::Nothing)
     }
 
     /// The miner has closed its output, so it should end by itself at once.
-    fn ended(&self, miner: &mut Miner, stopped: bool) -> Result<End> {
+    fn ended(&self, miner: &mut Miner) -> Result<End> {
         let until = Instant::now() + LAST_MOMENT;
         while matches!(miner.child.try_wait(), Ok(None)) {
             if Instant::now() > until {
@@ -522,7 +548,7 @@ impl Watch<'_> {
             std::thread::sleep(Duration::from_millis(10));
         }
         let status = miner.child.wait();
-        if stopped && status.as_ref().is_ok_and(|status| status.success()) {
+        if self.stopping.is_some() && status.as_ref().is_ok_and(|status| status.success()) {
             return Ok(End::Count);
         }
         let status = status.map_or_else(|e| e.to_string(), |status| status.to_string());
@@ -536,24 +562,19 @@ impl Watch<'_> {
     /// Stops the miner and waits for its end.
     fn finish(&mut self, miner: &mut Miner) -> Result<()> {
         miner.tell("stop");
-        let mut until = Instant::now() + OBEY;
+        let asked = Instant::now();
         loop {
-            let left = until.saturating_duration_since(Instant::now());
-            match miner.events.recv_timeout(left) {
+            match miner.events.recv_timeout(TICK) {
                 Ok(event) => {
-                    let was = self.state == "stopping";
-                    if self.event(event, false)? == Some(false) && was {
-                        until = until.min(Instant::now() + OBEY);
-                    }
-                    if !was && self.state == "stopping" {
-                        until = Instant::now() + LAST_CHECK;
-                    }
+                    self.event(event, false)?;
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
-                Err(RecvTimeoutError::Timeout) => {
-                    let message = "the miner did not stop in time, so it was ended";
-                    return Err(Failure::new("miner_failed", message));
-                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            self.ends_in_time()?;
+            if self.stopping.is_none() && asked.elapsed() > OBEY {
+                let message = "the miner did not stop in time, so it was ended";
+                return Err(Failure::new("miner_failed", message));
             }
         }
     }

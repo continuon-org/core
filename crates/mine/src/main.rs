@@ -192,7 +192,10 @@ fn start(setup: &Setup) -> Result<()> {
     // Ctrl-Z too: a program that sleeps cannot watch over the miner.
     for signal in [SIGINT, SIGTERM, SIGHUP, SIGTSTP] {
         // A second signal ends the program at once. The miner then stops by itself.
-        flag::register_conditional_shutdown(signal, 1, stop.clone()).map_err(failed)?;
+        // Not so for a closed terminal: the shell and the system both tell of it.
+        if signal != SIGHUP {
+            flag::register_conditional_shutdown(signal, 1, stop.clone()).map_err(failed)?;
+        }
         flag::register(signal, stop.clone()).map_err(failed)?;
     }
     run(setup, std::io::stdout(), &stop)

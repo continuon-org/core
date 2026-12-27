@@ -632,6 +632,80 @@ while sleep 0.5; do echo '{{"event":"status","state":"mining"}}'; done"#
     });
 }
 
+/// After `stopping` a miner may still check a pool's log for longer than it has to pause.
+#[test]
+fn an_honest_miner_is_left_alone() {
+    const MINING: &str = r#"echo '{"event":"status","state":"mining"}'"#;
+    const STOPPING: &str = r#"echo '{"event":"stopping"}'"#;
+    // The name, what it does after the first command, and what is asked once it stops.
+    let cases = [
+        (
+            "one more status after the count",
+            format!("{STOPPING}\n{MINING}"),
+            None,
+        ),
+        ("a pause while it stops", STOPPING.to_owned(), Some("pause")),
+        ("a stop while it stops", STOPPING.to_owned(), Some("stop")),
+        (
+            "one more status after a stop",
+            format!("{MINING}\nread -r line\n{STOPPING}\n{MINING}"),
+            Some("stop"),
+        ),
+    ];
+    std::thread::scope(|threads| {
+        for (name, body, request) in cases {
+            threads.spawn(move || {
+                let place = Place::new();
+                place.allowed();
+                let miner = format!("read -r line\n{body}\nsleep 12");
+                let (done, took) = during(&place, &miner, |_| {
+                    let now = if body.starts_with(MINING) {
+                        "mining"
+                    } else {
+                        "stopping"
+                    };
+                    wait(name, || state(&place).0 == now);
+                    if let Some(request) = request {
+                        files::write(&place.dir().join(files::REQUEST), request).unwrap();
+                    }
+                });
+                assert_eq!(done, Ok(()), "{name}");
+                assert!(took > Duration::from_secs(10), "{name}: {took:?}");
+            });
+        }
+        // Without hours it waits for a job, and hashes nothing.
+        threads.spawn(|| {
+            let place = Place::new();
+            place.allowed();
+            let used = json!({ (unix_now() / 3_600).to_string(): 8 * 3_600 });
+            place.put("mine/usage.json", &used.to_string());
+            let waits = r#"while sleep 1; do echo '{"event":"status","state":"waiting"}'; done"#;
+            let (done, _) = during(&place, waits, |_| {
+                std::thread::sleep(Duration::from_secs(14));
+                assert_eq!(state(&place), ("paused".into(), "hours_used_up".into()));
+                files::write(&place.dir().join(files::REQUEST), "stop").unwrap();
+            });
+            // It does not listen, so the end is not in order. That is not the point here.
+            assert!(done.unwrap_err().message.contains("did not stop"));
+        });
+    });
+}
+
+/// Nobody has asked it to stop.
+#[test]
+fn a_miner_that_says_it_stops_and_mines_on_is_ended() {
+    let place = Place::new();
+    place.allowed();
+    let miner = r#"echo $$ > $told.pid
+read -r line
+echo '{"event":"stopping"}'
+while sleep 0.5; do echo '{"event":"status","state":"mining"}'; done"#;
+    let (done, took) = during(&place, miner, |_| {});
+    assert_eq!(done.unwrap_err().code, "miner_failed");
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    assert!(!is_alive(&place));
+}
+
 /// Without its output nobody knows what the miner does.
 #[test]
 fn a_miner_that_closes_its_output_is_ended() {
