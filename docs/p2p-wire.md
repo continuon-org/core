@@ -235,7 +235,7 @@ A node replaces an outbound peer that sets `FULL_HISTORY` and answers `notfound`
 
 The deadline alone is too weak: a peer that holds 16 blocks may take 1,054 s `[computed]`, and the window cannot move past the lowest missing block. So when G7, and not merely G6, prevents the next request, the node:
 
-1. asks another peer for the lowest missing block at once, even if this exceeds G6 by one. `notfound` counts as an answer: the node asks elsewhere, and steps 2 and 3 do not apply;
+1. asks another peer for the lowest missing block at once, even if this exceeds G6 by one. It takes an outbound peer before an inbound one, then the peer that owes the fewest blocks, then the one that has been connected longest. Otherwise silent peers that come back could be asked each time before an honest one, and the sync might never end. `notfound` counts as an answer: the node asks elsewhere, and steps 2 and 3 do not apply;
 2. gives the peer that held it only one block at a time, until it has delivered everything it owes;
 3. disconnects that peer if it delivers no requested block within the stall time.
 
@@ -285,7 +285,7 @@ The receiver:
 
 A sender answers `getblocktxn` for its last 10 blocks, which it keeps in memory (G26). They include a block that it has pushed and not yet validated. For any other block it sends `notfound` of kind `2`. The limit stops a small request from causing a large disk read.
 
-**Pushing.** `setrelay` with mode `1` asks a peer to push `cmpctblock` for each new block without announcing it first. Mode `0`, the state of a new connection, undoes it, and a push that crosses with it is still accepted for 60 s. A push that arrives later counts as an unrequested block, so the node disconnects that peer. While a peer may push, a node sends it no `getblock` with form `1`, and while such a request is outstanding, no `setrelay` with mode `1`. Otherwise a push that crosses with the request could not be told from its answer. It asks with form `0` instead.
+**Pushing.** `setrelay` with mode `1` asks a peer to push `cmpctblock` for each new block without announcing it first. Mode `0`, the state of a new connection, undoes it, and a push that crosses with it is still accepted for 60 s. A push that arrives later counts as an unrequested block, so the node disconnects that peer. The 60 s are shorter than the 94 s that C3 allows for a full block. So a slow peer that was still sending one when it pushed can be disconnected although it broke no rule. While a peer may push, a node sends it no `getblock` with form `1`, and while such a request is outstanding, no `setrelay` with mode `1`. The peer counts as one that may push as soon as such a `setrelay` waits to be sent. Otherwise a push that crosses with the request could not be told from its answer. It asks with form `0` instead.
 
 The receiver:
 
