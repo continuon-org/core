@@ -271,6 +271,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appOpen<'l>(
     config: JByteArray<'l>,
     ledger: JByteArray<'l>,
     uptime: jlong,
+    boot: JString<'l>,
 ) -> jlong {
     // A document that cannot be read is not a fresh install: fail closed.
     let (c, l) = match (jbytes(&mut env, &config), jbytes(&mut env, &ledger)) {
@@ -280,7 +281,8 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appOpen<'l>(
             return 0;
         }
     };
-    guard(0, || match App::open_at(c.as_deref(), l.as_deref(), uptime.max(0) as u64) {
+    let boot = jstr(&mut env, &boot).unwrap_or_default();
+    guard(0, || match App::open_at(c.as_deref(), l.as_deref(), uptime.max(0) as u64, &boot) {
         Ok(app) => Box::into_raw(Box::new(Mutex::new(app))) as jlong,
         Err(e) => {
             *LAST_ERROR.lock().unwrap_or_else(|p| p.into_inner()) = e;
@@ -675,6 +677,23 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appExposure<'l>(
     let c = take!(env, jstr(&mut env, &chain));
     with_app(&mut env, h, |a, _| match a.chain(&c, now as u64) {
         Ok(c) => a.exposure(&c, now as u64),
+        Err(e) => err(e),
+    })
+}
+
+/// Read a payee address as it was scanned or typed (§4.2). Changes nothing.
+#[no_mangle]
+pub extern "system" fn Java_org_continuon_aegis_Native_appReadPayee<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    text: JString<'l>,
+    method: JString<'l>,
+) -> jstring {
+    let t = take!(env, jstr(&mut env, &text));
+    let m = take!(env, jstr(&mut env, &method));
+    with_app(&mut env, h, |a, _| match method_parse(&m) {
+        Ok(m) => a.read_payee(&t, m),
         Err(e) => err(e),
     })
 }

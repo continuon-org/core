@@ -1,10 +1,9 @@
 # Threat Model — Continuon Layer 1 and this repository
 
-- **Status:** Pre-launch: no coin exists yet, no public network runs, and no funds are at risk. The programs are prototypes for tests between machines that the tester controls.
-- **Purpose:** Who might attack, what must never break, and what we do not defend against. For people, AI reviewers and scanners. A place to start, not a limit.
+- **Status:** Pre-launch: no coin exists yet, no public network runs, and no funds are at risk. The programs are prototypes for private tests.
+- **Purpose:** Who might attack, what must never break, and what we do not defend against. A place to start, not a limit.
 - **Aegis has its own model:** [section 8 of its specification](../aegis/phone-verifier.md#8-threat-model-and-claims) and the [eleven promises](../aegis/promises.md). Read both before you review Aegis code. [`aegis/threat-model.md`](../aegis/threat-model.md) belongs to an older design that is on hold.
 - **Precedence:** [`CONSTITUTION.md`](../CONSTITUTION.md), [`ARCHITECTURE.md`](../ARCHITECTURE.md) and the specifications win over this page.
-- **How it stays current:** [section 8](#8-keeping-this-page-current).
 
 ---
 
@@ -21,7 +20,7 @@
 | `crates/node-cli`, `crates/devnet` | `pqr-node` and a local test network | Covered: §4 (P1, P2, P3, P8) |
 | `crates/node-rpc` | Interface for programs on the same computer | Covered: §4 (P3, P4, P9) |
 | `crates/wallet`, `crates/wallet-online` | Offline signer, and a wallet that asks a node and signs too | Covered: §4 (P3, P4, P5, P7, P9, P10) |
-| `crates/mining-pool` | Pool, its log, audit and test miner | Covered: §4 (P3, P6) |
+| `crates/mining-pool` | Pool, its log and audit, local and remote miners | Covered: §4 (P2, P3, P6, P11) |
 | `crates/aegis-check`, `crates/aegis-chain`, `crates/aegis-qr`, `crates/aegis-report`, `crates/aegis-trezor`, `crates/aegis-jni`, `crates/aegis-cli`, `aegis/android` | The Aegis app and command line | Covered: the Aegis model linked at the top |
 | `tools/claim-check` | Tells people and AI agents what backs a claim. A changed copy can give false answers | Covered: §4 (A6, P7) |
 | `tools/genesis-beacon` | Values of the first block | Covered: §4 (P8) |
@@ -37,7 +36,7 @@
 ### Critical Assets
 
 1. **The money supply:** at most 21 million coins on schedule, and no spend that creates value.
-2. **Hash-only cryptography**, with one encoding for each object and a separate domain for each use of a hash.
+2. **Hash-only cryptography**, with one encoding per object and a separate domain per use of a hash.
 3. **One answer for every node,** in debug and release builds and on every platform, with bounded work.
 4. **The checks themselves:** the gates `G0` to `G3`, the credit ledger and workflow tokens.
 5. **Keys and payments:** a wallet's seed, and a signer that signs only what its owner saw.
@@ -53,11 +52,11 @@ Every caller, block, transaction, proof and signature is hostile: any length, tr
 
 ### Programs people run
 
-Hostile too: every byte and address from a peer; requests to the node's or the pool's local interface; signing requests, wallet and scan files, typed addresses and a node's answers; miners' shares and a pool's log and jobs; launch values; and a node's own files after a crash or a full disk.
+Hostile too: every byte and address from a peer; requests to the node's or the pool's local interface; signing requests, wallet and scan files, typed addresses and a node's answers; every message between a pool and its miners, and a pool's log; launch values; and a node's own files after a crash or a full disk.
 
 ### Public Fork PRs & Supply Chain (`.github/workflows/`, `scripts/`, `Cargo.toml`, `lean/*/lakefile.*`)
 
-Everything in a pull request from a fork is hostile: code, title, comments, branch name, dependencies and build scripts. CI runs that code, its workflow and scripts included. Read-only credentials limit the damage, but its verdict cannot be trusted.
+Everything in a fork's pull request is hostile: code, text, branch name, dependencies and build scripts. CI runs that code, its workflow included. Read-only credentials limit the damage, but its verdict cannot be trusted.
 
 ---
 
@@ -71,7 +70,7 @@ Everything in a pull request from a fork is hostile: code, title, comments, bran
 
 ### Boundary 2: Prototype vs. Admitted Consensus Code
 
-[`ARCHITECTURE.md`](../ARCHITECTURE.md#consensus-admission-rule) §8 says how a rule is admitted to consensus. **None is admitted today:** the list in [`consensus-registry.yaml`](../lean/consensus-registry.yaml) is empty. So all rule code is a prototype, and no public network may use it yet. Consensus code must never call `merkle::verify_merkle_proof` or `merkle::test_mix_hash`, which use a toy hash for test vectors.
+[`ARCHITECTURE.md`](../ARCHITECTURE.md#consensus-admission-rule) §8 says how a rule is admitted to consensus. [`consensus-registry.yaml`](../lean/consensus-registry.yaml) lists the admitted ones. All other rule code is a prototype, which no public network may use. Consensus code must never call `merkle::verify_merkle_proof` or `merkle::test_mix_hash`, which use a toy hash for test vectors.
 
 ### Boundary 3: Proofs, Locked Files and Pull Requests
 
@@ -97,29 +96,30 @@ Everything in a pull request from a fork is hostile: code, title, comments, bran
 
 | ID | Attacker | What must hold | Known limits today |
 | --- | --- | --- | --- |
-| **P1** | **Hostile peers,** with many addresses and perhaps some hashrate. They hide the chain from a node, use up its memory, disk, processor or bandwidth, or send damaged copies of good blocks | No peer can make a block valid or invalid. Repeated or slow messages use up a limit of the peer that sends them, not only of each message. A damaged copy never blocks the good one. A node looks for blocks that its peers hide ([`p2p-wire.md`](./p2p-wire.md) §§8, 10, 11) | Peers that hold each block back for less than about 2 minutes are not noticed. If every seed is hostile, only warnings are left. Unrequested data and addresses have a limit for each peer address but none for the whole node, and the total for memory (G22) is not checked yet. Until a release sets `MIN_CHAIN_WORK`, hostile peers can make a new node store about a million false headers (OPEN-3) |
-| **P2** | **Someone on the network path,** who reads, delays, blocks or changes traffic, or pretends to be any peer or seed | Validity never depends on who sent the data | The first testnet uses plain TCP without authentication. Encryption and authenticated seeds for Mainnet are undecided (OPEN-1, OPEN-11) |
+| **P1** | **Hostile peers,** with many addresses and perhaps some hashrate. They hide the chain from a node, use up its memory, disk, processor or bandwidth, or send damaged copies of good blocks | No peer can make a block valid or invalid. Repeated or slow messages use up a limit of the peer that sends them, not only of each message. A damaged copy never blocks the good one. A node looks for blocks that its peers hide ([`p2p-wire.md`](./p2p-wire.md) §§8, 10, 11) | Peers that hold each block back for less than about 2 minutes are not noticed. If every seed is hostile, only warnings are left. Unrequested data and addresses are limited for each peer address but not for the whole node, and total memory (G22) is not checked yet. Until a release sets `MIN_CHAIN_WORK`, hostile peers can make a new node store about a million false headers (OPEN-3) |
+| **P2** | **Someone on the network path,** who reads, delays, blocks or changes traffic, or pretends to be any peer or seed | Validity never depends on who sent the data. A pool signs its jobs for remote miners, so nobody on the way can redirect their pay ([`mining-pool-remote.md`](./mining-pool-remote.md) §3) | The first testnet uses plain TCP without authentication. Encryption and authenticated seeds for Mainnet are undecided (OPEN-1, OPEN-11). The line to a pool is not encrypted either, and whoever controls it can cut it or make an honest pool look bad |
 | **P3** | **Another program or user on the same computer,** or a web page in its browser | The interface listens on this computer only and refuses requests from web pages. No method reveals a key or spends a coin ([`node-rpc.md`](./node-rpc.md) §1) | There is no password. Any local program can call it, or answer in its place while the node is off |
 | **P4** | **A lying node or a false signing request** that tries to change who is paid or how much, or to hide the fee | The signer trusts nothing in the request. It works out change and fee itself, shows every payment and refuses another network. A false input amount makes the signature invalid ([`wallet-format.md`](./wallet-format.md) §4) | The wallet believes its node about balances and about which payments arrived, so a payee who controls the node can get an owner to pay twice (§7 there) |
-| **P5** | **A thief of the wallet file or the seed** | The seed never leaves the wallet's own commands and file, and the offline signer `pqr-wallet` contains no network code | `pqr-wallet-online` talks to the node and signs with the same seed, so a flaw in how it reads the node's answers can reach the seed. The file is not encrypted, because test coins have no value. Mainnet wallets need encryption |
-| **P6** | **A dishonest pool operator, or a dishonest miner in a pool** | The pool never holds a coin. The log and its audit show false payments for the work in it ([`mining-pool.md`](./mining-pool.md) §§1, 7) | The log cannot show work that the operator refused, and a miner that starts its program often for short runs can miss many refusals. A miner without a node has to trust the operator. No program shows that miners are given different logs. A miner can throw away the blocks it finds (§8 there) |
-| **P7** | **Someone who changes a dependency, a compiler or a release** | Pinned dependencies and licences (`G0`). Anyone can rebuild a release and get the same bytes ([`reproducible-builds.md`](./reproducible-builds.md)) | No node or wallet release exists. CI compares builds of `pqr-wallet` and the Aegis APK, but not yet of `pqr-node` or `pqr-wallet-online` |
-| **P8** | **Someone who gives a node false launch values,** to start it on another chain | The node derives the first block itself and stops if its ID is not the expected one, which finds a mistake in the launch file | It does not find a false file, because the expected ID is in the same file. Until a release carries the ID, people have to compare it with each other. The node also does not check the Bitcoin and drand values. That takes [`launch.py`](../tools/genesis-beacon/LAUNCH.md) and several independent sources |
+| **P5** | **A thief of the wallet file or the seed** | The seed never leaves the wallet's own commands and file, and the offline signer `pqr-wallet` contains no network code | `pqr-wallet-online` talks to the node and signs with the same seed, so a flaw in reading the node's answers can reach the seed. The file is not encrypted, because test coins have no value. Mainnet wallets need encryption |
+| **P6** | **A dishonest pool operator, or a dishonest miner in a pool** | The pool never holds a coin. The log and its audit show false payments for the work in it ([`mining-pool.md`](./mining-pool.md) §§1, 7) | The log cannot show work that the operator refused, and a miner that starts its program often for short runs can miss many refusals. A miner without a node has to trust the operator. No program compares the logs that different miners get. A miner can throw away the blocks it finds (§8 there) |
+| **P7** | **Someone who changes a dependency, a compiler or a release** | Dependencies are pinned (`G0`), and anyone can rebuild a release to the same bytes ([`reproducible-builds.md`](./reproducible-builds.md)) | No node or wallet release exists. CI compares builds of `pqr-wallet` and the Aegis APK, but not yet of `pqr-node` or `pqr-wallet-online` |
+| **P8** | **Someone who gives a node false launch values,** to start it on another chain | The node derives the first block itself and stops if its ID is not the expected one, which finds a mistake in the launch file | It does not find a false file, because the expected ID is in the same file. Until a release carries the ID, people have to compare it with each other. The node does not check the Bitcoin and drand values: that takes [`launch.py`](../tools/genesis-beacon/LAUNCH.md) and several independent sources |
 | **P9** | **A payer who takes a payment back,** by replacing it while it waits or by a reorganization | No program calls a payment final before it is in a block | Every waiting payment can be replaced ([`mempool.md`](./mempool.md) §4). A shop has to decide how many blocks to wait for. The node shows the work above a payment and gives no advice |
 | **P10** | **Someone who links payments to a person** or an internet address | Peers hear of a payment after random delays, and the order of announcements does not show who made it (OPEN-9) | All payments are public on the chain. Nobody has measured how well the delays hide the payer from someone connected to many nodes. An observer of the plain connection (P2) sees which node sends what, and Tor is undecided (OPEN-10) |
+| **P11** | **A stranger who connects to a pool,** to push out its miners or use up the computer | Connections, time, message sizes and traffic have limits. Miners who work keep their places ([`mining-pool-remote.md`](./mining-pool-remote.md) §§3, 4) | A large flood can fill the pool's line or keep new miners out, and after a restart all are new (§5 there). Not yet tried over the internet |
 
 ### Named threat: one farm gets the first chips (exclusive first-batch chip capture)
 
-**What happens.** One operator privately designs the first dedicated chips for our `pow_hash`, or buys the whole first batch. With most of the hashrate, it can collect most of the new coins, and censor or reorganise the chain. Unlike a renter (A1), it can do so for months.
+**What happens.** One operator privately designs the first dedicated chips for our `pow_hash`, or buys the whole first batch, and leads for months. With most of the hashrate, it can collect most of the new coins, and censor or reorganise the chain.
 
 **Why it is plausible.**
 
-- With the current inputs of [`a1_rental.rs`](../crates/adversary-sim/src/a1_rental.rs), a dedicated chip does about 315 times the hashes per watt of an RTX 4090 GPU and about 56 times those of a tuned FPGA miner `[estimate]`. None of these rates is measured on our proof of work yet (#95). An operator with `M` times the hashrate of all other miners finds about `M / (M + 1)` of the blocks if it mines honestly `[computed]`. Once `M > 1` it can ignore rival blocks and take all of them.
-- Chip design can start as soon as the public rule is final.
+- With the current inputs of [`a1_rental.rs`](../crates/adversary-sim/src/a1_rental.rs), a dedicated chip does about 315 times the hashes per watt of an RTX 4090 GPU and about 56 times those of a tuned FPGA miner `[estimate]`. None of this is measured on our proof of work yet (#95). With more hashrate than all others together, an operator can ignore rival blocks and take all of them.
+- Chip design can start once the rule is final.
 
-**What limits it.** Mainly open chip, FPGA and GPU designs before launch (#95), which help a second supplier but give nobody a place in a foundry's queue. The `BLAKE3` step keeps out chips for plain SHA3-256 coins, not chips for ours.
+**What limits it.** Mainly open chip, FPGA and GPU designs before launch (#95). They help a second supplier, but give nobody a place in a foundry's queue. `BLAKE3` keeps out chips for plain SHA3-256 coins, not chips for ours.
 
-**What remains.** Consensus cannot prevent this or reliably detect it, because an operator can use many addresses. How many coins are exposed depends on how long the lead lasts and on the emission schedule (#126).
+**What remains.** Consensus cannot prevent this or reliably detect it, because an operator can use many addresses. The coins exposed depend on the length of the lead and the emission schedule (#126).
 
 ---
 
@@ -134,8 +134,8 @@ These add to the lists in [`REVIEW.md`](../REVIEW.md) §4.
 
 ### Node network, wallet and pool
 
-- **Limits** on one item but not on the total, or a shared limit that hostile peers use up so that honest ones wait.
-- **Lasting damage from one bad message:** a good block or transaction that is refused later because a damaged copy came first.
+- **Limits** on one item but not on the total, or a shared limit that hostile peers use up.
+- **Lasting damage:** a good block or transaction refused later because a damaged copy came first.
 - **Crashes and full disks:** a half-finished write after which a node accepts a wrong chain, or a wallet forgets a payment.
 
 ### `.github/workflows/` and `scripts/`

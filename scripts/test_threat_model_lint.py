@@ -69,7 +69,7 @@ class ThreatModelLintTests(unittest.TestCase):
         for status in (
             "", "-", "Covered", "Covered:", "Out of scope:", "Out of scope", "Not Covered: A1",
             "Covered: x", "Covered: section 4", "Out of scope: -", "Out of scope: no reason", "Out of scope: a - b",
-            "Covered: the Aegis model",
+            "Covered: the Aegis model", "run by hand only",
             "Out of scope: <!-- why is that so -->",
         ):
             with self.subTest(status):
@@ -95,6 +95,10 @@ class ThreatModelLintTests(unittest.TestCase):
                 self.assertEqual(self.lint(HEADER + ROWS.replace("Out of scope: run by hand", status)), [])
         row = "| `aegis/app` | The app | Covered: the Aegis model |\n"
         self.assertEqual(self.lint(HEADER + ROWS + row, "aegis/app/x"), [])
+
+    def test_the_aegis_model_does_not_cover_other_code_in_the_same_row(self) -> None:
+        row = "| `aegis/app`, `crates/new` | Two | Covered: the Aegis model |\n"
+        self.assert_one(self.lint(HEADER + ROWS + row, "aegis/app/x", "crates/new/x"), "The last cell must say")
 
     def test_an_unfinished_row_fails(self) -> None:
         for old, new in (

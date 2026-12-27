@@ -57,6 +57,9 @@ pub fn copy_log(pool: SocketAddr, most: usize, within: Duration) -> Result<Strin
     }
 }
 
+/// The only fault that somebody can cause who holds back the end of a log.
+pub const MISSING: &str = "it is missing in the log";
+
 /// What an audit found. The pool kept its promises if `faults` is empty.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -295,7 +298,7 @@ pub fn audit(
                 continue;
             }
             if ledger.job_of(&pow_context(&sha3, &block.header)).is_some() {
-                let fault = format!("block {height}: it is missing in the log");
+                let fault = format!("block {height}: {MISSING}");
                 report.faults.push(fault);
             } else if block.log.as_ref() == ledger.id() {
                 report.not_in_log.push(height);

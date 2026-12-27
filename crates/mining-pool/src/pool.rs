@@ -1,10 +1,12 @@
-//! The pool between its miners and its node. It has no key and no address of its own.
+//! The pool between its miners and its node. It has no address of its own. Its key signs jobs and can
+//! move no coins.
 
 use crate::book::{split, Rules};
 use crate::job::{coinbase_weight, with_payments, Work};
 use crate::journal::Journal;
 use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
 use crate::share::{miner_id, Tail};
+use crate::sign::PoolKey;
 use core_types::codec::{block_id, pow_context, Block, Wire};
 use core_types::Hash32;
 use node::rules::sha3;
@@ -14,14 +16,18 @@ use node_rpc::jsonrpc::{result, Params, RpcError, Service};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use serde_json::value::RawValue;
+use std::collections::btree_map::Entry as Slot;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The name of the log in the pool's directory.
 pub const LOG_NAME: &str = "pool-log.jsonl";
+
+/// Miners that the pool remembers on one tip before their first share.
+const MOST_ASKED: usize = 100_000;
 
 /// A block this deep below the last job is taken to stay as it is until the pool starts again.
 const SETTLED_DEPTH: u64 = 100;
@@ -78,6 +84,9 @@ pub struct Pool {
     state: Mutex<State>,
     /// Held while a job is made, so that only one is made at a time.
     making: Mutex<()>,
+    /// Held from the look at the node's tip until the node has the pool's choice between two blocks.
+    /// Otherwise two blocks that are found at once could both be the choice.
+    choosing: Mutex<()>,
 }
 
 struct Live {
@@ -97,10 +106,15 @@ struct State {
     compared: BTreeSet<(u64, Hash32)>,
     /// Found blocks that the node has not answered for.
     unsent: Vec<Vec<u8>>,
+    /// The last found block that became the node's tip, with its ID and height.
+    own: Option<(Arc<[u8]>, Hash32, u64)>,
     /// The number of lines after the last job, and the template that it was made from.
     latest: Option<(usize, Vec<u8>)>,
     /// Who asked for work on this tip, by the start of their nonces.
     asked: BTreeMap<[u8; 16], Hash32>,
+    /// The same for connections from other computers, which say it only once, and how many of them there
+    /// are for each payee.
+    near: BTreeMap<[u8; 16], (Hash32, usize)>,
     /// Shares that were found in the chain as blocks. Their miners can still send them.
     adopted: BTreeSet<(u32, Hash32)>,
     /// Who asked for work first, also before a new start. Paid while there are no shares.
@@ -119,6 +133,7 @@ struct Template {
 
 #[derive(Deserialize)]
 struct ChainInfo {
+    height: u64,
     tip: Hex<Hash32>,
 }
 
@@ -132,6 +147,13 @@ struct ChainSpec {
 struct BlockAt {
     id: Hex<Hash32>,
     block: Hex<Vec<u8>>,
+}
+
+/// The block that a job follows, and which of the pool's jobs it was, if any.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ParentBlock {
+    pub block: Hex<Vec<u8>>,
+    pub job: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -158,20 +180,20 @@ pub struct PoolInfo {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NoParams {}
+pub(crate) struct NoParams {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct PayeeParams {
-    locking_digest: Hex<Hash32>,
+pub(crate) struct PayeeParams {
+    pub locking_digest: Hex<Hash32>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ShareParams {
-    job: u32,
-    locking_digest: Hex<Hash32>,
-    nonce: Hex<Hash32>,
+pub(crate) struct ShareParams {
+    pub job: u32,
+    pub locking_digest: Hex<Hash32>,
+    pub nonce: Hex<Hash32>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -193,8 +215,8 @@ pub struct AccountInfo {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LogParams {
-    from: u64,
+pub(crate) struct LogParams {
+    pub from: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -206,8 +228,8 @@ pub struct LogPage {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct JobParams {
-    job: u32,
+pub(crate) struct JobParams {
+    pub job: u32,
 }
 
 /// A block for a new job.
@@ -221,10 +243,43 @@ struct Planned {
 }
 
 impl State {
-    fn record(&mut self, entry: &Entry) -> Result<(), PoolError> {
+    fn new(ledger: Ledger, journal: Journal) -> State {
+        let first = ledger.miners().first().copied();
+        State {
+            ledger,
+            journal,
+            live: BTreeMap::new(),
+            parent: [0; 32],
+            active: Vec::new(),
+            compared: BTreeSet::new(),
+            unsent: Vec::new(),
+            own: None,
+            latest: None,
+            asked: BTreeMap::new(),
+            near: BTreeMap::new(),
+            adopted: BTreeSet::new(),
+            first,
+            broken: false,
+        }
+    }
+
+    /// Whose nonces these are, in case that a block comes before its share. Anybody can ask, so there is
+    /// a limit. Those beyond it are paid all the same, because the block pays what its job says.
+    fn remember(&mut self, payee: &Hash32) {
+        if self.asked.len() < MOST_ASKED {
+            self.asked.insert(miner_id(payee), *payee);
+        }
+    }
+
+    fn usable(&self) -> Result<(), PoolError> {
         if self.broken {
             return Err(PoolError::Other("the pool failed and must be restarted"));
         }
+        Ok(())
+    }
+
+    fn record(&mut self, entry: &Entry) -> Result<(), PoolError> {
+        self.usable()?;
         let applied = self.ledger.apply(entry);
         applied.map_err(|_| PoolError::Other("the pool made an entry that it refuses"))?;
         let written = self.journal.append(entry);
@@ -233,6 +288,8 @@ impl State {
     }
 
     fn sync(&mut self) -> Result<(), PoolError> {
+        // After a failed sync, the next one can succeed although the lines are lost.
+        self.usable()?;
         let synced = self.journal.sync();
         self.broken |= synced.is_err();
         Ok(synced?)
@@ -334,35 +391,24 @@ impl Pool {
         std::fs::create_dir_all(directory)?;
         let journal = Journal::open(&directory.join(LOG_NAME), &mut ledger)?;
         let new = journal.length() == 0;
-        let first = ledger.miners().first().copied();
         let pool = Pool {
             node,
             network: spec.network,
             genesis_id: spec.genesis_id.0,
-            state: Mutex::new(State {
-                ledger,
-                journal,
-                live: BTreeMap::new(),
-                parent: [0; 32],
-                active: Vec::new(),
-                compared: BTreeSet::new(),
-                unsent: Vec::new(),
-                latest: None,
-                asked: BTreeMap::new(),
-                adopted: BTreeSet::new(),
-                first,
-                broken: false,
-            }),
+            state: Mutex::new(State::new(ledger, journal)),
             making: Mutex::new(()),
+            choosing: Mutex::new(()),
         };
         if new {
             let mut random = Hex([0; 16]);
             getrandom::fill(&mut random.0)
                 .map_err(|_| PoolError::Other("there are no random bytes"))?;
+            let key = PoolKey::open(directory)?.public();
             pool.state()?.record(&Entry::Pool {
                 genesis_id: spec.genesis_id,
                 rules,
                 random,
+                key: Some(Hex(key)),
             })?;
         }
         Ok(pool)
@@ -386,6 +432,7 @@ impl Pool {
         let failed = |_| PoolError::Other("the pool failed and must be restarted");
         let _making = self.making.lock().map_err(failed)?;
         self.send_blocks()?;
+        self.keep_own()?;
         let mut payees = self.state()?.ledger.rules.usual_payees;
         // Another try is needed when a block arrives in between, or when there are more payees. Their
         // number only rises, up to the limit of the rules, so those tries end by themselves.
@@ -510,8 +557,7 @@ impl Pool {
                 .collect()
         };
         for height in heights.into_iter().rev() {
-            let params = json!({ "height": height });
-            let Some(at) = call::<Option<BlockAt>>(self.node, "getblock", params)? else {
+            let Some(at) = self.block_at(height)? else {
                 continue;
             };
             if self.state()?.compared.contains(&(height, at.id.0)) {
@@ -528,7 +574,8 @@ impl Pool {
             if let Some(job) = state.ledger.job_of(&context).filter(|_| !known) {
                 let nonce = block.header.nonce;
                 let tail: Tail = std::array::from_fn(|i| nonce[16 + i]);
-                let payee = state.asked.get(&nonce[..16]).copied().or_else(|| {
+                let near = state.near.get(&nonce[..16]).map(|(payee, _)| payee);
+                let payee = state.asked.get(&nonce[..16]).or(near).copied().or_else(|| {
                     // After a new start, nobody has asked yet.
                     let mut miners = state.ledger.miners().iter();
                     miners.find(|payee| miner_id(payee) == nonce[..16]).copied()
@@ -583,14 +630,78 @@ impl Pool {
     }
 
     /// Sends one of the unsent blocks. Returns the node's answer.
+    ///
+    /// If somebody else's block came first at the same height, the pool works on its own one all the
+    /// same. If both are the pool's, it stays with the first.
     fn send_block(&self, block: &[u8]) -> Result<String, PoolError> {
+        let _choosing = self.choose()?;
         let params = json!({ "block": Hex(block) });
-        let submitted: Submitted = call(self.node, "submitblock", params)?;
+        let mut submitted: Submitted = call(self.node, "submitblock", params)?;
+        if submitted.status == "side_branch" && !self.own_tip()? {
+            let params = json!({ "block": Hex(block), "prefer": true });
+            submitted = call(self.node, "submitblock", params)?;
+        }
         self.state()?.unsent.retain(|unsent| unsent != block);
         if submitted.status != "active" {
             eprintln!("A found block is {}.", submitted.status);
+            return Ok(submitted.status);
+        }
+        // Without this the block counts all the same.
+        let info: Result<ChainInfo, _> = call(self.node, "getchaininfo", json!({}));
+        let own = Block::decode(block).map(|block| block_id(&sha3, &block.header));
+        if let Some(info) = info.ok().filter(|info| own == Ok(info.tip.0)) {
+            self.state()?.own = Some((block.into(), info.tip.0, info.height));
         }
         Ok(submitted.status)
+    }
+
+    fn choose(&self) -> Result<MutexGuard<'_, ()>, PoolError> {
+        let failed = |_| PoolError::Other("the pool failed and must be restarted");
+        self.choosing.lock().map_err(failed)
+    }
+
+    /// Makes the node take the pool's last block again. After a restart, a node goes back to the one of
+    /// two tied blocks that it stored first.
+    ///
+    /// Only once for each block. Two pools on one node would otherwise take it from each other until the
+    /// next block.
+    fn keep_own(&self) -> Result<(), PoolError> {
+        let _choosing = self.choose()?;
+        let Some((block, id, height)) = self.state()?.own.clone() else {
+            return Ok(());
+        };
+        let info: ChainInfo = call(self.node, "getchaininfo", json!({}))?;
+        if info.tip.0 == id || info.height < height {
+            return Ok(());
+        }
+        if info.height == height && !self.own_tip()? {
+            let params = json!({ "block": Hex(&block[..]), "prefer": true });
+            let _: Submitted = call(self.node, "submitblock", params)?;
+        }
+        self.state()?.own = None;
+        Ok(())
+    }
+
+    /// Whether the last block of the node's chain is one of the pool's jobs.
+    fn own_tip(&self) -> Result<bool, PoolError> {
+        let info: ChainInfo = call(self.node, "getchaininfo", json!({}))?;
+        let at = self.block_at(info.height)?;
+        Ok(at
+            .map(|at| self.job_of(&at))
+            .transpose()?
+            .flatten()
+            .is_some())
+    }
+
+    fn job_of(&self, at: &BlockAt) -> Result<Option<u32>, PoolError> {
+        let block = Block::decode(&at.block.0);
+        let block = block.map_err(|_| PoolError::Other("the node's block does not decode"))?;
+        let context = pow_context(&sha3, &block.header);
+        Ok(self.state()?.ledger.job_of(&context))
+    }
+
+    fn block_at(&self, height: u64) -> Result<Option<BlockAt>, PoolError> {
+        Ok(call(self.node, "getblock", json!({ "height": height }))?)
     }
 
     pub fn info(&self) -> Result<PoolInfo, PoolError> {
@@ -604,6 +715,70 @@ impl Pool {
             blocks_found: state.ledger.book().found().len(),
             log_length: state.journal.length(),
         })
+    }
+
+    pub fn network(&self) -> &str {
+        &self.network
+    }
+
+    /// The name of the log, and the key in its first line.
+    pub(crate) fn name(&self) -> Result<(Hash32, Option<Hash32>), PoolError> {
+        let state = self.state()?;
+        let log = state.ledger.id();
+        let log = log.ok_or(PoolError::Other("the log has no first line"))?;
+        Ok((*log, state.ledger.key().copied()))
+    }
+
+    /// Without its end.
+    pub(crate) fn first_line(&self) -> Result<String, PoolError> {
+        let text = self.state()?.journal.read(0, 4_096)?;
+        Ok(text.lines().next().unwrap_or_default().to_owned())
+    }
+
+    /// The latest job if it is another one than `last`, without a look at the node. It is safe on the
+    /// disk, because a pool that forgot a signed job would sign another one with its number.
+    pub(crate) fn newer(&self, last: Option<u32>) -> Result<Option<(Block, Work)>, PoolError> {
+        let mut state = self.state()?;
+        let newest = state.live.last_key_value();
+        let newest = newest.filter(|(job, _)| last != Some(**job));
+        let newest = newest.map(|(_, live)| (live.block.clone(), live.work.clone()));
+        if newest.is_some() {
+            state.sync()?;
+        }
+        Ok(newest)
+    }
+
+    pub(crate) fn latest_number(&self) -> Result<Option<u32>, PoolError> {
+        Ok(self.state()?.live.last_key_value().map(|(job, _)| *job))
+    }
+
+    /// Somebody on another computer will work for this payee until [`Pool::leave`]. Only the first one
+    /// costs more than a look into memory.
+    pub(crate) fn expect(&self, payee: &Hash32) -> Result<(), PoolError> {
+        let start = {
+            let mut state = self.state()?;
+            state.first.get_or_insert(*payee);
+            let near = state.near.entry(miner_id(payee));
+            near.or_insert((*payee, 0)).1 += 1;
+            state.live.is_empty()
+        };
+        if start {
+            self.refresh()?;
+        }
+        Ok(())
+    }
+
+    /// The connection has ended. Its last block may still come, so the payee is known until the next tip.
+    pub(crate) fn leave(&self, payee: &Hash32) -> Result<(), PoolError> {
+        let mut state = self.state()?;
+        if let Slot::Occupied(mut near) = state.near.entry(miner_id(payee)) {
+            near.get_mut().1 -= 1;
+            if near.get().1 == 0 {
+                near.remove();
+                state.remember(payee);
+            }
+        }
+        Ok(())
     }
 
     /// The latest job, on the node's tip if possible. A miner does not work on another one.
@@ -623,14 +798,20 @@ impl Pool {
             let _ = self.refresh();
         }
         let mut state = self.state()?;
-        state.asked.insert(miner_id(payee), *payee);
+        state.remember(payee);
         let latest = state.live.last_key_value();
         let latest = latest.ok_or(PoolError::Other("there is no job yet"))?;
         Ok(latest.1.work.clone())
     }
 
-    fn submit(&self, share: &ShareParams) -> Result<Accepted, RpcError> {
-        let (payee, nonce) = (&share.locking_digest.0, &share.nonce.0);
+    /// Counts a share. Also says whether it is new: one that is in the log already is no error, because
+    /// a miner whose connection broke sends it again.
+    pub(crate) fn submit(
+        &self,
+        job: u32,
+        payee: &Hash32,
+        nonce: &Hash32,
+    ) -> Result<(Accepted, bool), RpcError> {
         if nonce[..16] != miner_id(payee) {
             let message = "the nonce belongs to another miner";
             return Err(RpcError::new(SHARE_REFUSED, message));
@@ -638,13 +819,15 @@ impl Pool {
         let tail: Tail = std::array::from_fn(|i| nonce[16 + i]);
         let (shares, block) = {
             let mut state = self.state()?;
-            if state.adopted.remove(&(share.job, *nonce)) {
-                return Ok(Accepted {
+            let known = state.adopted.remove(&(job, *nonce));
+            if known || state.ledger.has_share(job, nonce) {
+                let accepted = Accepted {
                     shares: state.ledger.book().shares(),
-                    block: Some("active".to_owned()),
-                });
+                    block: known.then(|| "active".to_owned()),
+                };
+                return Ok((accepted, known));
             }
-            let block = state.add_share(share.job, payee, &tail)?;
+            let block = state.add_share(job, payee, &tail)?;
             state.unsent.extend(block.clone());
             (state.ledger.book().shares(), block)
         };
@@ -658,7 +841,7 @@ impl Pool {
             // counts either way, and that look tries again if this fails.
             let _ = self.refresh();
         }
-        Ok(Accepted { shares, block })
+        Ok((Accepted { shares, block }, true))
     }
 
     fn account(&self, payee: &Hash32) -> Result<AccountInfo, PoolError> {
@@ -676,11 +859,12 @@ impl Pool {
         })
     }
 
-    fn log(&self, from: u64) -> Result<LogPage, PoolError> {
+    /// About `most` bytes of the log at most.
+    pub(crate) fn log(&self, from: u64, most: u64) -> Result<LogPage, PoolError> {
         let mut state = self.state()?;
         // Readers remember what they saw, so a loss of power must not take it back.
         state.sync()?;
-        let text = state.journal.read(from, LOG_PAGE)?;
+        let text = state.journal.read(from, most)?;
         Ok(LogPage {
             next: from + text.len() as u64,
             text,
@@ -691,6 +875,33 @@ impl Pool {
         let state = self.state()?;
         let live = state.live.get(&job);
         Ok(live.map(|live| Hex(live.block.encode())))
+    }
+
+    /// The ID of the block that a current job follows.
+    pub(crate) fn parent_of(&self, job: u32) -> Result<Option<Hash32>, PoolError> {
+        let state = self.state()?;
+        let live = state.live.get(&job);
+        Ok(live.map(|live| live.block.header.prev_hash))
+    }
+
+    /// The block that a current job follows. A miner's node may have another one at that height.
+    pub(crate) fn parent_block(&self, job: u32) -> Result<Option<ParentBlock>, PoolError> {
+        let (height, parent) = {
+            let state = self.state()?;
+            let Some(live) = state.live.get(&job) else {
+                return Ok(None);
+            };
+            (live.work.height, live.block.header.prev_hash)
+        };
+        let at = self.block_at(height.saturating_sub(1))?;
+        let Some(at) = at.filter(|at| at.id.0 == parent) else {
+            return Ok(None);
+        };
+        let job = self.job_of(&at)?;
+        Ok(Some(ParentBlock {
+            block: at.block,
+            job,
+        }))
     }
 }
 
@@ -715,23 +926,78 @@ impl Service for Pool {
                 let params: PayeeParams = params.read()?;
                 result(&self.work(&params.locking_digest.0)?)
             }
-            "submitshare" => result(&self.submit(&params.read()?)?),
+            "submitshare" => {
+                let share: ShareParams = params.read()?;
+                let (job, payee) = (share.job, &share.locking_digest.0);
+                result(&self.submit(job, payee, &share.nonce.0)?.0)
+            }
             "getaccount" => {
                 let params: PayeeParams = params.read()?;
                 result(&self.account(&params.locking_digest.0)?)
             }
             "getlog" => {
                 let params: LogParams = params.read()?;
-                result(&self.log(params.from)?)
+                result(&self.log(params.from, LOG_PAGE)?)
             }
             "getworkblock" => {
                 let params: JobParams = params.read()?;
                 result(&self.block(params.job)?)
+            }
+            "getparentblock" => {
+                let params: JobParams = params.read()?;
+                result(&self.parent_block(params.job)?)
             }
             _ => Err(RpcError::new(
                 RpcError::UNKNOWN_METHOD,
                 "there is no such method",
             )),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Who reads the log remembers it, so every line in an answer is on the disk.
+    #[test]
+    fn readers_see_only_what_is_on_the_disk() {
+        let name = format!("mining-pool-readers-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_file(&path);
+        let mut ledger = Ledger::new(&[7; 32], Rules::DEFAULT);
+        let journal = Journal::open(&path, &mut ledger).unwrap();
+        let pool = Pool {
+            node: ([127, 0, 0, 1], 1).into(),
+            network: String::new(),
+            genesis_id: [7; 32],
+            state: Mutex::new(State::new(ledger, journal)),
+            making: Mutex::new(()),
+            choosing: Mutex::new(()),
+        };
+        let first = Entry::Pool {
+            genesis_id: Hex([7; 32]),
+            rules: Rules::DEFAULT,
+            random: Hex([0; 16]),
+            key: None,
+        };
+        pool.state().unwrap().record(&first).unwrap();
+        assert!(!pool.state().unwrap().journal.synced());
+        assert_eq!(pool.log(0, LOG_PAGE).unwrap().text.lines().count(), 1);
+        assert!(pool.state().unwrap().journal.synced());
+
+        // A disk that failed once is not trusted again.
+        let mut state = pool.state().unwrap();
+        state.record(&Entry::Miner(Hex([1; 32]))).unwrap();
+        state.journal.fail_once = true;
+        drop(state);
+        assert!(matches!(pool.log(0, LOG_PAGE), Err(PoolError::Log(_))));
+        assert!(!pool.state().unwrap().journal.synced());
+        assert!(matches!(pool.log(0, LOG_PAGE), Err(PoolError::Other(_))));
+        let mut state = pool.state().unwrap();
+        assert!(state.record(&Entry::Miner(Hex([2; 32]))).is_err());
+        drop(state);
+        drop(pool);
+        std::fs::remove_file(&path).unwrap();
     }
 }
