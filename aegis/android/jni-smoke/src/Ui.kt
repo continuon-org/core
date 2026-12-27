@@ -16,6 +16,7 @@ class Ui {
         const val AMBER = 2
         fun time(unix: Long) = "at $unix"
         fun sats(v: Long) = satsText(v)
+        fun sats(v: String) = satsText(v)
     }
 }
 

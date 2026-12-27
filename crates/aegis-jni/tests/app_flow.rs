@@ -4157,6 +4157,47 @@ fn the_app_is_told_when_to_sync() {
     }
 }
 
+/// F-11: hours that wrapped to 25 hours, to a negative time and to 24 hours.
+#[test]
+fn a_cooling_off_period_is_read_as_typed_or_refused() {
+    use aegis_jni::app::read_hours;
+    for (typed, seconds) in [("24", 86_400), (" 168 ", 604_800), ("0030", 108_000), ("87600", 315_360_000)] {
+        assert_eq!(read_hours(typed, NOW), Ok(seconds), "{typed}");
+    }
+    let long = "This cooling-off period is too long.";
+    let short = "The cooling-off period must be at least 24 hours.";
+    let words = "Enter the cooling-off period in whole hours, at least 24.";
+    for (typed, why) in [
+        ("5124095576030456", long),
+        ("2562047788015216", long),
+        ("2562047788015215", long),
+        ("99999999999999999999", long),
+        ("23", short),
+        ("0", short),
+        ("", words),
+        ("-24", words),
+        ("+24", words),
+        ("24.5", words),
+        ("1e9", words),
+        ("٢٤", words),
+    ] {
+        assert_eq!(read_hours(typed, NOW).unwrap_err(), why, "{typed}");
+    }
+    // To the last second of the year 9999, and one hour further.
+    let last = 253_402_300_799;
+    assert_eq!(read_hours("24", last - DAY), Ok(DAY));
+    assert_eq!(read_hours("25", last - DAY).unwrap_err(), long);
+}
+
+/// F-11: an end that no clock can show was an internal error.
+#[test]
+fn a_wait_without_an_end_is_still_a_wait() {
+    let (mut app, mut m) = enrolled();
+    assert_eq!(app.add_payee(&mut m, "Bob", BOB, Method::Scanned, u64::MAX, NOW, NOW - 3600, UNUSED)["result"], "ok");
+    let s = app.check(&wallet_psbt(BOB_SCRIPT, 50_000, 151).0, &chain(NOW), NOW, None);
+    assert_eq!((&s["decision"], &s["release_time"]), (&json!("WAIT"), &json!(u64::MAX)), "{s}");
+}
+
 /// §4.4: an address that stays on the screen gets its warning when the sync is a
 /// day old, by the later of the two clocks.
 #[test]

@@ -66,7 +66,7 @@ private fun clockSetBack(dir: File) {
     var up = Aegis.uptime() + 1_000
     Aegis.uptime = { up }
     check(Aegis.chainStore().put(synced.toString()) == null, "a snapshot with a recent tip")
-    fun payee(name: String, address: String) = Aegis.addPayee(Aegis.signer(), name, address, "scanned", 86_400)
+    fun payee(name: String, address: String) = Aegis.addPayee(Aegis.signer(), name, address, "scanned", "24")
     fun rule(json: String) = Aegis.setRule(Aegis.signer(), JSONObject(json))
     fun loosens(json: String) = Aegis.loosens(JSONObject(json))
     val older = synced.toString()

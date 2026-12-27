@@ -389,7 +389,8 @@ fn summary_json(s: &Summary, relay_error: Option<String>) -> Value {
         "vsize": s.vsize,
         "fee_rate": s.fee_rate,
         "debit": s.debit,
-        "release_time": s.release_time,
+        // Later than any clock can show, all the same.
+        "release_time": s.release_time.map(|t| u64::try_from(t).unwrap_or(u64::MAX)),
         "relay_error": relay_error,
     })
 }
@@ -1931,7 +1932,7 @@ impl App {
         let n = self.network();
         let extras = self.extras.clone();
         match self.with_store(sink, now.min(mtp), extras, |st, c| st.set(c, setting, Clocks::new(now, mtp))) {
-            Ok(at) => json!({"result": "ok", "effective_at": at}),
+            Ok(at) => json!({"result": "ok", "effective_at": at, "waits": at > now}),
             Err(e) => state_err(e, n),
         }
     }
@@ -2106,6 +2107,27 @@ impl App {
 fn ran_since(began: &Option<(String, u64)>, boot: &str, uptime: u64) -> Option<u64> {
     let (then, at) = began.as_ref()?;
     (!then.is_empty() && then == boot).then(|| uptime.checked_sub(*at))?
+}
+
+/// The last second of the year 9999, after which a phone shows no sensible date.
+const LAST_DATE: u64 = 253_402_300_799;
+
+/// The cooling-off period in seconds from the hours that the owner typed. A
+/// shorter one than a day is refused, not made longer without a word, and so is
+/// one whose end is no date.
+pub fn read_hours(typed: &str, now: u64) -> R<u64> {
+    let typed = typed.trim();
+    if typed.is_empty() || !typed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Enter the cooling-off period in whole hours, at least 24.".into());
+    }
+    // Only too many digits are left to fail.
+    typed
+        .parse::<u64>()
+        .ok()
+        .and_then(|h| h.checked_mul(3600))
+        .filter(|s| now.checked_add(*s).is_some_and(|end| end <= LAST_DATE))
+        .ok_or_else(|| "This cooling-off period is too long.".to_string())
+        .and_then(|s| if s < DAY { Err("The cooling-off period must be at least 24 hours.".into()) } else { Ok(s) })
 }
 
 /// An unsigned decimal with at most `places` decimals, times 10^`places`.

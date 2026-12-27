@@ -29,7 +29,7 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
 
     /** A payee's name can hold a line break, which hides the rest of a notification. */
     F03(6, null, {
-        val r = Aegis.addPayee(Aegis.signer(), "Alice\n", Address.of(ALICE), "typed", DAY)
+        val r = Aegis.addPayee(Aegis.signer(), "Alice\n", Address.of(ALICE), "typed", "24")
         must(6, r.getString("result") != "ok") { "a payee's name holds a line break" }
     }),
 
@@ -111,7 +111,7 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
             // Another one each time: adding the same payee again saves nothing.
             val name = "Payee $kind $n"
             val script = byteArrayOf(0, 20) + sha256(name.toByteArray()).copyOf(20)
-            runCatching { Aegis.addPayee(Aegis.signer(), name, Address.of(script), "typed", DAY) }
+            runCatching { Aegis.addPayee(Aegis.signer(), name, Address.of(script), "typed", "24") }
             if (kind == Fault.KILL) Phone.restart()
             Phone.restart(Disk.pendingNames)
             val added = Payee(Rule(-DAY), Model.PAYEE.associateWith { Rule(Long.MAX_VALUE) }, mapOf(hex(script) to Clock.real))

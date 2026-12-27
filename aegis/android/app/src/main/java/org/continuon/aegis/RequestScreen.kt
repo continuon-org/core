@@ -41,25 +41,25 @@ private fun MainActivity.request(psbt: ByteArray, r: JSONObject): Unit = page {
     text(r.getString("address"), mono = true, bold = true)
     text(
         if (r.isNull("sats")) "The request names no amount. Enter the one you mean to pay."
-        else "The request asks for ${Ui.sats(r.getLong("sats"))}. Check that this is what you mean to pay.",
+        else "The request asks for ${Ui.sats(r.getString("sats"))}. Check that this is what you mean to pay.",
         color = Ui.AMBER,
     )
-    val sats = edit("Amount in sats", if (r.isNull("sats")) "" else r.getLong("sats").toString(), number = true)
+    val sats = edit("Amount in sats", if (r.isNull("sats")) "" else r.getString("sats"), number = true)
     button("Check the payment against this request") {
         val n = sats.text.toString().trim().toLongOrNull()
         if (n == null || n <= 0) return@button toast("Enter a whole, positive amount in sats.")
         // This page and the summary it came from.
         // `shown`, `address` and `asked` are only for [requested]; Rust checks the script.
         val i = JSONObject().put("payee", payee).put("shown", r.getString("shown")).put("sats", n).put("script", r.getString("script")).put("address", r.getString("address"))
-        if (!r.isNull("sats")) i.put("asked", r.getLong("sats"))
+        if (!r.isNull("sats")) i.put("asked", r.get("sats"))
         replace(2) { summary(psbt, i.toString()) }
     }
 }
 
 /** On the summary of a wallet's payment: the request it was checked against. */
 internal fun MainActivity.requested(ui: Ui, psbt: ByteArray, intended: JSONObject): Unit = ui.run {
-    val sats = intended.getLong("sats")
-    val asked = if (intended.has("asked")) intended.getLong("asked") else null
+    val sats = intended.getString("sats")
+    val asked = if (intended.has("asked")) intended.getString("asked") else null
     text("Checked against the request you scanned. It must be paid at this exact address of ${intended.getString("shown")}:", size = 13f)
     text(intended.getString("address"), mono = true, size = 13f)
     if (asked == sats) text("It asks for ${Ui.sats(sats)}.", size = 13f)
