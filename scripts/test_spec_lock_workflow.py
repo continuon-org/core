@@ -22,9 +22,11 @@ LABEL = "spec-lock-approved"
 GH = """#!/usr/bin/env python3
 import os, sys
 if "/statuses/" in " ".join(sys.argv):
+    assert os.environ["GH_TOKEN"] == "app"
     fields = dict(a.split("=", 1) for a in sys.argv if "=" in a and "?" not in a)
     print(sys.argv[2].rsplit("/", 1)[1], fields["state"], file=open(os.environ["STATUSES"], "a"))
 elif "--jq" in sys.argv:
+    assert "APP_TOKEN" not in os.environ
     print(os.environ["QUEUED_LABELS"])
 else:
     print(open(os.environ["PULLS"]).read())
@@ -43,7 +45,7 @@ class SpecLockTests(unittest.TestCase):
         gh.chmod(0o755)
         self.env = {"PATH": f"{self.tmp / 'bin'}:{os.environ['PATH']}", "HOME": str(self.tmp), "RUNNER_TEMP": str(self.tmp),
                     "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REPOSITORY": "o/r", "RUN_URL": "u",
-                    "STATUSES": str(self.tmp / "statuses"), "PULLS": str(self.tmp / "pulls")}
+                    "GH_TOKEN": "job", "APP_TOKEN": "app", "STATUSES": str(self.tmp / "statuses"), "PULLS": str(self.tmp / "pulls")}
         self.origin = self.tmp / "origin"
         self.git(self.tmp, "init", "-q", "-b", "main", str(self.origin))
         self.git(self.origin, "config", "user.name", "t")
@@ -116,7 +118,16 @@ class WorkflowTests(unittest.TestCase):
     def test_it_follows_ci_gates_and_runs_only_main(self) -> None:
         name = re.search(r"(?m)^name: (.+)$", GATES).group(1)
         self.assertIn(f'on:\n  workflow_run:\n    workflows: ["{name}"]\n    types: [requested]\n', TEXT)
-        self.assertEqual(TEXT.count(" uses:"), 1)
+        for line in ("    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'merge_group'\n",
+                     "  group: spec-lock-${{ github.event.workflow_run.head_sha }}\n", "permissions: {}\n",
+                     """-f context="G1: Spec-Lock (main's copy)" """, "pulls?state=open&base=main&",
+                     "          APP_TOKEN: ${{ steps.app.outputs.token }}\n"):
+            self.assertIn(line, TEXT)
+        # The job's own token cannot post the status, and the app's token can do nothing else.
+        self.assertRegex(TEXT, r"    permissions:\n      contents: read\n      pull-requests: read\n      id-token: write( #.*)?\n    steps:")
+        self.assertRegex(TEXT, r"id: app\n        uses: actions/create-github-app-token@[0-9a-f]{40} # v\S+\n        with:\n"
+                               r"          client-id: \S.*\n          permission-statuses: write\n\n")
+        self.assertEqual(TEXT.count(" uses:"), 2)
         self.assertIn("ref: ${{ github.event.repository.default_branch }}", TEXT)
         self.assertNotIn("${{", TEXT.split("        run: |\n", 1)[1])
 
