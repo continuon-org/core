@@ -1,6 +1,6 @@
 # A mining pool that holds nobody's coins
 
-- **Status:** Draft and first working version for the local test network (item T12 of the [testnet work list](./roadmap.md#testnet-work-list), [#95](https://github.com/post-quantum-reserve/core/issues/95)). Pre-launch: no coin exists yet. **Not ready for the public testnet:** section 9 lists what is missing.
+- **Status:** Draft and first working version for the local test network (item T12 of the [testnet work list](./roadmap.md#testnet-work-list), [#95](https://github.com/continuon-org/core/issues/95)). Pre-launch: no coin exists yet. **Not ready for the public testnet:** section 9 lists what is missing.
 - **Scope:** how a pool counts work and pays for it. None of this is a consensus rule, and it needs no change to one. Anybody can run a pool with other rules.
 - **Code:** [`crates/mining-pool`](../crates/mining-pool/src/lib.rs), program `pqr-pool`.
 
@@ -88,7 +88,7 @@ That limits what a pool can carry. If the advances do not take up what the waiti
 ## 5. Who is paid
 
 1. Everybody's claim is its balance plus its part of this reward. All claims add up to the reward.
-2. Claims of at least 100,000 atoms (0.001 PQR) get outputs. Three of four places go to the largest claims, and every fourth to the one that has waited longest. A miner who has left with a small credit is therefore paid too.
+2. Claims of at least 100,000 atoms (0.001 CTN) get outputs. Three of four places go to the largest claims, and every fourth to the one that has waited longest. A miner who has left with a small credit is therefore paid too.
 3. If the chosen claims are less than the reward, the rest is given as advances, in proportion to what each may get. If they are more, each is paid a little less and keeps the difference as credit.
 4. Smaller claims are paid only if too few others are there.
 
@@ -259,7 +259,6 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 **Before the public testnet:**
 
 - **Connections from outside** are a first version with a [page of its own](./mining-pool-remote.md). They have not been used over the internet yet, and they are not encrypted. After a new start, the pool can give a full block to only about 120 miners without a node in time (section 5 there). Bytes instead of hex digits on the line, or a list of who worked lately that survives a new start, would raise that.
-- **Shares that somebody on the way keeps back.** The miner's side notices an accepted share that is not in the log only at the end of a run (section 5 there). It should give out no more jobs when such a share is still missing several jobs later, but must not stop an honest miner whose first copy of a long log takes time.
 - **Honest refusals.** `mine` calls it a fault if the pool refuses a share as too late while the miner's own node still has the same tip, or if the block of a refused share is in the chain later. With a node of its own for each, a block reaches one of them first now and then, and one of two blocks at the same height can win late. A few such refusals must be allowed, and a block that the miner's node has and the pool's node does not have yet is no fault of the audit. The two limits for late shares and for jobs behind the tip are for the local network. With a block every two minutes, both can be much lower. A share for a job that is more than 16 jobs old is refused as well, although the tip is the same. That takes about 80 seconds, which the test miner never needs.
 - **A tie that a miner waits out.** If a miner's node has a block of the pool and the pool's node has somebody else's at the same height, this miner has no work until the next block (section 7). That happens when the pool gets the other block first and then refuses the share for its own as too late. The same happens if somebody copies the pool's tag into a block that is then tied, or if a tie is longer than one block. It is rare with two minutes between blocks, but `mine` counts the time as time without a job on the tip.
 - **One log for all miners.** A miner cannot tell whether others are shown the same log (section 7). The latest digests must stand where all miners see the same, for example with several people who audit the pool.

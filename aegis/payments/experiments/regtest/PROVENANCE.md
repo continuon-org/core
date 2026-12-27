@@ -121,10 +121,10 @@ follows the `f06816b` code described above.
 
 **Status:** Original determination made by @richardmentormatch on
 2026-12-16 in
-[#233](https://github.com/post-quantum-reserve/core/pull/233#issuecomment-7763933848)
+[#233](https://github.com/continuon-org/core/pull/233#issuecomment-7763933848)
 (text below, unchanged). Amendment 1 made by @richardmentormatch on
 2026-12-16 in
-[#237](https://github.com/post-quantum-reserve/core/pull/237#issuecomment-7772974715).
+[#237](https://github.com/continuon-org/core/pull/237#issuecomment-7772974715).
 
 ### Original (signed)
 
@@ -162,7 +162,7 @@ follows the `f06816b` code described above.
 ### Amendment 1 (signed)
 
 Posted by @richardmentormatch on 2026-12-16 in
-[#237](https://github.com/post-quantum-reserve/core/pull/237#issuecomment-7772974715),
+[#237](https://github.com/continuon-org/core/pull/237#issuecomment-7772974715),
 copied word for word:
 
 > As maintainer, I make Amendment 1 to the Constitution §3.1 determination for aegis/payments/experiments/regtest/, as written in PROVENANCE.md at b3e9f39:

@@ -20,7 +20,7 @@ Consider a payment of 30,000 satoshis with a 1,000 satoshi fee. The owner has se
 
 [Try the three cases on paper](trial.md) · [Read the decision rules](#decision-rules) · [Review the proof target](#verification-plan)
 
-> **Research only.** This folder defines an experiment with synthetic data. No Aegis software, custody service, hardware support or checked proof ships here. PQR is pre-launch. No coin exists yet. Aegis requires no new asset, account, hosted service, protocol change or Testnet dependency.
+> **Research only.** This draft defines an experiment with synthetic data. It ships no software, custody service, hardware support or checked proof. The Aegis phone app described at the top of this page is separate, and its code is in [android](android/README.md). Continuon is pre-launch. No coin exists yet. Aegis requires no new asset, account, hosted service, protocol change or Testnet dependency.
 
 ## 2027 target
 
@@ -147,7 +147,7 @@ The first target covers the finite model. For every in-profile input on which th
 1. Freeze the reference definitions, assumptions, test cases and expected outcomes with human reviewers. Define feasibility independently of the implementation's search algorithm. Require a concrete maximizing subset and a separate upper-bound argument.
 2. Prove the finite accounting result in Lean 4. Separately check that the parser and report refer to the same transaction, policy and evidence. A theorem about decoded amounts leaves that boundary open.
 3. Attempt a proof for one reproducible, digest-pinned AArch64 executable against the approved definitions. Record the operating model, input limits, trusted contracts, error behavior, compiler and proof tool versions, cost and replay instructions. Require independent replay before attributing a property to shipped bytes.
-4. Report a checked proof, a checked disproof or an inconclusive attempt for each specific claim. A failed build or proof search is inconclusive. Record test observations separately. Use the evidence rules in [Architecture §8](../ARCHITECTURE.md) and the methodology under review in [#190](https://github.com/post-quantum-reserve/core/issues/190).
+4. Report a checked proof, a checked disproof or an inconclusive attempt for each specific claim. A failed build or proof search is inconclusive. Record test observations separately. Use the evidence rules in [Architecture §8](../ARCHITECTURE.md) and the methodology under review in [#190](https://github.com/continuon-org/core/issues/190).
 
 Even a successful accounting proof would leave inventory completeness, device integrity, display fidelity, key availability and chain selection as separate questions.
 

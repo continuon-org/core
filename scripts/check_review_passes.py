@@ -56,6 +56,11 @@ G1_GLOBS = [
     "verification/aegis-aeneas/*Spec.lean", "verification/aegis-aeneas/Axioms.lean",
     "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
     "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
+    # What decides if the signature check is proved. It is not in a CI job yet.
+    "verification/slh-verify-aeneas/Axioms.lean",
+    # The rule proofs are about the programs that these two build. A change here could build other rules, and the
+    # proof job does not run this script (review of #600).
+    "scripts/repro_build.sh", "scripts/release-toolchain.env",
     # What G2 runs to judge a PR. It runs the PR's own copy, which a PR without the label cannot change.
     "scripts/install_lean.sh", "scripts/lean_check.py", "scripts/lean_export.lean",
     "scripts/spec_manifest.py", "scripts/test_axiom_audits.py", "scripts/test_g2_stmt_binding.py",

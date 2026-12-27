@@ -66,6 +66,8 @@ case "$*" in
       for file in "$0" Axioms.lean RulesAeneas.lean .lake/packages/x ../../lean/{wire-codec/,}x .lake/build/x; do
         ! { echo changed >> "$file"; } 2> /dev/null || echo "WROTE $file" >&2
       done
+      # Opened only, never written: a kernel setting, which root could change. BWRAP doesn't confine this.
+      ! { : >> /proc/sys/kernel/core_pattern; } 2> /dev/null || echo "WROTE a kernel setting" >&2
     fi ;;
 esac
 """
@@ -254,6 +256,7 @@ class Check(unittest.TestCase):
     def test_the_comparison_sees_all_code_and_no_misleading_name(self) -> None:
         # The compilers leave out code that never runs, and it can still decide a type.
         for code, message in [("pub fn f() -> u8 { return 1; f() }\n", "unreachable expression"),
+                              ("pub fn f(x: u8) -> u8 { match x { _ => 7, 5 => f(1) } }\n", "unreachable pattern"),
                               ("pub fn f<u64>(x: u64) -> u64 { x }\n", "`u64` should have an upper camel case name"),
                               ("fn _1() {}\n", "may not use '_1' like this")]:
             self.refused(f"{CRATE}/src/emission.rs", code, message, append=True)
@@ -295,6 +298,11 @@ class Check(unittest.TestCase):
                 self.assertIn("is a link", result.stdout)
             (self.repo / folder).unlink()
             (self.repo / "moved").rename(self.repo / folder)
+        (self.repo / self.release).rename(self.repo / "docs/settings")
+        (self.repo / self.release).symlink_to("../docs/settings")
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("release-toolchain.env is a link", result.stdout)
 
     def test_the_source_may_not_ask_how_it_is_compiled(self) -> None:
         self.assertEqual(self.check().returncode, 0)
@@ -357,7 +365,7 @@ class Check(unittest.TestCase):
         self.assertEqual(len(readers), 1, "check.sh, install.sh and repro_build.sh must have the same release_settings")
         for script in scripts:
             text = (REPO_ROOT / script).read_text(encoding="utf-8").replace(*readers, "")
-            self.assertNotIn('release-toolchain.env"', text, f"{script} may read the file only in release_settings")
+            self.assertNotIn('/release-toolchain.env"', text, f"{script} may read the file only in release_settings")
         for text in ["", settings.replace(version, ""), settings + version, settings + 'RUST_VERSION="1.95.0"\n',
                      settings.replace(version, "").replace(host, host + version),
                      settings + 'cargo() { command cargo "$@"; }\n', settings + " \n", "X=1\n" + settings,

@@ -71,7 +71,7 @@ Separately justify why the supplied evidence describes this model. Label each pr
 
 ## 4. Record exactly what passed
 
-For every claim publish its ID, statement and definition digests, assumptions, covered bytes, excluded components, evidence locations, checker versions, replay outcome, wall time and peak memory. Include the reviewer and date. Follow [#190](https://github.com/post-quantum-reserve/core/issues/190).
+For every claim publish its ID, statement and definition digests, assumptions, covered bytes, excluded components, evidence locations, checker versions, replay outcome, wall time and peak memory. Include the reviewer and date. Follow [#190](https://github.com/continuon-org/core/issues/190).
 
 | Outcome | Evidence |
 | --- | --- |

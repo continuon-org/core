@@ -1,6 +1,6 @@
 # RFC-003: Post-Quantum Cryptography, Supply Auditability & Privacy
 
-- **Status:** Testnet v0 Tier-1 Wire, `O(1)` Sighash & `SingleSig` Baseline Ratified ([`wave2-tier1-consensus.md`](./specs/wave2-tier1-consensus.md), [`#92`](https://github.com/post-quantum-reserve/core/issues/92)); Pre-Mainnet Templates, `#63` Slot & Off-Consensus Sync Proofs Open
+- **Status:** Testnet v0 Tier-1 Wire, `O(1)` Sighash & `SingleSig` Baseline Ratified ([`wave2-tier1-consensus.md`](./specs/wave2-tier1-consensus.md), [`#92`](https://github.com/continuon-org/core/issues/92)); Pre-Mainnet Templates, `#63` Slot & Off-Consensus Sync Proofs Open
 - **Reward Eligibility:** Tier T2 (Benchmarks/Differential Harnesses), Tier T3 (Ratified Extensions), Tier T4 (Executable Red-Team Breaks)
 - **Baseline Anchor:** See [`ARCHITECTURE.md`](../ARCHITECTURE.md) (§3, §4.1, §4.3–§4.4, §5–§6) and [`wave2-tier1-consensus.md`](./specs/wave2-tier1-consensus.md) (§§2, 4, 7) — Testnet v0 ships pure FIPS 205 `SLH-DSA-128s` (`7,856 B` sig) with transparent UTXOs and **permanently rejects a custom STARK VM / recursive prover on L1**.
 
@@ -32,8 +32,8 @@ Elliptic-curve signatures (ECDSA, Schnorr) are vulnerable to Shor's algorithm. H
 ## Remaining Open Pre-Mainnet & Off-Consensus Questions
 
 1. **Two-Implementation `SLH-DSA` Differential Harness, CPU Weight Gate & Pre-Mainnet `scheme_id` Slot (`#65`, `#85`, `#63`):**
-   - Cross-check `slh-dsa` vs. `fips205` on NIST ACVP and malformed inputs (`ARCHITECTURE.md` §8(b)) and benchmark `264`-input worst-case blocks across commodity CPUs (`extra_sig_weight` freeze); evaluate compact stateless hash-based signatures (`#63` `shrincspl.us` / SHRINCS / finalized SP 800-230) before Mainnet freeze. A Category-5 `scheme_id` is [omitted](https://github.com/post-quantum-reserve/core/issues/72#issuecomment-7994314719) (`#72`).
+   - Cross-check `slh-dsa` vs. `fips205` on NIST ACVP and malformed inputs (`ARCHITECTURE.md` §8(b)) and benchmark `264`-input worst-case blocks across commodity CPUs (`extra_sig_weight` freeze); evaluate compact stateless hash-based signatures (`#63` `shrincspl.us` / SHRINCS / finalized SP 800-230) before Mainnet freeze. A Category-5 `scheme_id` is [omitted](https://github.com/continuon-org/core/issues/72#issuecomment-7994314719) (`#72`).
 2. **Pre-Mainnet `§8(a)` Spend-Template Candidates (`0x01` and `0x03`, `#105` F1/F5/F15):**
-   - Two flat types are [decided](https://github.com/post-quantum-reserve/core/issues/105#issuecomment-7997488971): `0x01` shared custody (`1 ≤ k ≤ n ≤ MAX_MULTISIG_KEYS`, strictly increasing 33-byte keys `scheme_id ‖ pk`, an optional wait on each branch) and `0x03` swap (exact `32 B` preimage). The wait replaces `0x02 DelayedVault`, and routed payments get no type of their own. An RFC still has to specify both. Omit permanently at Mainnet any template lacking `§8(a)` `G1`/`G2` proofs and CI vectors.
+   - Two flat types are [decided](https://github.com/continuon-org/core/issues/105#issuecomment-7997488971): `0x01` shared custody (`1 ≤ k ≤ n ≤ MAX_MULTISIG_KEYS`, strictly increasing 33-byte keys `scheme_id ‖ pk`, an optional wait on each branch) and `0x03` swap (exact `32 B` preimage). The wait replaces `0x02 DelayedVault`, and routed payments get no type of their own. An RFC still has to specify both. Omit permanently at Mainnet any template lacking `§8(a)` `G1`/`G2` proofs and CI vectors.
 3. **Off-Consensus Sync Receipts & Light-Wallet Privacy (`#103` Stage 1, `#104`):**
    - Optional off-consensus `0x40..0x4F`-tagged proof transcripts for fast historical witness-verification catch-up and PIR light-client queries without touching L1 consensus validity.

@@ -1,6 +1,6 @@
 # Waiting transactions and fees
 
-- **Status:** Draft for Testnet v0 ([#86](https://github.com/post-quantum-reserve/core/issues/86) slice N4, item T3 of the [testnet work list](./roadmap.md#testnet-work-list), OPEN-7 of the [peer protocol](./p2p-wire.md)). Pre-launch: no coin exists yet.
+- **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86) slice N4, item T3 of the [testnet work list](./roadmap.md#testnet-work-list), OPEN-7 of the [peer protocol](./p2p-wire.md)). Pre-launch: no coin exists yet.
 - **Scope:** which transactions a node keeps while they wait for a block (its *mempool*), which it gives up, which it mines first, and how it passes them on. None of this is a consensus rule. Every node can choose differently, and a block may contain what its neighbours would not have kept.
 - **Code:** [`crates/node/src/pool.rs`](../crates/node/src/pool.rs) implements sections 2 to 5 and [`crates/node/src/mempool.rs`](../crates/node/src/mempool.rs) section 6, with the file for a restart in [`crates/node/src/saved.rs`](../crates/node/src/saved.rs). The [node interface](./node-rpc.md#sendtransaction-transaction) uses both on the local test network. Section 9 lists what is left.
 
@@ -153,7 +153,7 @@ These are working defaults that Claude chose. Each can change in a release, befo
 
 | Choice | Default | What the testnet should show |
 | --- | --- | --- |
-| Lowest rate | 1,000 | Nothing about the price, because test coins have none. At this rate a full block pays 0.021 PQR, against a subsidy of almost 8 PQR at the start, so **the lowest rate does not deter spam while the coin is cheap.** The weight limit of blocks still bounds the damage. The default needs a second look before Mainnet and again when the price is known |
+| Lowest rate | 1,000 | Nothing about the price, because test coins have none. At this rate a full block pays 0.021 CTN, against a subsidy of almost 8 CTN at the start, so **the lowest rate does not deter spam while the coin is cheap.** The weight limit of blocks still bounds the damage. The default needs a second look before Mainnet and again when the price is known |
 | Heaviest relayed transaction (OPEN-6) | 265,000 of weight and 262,144 bytes | How often exchanges and pools reach it, and how long such transactions take to spread |
 | Smallest output | 7,930 atoms | Whether wallets produce smaller change. It follows the lowest rate |
 | Cluster size | 8 | How many payments are refused for it. 16 would still be exact, at 256 times the work or more for the largest clusters |

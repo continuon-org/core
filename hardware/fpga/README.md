@@ -7,7 +7,7 @@ context          = SHA3-256(0x08 ‖ header[32..])                              
 pow_hash(header) = SHA3-256(0x07 ‖ BLAKE3(header) ‖ header[0..32] ‖ context)  valid when pow_hash(header) ≤ target
 ```
 
-It is the FPGA part of [#95](https://github.com/post-quantum-reserve/core/issues/95), licensed `MIT OR Apache-2.0` like the rest of the repository. It is written from the BLAKE3 paper and FIPS 202, and contains no code from another miner or hash library.
+It is the FPGA part of [#95](https://github.com/continuon-org/core/issues/95), licensed `MIT OR Apache-2.0` like the rest of the repository. It is written from the BLAKE3 paper and FIPS 202, and contains no code from another miner or hash library.
 
 **No speed is claimed.** The design has only run in simulators. It has never been on a card, and there is no bitstream for one yet.
 
@@ -27,7 +27,7 @@ One pipeline starts one hash in every clock and finishes it 216 clocks later. It
 
 It is plain Verilog-2005 without vendor parts, so any FPGA tool should read it. The adders use ordinary logic. DSP blocks [gave no gain in a pipelined BLAKE3](https://doi.org/10.24425/ijet.2025.153622) on a smaller FPGA of the same maker.
 
-The header length is fixed at 144 bytes. The 176 bytes considered in [#72](https://github.com/post-quantum-reserve/core/issues/72) also take three blocks, but would need changes to `pow_hash.v`, `pow_core.v`, `pow_miner.v` and `pow_uart.v`.
+The header length is fixed at 144 bytes. The 176 bytes considered in [#72](https://github.com/continuon-org/core/issues/72) also take three blocks, but would need changes to `pow_hash.v`, `pow_core.v`, `pow_miner.v` and `pow_uart.v`.
 
 ## Serial link
 

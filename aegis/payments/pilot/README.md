@@ -1,6 +1,6 @@
 # Aegis payment arithmetic pilot
 
-[Issue 219](https://github.com/post-quantum-reserve/core/issues/219) · Synthetic data only. No transaction parsing, device access, signatures or funds.
+[Issue 219](https://github.com/continuon-org/core/issues/219) · Synthetic data only. No transaction parsing, device access, signatures or funds.
 
 For an input of 200,000 satoshis, a payment of 50,000 and retained change of 149,000, the result is a debit of 51,000 and a fee of 1,000. Both limits pass at equality. Changing the recipient while keeping the amounts identical gives the **same** arithmetic result. This pilot cannot approve a payment.
 

@@ -81,7 +81,7 @@ For a later proof exercise, check that counting only P would change A, adding bo
 
 ## Related work
 
-- [#165 · Reserve Passport](https://github.com/post-quantum-reserve/core/issues/165) asks what a successor can reconstruct from ordinary records.
-- [#183 · Replacement Test](https://github.com/post-quantum-reserve/core/issues/183) and [PR #196](https://github.com/post-quantum-reserve/core/pull/196) motivate counting old and new authority together. This example stands alone and assumes no merged implementation.
-- [#198 · Continuon Vaults](https://github.com/post-quantum-reserve/core/issues/198) asks whether obligations can actually settle. The minimum retained here provides no answer about creditor priority or collection.
-- [#190 · Independent verification](https://github.com/post-quantum-reserve/core/issues/190) separates a statement about a model from evidence about the executable a holder receives.
+- [#165 · Reserve Passport](https://github.com/continuon-org/core/issues/165) asks what a successor can reconstruct from ordinary records.
+- [#183 · Replacement Test](https://github.com/continuon-org/core/issues/183) and [PR #196](https://github.com/continuon-org/core/pull/196) motivate counting old and new authority together. This example stands alone and assumes no merged implementation.
+- [#198 · Continuon Vaults](https://github.com/continuon-org/core/issues/198) asks whether obligations can actually settle. The minimum retained here provides no answer about creditor priority or collection.
+- [#190 · Independent verification](https://github.com/continuon-org/core/issues/190) separates a statement about a model from evidence about the executable a holder receives.

@@ -1,6 +1,6 @@
 # RFC-001: Consensus Topology & Block Propagation
 
-- **Status:** Testnet v0 Tier-1 Consensus Baseline Ratified ([`wave2-tier1-consensus.md`](./specs/wave2-tier1-consensus.md), [`#92`](https://github.com/post-quantum-reserve/core/issues/92)); P2P Transport Open
+- **Status:** Testnet v0 Tier-1 Consensus Baseline Ratified ([`wave2-tier1-consensus.md`](./specs/wave2-tier1-consensus.md), [`#92`](https://github.com/continuon-org/core/issues/92)); P2P Transport Open
 - **Reward Eligibility:** Tier T2 (Benchmarks/Models), Tier T3 (Ratified Extensions), Tier T4 (Executable Red-Team Breaks)
 - **Baseline Anchor:** See [`ARCHITECTURE.md`](../ARCHITECTURE.md) (§3, §5, §6) and [`wave2-tier1-consensus.md`](./specs/wave2-tier1-consensus.md) (§§1–3, §4.5) for the ratified Testnet v0 consensus baseline; admission into live code still requires [`ARCHITECTURE.md` §8(a)](../ARCHITECTURE.md).
 
@@ -33,6 +33,6 @@ An ossified Store of Value L1 cannot rely on post-launch hard forks to fix conse
 
 1. **Network Propagation & Censorship Resistance (`#86`):**
    - Zero-EC PQ encrypted P2P transport, `wtxid`-keyed compact-block gossip (`a3_starlink.rs` `70–80 %` fee-spike mempool-overlap simulations), set reconciliation, and eclipse-resistant peer bucketing.
-2. **Header History MMR (`#72`): closed.** [Omitted](https://github.com/post-quantum-reserve/core/issues/72#issuecomment-8017617136) by the maintainer on 2026-12-24. The header stays at `144 B`.
-3. **Formal Verification Admission (`ARCHITECTURE.md` §8(a), [`#114`](https://github.com/post-quantum-reserve/core/issues/114)):**
+2. **Header History MMR (`#72`): closed.** [Omitted](https://github.com/continuon-org/core/issues/72#issuecomment-8017617136) by the maintainer on 2026-12-24. The header stays at `144 B`.
+3. **Formal Verification Admission (`ARCHITECTURE.md` §8(a), [`#114`](https://github.com/continuon-org/core/issues/114)):**
    - Discharge `DomainMerkleSpec.lean` (#56), `CodecSpec.lean` (#87), and the `#114` contextual consensus packages (`AsertSpec.lean`, `ChainSpec.lean`, `SpendSpec.lean`, `WeightSpec.lean`) with standard-axiom Lean 4 proofs and CI Rust ↔ Lean differential vectors.

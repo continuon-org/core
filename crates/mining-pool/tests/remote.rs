@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const RULES: Rules = Rules {
@@ -403,12 +403,10 @@ fn nobody_on_the_way_can_change_a_job() {
     });
 }
 
-/// Somebody on the way names themselves as the payee, keeps all shares back and says that they count.
-/// The blocks of a new pool pay whom its operator has named, however many there are.
-#[test]
-fn nobody_on_the_way_can_name_who_is_paid() {
-    let net = network("payee", Limits::DEFAULT);
-    let kept = Mutex::new(BTreeSet::new());
+/// Somebody on the way who names themselves as the payee, keeps all shares back and says that they count.
+/// They also break the connection every few seconds.
+fn thief(pool: SocketAddr) -> SocketAddr {
+    let (kept, shares) = (Mutex::new(BTreeSet::new()), AtomicUsize::new(0));
     let change = move |from_miner: bool, mut message: Value| {
         if let Some(payee) = message.get_mut("payee") {
             *payee = json!(Hex([0x66_u8; 32]));
@@ -416,6 +414,9 @@ fn nobody_on_the_way_can_name_who_is_paid() {
         // The pool answers a ping, and this becomes the answer to the share.
         let mut kept = kept.lock().unwrap();
         if let Some(share) = message.get("share").filter(|_| from_miner) {
+            if shares.fetch_add(1, Ordering::SeqCst) % 20 == 19 {
+                return vec![];
+            }
             let id = share["id"].as_u64().unwrap();
             kept.insert(id);
             return vec![json!({ "ping": { "id": id } })];
@@ -431,11 +432,17 @@ fn nobody_on_the_way_can_name_who_is_paid() {
         }
         vec![message]
     };
-    let at = net.proxy("miner", between(net.open, Arc::new(change)));
-    let mut miner = net.miner(at, [2; 32]);
+    between(pool, Arc::new(change))
+}
+
+/// The blocks of a new pool pay whom its operator has named, whatever a thief on the way does.
+#[test]
+fn nobody_on_the_way_can_name_who_is_paid() {
+    let net = network("payee", Limits::DEFAULT);
+    let mut miner = net.miner(net.proxy("miner", thief(net.open)), [2; 32]);
     until(|| {
         let _ = miner.step();
-        net.pool.info().unwrap().blocks_found >= 3
+        net.pool.info().unwrap().blocks_found > 0
     });
     assert_eq!(net.shares(), 0);
     let log = std::fs::read_to_string(net.place.0.join("pool").join(LOG_NAME)).unwrap();
@@ -444,6 +451,76 @@ fn nobody_on_the_way_can_name_who_is_paid() {
         _ => None,
     });
     assert_eq!(named.collect::<Vec<_>>(), [[1; 32]]);
+}
+
+/// With one share of their own, the same thief is the only one whom a new pool pays. The miner soon
+/// stops, because its shares are not in the log.
+#[test]
+fn nobody_works_long_for_a_thief() {
+    let net = network("thief", Limits::DEFAULT);
+    let mut own = net.miner(net.proxy("own", net.open), [0x66; 32]);
+    until(|| own.step().is_ok());
+    let blocks = || net.pool.info().unwrap().blocks_found;
+    let before = blocks();
+    let at = net.proxy("miner", thief(net.open));
+    let mut miner = net.miner(at, [2; 32]);
+    // On a busy computer, the miner can also find the pool behind its node.
+    until(|| {
+        let error = miner.step().err().unwrap_or_default();
+        error.contains("an accepted share is not in")
+    });
+    // At most one for each job, the first eight and the one before them.
+    assert!((1..=9).contains(&(blocks() - before)));
+    assert_eq!(net.shares(), 1);
+}
+
+/// Somebody on the way holds the log back for a while, or the pool is slow. The miner waits, and then
+/// works on. It has no more time in an old pool if it had the log before.
+#[test]
+fn the_work_goes_on_when_the_log_comes() {
+    let net = network("late", Limits::DEFAULT);
+    for _ in 0..1_300 {
+        // A busy node refuses some connections.
+        until(|| net.pool.refresh().is_ok());
+    }
+    let held = Arc::new(AtomicBool::new(false));
+    let hold = held.clone();
+    let change = move |from_miner: bool, message: Value| {
+        if !from_miner && message.get("log").is_some() && hold.load(Ordering::SeqCst) {
+            return vec![json!({ "pong": { "id": 0, "latest": null } })];
+        }
+        vec![message]
+    };
+    let at = net.proxy("miner", between(net.open, Arc::new(change)));
+    let payee = [2; 32];
+    work(at, payee).unwrap();
+    info(at).unwrap();
+    held.store(true, Ordering::SeqCst);
+    let first = work(at, payee).unwrap();
+    let nonce = no_block(at, payee, &first);
+    send_share(at, &first, payee, nonce).unwrap();
+    let here = serve(net.pool.clone());
+    let end = work(here, payee).unwrap().job + 8;
+    let (sender, jobs) = mpsc::channel();
+    // It ends with the test.
+    std::thread::spawn(move || loop {
+        if work(at, payee).is_ok_and(|work| sender.send(work.job).is_err()) {
+            return;
+        }
+        std::thread::sleep(SECOND / 20);
+    });
+    loop {
+        match jobs.recv_timeout(3 * SECOND) {
+            Ok(job) => assert!(job < end, "{job}"),
+            // It waits, although the pool has newer jobs.
+            Err(_) if work(here, payee).unwrap().job > end => break,
+            Err(_) => {}
+        }
+    }
+    held.store(false, Ordering::SeqCst);
+    until(|| jobs.try_iter().any(|job| job > end));
+    assert_eq!(net.shares(), 1);
+    info(at).unwrap();
 }
 
 /// Changes one digit of a hexadecimal text.

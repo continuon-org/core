@@ -1,6 +1,6 @@
 # What could both agents still spend?
 
-Pre-launch: no coin exists yet. This [#183](https://github.com/post-quantum-reserve/core/issues/183) research model tests fixed offers on one history. No node or wallet uses the result.
+Pre-launch: no coin exists yet. This [#183](https://github.com/continuon-org/core/issues/183) research model tests fixed offers on one history. No node or wallet uses the result.
 
 An owner with 1,000 synthetic units wants to spend at most 50 across two agents. Copies released to the previous agent may still settle. An offer consumes specific original outputs. A price includes all value leaving the owner except its separately counted fee. All change belongs exclusively to the owner.
 
@@ -25,7 +25,7 @@ The [specification](../lean/monetary-invariants/MonetaryInvariants/JointSpendSpe
 
 The bound assumes correct amounts, fees and spent identifiers, all live offers, no unrestricted agent keys, no payments funded by change, no refill and no other path to the reserve. Each authorized offer must be individually valid. If other rules prevent joint settlement, the maximum may only be an upper bound. Missing records or uncertain control mean **unknown**. For instance, omitting C can make a debit of 68 look like 50. A wallet would have to establish these premises separately.
 
-Job uniqueness is a different question in [#194](https://github.com/post-quantum-reserve/core/pull/194). A budget can accommodate two charges for the same job. Authorization, record completeness, a reorganization algorithm, actual delivery, availability and transaction validity remain outside the theorem. The exhaustive recurrence is a small reference for comparing future optimizations. It can take exponential time.
+Job uniqueness is a different question in [#194](https://github.com/continuon-org/core/pull/194). A budget can accommodate two charges for the same job. Authorization, record completeness, a reorganization algorithm, actual delivery, availability and transaction validity remain outside the theorem. The exhaustive recurrence is a small reference for comparing future optimizations. It can take exponential time.
 
 ## Replay
 
@@ -36,4 +36,4 @@ cd lean/monetary-invariants
 lake build && lake exe axioms
 ```
 
-The five JointSpend declarations include the three results above and two groups of numerical controls. The [inventory](../lean/formalization.yaml) records their separate research scope. There is no corresponding Rust implementation or differential-vector claim. These statements await independent review under [#190](https://github.com/post-quantum-reserve/core/issues/190).
+The five JointSpend declarations include the three results above and two groups of numerical controls. The [inventory](../lean/formalization.yaml) records their separate research scope. There is no corresponding Rust implementation or differential-vector claim. These statements await independent review under [#190](https://github.com/continuon-org/core/issues/190).

@@ -1,10 +1,10 @@
 # Peer-to-peer protocol, version 1 (draft)
 
-- **Status:** Draft for Testnet v0 ([#86](https://github.com/post-quantum-reserve/core/issues/86), slice N4). [`crates/node/src/p2p`](../crates/node/src/p2p/mod.rs) implements the messages, the handshake, the rule that data must have been asked for, the connections with their limits (section 11 lists them), the address table with the choice of peers (sections 10 and 10.1), header sync (section 7), the download and relay of blocks, also in compact form (section 8), and the relay of transactions (section 9). These parts are joined, so a node finds and keeps peers, fetches their headers and blocks, and gives the blocks to its store. The consensus rules sit behind interfaces, which the program [`pqr-node`](./running-a-node.md) joins to the node's own rules. Pre-launch: no coin exists yet.
+- **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86), slice N4). [`crates/node/src/p2p`](../crates/node/src/p2p/mod.rs) implements the messages, the handshake, the rule that data must have been asked for, the connections with their limits (section 11 lists them), the address table with the choice of peers (sections 10 and 10.1), header sync (section 7), the download and relay of blocks, also in compact form (section 8), and the relay of transactions (section 9). These parts are joined, so a node finds and keeps peers, fetches their headers and blocks, and gives the blocks to its store. The consensus rules sit behind interfaces, which the program [`pqr-node`](./running-a-node.md) joins to the node's own rules. Pre-launch: no coin exists yet.
 - **Not consensus.** This document is not part of the consensus definition and is never listed in `SPEC-MANIFEST.sha256`. It may change after launch without changing the coin: a node that speaks another peer protocol, or none, is on the same chain if it applies the same consensus rules. No message, limit or time in this file can make a block valid or invalid.
 - **Precedence:** [`CONSTITUTION.md`](../CONSTITUTION.md) and the frozen specification win over this file. Today that specification is the [wave 2 specification](../rfcs/specs/wave2-tier1-consensus.md) ("wave 2" below) and the locked Lean statements.
 - **Goal:** a team that has only this file and the frozen specification can write a node that talks to ours.
-- **Open choices:** items marked **OPEN-n** are undecided and listed in [section 13](#13-open-choices). Where a node needs some answer to work at all, the text gives a *working default*. A default is a placeholder, not a decision. Two items, OPEN-1 and OPEN-11, are [decided for the first testnet](https://github.com/post-quantum-reserve/core/issues/86) and open only for Mainnet.
+- **Open choices:** items marked **OPEN-n** are undecided and listed in [section 13](#13-open-choices). Where a node needs some answer to work at all, the text gives a *working default*. A default is a placeholder, not a decision. Two items, OPEN-1 and OPEN-11, are [decided for the first testnet](https://github.com/continuon-org/core/issues/86) and open only for Mainnet.
 
 "MUST", "SHOULD" and "MAY" describe what a version 1 node does. Numbers tagged `[computed]` were recomputed by script, and `[estimate]` marks analysis with no measurement behind it. The limits in section 11 are starting values that no test or benchmark has checked yet.
 
@@ -14,7 +14,7 @@ These are used here and not repeated:
 
 | Item | Where it is defined |
 | --- | --- |
-| Bytes of a header, transaction and block, and canonical decoding | Wave 2 §§2.1, 4.1, 4.2; `CodecSpec.lean` ([#87](https://github.com/post-quantum-reserve/core/issues/87)) |
+| Bytes of a header, transaction and block, and canonical decoding | Wave 2 §§2.1, 4.1, 4.2; `CodecSpec.lean` ([#87](https://github.com/continuon-org/core/issues/87)) |
 | `block_id`, `pow_hash`, `txid`, `wtxid` | Wave 2 §§2.2, 2.3 |
 | Genesis ID of each network | Wave 2 §3.1 |
 | Header rules: timestamps, `n_bits`, proof of work, cumulative work | Wave 2 §§1, 2.2, 3.2, 3.3 |
@@ -36,7 +36,7 @@ Below, `Header`, `Transaction` and `Block` mean exactly those encodings. A heade
 
 **OPEN-1: encryption.** Decided for the first testnet: none, so nodes use plain TCP. Mainnet is open. Everyone on the network path can then read, block, delay or change the traffic, and can recognize it as ours. Block validity does not depend on the transport, because every header, block and transaction is checked on arrival. Privacy and resistance to filtering do depend on it.
 
-[#86](https://github.com/post-quantum-reserve/core/issues/86) rules out elliptic curves and lattices in the node, which excludes the usual key exchanges (X25519, secp256k1, ML-KEM). The candidates that remain:
+[#86](https://github.com/continuon-org/core/issues/86) rules out elliptic curves and lattices in the node, which excludes the usual key exchanges (X25519, secp256k1, ML-KEM). The candidates that remain:
 
 | Candidate | For | Against |
 | --- | --- | --- |
@@ -294,7 +294,7 @@ The receiver:
 
 The sender may push before it has fully validated the block, but only if it has fully validated the parent, checked every header rule, holds the whole body, and checked that both roots match. A peer is therefore not disconnected for pushing a block that later turns out to be invalid. It is disconnected if the header is invalid.
 
-**OPEN-5: sending likely-missing transactions early.** When nodes hold different transactions, as in a fee spike, a compact block needs an extra round trip. A sender could include more full transactions, or erasure-coded repair data. The [comment on #86](https://github.com/post-quantum-reserve/core/issues/86) asks for a comparison after [#504](https://github.com/post-quantum-reserve/core/issues/504). Working default: include only the coinbase, and accept what fits the 262,144-byte limit.
+**OPEN-5: sending likely-missing transactions early.** When nodes hold different transactions, as in a fee spike, a compact block needs an extra round trip. A sender could include more full transactions, or erasure-coded repair data. The [comment on #86](https://github.com/continuon-org/core/issues/86) asks for a comparison after [#504](https://github.com/continuon-org/core/issues/504). Working default: include only the coinbase, and accept what fits the 262,144-byte limit.
 
 ### 8.2 What a bad block means
 
@@ -631,7 +631,7 @@ So an address that comes every 16 minutes has a crowding of 1, if it is alone in
 - If the time started again after the handshake, an attacker could fill the places for new peers while an honest node is still busy with its handshake.
 - More places alone do not help. A node would need as many as an attacker opens in a second, and after the handshake each can take about 1 MiB.
 
-Earlier drafts closed the oldest handshake of the largest group, and had 16 places. Then 100 silent connections per second from 20 groups kept out every node that was 200 ms away. If G1 was full, the newest peer went for each new one, so a single address with 5 handshakes per second was enough `[measured]` ([#604](https://github.com/post-quantum-reserve/core/issues/604)).
+Earlier drafts closed the oldest handshake of the largest group, and had 16 places. Then 100 silent connections per second from 20 groups kept out every node that was 200 ms away. If G1 was full, the newest peer went for each new one, so a single address with 5 handshakes per second was enough `[measured]` ([#604](https://github.com/continuon-org/core/issues/604)).
 
 **What an attack costs.** An address that has rested for 16 minutes can close one place for one second. So 32 of them close a node for a second, and *n* of them for *n* / 30,720 of the time. The attacker chooses when. More than 20,000 always suffice if they are in about 190 address groups or more, because G29 remembers no more. In fewer groups, too many of them have a crowding of 2 `[computed]`.
 
@@ -689,10 +689,10 @@ At step 4 the node checks everything itself. No step trusts a peer's height, ser
 | OPEN-11 | How first peers are authenticated on Mainnet (section 10) | No signing keys, decided for the first testnet | A maintainer decision before Mainnet: signed seed lists, or operators who promise to keep their addresses |
 | OPEN-12 | Address groups by operator | /16 and /32 | Whether a map can be maintained without a trusted publisher |
 | OPEN-13 | Limits in section 11 | As listed | Measurements in slice N4 |
-| OPEN-14 | Messages for light clients: Merkle proofs, filters, history proofs | None. A light client can already sync headers | [#96](https://github.com/post-quantum-reserve/core/issues/96) |
+| OPEN-14 | Messages for light clients: Merkle proofs, filters, history proofs | None. A light client can already sync headers | [#96](https://github.com/continuon-org/core/issues/96) |
 | OPEN-15 | Serving old blocks without signatures | None. A node serves a block whole or not at all | A decision on pruning witnesses in #86 |
 
-[RFC-006](https://github.com/post-quantum-reserve/core/pull/88) was a draft on the node's internal design: storage, threads and dependencies. It was closed on 2026-12-25. This file covers only what crosses the connection, and took from that draft headers-first sync, address groups, compact blocks and the bounded deferral queue.
+[RFC-006](https://github.com/continuon-org/core/pull/88) was a draft on the node's internal design: storage, threads and dependencies. It was closed on 2026-12-25. This file covers only what crosses the connection, and took from that draft headers-first sync, address groups, compact blocks and the bounded deferral queue.
 
 ## 14. Example bytes
 

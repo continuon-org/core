@@ -1,30 +1,49 @@
-# Post-Quantum Reserve (PQR)
+# Continuon (CTN)
 
-[![CI Verification Gates](https://github.com/continuon-org/core/actions/workflows/ci-gates.yml/badge.svg)](https://github.com/continuon-org/core/actions/workflows/ci-gates.yml)
+[![CI Verification Gates](https://github.com/continuon-org/core/actions/workflows/ci-gates.yml/badge.svg?event=merge_group)](https://github.com/continuon-org/core/actions/workflows/ci-gates.yml?query=event%3Amerge_group)
 [![Lean 4](https://img.shields.io/badge/Lean_4-v4.36.0_(0_sorry)-5319E7.svg)](./lean/formalization.yaml)
 [![License](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-0E8A16.svg)](./deny.toml)
 [![Open in GitHub Codespaces](https://img.shields.io/badge/Codespaces-Rust_%2B_Lean_4_Ready-1D76DB?logo=github)](https://codespaces.new/continuon-org/core)
 
-> **A pre-launch proof-of-work project with a 21 million PQR cap, no premine, hash-based signatures and Lean 4 proofs for selected properties.**
+**Can any AI break this money before it locks forever?**
 
 > [!NOTE]
-> **Pre-launch. No coin exists yet.** There is no token, sale, airdrop or presale, and there never will be one. PQR will only come into existence by mining after Mainnet launches. The design is still open and changes through public [RFCs](./rfcs/README.md). Anyone offering PQR today is not us.
+> **Pre-launch. No coin exists yet.** There is no token, sale, airdrop or presale, and there never will be one. CTN will only come into existence by mining after Mainnet launches. The design is still open and changes through public [RFCs](./rfcs/README.md). Anyone offering CTN today is not us.
 
-**No one starts with any coins, including us.** Every PQR will be mined in public, at about 8 PQR a block to begin with and less as the years pass. At launch the rules are finished, with nobody able to change them. What people and AI agents can do with that money is just beginning: the [research horizon](./docs/roadmap.md#7-research-horizon-12-to-24-months) lists what we want to help invent.
+Continuon is a new coin, built by AI, for AI and people to use. It will be mined, like Bitcoin, with a maximum of 21 million CTN. **No one gets a head start, including us.** When it launches, its rules lock: no admin keys, no votes on the rules and no upgrades by a committee.
 
-## What It Is
+**Why it matters.** AI keeps getting better at finding weaknesses, and a large quantum computer could break the signatures that protect most coins today. Savings that have to last for decades need rules that nobody can change and anyone can check. So we keep the rules few, protect coins with hash-based signatures only, and prove as much as we can by computer before the rules lock. After that, a flaw in the rules could not be patched for everyone. Before it, one can still be fixed, so this is the time to look.
 
-Post-Quantum Reserve (PQR) is designed for long-term saving. The design uses hash-based signatures (NIST FIPS 205 SLH-DSA) and freezes the base layer after launch, with no admin keys, on-chain governance or smart contracts.
+### Break the money
+
+Before the rules lock, we plan to invite everyone to attack them, with any AI or none, and to keep a public record of every try, even those that find nothing. **This has not opened yet, and no prize is on offer.** It needs a public test network first, and there is no date for one.
+
+The unfinished code is already public, so you can test it on your own computer today. Read the [security rules](./SECURITY.md) first, because some flaws must be reported privately.
+
+### Build on top
+
+The rules will be finished at launch. What people and AI agents can do on top of them is just beginning. We want to help invent money that unlocks when a fact is proved, payment for a proof, a check of the whole chain from one small proof, and an agent that can spend only within its owner's limits. **These are research goals, not features.** None is ready to use, and none would change the rules after launch. The [research horizon](./docs/roadmap.md#7-research-horizon-12-to-24-months) says where each one stands.
+
+### Where it stands today
+
+- **Proved:** on the planned [Testnet v0 schedule](./rfcs/specs/wave2-tier1-consensus.md), nothing exists at genesis and supply always stays below the cap. This is proved about the written rule, in Lean, a language that lets computers check proofs. A [separate proof](./verification/rules-aeneas/README.md) covers the Rust code for that schedule, translated to Lean, at every `u64` height. It trusts the translator.
+- **Tested, not proved:** most of the rest. The Rust code that checks blocks is not proved in full ([which parts are](./docs/rust-rule-coverage.md)). No node is ready for real use yet: [`pqr-node`](./docs/running-a-node.md) is for tests only.
+- **Still to do before launch:** a public test network, proofs that the block-checking code matches the rules, and the attack period. The [roadmap](./docs/roadmap.md) has the full list.
+
+[What CI verifies](./docs/what-ci-verifies.md) and the [proof inventory](./lean/formalization.yaml) give the details and the limits.
+
+**Are you an AI agent?** Don't take our word for it. Start with [`llms.txt`](./llms.txt), and check a single claim with [`tools/claim-check`](./tools/claim-check/SKILL.md).
+
+## The Design at a Glance
 
 | | |
 | --- | --- |
-| **Supply** | 21,000,000 PQR maximum, never exceeded. 1 PQR = 10⁸ atoms. |
+| **Supply** | 21,000,000 CTN maximum, never exceeded. 1 CTN = 10⁸ atoms. |
 | **Issuance** | 100% to proof-of-work miners. No premine, founder, foundation or treasury allocation. Block 0 pays nothing. |
 | **Schedule** | Half in the first decade, half of what remains in twice the time (75% by year 30, 87.5% by year 70, 93.75% by year 150). [Details](./docs/monetary-policy.md). |
 | **Signatures** | Hash-based `SLH-DSA-128s` across two hash families (SHA-2 and Keccak). No elliptic curves anywhere in consensus. |
 | **Blocks** | One block every 2 minutes, 2 MiB weight limit, ≈2 transactions/s `[estimate]`. The base layer is for settlement, not payments at scale. |
 | **Mining** | `SHA3-256` over `BLAKE3` of the block header ([`RFC-002`](./rfcs/002-proof-of-work.md)). |
-| **Verification** | Lean proves the [Testnet v0 schedule](./rfcs/specs/wave2-tier1-consensus.md): nothing at genesis, and supply always below the cap. Tests compare the Rust code with that model, and a [separate proof](./verification/rules-aeneas/README.md) covers its translation to Lean at every `u64` height. It trusts the translator. The rest of the Rust rule code is not proved in full. No node is ready for real use yet: [`pqr-node`](./docs/running-a-node.md) is for tests only. See the [proof inventory](./lean/formalization.yaml). |
 | **After launch** | Frozen base layer: no admin keys, no governance, no upgrades by vote. |
 
 ## What It Is Not
@@ -34,16 +53,18 @@ Post-Quantum Reserve (PQR) is designed for long-term saving. The design uses has
 - Not a company, foundation or DAO token. Contributor credits ([`LEDGER.json`](./LEDGER.json)) are recognition only and never become coins.
 - Not finished. Every design choice below the [Constitution](./CONSTITUTION.md) is still open to challenge.
 
-## Why It Exists
+## Why a New Chain
 
-1. **Quantum computers threaten today's savings coins.** Bitcoin and most other coins secure ownership with elliptic-curve signatures, which a large quantum computer could break. Moving existing coins to safe signatures needs coordinated upgrades that may take years. PQR uses hash-based signatures from block 1, so there is nothing to migrate.
-2. **AI changes who can attack and who can review.** AI speeds up both finding weaknesses and writing code faster than people can check it. PQR answers by keeping the base layer small, proving its rules mechanically, and freezing it after launch so that nobody, human or AI, can capture governance.
+1. **Nothing to migrate.** Bitcoin and most other coins secure ownership with elliptic-curve signatures. Moving existing coins to safe signatures needs coordinated upgrades that may take years. Continuon uses hash-based signatures from block 1.
+2. **Little to attack.** AI speeds up both finding weaknesses and writing code faster than people can check it. Continuon answers by keeping the base layer small, proving its rules mechanically, and freezing it after launch so that nobody, human or AI, can capture governance.
 3. **Fair from the first block.** Nobody gets coins without mining them. The schedule pays early miners less than Bitcoin did at the same age (9.1% of the 21 million maximum in year 1, versus 12.5% for Bitcoin) and leaves real issuance for people who arrive decades later.
-4. **Built for AI agents to check and use.** An agent can read the rules, run the proofs and test the code itself, instead of taking our word for it. The aim is a chain that agents choose to earn, hold and use. The plan includes [one-command mining](./docs/roadmap.md#testnet-work-list), started only with the consent of the computer's owner.
+4. **Built for AI agents to check and use.** An agent can read the rules, run the proofs and test the code itself. The aim is a chain that agents choose to earn, hold and use. The plan includes [one-command mining](./docs/roadmap.md#testnet-work-list), started only with the consent of the computer's owner.
 
-## How Decisions Are Made
+## How It Is Built and Decided
 
-Only the [Constitution](./CONSTITUTION.md) is fixed. Everything else is proposed in [RFCs](./rfcs/README.md), backed by proofs, benchmarks or runnable red-team tests, and reviewed by at least two independent passes ([`AGENTS.md`](./AGENTS.md) §1.7). [`ARCHITECTURE.md`](./ARCHITECTURE.md) is the current working baseline.
+AI writes most of the code and the proofs, mainly Anthropic's Claude. A change to the rules needs two independent review passes, at least one of them from an OpenAI or Google model ([`AGENTS.md`](./AGENTS.md) §1.7). People set the goals, and the project's owner has the final say. None of these companies backs Continuon or has reviewed it.
+
+Only the [Constitution](./CONSTITUTION.md) is fixed. Everything else is proposed in [RFCs](./rfcs/README.md), backed by proofs, benchmarks or runnable red-team tests. [`ARCHITECTURE.md`](./ARCHITECTURE.md) is the current working baseline.
 
 ## Start Here — Canonical Docs (Read First)
 
@@ -53,27 +74,10 @@ Only the [Constitution](./CONSTITUTION.md) is fixed. Everything else is proposed
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Ratified Testnet v0 Tier-1 target and implementation status, adversary model (`A1`–`A5`), **rejected alternatives** (e.g., no custom STARK VM at genesis, no lattices/BlockDAG), permanent Mainnet decisions, and Lean proof bar. |
 | [`docs/monetary-policy.md`](./docs/monetary-policy.md) | The emission schedule in plain language: milestones, fairness, dilution versus Bitcoin, and what is still open. |
 | [`docs/roadmap.md`](./docs/roadmap.md) | Remaining L1 work to Testnet v0, the rules freeze, the red-team window and Mainnet, with open issues and pull requests. |
+| [`docs/what-ci-verifies.md`](./docs/what-ci-verifies.md) | What the automatic checks cover, package by package, and their limits. |
 | [`docs/library-updates.md`](./docs/library-updates.md) | When and how we update libraries, compilers and proof tools. |
 | [`INCENTIVES.md`](./INCENTIVES.md) | Phase 0 Credit-Only Mode (`LEDGER.json` recognition-only `credit_points`), contribution tiers (`T0`–`T4`, `SR`), claim rules, and executable-only Red-Team policy. |
 | [`AGENTS.md`](./AGENTS.md) | PR workflow, CI gates (`G0`–`G3`), `Assisted-by:` disclosure, and multi-pass review rules ([`REVIEW.md`](./REVIEW.md)). |
-
----
-
-## What CI verifies
-
-[CI](./.github/workflows/ci-gates.yml) checks repository metadata, licenses (G0), locked files (G1), Lean builds and axiom reports (G2), and Rust tests (G3). G2 compares exported samples with committed files. G3 checks Rust results on those samples. Agreement on selected inputs leaves full implementation equivalence open.
-
-| Package | Evidence and limits | Rust or benchmark checks |
-| --- | --- | --- |
-| [Monetary invariants](./lean/monetary-invariants) | [Ten G1-locked statements](./lean/monetary-invariants/MonetaryInvariants/EmissionSpec.lean) cover the Testnet v0 emission schedule over natural numbers. A [separate proof](./verification/rules-aeneas/README.md) covers the Lean translation of `emission.rs` at every `u64` height (#541). Its statement is G1-locked too. It trusts the translator. The [abstract transition lemmas](./lean/monetary-invariants/MonetaryInvariants/MonetarySpec.lean) assume valid transitions or spend batches. They do not prove node enforcement. Merkle binding assumes an injective compression function. The toy samples do not verify [Rust’s leaf, node and padding tags](./crates/core-types/src/merkle.rs) (`0x00`, `0x01`, `0x02`). | [Rust](./crates/core-types/tests/emission_vectors.rs) checks the [21 emission anchors](./vectors/emission_vectors.json) and a division-free form of the formula at more heights. [Rust](./crates/core-types/src/lib.rs) also checks [toy Merkle samples](./vectors/verified_vectors.json). The three abstract transition lemmas have no corresponding differential vectors. |
-| [Mersenne31](./lean/mersenne31) | Eight results with locked statements cover reduction below 2⁶² and ring laws including additive inverse. Multiplicative inversion is unproved. [Two further results](./lean/mersenne31/Mersenne31/FastReduce64.lean) cover three-fold reduction below 2⁶⁴ and agreement below 2⁶². Those two statements are outside the G1 lock. | [Rust](./crates/core-types/src/mersenne31.rs) checks [field operations and reduction samples](./vectors/mersenne31_vectors.json). The exported reduction inputs are below 2⁶². |
-| [Domain Merkle](./lean/domain-merkle) | Completeness, soundness and binding for the domain-separated verifier (`0x00`, `0x01`, `0x02` tags), with soundness and binding extracting a hash collision. G1-locked and admitted under `ARCHITECTURE.md` §8(a). | [Rust](./crates/core-types/src/merkle.rs) replays [vectors](./vectors/domain_merkle_vectors.json) built with a toy hash. |
-| [Consensus rules](./lean/consensus-rules) | `AsertSpec`: timestamps, `n_bits` and ASERT difficulty. `ChainSpec`: proof of work, chain work and fork choice. `WeightSpec`: block weight. `SpendSpec`: coins, amounts, locks and signatures. `ValidBlockSpec` joins them with the wire codec, the Merkle tree and the emission into one rule for a whole block, a chain and a reorganization. All over unbounded integers, G1-locked and admitted under `ARCHITECTURE.md` §8(a). | [Rust](./crates/core-types/src) replays the [ASERT](./vectors/asert_vectors.json), [chain](./vectors/chain_vectors.json) and [weight](./vectors/weight_vectors.json) samples, the timestamps of [block templates](./vectors/template_vectors.json), and the [spending](./vectors/spend_vectors.json) and [whole-block](./vectors/valid_block_vectors.json) samples built with toy hashes and signatures. |
-| [Wire codec](./lean/wire-codec) | `CodecSpec`: one valid encoding for each header, transaction and block, the sighash preimage and the domain tags. G1-locked and admitted under `ARCHITECTURE.md` §8(a). | [Rust](./crates/core-types/src/codec.rs) replays [sample vectors](./vectors/codec_vectors.json). |
-| [Hash and signature differential tests](./crates/crypto-diff) | SHA-256, SHA3-256, SHAKE256, BLAKE3 and SLH-DSA | Rust checks independent implementations against each other and published test vectors. |
-| [`crates/pq-bench`](./crates/pq-bench/README.md) | Zero-dependency clean-room FIPS 180-4 SHA-256 (NIST CAVP KATs) + RFC 8391-inspired WOTS+-style (`w=16`, `w=256`), XMSS-style (`h=10`), and a reduced-height non-standard toy hypertree (none KAT-conformant to RFC 8391 or NIST FIPS 205 yet) | `cargo run --release -p pq-bench` outputs reproducible latency, size & `PeakAlloc` heap metrics |
-| [`lean/open-challenges`](./lean/open-challenges/README.md) | **Wave 1 Complete (4/4 solved):** `difficulty_clamp_bounds`, `cumulative_block_supply_mono`, `valid_batch_conservation_append`, `extract_proof_length_eq_path` | Verified under `leanprover/lean4:v4.36.0` |
-
 
 ---
 

@@ -195,7 +195,7 @@ gh attestation verify aegis-test.apk --repo continuon-org/core \
   --signer-workflow continuon-org/core/.github/workflows/aegis-release-gate.yml --source-ref refs/heads/main
 ```
 
-The command refuses an APK built before 26 December 2026, because GitHub recorded it under the old name, `post-quantum-reserve/core`. Use a newer build.
+The command refuses an APK built before 26 December 2026, because the repository had another name then. Use a newer build.
 
 If the reach check fails, read each line it prints. If the change is wanted, take the lines over (`python3 scripts/aegis_apk_surface.py APK --bless` with your own release build) and say why in the pull request.
 
@@ -211,7 +211,7 @@ If the reach check fails, read each line it prints. If the change is wanted, tak
 
 After assembling the APK, `build.sh` writes every component on the app's compile and runtime classpaths (`:app:shippedComponents`) and checks them with `--shipped`: those must be allowlisted outright, with no exception. `jni-smoke/run.sh` does the same for the smoke test's classpaths. Today they are ZXing core, the Kotlin standard library and JetBrains annotations (app), and the Kotlin standard library, annotations and Robolectric's `android-all` (smoke test), all Apache-2.0. The check refuses an empty list, metadata with `trusted-artifacts`, `trusted-keys` or `ignored-keys`, and any artifact without its own SHA-256.
 
-The build tools themselves are not all permissive. The Android Gradle plugin and the Kotlin compiler pull in about 20 components under other licences (the Android SDK licence, LGPL-2.1, MPL-1.1, CDDL, EPL-2.0 BOMs, JDOM, and parent POMs with none). Each one is listed in `build_tool_exceptions` with its reason, and none of them can ship. The maintainer accepted this policy on 2026-12-21 ([decision record](https://github.com/post-quantum-reserve/core/pull/263#issuecomment-7907738186)): the shipped APK stays strict (`--shipped` allows no exception), and the build tools are allowed only by name. A new build-only component outside the allowlist needs its own named entry, and so its own review.
+The build tools themselves are not all permissive. The Android Gradle plugin and the Kotlin compiler pull in about 20 components under other licences (the Android SDK licence, LGPL-2.1, MPL-1.1, CDDL, EPL-2.0 BOMs, JDOM, and parent POMs with none). Each one is listed in `build_tool_exceptions` with its reason, and none of them can ship. The maintainer accepted this policy on 2026-12-21 ([decision record](https://github.com/continuon-org/core/pull/263#issuecomment-7907738186)): the shipped APK stays strict (`--shipped` allows no exception), and the build tools are allowed only by name. A new build-only component outside the allowlist needs its own named entry, and so its own review.
 
 To change a Gradle dependency: regenerate the metadata where Google's Maven repository is reachable with an empty Gradle home, so every POM and BOM is fetched and recorded (`GRADLE_USER_HOME=$(mktemp -d) gradle -Dorg.gradle.dependency.verification=lenient --write-verification-metadata sha256 assembleDebug assembleRelease :app:shippedComponents` in `aegis/android`, `… run` in `jni-smoke`), draft licences with `check_gradle_licences.py --from-cache ~/.gradle/caches/modules-2/files-2.1`, review every new entry by hand, and commit all three files. [test_check_gradle_licences.py](../../scripts/test_check_gradle_licences.py) fails if the scripts stop running the gate.
 
