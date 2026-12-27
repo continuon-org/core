@@ -181,13 +181,14 @@ These are research goals, not promises. None delays Testnet v0 or Mainnet, and n
 
 | Use | What opens it | Limits |
 | --- | --- | --- |
-| **A reward that needs no judge.** Money is locked for a named research team | The team has a valid proof of the theorem | It is not an open bounty, because an unknown solver cannot be named. The payer does not automatically get to read the proof |
-| **A sale that finishes itself.** An agent sells data and goes offline, and the buyer's copy opens later | The payment to the seller has a stated amount of work above it | The copy must also be locked to the buyer's own key, because everyone can see the payment. The sale must be worth much less than it costs to fake that work. It shows that the buyer paid, not that the data is good |
+| **A reward that a proof releases.** Money is locked for a named research team | The team has a valid proof of the theorem | It is not an open bounty, because an unknown solver cannot be named. The payer does not automatically get to read the proof |
+| **A sale that finishes itself.** An agent sells data and goes offline, and the buyer's copy opens later | A payment made for this sale, for example to an address used only once, has a stated amount of work above it | The copy must also be locked to the buyer's own key, because everyone can see the payment. One faked chain could open many sales at once, and buyers can be invented. So all the sales it could open together must be worth much less than it costs to fake that work, and a seller who is offline cannot know that total. It shows that the buyer paid, not that the data is good |
 | **A promise with money behind it.** A software maker locks money for a named customer | The customer has a proof that one exact version of a program breaks a promise written as mathematics | It shows that the program can fail, not that the customer lost anything. If someone else finds the flaw, the customer needs the proof from them |
 
-- **Two keys.** Whoever makes a lock knows the secret inside it. So in the first and third uses the coin also needs a key that only the receiver holds, and it can return to the payer after a wait. The planned `0x01` coin (#105) could express this. If it is not admitted before the freeze, these two uses need another design.
+- **Two keys.** Whoever makes a lock knows the secret inside it. So in the first and third uses the coin also needs a key that only the receiver holds, and it can return to the payer after a wait. The planned `0x01` and `0x03` coins (#105) could each express this. If neither is admitted before the freeze, these two uses need another design.
+- **A lock that can be checked.** The receiver cannot see whether the lock holds the right secret. A dishonest maker could lock something useless, and in the first and third uses take the coin back after the wait. So the maker must also prove, without revealing the secret, that the lock contains it. Until such a proof exists, the receiver has to trust the maker.
 - **Only provable facts.** The lock can check a calculation. An event in the outside world still needs someone trusted to report it.
-- **A stronger lock than the basic one.** The basic security definition of witness encryption protects the secret only while the statement is false. A theorem can be true before anyone has proved it, so these uses need the stronger, extractable kind.
+- **A stronger lock than the basic one.** The basic security definition of witness encryption protects the secret only while the statement is false. A theorem can be true before anyone has proved it, so these uses need the stronger, extractable kind. That is harder to get: PQ-WOMBAT, for example, does not claim it.
 
 **How research becomes real**
 
