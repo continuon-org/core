@@ -195,16 +195,17 @@ fn until(mut done: impl FnMut() -> bool) {
 
 /// One share. On a busy computer, the miner can find the pool behind its node so often that it blames it.
 /// It can go on all the same.
+#[track_caller]
 fn step(miner: &mut Miner) -> Accepted {
-    let mut accepted = None;
-    until(|| {
-        accepted = match miner.step() {
-            Err(e) if e == NOT_ON_TIP => None,
-            done => Some(done.unwrap()),
-        };
-        accepted.is_some()
-    });
-    accepted.unwrap()
+    let start = Instant::now();
+    loop {
+        match miner.step() {
+            Err(e) if e == NOT_ON_TIP && start.elapsed() < 60 * SECOND => {
+                std::thread::sleep(SECOND / 20);
+            }
+            done => return done.unwrap(),
+        }
+    }
 }
 
 type Change = dyn Fn(bool, Value) -> Vec<Value> + Send + Sync;
