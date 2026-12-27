@@ -2,10 +2,9 @@
 #![forbid(unsafe_code)]
 
 use core_types::codec::HEADER_BYTES;
-use gpu_miner::engine::{run, Control, Settings, Shared, STATUS_TIME};
+use gpu_miner::engine::{connect, run, Control, Settings, Shared};
 use gpu_miner::event::Event;
 use gpu_miner::source;
-use mining_pool::miner::Problem;
 use pow_gpu::{hosted, list_devices, DeviceInfo, Miner};
 use serde_json::json;
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -15,7 +14,6 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 const USAGE: &str = "\
 continuon-gpu-miner: a miner for graphics cards. FOR TESTS ONLY: no public network exists yet, and coins of
@@ -48,9 +46,6 @@ const NODE_PORT: u16 = 19332;
 
 /// Low for a card, so that a slow one has shares too. A fast one sends too many for a few seconds.
 const FIRST_SPEED: f64 = 1e6;
-
-/// Between two tries to reach a node or a pool that still starts.
-const RETRY: Duration = Duration::from_secs(1);
 
 struct Options {
     to: String,
@@ -253,32 +248,18 @@ fn mine(options: Options) -> Result<bool, Fault> {
         std::thread::spawn(move || listen(&shared, json));
     }
 
-    let mut told: Option<Instant> = None;
-    let (source, nonces) = loop {
-        let source = match options.pool {
-            None => source::solo(settings.node, &options.to),
-            Some(pool) => source::pool(local(pool), settings.node, &options.to),
-        };
-        match source {
-            Ok(source) => break source,
-            Err(Problem::Wrong(message)) => return Err(("start", message)),
-            Err(Problem::Away(reason)) => {
-                if shared.stopped() {
-                    say(json, &Event::Stopping);
-                    say(json, &Event::Stopped { hashes: 0 });
-                    return Ok(true);
-                }
-                if told.is_none_or(|at| at.elapsed() >= STATUS_TIME) {
-                    told = Some(Instant::now());
-                    say(json, &shared.not_begun(reason));
-                }
-                std::thread::sleep(RETRY);
-            }
-        }
+    let tell = |event: Event| say(json, &event);
+    let reached = connect(&shared, &tell, || match options.pool {
+        None => source::solo(settings.node, &options.to),
+        Some(pool) => source::pool(local(pool), settings.node, &options.to),
+    });
+    let Some((source, nonces)) = reached.map_err(|message| ("start", message))? else {
+        tell(Event::Stopping);
+        tell(Event::Stopped { hashes: 0 });
+        return Ok(true);
     };
     let device = miner.info().name.clone();
-    say(json, &Event::Ready { device });
-    let tell = |event: Event| say(json, &event);
+    tell(Event::Ready { device });
     Ok(run(&mut miner, source, &nonces, &settings, &shared, &tell))
 }
 

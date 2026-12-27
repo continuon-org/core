@@ -46,7 +46,10 @@ const LONG_WAIT: Duration = Duration::from_millis(250);
 /// Work is given up when nobody has confirmed it for this long. A block could then not be sent.
 const OLDEST_WORK: Duration = Duration::from_secs(60);
 
-pub const STATUS_TIME: Duration = Duration::from_secs(5);
+/// Between two tries to reach a node or a pool that still starts.
+const RETRY: Duration = Duration::from_secs(1);
+
+const STATUS_TIME: Duration = Duration::from_secs(5);
 
 /// Being without work for less than this is not reported. It happens at every new block.
 const UNREPORTED: Duration = Duration::from_secs(1);
@@ -184,13 +187,6 @@ impl Shared {
         self.lock().stop || self.interrupted.load(Ordering::Relaxed)
     }
 
-    /// The status before [`run`], while the node or the pool cannot be reached.
-    pub fn not_begun(&self, reason: String) -> Event {
-        let mut state = self.lock();
-        state.reason = Some(reason);
-        state.status(Activity::Waiting, None)
-    }
-
     fn lock(&self) -> MutexGuard<'_, State> {
         // Every change of the state is complete before the lock is released.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -243,6 +239,45 @@ impl State {
     }
 }
 
+/// Tries to reach the node and the pool until they answer, and reports meanwhile, also while a try hangs.
+/// `None` when the miner was stopped first.
+pub fn connect<T>(
+    shared: &Shared,
+    say: &(dyn Fn(Event) + Sync),
+    mut source: impl FnMut() -> Result<T, Problem>,
+) -> Result<Option<T>, String> {
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| report(shared, &over, say));
+        let _over = Over(shared, &over);
+        loop {
+            match source() {
+                Ok(source) => return Ok(Some(source)),
+                Err(Problem::Wrong(message)) => return Err(message),
+                Err(Problem::Away(reason)) => shared.change(|state| state.reason = Some(reason)),
+            }
+            let start = Instant::now();
+            while start.elapsed() < RETRY {
+                if shared.stopped() {
+                    return Ok(None);
+                }
+                // Short, because nothing wakes this thread after a signal.
+                sleep(Duration::from_millis(50));
+            }
+        }
+    })
+}
+
+/// Ends the reports of [`connect`], also if a try panics.
+struct Over<'a>(&'a Shared, &'a AtomicBool);
+
+impl Drop for Over<'_> {
+    fn drop(&mut self) {
+        self.1.store(true, Ordering::Relaxed);
+        self.0.changed.notify_all();
+    }
+}
+
 /// Works until it is stopped, reaches a limit or finds a fault, and reports all of it to `say`. Returns
 /// whether there was no fault.
 pub fn run(
@@ -253,8 +288,9 @@ pub fn run(
     shared: &Shared,
     say: &(dyn Fn(Event) + Sync),
 ) -> bool {
+    let over = AtomicBool::new(false);
     let pool = std::thread::scope(|scope| {
-        scope.spawn(|| report(shared, say));
+        scope.spawn(|| report(shared, &over, say));
         scope.spawn(|| serve_node(shared, settings, say));
         let source = scope.spawn(|| serve_source(scope, shared, source, settings, say));
         // The other threads end when this is dropped, also if the search panics.
@@ -728,7 +764,7 @@ fn send_share(
 }
 
 /// Reports every few seconds, and when the miner starts to work, waits or is paused.
-fn report(shared: &Shared, say: &(dyn Fn(Event) + Sync)) {
+fn report(shared: &Shared, over: &AtomicBool, say: &(dyn Fn(Event) + Sync)) {
     let mut last: Option<(Activity, Instant, u64)> = None;
     loop {
         let mut state = shared.lock();
@@ -736,7 +772,7 @@ fn report(shared: &Shared, say: &(dyn Fn(Event) + Sync)) {
             state.stop = true;
             shared.changed.notify_all();
         }
-        if state.done {
+        if state.done || over.load(Ordering::Relaxed) {
             return;
         }
         let now = if state.paused && !state.searching {

@@ -5,7 +5,7 @@ use core_types::codec::{Block, Wire};
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
 use devnet::rules::regtest;
-use gpu_miner::engine::{run, Control, Settings, Shared};
+use gpu_miner::engine::{connect, run, Control, Settings, Shared};
 use gpu_miner::event::{Activity, Event};
 use gpu_miner::hasher::{hash_at, Hasher, Header};
 use gpu_miner::source::{self, Nonces, Source};
@@ -22,7 +22,7 @@ use node_rpc::server::Server;
 use node_rpc::service::Node;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Once};
@@ -379,6 +379,81 @@ fn it_stops_at_the_most_hashes_also_without_work() {
     let miner = Running::start(source, Cpu::new(), settings);
     assert!(ends(&miner), "{:?}", miner.events);
     assert!(miner.end().0);
+}
+
+/// The states that the miner reports while it tries for `time` to reach a node.
+fn states_without_a_node(
+    node: SocketAddr,
+    time: Duration,
+    act: impl Fn(&Shared) + Sync,
+) -> Vec<Activity> {
+    let settings = Settings {
+        paused: true,
+        ..settings(node)
+    };
+    let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
+    let states = Mutex::new(Vec::new());
+    let say = |event| match event {
+        Event::Status { state, .. } => states.lock().unwrap().push(state),
+        other => panic!("{other:?}"),
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            act(&shared);
+            std::thread::sleep(time);
+            shared.control(Control::Stop);
+        });
+        let reached = connect(&shared, &say, || source::solo(node, &address()));
+        assert!(matches!(reached, Ok(None)));
+    });
+    states.into_inner().unwrap()
+}
+
+/// The program that controls the miner ends it if it does not say that it is paused.
+#[test]
+fn it_says_that_it_is_paused_also_without_a_node() {
+    // Nobody listens there any more.
+    let gone = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let time = Duration::from_millis(1500);
+    let states = states_without_a_node(gone, time, |_| {});
+    assert_eq!(states, [Activity::Paused]);
+
+    let states = states_without_a_node(gone, time, |shared| {
+        shared.control(Control::Resume);
+        std::thread::sleep(Duration::from_millis(2500));
+        shared.control(Control::Pause);
+    });
+    // The first one is missing if it goes on before the first report.
+    assert!(
+        states.ends_with(&[Activity::Waiting, Activity::Paused]),
+        "{states:?}"
+    );
+}
+
+/// A node that takes the call and never answers.
+#[test]
+fn it_reports_also_while_a_node_hangs() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let node = listener.local_addr().unwrap();
+    let hangs = std::thread::spawn(move || {
+        let call = listener.accept().unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        drop(call);
+    });
+    let states = states_without_a_node(node, Duration::ZERO, |shared| {
+        shared.control(Control::Resume);
+        std::thread::sleep(Duration::from_millis(1500));
+        shared.control(Control::Pause);
+        std::thread::sleep(Duration::from_millis(500));
+    });
+    assert!(
+        states.ends_with(&[Activity::Waiting, Activity::Paused]),
+        "{states:?}"
+    );
+    hangs.join().unwrap();
 }
 
 /// Passes calls on to a pool, except those that `change` answers.

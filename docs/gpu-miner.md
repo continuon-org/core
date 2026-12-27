@@ -82,7 +82,7 @@ With `--json` each line of the output is one JSON object. With `--control` the m
 | `event` | Other fields |
 | --- | --- |
 | `ready` | `device` |
-| `status` | `state` (`mining`, `waiting` or `paused`), `hashes`, `hashes_per_second`, `shares`, `blocks`, `watts`, `reason`. Every 5 seconds, and when the state changes |
+| `status` | `state` (`mining`, `waiting` or `paused`), `hashes`, `hashes_per_second`, `shares`, `blocks`, `watts`, `reason`. Every 5 seconds, and when the state changes, also before `ready`, while the node or the pool cannot be reached. A paused miner always says `paused` |
 | `block` | `height`, and as `status` the [answer of the node](./node-rpc.md#submitblock-block-prefer) |
 | `share` | `accepted`, `reason` |
 | `warning` | `message`. The miner goes on |
