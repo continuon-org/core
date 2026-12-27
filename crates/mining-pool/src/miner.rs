@@ -18,7 +18,6 @@ use node::rules::{blake3, sha3};
 use node_rpc::client::{call, call_within, CallError};
 use node_rpc::hex::Hex;
 use node_rpc::jsonrpc::RpcError;
-use node_rpc::limits::TRANSFER_TIMEOUT;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,6 +31,10 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// A wait for a job that is longer than this is the pool's fault, also if the job is good.
 const SLOW: Duration = Duration::from_secs(2);
+
+/// How long a call to a pool can take. The program for pools on other computers waits for a while itself,
+/// and only then says why there is no answer. The miner has to hear that.
+pub const ANSWER_TIME: Duration = crate::proxy::WAIT.saturating_add(Duration::from_secs(10));
 
 /// Other blocks come too fast for the pool, or somebody holds its jobs back.
 pub const NOT_ON_TIP: &str = "the pool's jobs are too often not on the tip of your node";
@@ -244,7 +247,7 @@ impl Miner {
             payee,
             level,
             machine,
-            answer_time: TRANSFER_TIMEOUT,
+            answer_time: ANSWER_TIME,
             parent: [0; 32],
             counter: 0,
             log: None,

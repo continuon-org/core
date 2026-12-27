@@ -5,14 +5,13 @@ use core_types::codec::{tx_merkle_root, txid, BaseTx, Block, TxOut, Wire, HEADER
 use core_types::emission::subsidy_at_height;
 use core_types::u256::U256;
 use core_types::Hash32;
-use mining_pool::miner::{Job, Miner, Problem};
+use mining_pool::miner::{Job, Miner, Problem, ANSWER_TIME};
 use mining_pool::pool::PoolInfo;
 use mining_pool::share::{level_for, nonce, share_target, tail};
 use mining_pool::watch::{digest_on, warnings, Copied};
 use node::rules::sha3;
 use node_rpc::client::{call, call_within};
 use node_rpc::hex::Hex;
-use node_rpc::limits::TRANSFER_TIMEOUT;
 use serde::Deserialize;
 use serde_json::json;
 use std::net::SocketAddr;
@@ -107,7 +106,7 @@ pub fn pool(
     node: SocketAddr,
     address: &str,
 ) -> Result<(Source, Nonces), Problem> {
-    let info = call_within(pool, "getpoolinfo", json!({}), TRANSFER_TIMEOUT);
+    let info = call_within(pool, "getpoolinfo", json!({}), ANSWER_TIME);
     let info: PoolInfo = info.map_err(|e| match Problem::from(e) {
         // The message is the one for a node.
         Problem::Away(e) => Problem::Away(format!("no pool on port {}: {e}", pool.port())),
