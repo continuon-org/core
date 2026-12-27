@@ -350,6 +350,37 @@ fn a_card_with_wrong_answers_is_found_out() {
     }
 }
 
+/// Whether the miner ends by itself soon.
+fn ends(miner: &Running) -> bool {
+    let start = Instant::now();
+    while !miner.thread.is_finished() && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    miner.thread.is_finished()
+}
+
+/// The last hash allowed finds a block, and then the node has no work any more.
+#[test]
+fn it_stops_at_the_most_hashes_also_without_work() {
+    let real = node("last-node");
+    let templates = AtomicU64::new(0);
+    let change = move |method: &str| {
+        let gone = method == "getblocktemplate" && templates.fetch_add(1, Ordering::SeqCst) > 0;
+        gone.then(|| refusal(RpcError::INTERNAL, "no work"))
+            .flatten()
+    };
+    let node = serve(Arc::new(Between { pool: real, change }));
+    let source = work(source::solo(node, &address()));
+    // They are one run at this target, and 98 of 100 such runs find a block.
+    let settings = Settings {
+        max_hashes: Some(64),
+        ..settings(node)
+    };
+    let miner = Running::start(source, Cpu::new(), settings);
+    assert!(ends(&miner), "{:?}", miner.events);
+    assert!(miner.end().0);
+}
+
 /// Passes calls on to a pool, except those that `change` answers.
 struct Between<F> {
     pool: SocketAddr,
@@ -451,6 +482,24 @@ fn a_pool_that_is_too_slow_for_the_shares_is_left() {
     let (clean, events) = Running::start(source, Cpu::new(), settings).end();
     assert!(!clean);
     assert_eq!(code(&events), Some("pool"), "{events:?}");
+}
+
+/// The pool goes away while the last shares are still to be sent.
+#[test]
+fn it_stops_at_the_most_hashes_also_without_the_pool() {
+    let (node, _pool, source) = odd_pool("gone", |method| {
+        let gone = || refusal(NOT_READY, "no node");
+        (method == "submitshare").then(gone).flatten()
+    });
+    // Half of all hashes are shares, and one in 16 is a block.
+    let settings = Settings {
+        speed: 0.0,
+        max_hashes: Some(8),
+        ..settings(node)
+    };
+    let miner = Running::start(source, Cpu::new(), settings);
+    assert!(ends(&miner), "{:?}", miner.events);
+    assert!(miner.end().0);
 }
 
 #[test]

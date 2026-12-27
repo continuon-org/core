@@ -338,7 +338,11 @@ fn search(
     let mut current = None;
     loop {
         let left = settings.max_hashes.map_or(u64::MAX, |most| most - hashes);
-        let Some(work) = next_work(shared).filter(|_| left > 0) else {
+        // Before it waits for work, which may never come.
+        if left == 0 {
+            return Ok(());
+        }
+        let Some(work) = next_work(shared) else {
             return Ok(());
         };
         let same = matches!(&current, Some((old, _)) if Arc::ptr_eq(old, &work));
@@ -709,7 +713,10 @@ fn send_share(
         // The pool cannot be reached. The share counts as long as its tip is the latest.
         let info: Result<ChainInfo, _> = call(settings.node, "getchaininfo", json!({}));
         let old = info.is_ok_and(|info| info.tip.0 != share.work.parent);
-        if old || shared.lock().stop {
+        let state = shared.lock();
+        let ends = state.stop || state.done;
+        drop(state);
+        if old || ends {
             say(Event::Share {
                 accepted: false,
                 reason: Some("the pool could not be reached in time".into()),
