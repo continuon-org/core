@@ -1,6 +1,6 @@
 # What CI verifies
 
-This page lists what our automatic checks cover, package by package, and where each one stops. For the Rust code that decides which blocks are valid, see [which rule code is proved](./rust-rule-coverage.md).
+This page lists the main automatic checks of the Layer 1 rules and cryptography, and where each one stops. It leaves out Aegis, the node and wallet programs, and the Kani, fuzzing, mutation and ARM64 jobs. For the Rust code that decides which blocks are valid, see [which rule code is proved](./rust-rule-coverage.md).
 
 [CI](../.github/workflows/ci-gates.yml) checks repository metadata, licenses (G0), locked files (G1), Lean builds and axiom reports (G2), and Rust tests (G3). G2 compares exported samples with committed files. G3 checks Rust results on those samples. Agreement on selected inputs leaves full implementation equivalence open.
 

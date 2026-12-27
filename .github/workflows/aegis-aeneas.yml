@@ -1,0 +1,52 @@
+name: Aegis limits proof
+# Translates the Rust code of the Aegis spending limits to Lean again and checks the proofs that it
+# follows the locked rules (verification/aegis-aeneas/README.md). It takes about 30 minutes, because
+# Mathlib and Aeneas are compiled here, never downloaded or cached. So it runs only when one of its
+# inputs changes, and it cannot be a required check.
+on:
+  pull_request:
+    branches: [main]
+    paths: &inputs
+      - crates/aegis-check/**
+      - lean/aegis-checker/**
+      - verification/aegis-aeneas/**
+      - verification/rules-aeneas/install.sh
+      - scripts/release-toolchain.env
+      - Cargo.toml
+      - Cargo.lock
+      - "**/.cargo/**"
+      - "**/rust-toolchain*"
+      - "**/.gitattributes"
+      - .github/workflows/aegis-aeneas.yml
+  # Two pull requests can pass one by one and still not fit together.
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aegis-aeneas-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  prove:
+    name: Aegis Limits Proof
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned tools
+        run: bash verification/rules-aeneas/install.sh "$RUNNER_TEMP/tools"
+
+      - name: Translate, compare and check the proofs
+        run: |
+          set -euo pipefail
+          # Compile from source only: drop any checked-in build output.
+          find lean verification \( -name .lake -o -name '*.olean' \) -prune -exec rm -rf {} +
+          PATH="$RUNNER_TEMP/tools/bin:$PATH" bash verification/aegis-aeneas/check.sh

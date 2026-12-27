@@ -74,7 +74,7 @@ Only the [Constitution](./CONSTITUTION.md) is fixed. Everything else is proposed
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Ratified Testnet v0 Tier-1 target and implementation status, adversary model (`A1`–`A5`), **rejected alternatives** (e.g., no custom STARK VM at genesis, no lattices/BlockDAG), permanent Mainnet decisions, and Lean proof bar. |
 | [`docs/monetary-policy.md`](./docs/monetary-policy.md) | The emission schedule in plain language: milestones, fairness, dilution versus Bitcoin, and what is still open. |
 | [`docs/roadmap.md`](./docs/roadmap.md) | Remaining L1 work to Testnet v0, the rules freeze, the red-team window and Mainnet, with open issues and pull requests. |
-| [`docs/what-ci-verifies.md`](./docs/what-ci-verifies.md) | What the automatic checks cover, package by package, and their limits. |
+| [`docs/what-ci-verifies.md`](./docs/what-ci-verifies.md) | The main automatic checks for Layer 1, and their limits. |
 | [`docs/library-updates.md`](./docs/library-updates.md) | When and how we update libraries, compilers and proof tools. |
 | [`INCENTIVES.md`](./INCENTIVES.md) | Phase 0 Credit-Only Mode (`LEDGER.json` recognition-only `credit_points`), contribution tiers (`T0`–`T4`, `SR`), claim rules, and executable-only Red-Team policy. |
 | [`AGENTS.md`](./AGENTS.md) | PR workflow, CI gates (`G0`–`G3`), `Assisted-by:` disclosure, and multi-pass review rules ([`REVIEW.md`](./REVIEW.md)). |

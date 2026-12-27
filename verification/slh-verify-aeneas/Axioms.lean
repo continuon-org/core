@@ -41,6 +41,11 @@ def required : List Name := [
   `SlhVerifyAeneas.uncompressed_refuted, `SlhVerifyAeneas.not_constant_sha2,
   `SlhVerifyAeneas.not_constant_shake]
 
+/-- The modules that may declare anything. A new one must be added here and in check.sh. -/
+def checked : List Name := [`SlhVerifyAeneas.Basics, `SlhVerifyAeneas.Fips205, `SlhVerifyAeneas.Generated,
+  `SlhVerifyAeneas.Hashes, `SlhVerifyAeneas.Math, `SlhVerifyAeneas.NonVacuous, `SlhVerifyAeneas.Proofs,
+  `SlhVerifyAeneas.Statements, `SlhVerifyAeneas.Trees, `SlhVerifyAeneas.Verify, `SlhVerifyAeneas.Wots]
+
 abbrev EnvM := StateM Environment
 
 instance : MonadEnv EnvM where
@@ -89,8 +94,8 @@ def main : IO UInt32 := do
   -- Read each module by itself: when two modules have the same theorem, `env` keeps only one proof.
   for (mod, data) in env.header.moduleNames.zip env.header.moduleData do
     if mod.getRoot == `SlhVerifyAeneas then
-      -- check.sh gives only the files directly in SlhVerifyAeneas/ to leanchecker.
-      if mod.getNumParts != 2 && !data.constants.isEmpty then
+      -- check.sh gives only these modules to leanchecker.
+      if !checked.contains mod && !data.constants.isEmpty then
         errors := s!"{mod} may not declare anything" :: errors
       for info in data.constants do
         if info.getUsedConstantsAsSet.contains ``sorryAx then
