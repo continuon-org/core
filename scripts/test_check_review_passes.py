@@ -351,7 +351,8 @@ class RequiredFamilyTests(unittest.TestCase):
     def test_an_objection_blocks_however_its_verdict_is_written(self) -> None:
         """Opus on #684: "**Verdict:** REQUEST CHANGES" was left out, and the count turned green."""
         for line in ("**Verdict:** REQUEST CHANGES", "**Verdict: REQUEST CHANGES (blocking)**", "## Verdict: REQUEST CHANGES",
-                     "- Verdict: REQUEST CHANGES", "`Verdict: REQUEST CHANGES`",
+                     "- Verdict: REQUEST CHANGES", "+ Verdict: REQUEST CHANGES", "1. Verdict: REQUEST CHANGES",
+                     "`Verdict: REQUEST CHANGES`",
                      "__Verdict__: request changes", "Verdict: `REQUEST CHANGES`", "Verdict: _REQUEST CHANGES_"):
             with self.subTest(line=line):
                 result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
@@ -359,7 +360,9 @@ class RequiredFamilyTests(unittest.TestCase):
                                  ("failure", "1 pass(es) on head request changes"))
         for line in ("Verdict: CHANGES REQUESTED", "Verdict: REQUEST_CHANGES", "Verdict : REQUEST CHANGES", "",
                      "> Verdict: REQUEST CHANGES", "- Verdict: APPROVE (last round)\nVerdict: REQUEST CHANGES",
-                     "Verdict: REQUEST CHANGES\n`Verdict: APPROVE`"):
+                     "Verdict: REQUEST CHANGES\n`Verdict: APPROVE`",
+                     "Verdict: APPROVE | COMMENT | REQUEST CHANGES",
+                     "Verdict: APPROVE (non-blocking) | COMMENT (minor) | REQUEST CHANGES (blocking)"):
             with self.subTest(line=line):
                 result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
                 self.assertEqual((result["state"], result["description"]),
@@ -402,6 +405,16 @@ class RequiredFamilyTests(unittest.TestCase):
         result = self.count(self.CLAUDE, ("maintainer-gemma", "gemini", "deepseek"), files=gate)
         self.assertEqual((result["state"], result["description"]),
                          ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+
+    def test_a_commit_subject_does_not_continue_the_trailer_before_it(self) -> None:
+        class TwoCommits(_FakeGitHub):
+            def pages(self, path):
+                if path.endswith("/commits"):
+                    return [{"commit": {"message": m}} for m in ("fix: a\n\nAssisted-by: Claude Opus 5.6", "Read Mistral names")]
+                return super().pages(path)
+
+        result = check_review_passes.evaluate(TwoCommits(["AGENTS.md"]), "org/repo", 1)
+        self.assertEqual(result["authoring_families"], ["anthropic", "google"])  # google: the PR body
 
     def test_the_maintainers_pass_stands_for_its_family(self) -> None:
         """On a gate file, the maintainer's Gemini pass counts, whichever of two came first."""
@@ -919,9 +932,20 @@ class DisclosureTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(scan(text), (both, []))
         self.assertEqual(scan(f"Assisted-by:\n- {claude}\n- Antigravity"), ({"anthropic"}, ["Antigravity"]))
-        # What follows a disclosure is not part of it: the next field of the PR template, or prose.
+        # Below a label that has a value, level with a label in a list, or after a line of text (DeepSeek, Opus on #684).
+        for text in (f"- **Assisted-by:** {claude}\n  - {gemini}", f"Assisted-by: {claude}\n  - {gemini}",
+                     f"- **Assisted-by:**\n- {claude}\n- {gemini}", f"Assisted-by: {claude};\n  {gemini}",
+                     f"Assisted-by:\r\n- {claude}\r\nand for the tests\r\n- {gemini}",
+                     f"- **Assisted-by:** {claude}\n  - Tests: {gemini}\n- **Tier:** T1"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), (both, []))
+        self.assertEqual(scan(f"Assisted-by: {claude}\n- Codex"), ({"anthropic", "openai"}, []))
+        # A line below may name no model without making a clear disclosure unclear.
+        self.assertEqual(scan(f"Assisted-by: {claude}\n- all tests by hand"), ({"anthropic"}, []))
+        # What follows a disclosure is not part of it: the next field of the PR template, a heading or a new paragraph.
         for text in (f"- **Assisted-by:**\n\nAssisted-by: {claude}\n\n- **Payout:** `N/A`, not Gemini",
-                     f"Assisted-by: {claude}\n- Gemini found this", f"Assisted-by:\n- {claude}\n\nGemini found this",
+                     f"Assisted-by: {claude}\n\n- Gemini found this", f"Assisted-by: {claude}\r\n\r\nNot Gemini", f"Assisted-by: {claude}\n## Gemini's findings",
+                     f"Assisted-by: {claude}\nReviewed-by: Gemini", f"The `Assisted-by: {claude}` line\nis not Gemini's", f"Assisted-by:\n- {claude}\n\nGemini found this",
                      f"- **Assisted-by:**\n  - {claude}\n- **Reviewed by:** Gemini",
                      "- **Assisted-by:**\n- **Issue:** Claude\n- **Reviewed by:** Gemini"):
             with self.subTest(text=text):
@@ -935,7 +959,7 @@ class DisclosureTests(unittest.TestCase):
                      "Reviewer: @bob via" + " " * 65000 + "x",
                      "Reviewer: @bob via T (GPT-6), session a" + "." * 65000 + "b — non-author"):
             check_review_passes.parse_pass(body, "u", "bob", "t")
-        for body in ("\n" * 65000 + "x", "Assisted-by:\n- a\n" * 4000):
+        for body in ("\n" * 65000 + "x", "Assisted-by:\n- a\n" * 4000, "Assisted-by: a" + "\n  - a" * 13000):
             check_review_passes.scan_disclosures(body)
             check_review_passes.CO_AUTHOR.findall(body)
         self.assertLess(time.process_time() - start, 5)

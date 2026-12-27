@@ -137,7 +137,9 @@ SHA_LINE = re.compile(r"(?im)^Commit Reviewed:\s*`?([0-9a-f]{40})`?\s*$")
 # Markdown marks around the label or the verdict are fine, except ">": a quoted verdict is not the
 # reviewer's own. One class for blanks and marks
 # after the colon: "\s*\**\s*" took a minute on a comment of 65,000 line feeds.
-VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`-]*Verdict[*_`]*:[\s*_`]*(APPROVE|COMMENT|REQUEST CHANGES)")
+# The template's "APPROVE | COMMENT | REQUEST CHANGES" is no verdict.
+VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`+\-\d.)]*Verdict[*_`]*:[\s*_`]*(APPROVE|COMMENT|REQUEST CHANGES)"
+                          r"(?!.*\|[ \t]*(?:APPROVE|COMMENT|REQUEST))")
 # Disclosure lines match anywhere on a line, in any Markdown form (list, heading,
 # quote, table). Over-matching prose only excludes more families, which is the
 # safe direction; anchoring kept missing valid forms.
@@ -152,6 +154,9 @@ NO_DISCLOSURE = re.compile(r"(?i)^[`*\s]*(none|n/a|null)\b")
 # that quotes one, such as "`Assisted-by: Antigravity` hides the family", does not
 # block a PR.
 DISCLOSURE_FIELD = re.compile(rf"(?i)^[\s>*#+\-|_\[\]xX\d.)]*{LABEL}")
+# What ends the lines that belong to a disclosure: a blank line, a heading or another field ("Name: ...").
+NEW_BLOCK = re.compile(r"[ \t>]*(?:$|#)")
+OTHER_FIELD = re.compile(r"[\s>*+\-|_`\d.)]*[A-Za-z][^:]*:")
 CO_AUTHOR = re.compile(rf"(?im)^[ \t]*co{HYPHEN}authored{HYPHEN}by:\s*(.+)$")
 NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*)@users\.noreply\.github\.com>")
 # GitHub App reviewers whose identity GitHub itself vouches for ("[bot]" logins
@@ -233,6 +238,23 @@ def list_below(text: str, m: re.Match) -> list[str]:
         end = item.end()
 
 
+def lines_below(text: str, start: int, end: int) -> list[str]:
+    """The lines right below a disclosure (from start to end) that are still part of it."""
+    def indent(at: int) -> int:
+        return re.compile(r"[ \t>]*").match(text, at).end() - at
+
+    level, out = indent(start), []
+    while (at := text.find("\n", end) + 1):
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        line = text[at:end].rstrip()
+        # A deeper line may name its tool as "Tool: model"; a level one with a colon is the next field.
+        if NEW_BLOCK.match(line) or indent(at) <= level and OTHER_FIELD.match(line):
+            break
+        out.append(line)
+    return out
+
+
 def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
     """Return the model families disclosed in text, and its harness-only Assisted-by lines."""
     families: set[str] = set()
@@ -242,8 +264,12 @@ def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
         families |= set().union(*map(families_in, values))
         # An Assisted-by line that names only a harness (Antigravity, Cursor, ...)
         # hides which family wrote the change: no AI pass can be checked against it.
-        line = text[text.rfind("\n", 0, m.start()) + 1:m.end()]
-        if m.group(1).lower().startswith("assisted") and DISCLOSURE_FIELD.match(line):
+        start = text.rfind("\n", 0, m.start()) + 1
+        if not DISCLOSURE_FIELD.match(text[start:m.end()]):
+            continue
+        # Lines below only add families: prose there must not make a clear disclosure unclear.
+        families |= families_in(" ; ".join(lines_below(text, start, m.end())))
+        if m.group(1).lower().startswith("assisted"):
             ambiguous += [v.strip() for v in values if not families_in(v) and not NO_DISCLOSURE.match(v)]
     return families, ambiguous
 
@@ -420,7 +446,7 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         for role in ("author", "committer"):
             if c.get(role) and c[role].get("login"):
                 authors.add(c[role]["login"].lower())
-        authoring_text += "\n" + c["commit"]["message"]
+        authoring_text += "\n\n" + c["commit"]["message"]  # apart, or a subject would continue a trailer
     # Human co-authors: GitHub noreply addresses name the login; otherwise the
     # whole trailer is kept so a handle appearing in it is excluded too.
     co_author_lines = [m.group(1).lower() for m in CO_AUTHOR.finditer(authoring_text)]
