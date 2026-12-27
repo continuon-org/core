@@ -28,6 +28,8 @@ pub struct Limits {
     /// Connections at the same time, and those from one address.
     pub places: usize,
     pub per_address: usize,
+    /// Places that counted shares keep for one site when all are taken.
+    pub kept_per_site: usize,
     /// Time for the first message.
     pub hello: Duration,
     /// Time without any message.
@@ -51,6 +53,8 @@ impl Limits {
         // Many systems allow a program 1,024 open files, and the pool needs some for its node and log.
         places: 500,
         per_address: 16,
+        // Otherwise one customer with a little work could hold all places for good.
+        kept_per_site: 64,
         hello: Duration::from_secs(10),
         idle: Duration::from_secs(150),
         earned: Duration::from_secs(3_600),
@@ -86,8 +90,8 @@ struct Place {
 }
 
 impl Place {
-    /// Whether it cannot be taken away.
-    fn is_kept(&self, limits: &Limits, now: Duration) -> bool {
+    /// Whether its miner has worked lately.
+    fn has_worked(&self, limits: &Limits, now: Duration) -> bool {
         let last = self.earned.max(self.inherited);
         last.is_some_and(|at| now.saturating_sub(at) <= limits.earned)
     }
@@ -104,6 +108,19 @@ struct Places {
 }
 
 impl Places {
+    /// The places that nobody else can take: of each site, those that have been there longest.
+    fn kept(&self, limits: &Limits, now: Duration) -> BTreeSet<u64> {
+        let mut sites: BTreeMap<Payer, usize> = BTreeMap::new();
+        let worked = self.open.iter();
+        let worked = worked.filter(|(_, place)| place.has_worked(limits, now));
+        let kept = worked.filter(|(_, place)| {
+            let count = sites.entry(site(place.from)).or_default();
+            *count += 1;
+            *count <= limits.kept_per_site
+        });
+        kept.map(|(id, _)| *id).collect()
+    }
+
     fn admit(
         &mut self,
         limits: &Limits,
@@ -116,7 +133,7 @@ impl Places {
         // After a broken connection, a miner is not as anybody else who comes.
         let worked = self.worked.get(&from).copied();
         let worked = worked.filter(|at| now.saturating_sub(*at) <= limits.earned);
-        let inherited = worked.filter(|_| !same().any(|place| place.is_kept(limits, now)));
+        let inherited = worked.filter(|_| !same().any(|place| place.has_worked(limits, now)));
         // If its address has no place left, one of the same address goes. Many people can share one.
         let full = same().count() >= limits.per_address;
         let id = self.next;
@@ -127,12 +144,18 @@ impl Places {
             arrived: now,
         };
         if full || self.open.len() >= limits.places {
-            let others = self
-                .open
-                .values()
-                .filter(|place| (!full || place.from == from) && !place.is_kept(limits, now));
-            let others = others.map(|place| place.newcomer);
-            let itself = inherited.is_none().then_some(newcomer);
+            let kept = self.kept(limits, now);
+            let others = self.open.iter().filter(|(id, place)| {
+                if full {
+                    place.from == from && !place.has_worked(limits, now)
+                } else {
+                    !kept.contains(id)
+                }
+            });
+            let others = others.map(|(_, place)| place.newcomer);
+            let of_site = |id: &&u64| site(self.open[id].from) == site(from);
+            let room = kept.iter().filter(of_site).count() < limits.kept_per_site;
+            let itself = (inherited.is_none() || !room).then_some(newcomer);
             let goes = most_served(others.chain(itself), now)?.0;
             if goes == id {
                 return None;
@@ -798,6 +821,68 @@ mod tests {
         assert_eq!(come(&mut places, &stream, "192.0.2.2", 5_200), None);
         // After an hour without a share, one can go again.
         assert!(come(&mut places, &stream, "192.0.2.3", 8_601).is_some());
+    }
+
+    /// Someone with one site and a little work cannot keep all others out.
+    #[test]
+    fn one_site_cannot_hold_all_places() {
+        let limits = Limits {
+            kept_per_site: 4,
+            ..LIMITS
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let stream = Arc::new(stream);
+        let mut places = Places::default();
+        let come = |places: &mut Places, ip: &str, now: u64| {
+            places.admit(&limits, &stream, ip.parse().unwrap(), at(now))
+        };
+        let mut site = Vec::new();
+        for n in 0..8 {
+            let id = come(&mut places, &format!("198.51.100.{n}"), 0).unwrap();
+            places.earn(&limits, id, at(10));
+            site.push(id);
+        }
+        // Newcomers from elsewhere get in, and have time to work, also if the site comes again and again.
+        let new = [1, 2, 3].map(|n| come(&mut places, &format!("192.0.{n}.1"), 100).unwrap());
+        for second in 101..200 {
+            come(&mut places, &format!("198.51.100.{}", second % 250), second);
+        }
+        assert!(new.iter().all(|id| places.open.contains_key(id)));
+        for id in new {
+            places.earn(&limits, id, at(200));
+        }
+        // Then one more gets in, and the site keeps those of its places that it had first.
+        let last = come(&mut places, "192.0.4.1", 201).unwrap();
+        for second in 202..300 {
+            // Those of the site who have worked there are newcomers too, since it has no more to keep.
+            let ip = format!("198.51.100.{}", 4 + second % 4);
+            if second == 206 {
+                places.earn(&limits, last, at(second));
+            }
+            assert_eq!(come(&mut places, &ip, second), None);
+        }
+        let left: Vec<u64> = places.open.keys().copied().collect();
+        assert_eq!(left, [&site[..4], &new, &[last]].concat());
+        // While places are free, a site can have more than it can keep.
+        places.open.retain(|id, _| !new.contains(id));
+        for n in 10..13 {
+            assert!(come(&mut places, &format!("198.51.100.{n}"), 300).is_some());
+        }
+        // One who works does not lose its place to a newcomer from its own address, also beyond the limit.
+        let limits = Limits {
+            kept_per_site: 1,
+            ..LIMITS
+        };
+        let mut places = Places::default();
+        for second in 0..2 * LIMITS.per_address as u64 {
+            let ip = "198.51.100.1".parse().unwrap();
+            let id = places.admit(&limits, &stream, ip, at(second));
+            id.iter()
+                .for_each(|id| places.earn(&limits, *id, at(second)));
+        }
+        let ids: Vec<u64> = places.open.keys().copied().collect();
+        assert_eq!(ids, [0, 1, 2]);
     }
 
     /// After a broken connection, a miner is not a stranger. But only one place is kept for its address,

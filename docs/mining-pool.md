@@ -140,7 +140,7 @@ Each kind of line, and each way in which a block pays, is held to this as follow
 | Line | What the operator could do with it | What prevents it |
 | --- | --- | --- |
 | `pool` | Name other rules or another chain | It is hashed into every job. The audit prints the rules |
-| `miner` | Come first in the log, and be paid for a block before the first share | Nothing. This is one block for each log |
+| `miner` | Come first in the log, and be paid for a block before the first share | Nothing. It ends with the first share, so it is mostly one block for each log (an operator can stretch it, see below) |
 | `job` | Pay somebody else, count less work, claim an easy difficulty or a wrong height, or stand at a better place | The header proves the payments, the audit computes them again, and the job fixes all lines before it. For a job on a block that is not in the chain, the audit cannot compute them, but its block is not in the chain either |
 | `share` | Be invented, count twice, or stand somewhere else | Proof of work, and the jobs after it. **Its place among the shares since the last job is the operator's choice** (see below) |
 | `block` | Be left out | The audit looks for the blocks of all jobs in the chain. One that is not in the chain changes nothing |
