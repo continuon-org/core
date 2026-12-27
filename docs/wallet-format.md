@@ -1,6 +1,6 @@
 # Wallet formats for Testnet v0
 
-- **Status:** Draft for Testnet v0 ([#96](https://github.com/post-quantum-reserve/core/issues/96), [#162](https://github.com/post-quantum-reserve/core/issues/162), item T6 of the [testnet work list](./roadmap.md#testnet-work-list)). Pre-launch: no coin exists yet.
+- **Status:** Draft for Testnet v0 ([#96](https://github.com/continuon-org/core/issues/96), [#162](https://github.com/continuon-org/core/issues/162), item T6 of the [testnet work list](./roadmap.md#testnet-work-list)). Pre-launch: no coin exists yet.
 - **Scope:** how a wallet makes keys from one seed, writes addresses and seeds as text, and passes a transaction to a signer. None of this is a consensus rule. Coins stay valid whatever wallet format their owner uses.
 - **Code:** [`crates/wallet`](../crates/wallet) (Rust, program `pqr-wallet`), [`crates/wallet-online`](../crates/wallet-online) (program `pqr-wallet-online`, section 7) and [`wallet_reference.py`](../crates/wallet/scripts/wallet_reference.py) (Python). The Python program shares no code with the others. It writes [test vectors](../crates/wallet/tests/fixtures/wallet_vectors.txt). CI checks that the file is what it writes, and that the Rust wallet gives the same keys, addresses, recovery texts and signed transaction.
 

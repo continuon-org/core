@@ -1,6 +1,6 @@
 # Waiting transactions and fees
 
-- **Status:** Draft for Testnet v0 ([#86](https://github.com/post-quantum-reserve/core/issues/86) slice N4, item T3 of the [testnet work list](./roadmap.md#testnet-work-list), OPEN-7 of the [peer protocol](./p2p-wire.md)). Pre-launch: no coin exists yet.
+- **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86) slice N4, item T3 of the [testnet work list](./roadmap.md#testnet-work-list), OPEN-7 of the [peer protocol](./p2p-wire.md)). Pre-launch: no coin exists yet.
 - **Scope:** which transactions a node keeps while they wait for a block (its *mempool*), which it gives up, which it mines first, and how it passes them on. None of this is a consensus rule. Every node can choose differently, and a block may contain what its neighbours would not have kept.
 - **Code:** [`crates/node/src/pool.rs`](../crates/node/src/pool.rs) implements sections 2 to 5 and [`crates/node/src/mempool.rs`](../crates/node/src/mempool.rs) section 6, with the file for a restart in [`crates/node/src/saved.rs`](../crates/node/src/saved.rs). The [node interface](./node-rpc.md#sendtransaction-transaction) uses both on the local test network. Section 9 lists what is left.
 

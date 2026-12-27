@@ -1,6 +1,6 @@
 # A mining pool that holds nobody's coins
 
-- **Status:** Draft and first working version for the local test network (item T12 of the [testnet work list](./roadmap.md#testnet-work-list), [#95](https://github.com/post-quantum-reserve/core/issues/95)). Pre-launch: no coin exists yet. **Not ready for the public testnet:** section 9 lists what is missing.
+- **Status:** Draft and first working version for the local test network (item T12 of the [testnet work list](./roadmap.md#testnet-work-list), [#95](https://github.com/continuon-org/core/issues/95)). Pre-launch: no coin exists yet. **Not ready for the public testnet:** section 9 lists what is missing.
 - **Scope:** how a pool counts work and pays for it. None of this is a consensus rule, and it needs no change to one. Anybody can run a pool with other rules.
 - **Code:** [`crates/mining-pool`](../crates/mining-pool/src/lib.rs), program `pqr-pool`.
 

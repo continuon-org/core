@@ -40,7 +40,7 @@ We accept that dilution on purpose. The trade is a longer period in which miners
 
 ## What is still open
 
-The ten-year founding period is a design choice under test ([#126](https://github.com/post-quantum-reserve/core/issues/126)): founding periods from 4 to 25 years, fee scenarios, and how quickly new mining hardware spreads. The schedule is fixed at Mainnet launch and can never change after that.
+The ten-year founding period is a design choice under test ([#126](https://github.com/continuon-org/core/issues/126)): founding periods from 4 to 25 years, fee scenarios, and how quickly new mining hardware spreads. The schedule is fixed at Mainnet launch and can never change after that.
 
 ## FAQ
 
