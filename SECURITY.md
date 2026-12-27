@@ -23,7 +23,7 @@ Choose by what the flaw affects. If you are unsure, report privately.
 | An upstream dependency, a signing device or another project | **Privately**, by the same link, so we can coordinate with its maintainers. |
 | A leaked key, password or someone's personal data | **Privately**, by the same link. |
 
-No CTN coin exists yet, and no Aegis version has been released for real funds. The private route for Aegis applies from its first such release.
+No Continuon coin (CTN) exists yet, and no Aegis version has been released for real funds. The private route for Aegis applies from its first such release.
 
 Do not attach an Aegis payment report or payment file to a public Issue. It can show your addresses and amounts.
 

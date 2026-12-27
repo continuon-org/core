@@ -14,7 +14,7 @@ The code is free to copy, change and sell under `MIT OR Apache-2.0`. The names a
 - Use the names, or ones easily confused with them, for a different coin, network, company or app.
 - Publish a modified version of our app under our name. Give it your own name, icon and Android application ID, and sign it with your own key.
 - Suggest that we made, reviewed or endorse something when we did not.
-- Offer CTN for sale before launch. No coin exists yet, and there is no token, sale, airdrop or presale.
+- Offer Continuon's coin (CTN) for sale before launch. It does not exist yet, and there is no token, sale, airdrop or presale.
 
 ## If the rules split
 
@@ -22,6 +22,6 @@ Under [`CONSTITUTION.md`](../CONSTITUTION.md) §1.7, a network with changed rule
 
 ## Check what you download
 
-Our code and releases come from [continuon-org/core](https://github.com/continuon-org/core). Until 26 December 2026 that repository was `post-quantum-reserve/core`; old links redirect to it. Continuon Aegis is not connected to Aegis Authenticator or any other product with "Aegis" in its name.
+Our code and releases come from [continuon-org/core](https://github.com/continuon-org/core). Until 26 December 2026 that repository was `post-quantum-reserve/core`; old links redirect to it. Continuon Aegis is not connected to Aegis Authenticator or any other product with "Aegis" in its name. Other, unrelated tokens use the ticker CTN. None of them is ours.
 
 To report a fake app, site or coin, open an Issue. This page does not claim that any of the names is a registered trademark, and it does not limit the rights the code licences give you.
