@@ -1,5 +1,6 @@
-//! `getchainspec` against values copied by hand from `rfcs/specs/wave2-tier1-consensus.md` v5.5
-//! (item T10 of the testnet work list). Changing any constant of the rules fails this test.
+//! `getchainspec` against values copied by hand from `rfcs/specs/wave2-tier1-consensus.md` v5.10
+//! (item T10 of the testnet work list). Changing a constant in the answer fails this test. It can't
+//! notice a new constant that the answer lacks.
 
 mod common;
 
@@ -34,6 +35,7 @@ fn the_constants_are_the_ones_of_the_specification() {
             "max_transaction_outputs": 1024,
             "max_miner_tag_bytes": 100,
             // §4.1
+            "min_spendable_atoms": 1000,
             "max_burn_payload_bytes": 80,
             // §5: 21 million coins, and half of them after ten years of blocks
             "max_supply_atoms": 2_100_000_000_000_000u64,

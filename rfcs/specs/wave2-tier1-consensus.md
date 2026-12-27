@@ -404,4 +404,4 @@ All use `timestamp = 0`, `n_bits = 0x2010_0000`, `version = 1`, `nonce = prev_ha
 
 ---
 
-*Assisted-by: Antigravity (Gemini) for the #92 `v4` / `v5` source text; Claude Code (Anthropic) for consolidation into this file; Antigravity (Gemini) for v5.3 Direct u128 Expanding Frontier update; Claude Code (Claude Opus 5.5) for the v5.4 §3.3.1 ASERT definition; Claude Code (Claude Opus 5.6) for the v5.5 `witness_form` byte; Claude Code (Claude Opus 5.5) for the v5.7 `pow_hash`; Claude Code (Claude Opus 5.6) for the v5.8 separation of rules from explanation the v5.9 launch label and the v5.10 smallest coin.*
+*Assisted-by: Antigravity (Gemini) for the #92 `v4` / `v5` source text; Claude Code (Anthropic) for consolidation into this file; Antigravity (Gemini) for v5.3 Direct u128 Expanding Frontier update; Claude Code (Claude Opus 5.5) for the v5.4 §3.3.1 ASERT definition; Claude Code (Claude Opus 5.6) for the v5.5 `witness_form` byte; Claude Code (Claude Opus 5.5) for the v5.7 `pow_hash`; Claude Code (Claude Opus 5.6) for the v5.8 separation of rules from explanation, the v5.9 launch label and the v5.10 smallest coin.*

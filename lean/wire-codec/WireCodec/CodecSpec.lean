@@ -2,7 +2,7 @@
 CodecSpec.lean
 
 Spec-locked wire encodings and hash inputs of
-`rfcs/specs/wave2-tier1-consensus.md` (`v5.7`), tracked in #87:
+`rfcs/specs/wave2-tier1-consensus.md` (`v5.10`), tracked in #87:
 
 * §2.1 the 144 B header, §2.2 the two `SHA3-256` stages of `pow_hash`, §2.3
   the `SHA3-256` domain-tag registry;
