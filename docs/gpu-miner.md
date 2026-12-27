@@ -70,8 +70,8 @@ On a device that is no graphics card, and in CI or an AI provider's sandbox, it 
 
 - Your node checks each job in full before the card works on it.
 - It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time.
-- At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory, as `continuon-mine` does. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away.
-- A call to the pool ends after 40 seconds, however slowly the answer comes. The card stops at once when you stop the miner, but the program ends after such a call (shares that still wait are then left), and after the last check of the log, which can take ten minutes with a very slow pool.
+- At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory, as `continuon-mine` does with `~/.continuon-mine`. If you start a new pool of your own on the same port, delete this file. Otherwise the miner takes the new log for a false one. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away.
+- A call to the pool ends after 40 seconds, however slowly the answer comes. The card stops at once when you stop the miner, but the program ends after such a call (shares that still wait are then left), and after the last check of the log, which can take ten minutes with a very slow pool, and twice that if the check of every six hours is under way.
 
 Five things differ, because it runs for days and works on while an answer is on its way:
 
@@ -93,7 +93,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | --- | --- |
 | `resume` | Work |
 | `pause` | Stop working after the current run. In a pool, the pause does not count against the pool |
-| `load <1 to 100>` | Change the load, up to what the owner allows |
+| `load <1 to 100>` | Change the load. More than the owner allows has the effect of what the owner allows |
 | `stop` | End the program |
 
 | `event` | Other fields |
@@ -103,7 +103,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | `block` | `height`, and as `status` the [answer of the node](./node-rpc.md#submitblock-block-prefer) |
 | `share` | `accepted`, `reason` |
 | `warning` | `message`. The miner goes on |
-| `stopping` | Nothing is hashed from here on. Blocks and shares that were found before can still follow |
+| `stopping` | Nothing is hashed from here on. It comes at once, also while the miner still connects to the node or the pool. Blocks and shares that were found before can still follow |
 | `stopped` | `hashes`. The last line, exit code 0 |
 | `error` | `code`, `message`. The last line, exit code 1 |
 

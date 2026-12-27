@@ -251,39 +251,51 @@ fn local(port: u16) -> SocketAddr {
     (Ipv4Addr::LOCALHOST, port).into()
 }
 
-/// The commands on the standard input, or why a line is ignored.
-fn control(line: &str, most_load: u8) -> Result<Control, String> {
-    let command = match line.split_whitespace().collect::<Vec<_>>()[..] {
+/// The commands on the standard input.
+fn control(line: &str) -> Option<Control> {
+    match line.split_whitespace().collect::<Vec<_>>()[..] {
         ["resume"] => Some(Control::Resume),
         ["pause"] => Some(Control::Pause),
         ["stop"] => Some(Control::Stop),
-        ["load", text] => match percent(text) {
-            Some(load) if load > most_load => {
-                let most = format!("the owner has allowed a load of at most {most_load} percent");
-                return Err(most);
-            }
-            load => load.map(Control::Load),
-        },
+        ["load", text] => percent(text).map(Control::Load),
         _ => None,
-    };
-    command.ok_or_else(|| "a line on the standard input is no command".into())
+    }
 }
 
-fn listen(shared: &Shared, json: bool, most_load: u8, input: impl BufRead) {
+fn listen(shared: &Shared, json: bool, input: impl BufRead) {
     for line in input.lines() {
         let Ok(line) = line else { break };
-        match control(&line, most_load) {
-            Ok(control) => shared.control(control),
-            Err(message) => say(json, &Event::Warning { message }),
+        match control(&line) {
+            Some(control) => shared.control(control),
+            None => {
+                let message = "a line on the standard input is no command".into();
+                say(json, &Event::Warning { message });
+            }
         }
     }
     shared.control(Control::Stop);
 }
 
+/// Fails if the owner of the computer has not allowed this.
+fn settings(options: &Options, computer: &Computer) -> Result<Settings, Fault> {
+    let most_load = permitted(options, computer)?;
+    Ok(Settings {
+        node: local(options.node),
+        speed: FIRST_SPEED,
+        load: options.load.unwrap_or(most_load),
+        most_load,
+        paused: options.control,
+        count: options.count,
+        max_hashes: options.max_hashes,
+        log_check: LOG_CHECK,
+        log_wait: LONGEST_WAIT,
+    })
+}
+
 fn mine(options: Options) -> Result<bool, Fault> {
     let json = options.json;
     // Before anything else, also before a word about the card.
-    let most_load = permitted(&options, &Computer::this())?;
+    let settings = settings(&options, &Computer::this())?;
     let index = choose(&options)?;
     let mut miner = Miner::new(index, HEADER_BYTES).map_err(|e| ("card", e.to_string()))?;
 
@@ -294,20 +306,10 @@ fn mine(options: Options) -> Result<bool, Fault> {
             .and_then(|_| flag::register(signal, stop.clone()));
         registered.map_err(|e| ("internal", e.to_string()))?;
     }
-    let settings = Settings {
-        node: local(options.node),
-        speed: FIRST_SPEED,
-        load: options.load.unwrap_or(most_load),
-        paused: options.control,
-        count: options.count,
-        max_hashes: options.max_hashes,
-        log_check: LOG_CHECK,
-        log_wait: LONGEST_WAIT,
-    };
     let shared = Arc::new(Shared::new(&settings, stop));
     if options.control {
         let shared = shared.clone();
-        std::thread::spawn(move || listen(&shared, json, most_load, std::io::stdin().lock()));
+        std::thread::spawn(move || listen(&shared, json, std::io::stdin().lock()));
     }
 
     let tell = |event: Event| say(json, &event);
@@ -316,7 +318,6 @@ fn mine(options: Options) -> Result<bool, Fault> {
         Some(pool) => source::pool(local(pool), settings.node, &options.to),
     });
     let Some((source, nonces)) = reached.map_err(|message| ("start", message))? else {
-        tell(Event::Stopping);
         tell(Event::Stopped { hashes: 0 });
         return Ok(true);
     };
@@ -331,7 +332,6 @@ mod tests {
 
     #[test]
     fn commands() {
-        let control = |line| control(line, 100).ok();
         assert_eq!(control("resume"), Some(Control::Resume));
         assert_eq!(control(" pause "), Some(Control::Pause));
         assert_eq!(control("stop"), Some(Control::Stop));
@@ -340,28 +340,57 @@ mod tests {
         for wrong in ["", "load", "load 0", "load 101", "load 5 5", "Resume", "go"] {
             assert_eq!(control(wrong), None, "{wrong}");
         }
-        // No more than the owner allows.
-        assert_eq!(super::control("load 37", 37), Ok(Control::Load(37)));
-        assert!(super::control("load 38", 37).is_err());
     }
 
     /// The miner must not outlive the program that started it.
     #[test]
     fn the_end_of_the_input_stops_the_miner() {
-        let settings = Settings {
-            node: local(1),
-            speed: FIRST_SPEED,
-            load: 100,
-            paused: true,
-            count: None,
-            max_hashes: None,
-            log_check: LOG_CHECK,
-            log_wait: LONGEST_WAIT,
-        };
+        let args = ["--to", "a", "--solo", "--control", "--max-hashes", "5"];
+        let settings = settings(&parse(&args).unwrap(), &Computer::this()).unwrap();
+        assert!(settings.paused);
         let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
         assert!(!shared.stopped());
-        listen(&shared, true, 100, &b"resume\nload 5\n"[..]);
+        listen(&shared, true, &b"resume\nload 5\n"[..]);
         assert!(shared.stopped());
+    }
+
+    /// 150 of 400 watts are 37%.
+    #[test]
+    fn it_works_as_much_as_the_owner_allows() {
+        let place = std::env::temp_dir().join(format!("gpu-miner-owner-{}", std::process::id()));
+        // An earlier process with the same number can have left its files.
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(place.join("etc")).unwrap();
+        std::fs::write(place.join("etc/machine-id"), "0123456789abcdef".repeat(2)).unwrap();
+        let computer = Computer {
+            variables: Default::default(),
+            root: place.clone(),
+            terminal: true,
+        };
+        let wish = mine::allow::Wish {
+            card_watts: 400,
+            max_watts: 150,
+            hours_per_day: 8,
+            price: None,
+            address: None,
+        };
+        let (mut typed, mut page) = (&b"yes\n"[..], Vec::new());
+        mine::allow::allow(&place, &computer, &wish, 0, &mut typed, &mut page).unwrap();
+        let owner = permit::check(&place, &computer).unwrap().address;
+
+        let dir = place.to_str().unwrap();
+        let loads = |more: &[&str]| {
+            let args = ["--to", &owner, "--solo", "--control", "--permission", dir];
+            let options = parse(&[&args, more].concat()).unwrap();
+            let settings = settings(&options, &computer).map_err(|(code, _)| code)?;
+            Ok((settings.load, settings.most_load))
+        };
+        assert_eq!(loads(&[]), Ok((37, 37)));
+        assert_eq!(loads(&["--load", "20"]), Ok((20, 37)));
+        assert_eq!(loads(&["--load", "38"]), Err("beyond_permission"));
+        // A short test needs no permission, so it has no limit either.
+        assert_eq!(loads(&["--max-hashes", "5"]), Ok((100, 100)));
+        std::fs::remove_dir_all(&place).unwrap();
     }
 
     #[test]

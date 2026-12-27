@@ -77,6 +77,8 @@ pub struct Settings {
     pub speed: f64,
     /// Percent of the time in which the card works.
     pub load: u8,
+    /// What the owner of the computer allows. [`Control::Load`] cannot go above it.
+    pub most_load: u8,
     /// Whether it waits for the first [`Control::Resume`].
     pub paused: bool,
     /// Stops after so many blocks, or shares in a pool.
@@ -138,6 +140,7 @@ struct State {
 pub struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    most_load: u8,
     /// Set by a signal, which cannot do more than that.
     interrupted: Arc<AtomicBool>,
 }
@@ -177,6 +180,7 @@ impl Shared {
                 found_shares: 0,
             }),
             changed: Condvar::new(),
+            most_load: settings.most_load,
             interrupted,
         }
     }
@@ -193,7 +197,7 @@ impl Shared {
                 // It will be old when the miner goes on.
                 state.drop_work();
             }
-            Control::Load(load) => state.load = load,
+            Control::Load(load) => state.load = load.min(self.most_load),
             Control::Stop => state.stop = true,
         }
         drop(state);
@@ -283,7 +287,7 @@ impl State {
 }
 
 /// Tries to reach the node and the pool until they answer, and reports meanwhile, also while a try hangs.
-/// `None` when the miner was stopped first.
+/// `None` when the miner was stopped first. It says so at once, because a try can take long to end.
 pub fn connect<T>(
     shared: &Shared,
     say: &(dyn Fn(Event) + Sync),
@@ -291,10 +295,19 @@ pub fn connect<T>(
 ) -> Result<Option<T>, String> {
     let over = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        scope.spawn(|| report(shared, &over, say));
+        scope.spawn(|| {
+            report(shared, &over, true, say);
+            if shared.stopped() {
+                say(Event::Stopping);
+            }
+        });
         let _over = Over(shared, &over);
         loop {
-            match source() {
+            let reached = source();
+            if shared.stopped() {
+                return Ok(None);
+            }
+            match reached {
                 Ok(source) => return Ok(Some(source)),
                 Err(Problem::Wrong(message)) => return Err(message),
                 Err(Problem::Away(reason) | Problem::NodeAway(reason)) => {
@@ -335,7 +348,7 @@ pub fn run(
 ) -> bool {
     let over = AtomicBool::new(false);
     let pool = std::thread::scope(|scope| {
-        scope.spawn(|| report(shared, &over, say));
+        scope.spawn(|| report(shared, &over, false, say));
         scope.spawn(|| serve_node(shared, settings, say));
         let source = scope.spawn(|| serve_source(scope, shared, source, settings, say));
         // The other threads end when this is dropped, also if the search panics.
@@ -860,8 +873,9 @@ fn send_share(
     }
 }
 
-/// Reports every few seconds, and when the miner starts to work, waits or is paused.
-fn report(shared: &Shared, over: &AtomicBool, say: &(dyn Fn(Event) + Sync)) {
+/// Reports every few seconds, and when the miner starts to work, waits or is paused. If there is no `run`
+/// yet, a stop ends the reports.
+fn report(shared: &Shared, over: &AtomicBool, connecting: bool, say: &(dyn Fn(Event) + Sync)) {
     let mut last: Option<(Activity, Instant, u64)> = None;
     loop {
         let mut state = shared.lock();
@@ -869,7 +883,7 @@ fn report(shared: &Shared, over: &AtomicBool, say: &(dyn Fn(Event) + Sync)) {
             state.stop = true;
             shared.changed.notify_all();
         }
-        if state.done || over.load(Ordering::Relaxed) {
+        if state.done || (connecting && state.stop) || over.load(Ordering::Relaxed) {
             return;
         }
         let now = if state.paused && !state.searching {
@@ -906,6 +920,27 @@ mod tests {
     use crate::source::LONGEST_WAIT;
     use core_types::u256::U256;
     use mining_pool::miner::Miner;
+
+    #[test]
+    fn the_load_stays_within_what_the_owner_allows() {
+        let settings = Settings {
+            node: "127.0.0.1:1".parse().unwrap(),
+            speed: 1.0,
+            load: 20,
+            most_load: 37,
+            paused: false,
+            count: None,
+            max_hashes: None,
+            log_check: LOG_CHECK,
+            log_wait: LONGEST_WAIT,
+        };
+        let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
+        assert_eq!(shared.lock().load, 20);
+        for (told, load) in [(37, 37), (5, 5), (38, 37), (100, 37)] {
+            shared.control(Control::Load(told));
+            assert_eq!(shared.lock().load, load);
+        }
+    }
 
     #[test]
     fn runs_stay_short_and_have_few_hits() {
@@ -960,6 +995,7 @@ mod tests {
             node: ([127, 0, 0, 1], 1).into(),
             speed: 1.0,
             load: 100,
+            most_load: 100,
             paused: false,
             count: None,
             max_hashes: None,

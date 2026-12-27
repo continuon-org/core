@@ -34,9 +34,9 @@ const TELL_EVERY: Duration = Duration::from_secs(10);
 const OBEY: Duration = Duration::from_secs(10);
 /// It writes a status every 5 seconds.
 const SILENCE: Duration = Duration::from_secs(30);
-/// For its check of a pool's log after it has stopped hashing. The copy alone can take 10 minutes
-/// with a slow pool.
-pub(crate) const LAST_CHECK: Duration = Duration::from_secs(900);
+/// For its check of a pool's log after it has stopped hashing. A copy can take 10 minutes with a
+/// slow pool, and there are two if the one of every six hours is under way.
+pub(crate) const LAST_CHECK: Duration = Duration::from_secs(1500);
 /// From the end of its output to the end of the miner.
 const LAST_MOMENT: Duration = Duration::from_secs(2);
 /// For a new node to answer.

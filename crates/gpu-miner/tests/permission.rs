@@ -148,6 +148,7 @@ fn no_mining_without_the_owner() {
 /// `continuon-mine` starts the real program, which finds three blocks on a node of the local test network,
 /// and then three shares in a pool.
 /// A device that is no graphics card gets only short tests, so a script in between adds the limit.
+/// A short test needs no permission, so the miner's own check of it is not part of this.
 #[test]
 #[ignore = "needs an OpenCL device. A processor with PoCL will do"]
 fn both_programs_together() {
