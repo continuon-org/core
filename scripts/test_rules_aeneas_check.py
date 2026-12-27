@@ -67,6 +67,10 @@ case "$*" in
         ! { echo changed >> "$file"; } 2> /dev/null || echo "WROTE $file" >&2
       done
     fi ;;
+  "comparator "*)
+    for checker in "Lean paranoid" lean4lean nanoda con-leche con-ron "Lean default"; do
+      echo "$checker kernel accepts the solution"
+    done ;;
 esac
 """
 # `lean --print-prefix` names the folder of the stand-ins.
@@ -190,6 +194,14 @@ class Check(unittest.TestCase):
                                              encoding="utf-8")
             with self.subTest(step=step):
                 self.assertEqual(self.check().returncode, 1)
+
+    def test_every_checker_must_have_run(self) -> None:
+        for checker in ('"Lean paranoid"', "lean4lean", "nanoda", "con-leche", "con-ron", '"Lean default"'):
+            (self.tools / "lake").write_text(re.sub(f"(in|[\\w\"-]) {checker}(?=[ ;])", r"\1", LAKE), encoding="utf-8")
+            with self.subTest(checker=checker):
+                result = self.check()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"the checker {checker.strip(chr(34))} did not run", result.stdout)
 
     @unittest.skipUnless(REAL_BWRAP, "needs bubblewrap")
     def test_the_build_of_the_proofs_can_change_nothing_else(self) -> None:

@@ -339,4 +339,11 @@ echo "=== Checking the proofs ==="
 # a theorem in the challenge, or a definition that it uses, is missing or different, or if a proof uses an axiom that
 # Axioms.lean does not list.
 lake comparator --config="$tmp/comparator.json" --challenge-from-export="$tmp/challenge" \
-  --solution-from-export="$tmp/proofs" --paranoid
+  --solution-from-export="$tmp/proofs" --paranoid | tee "$tmp/checkers"
+# Another Lean could leave some of them out and still pass. scripts/lean_check.py has the same list.
+for checker in "Lean default" "Lean paranoid" lean4lean nanoda con-leche con-ron; do
+  grep -qxF "$checker kernel accepts the solution" "$tmp/checkers" || {
+    echo "error: the checker $checker did not run. See docs/library-updates.md." >&2
+    exit 1
+  }
+done
