@@ -5,7 +5,7 @@ Two people who build the same commit should get the same binary, so a release ca
 ## What exists
 
 - **The Aegis APK** is reproducible (#217, #439). `aegis/android/build.sh release` builds it with the compilers pinned in `aegis/android/release-toolchain.env`, and [`aegis-android-release.yml`](../.github/workflows/aegis-android-release.yml) builds it on two different runner images and compares every byte.
-- **The wallet binary `pqr-wallet`:** [`scripts/repro_build.sh`](../scripts/repro_build.sh) copies HEAD's tracked files to two different paths, builds each and compares the bytes. It uses a new Cargo home, so every crate is downloaded and checked against `Cargo.lock`. It drops the caller's environment except what it needs to find programs and reach the network, stops if git changed any file while copying the source, stops if cargo would read a settings file from a folder above the build, and maps the three machine-dependent source paths (checkout, Cargo home, Rust source) to fixed names.
+- **The wallet binary `continuon-wallet`:** [`scripts/repro_build.sh`](../scripts/repro_build.sh) copies HEAD's tracked files to two different paths, builds each and compares the bytes. It uses a new Cargo home, so every crate is downloaded and checked against `Cargo.lock`. It drops the caller's environment except what it needs to find programs and reach the network, stops if git changed any file while copying the source, stops if cargo would read a settings file from a folder above the build, and maps the three machine-dependent source paths (checkout, Cargo home, Rust source) to fixed names.
 - **CI for the wallet:** [`wallet-release-repro.yml`](../.github/workflows/wallet-release-repro.yml) runs the script on two runner images and fails unless the binaries match.
 
 To check a commit yourself, on x86_64 Linux with glibc (not Alpine), rustup, git, a C compiler and internet access:
@@ -24,7 +24,7 @@ The musl target matters. With the usual `x86_64-unknown-linux-gnu` target, the p
 
 ## What it has shown
 
-All runs below built `pqr-wallet` with Rust 1.100.1 on 2026-12-25, from the source at main's `61db317`, on one physical machine. The Ubuntu rows ran in containers with that release's own C compiler.
+All runs below built the wallet program with Rust 1.100.1 on 2026-12-25, from the source at main's `61db317`, on one physical machine. The Ubuntu rows ran in containers with that release's own C compiler.
 
 | Settings | Built on | SHA-256 starts |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ These runs shared one copy of the Rust toolchain. They do not show that the tool
 
 ## What is left
 
-1. **The other programs.** `pqr-wallet-online` builds reproducibly on one machine with the same script (`scripts/repro_build.sh wallet-online pqr-wallet-online`) but has no CI job. `pqr-node` (`crates/node-cli`) has no CI job either.
+1. **The other programs.** `continuon-wallet-online` builds reproducibly on one machine with the same script (`scripts/repro_build.sh wallet-online continuon-wallet-online`) but has no CI job. `continuon-node` (`crates/node-cli`) has no CI job either.
 2. **A second operator** who runs the script on their own machine and publishes the hash for the same commit.
 3. **A published attestation format**: commit, toolchain, target, binary hash and operator, signed with the operator's key.
 

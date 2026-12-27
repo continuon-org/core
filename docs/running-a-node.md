@@ -1,7 +1,7 @@
 # Running a node
 
 - **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86)). Pre-launch: no coin exists yet.
-- **Scope:** the program `pqr-node`, which joins the parts of a node: block storage, the block and spending rules, the [peer protocol](./p2p-wire.md), the [waiting transactions](./mempool.md) and the [interface for local programs](./node-rpc.md).
+- **Scope:** the program `continuon-node`, which joins the parts of a node: block storage, the block and spending rules, the [peer protocol](./p2p-wire.md), the [waiting transactions](./mempool.md) and the [interface for local programs](./node-rpc.md).
 - **For tests only.** Testnet v0 has not started. So the program runs only the local test network and rehearsals of a launch, and coins there have no value.
 - **Code:** [`crates/node-cli`](../crates/node-cli).
 
@@ -11,17 +11,17 @@
 cargo build --release -p node-cli -p devnet -p wallet
 
 # On the first computer, here 10.0.0.1:
-target/release/pqr-node run ./node-data --listen 0.0.0.0:19333
+target/release/continuon-node run ./node-data --listen 0.0.0.0:19333
 
 # On the second one:
-target/release/pqr-node run ./node-data --listen 0.0.0.0:19333 --seed 10.0.0.1:19333
+target/release/continuon-node run ./node-data --listen 0.0.0.0:19333 --seed 10.0.0.1:19333
 
 # On either, in another terminal:
-target/release/pqr-node status
-target/release/pqr-devnet mine rctn1... 10      # an address from pqr-wallet
+target/release/continuon-node status
+target/release/continuon-devnet mine rctn1... 10      # an address from continuon-wallet
 ```
 
-The blocks appear on both. The wallet and `pqr-devnet mine` work with this node as they do with [`pqr-devnet run`](./node-rpc.md#5-a-local-test-network). Do not run both programs at once on one computer with the same port. [`AGENTS.md`](../AGENTS.md) §3 item 5 bans long mining on hosted computers.
+The blocks appear on both. The wallet and `continuon-devnet mine` work with this node as they do with [`continuon-devnet run`](./node-rpc.md#5-a-local-test-network). Do not run both programs at once on one computer with the same port. [`AGENTS.md`](../AGENTS.md) §3 item 5 bans long mining on hosted computers.
 
 | Option of `run` | Meaning |
 | --- | --- |
@@ -58,7 +58,7 @@ Only one program can use the directory at a time.
 
 ## 3. What the node says
 
-`pqr-node status` shows the answers of [`getchaininfo`](./node-rpc.md#getchaininfo) and [`getnetworkinfo`](./node-rpc.md#getnetworkinfo). The program also prints a line when its height or its state changes, at most every five seconds.
+`continuon-node status` shows the answers of [`getchaininfo`](./node-rpc.md#getchaininfo) and [`getnetworkinfo`](./node-rpc.md#getnetworkinfo). The program also prints a line when its height or its state changes, at most every five seconds.
 
 ## 4. Limits of this draft
 

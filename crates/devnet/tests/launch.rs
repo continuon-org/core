@@ -22,7 +22,7 @@ impl Dir {
     fn rehearse(&self, answer: &str) -> Command {
         let file = self.0.join("answer.json");
         std::fs::write(&file, answer).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pqr-devnet"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_continuon-devnet"));
         // Port 0: the system chooses a free one.
         command.arg("rehearse").arg(file).arg(self.chain()).arg("0");
         command
@@ -45,8 +45,8 @@ fn changed(field: &str, value: Value) -> String {
     answer.to_string()
 }
 
-fn pqr_devnet(args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_pqr-devnet"));
+fn continuon_devnet(args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_continuon-devnet"));
     command.args(args);
     command
 }
@@ -64,8 +64,8 @@ fn a_node_starts_on_the_genesis_block_of_the_launch_tool() {
     let answers = port.map(|port| {
         // Any address of the local test network. A block shows that the chain can go on.
         let payee = "rctn1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxg6kf5k";
-        let mined = pqr_devnet(&["mine", payee, "1", &port]).output();
-        let info = pqr_devnet(&["call", "getchaininfo", "{}", &port]).output();
+        let mined = continuon_devnet(&["mine", payee, "1", &port]).output();
+        let info = continuon_devnet(&["call", "getchaininfo", "{}", &port]).output();
         (mined, info)
     });
     node.kill().unwrap();

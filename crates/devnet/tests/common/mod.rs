@@ -71,7 +71,8 @@ impl TestNode {
 
 impl<R: TemplateRules + Send> TestNode<R> {
     pub fn with(name: &str, rules: R, clock: fn() -> u64) -> Self {
-        let dir = std::env::temp_dir().join(format!("pqr-devnet-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("continuon-devnet-{name}-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         TestNode::open(Dir(dir), rules, clock)
     }

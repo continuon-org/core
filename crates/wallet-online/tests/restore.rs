@@ -439,7 +439,7 @@ fn wrong_arguments_are_refused() {
     let regtest = "rctn1qqenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxvenxg6kf5k";
     let testnet = "tctn1qqnpsdkxj7lshxm6knc3hx6p4prjghnahghgtxqvc26a640cdcls6780wgv";
     for (args, error) in [
-        (&[][..], "pqr-wallet-online"),
+        (&[][..], "continuon-wallet-online"),
         (&["spend"], "no command spend"),
         (&["balance", &wallet, "--port", "65536"], "--port needs"),
         // Nothing listens on port 1.

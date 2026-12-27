@@ -1,4 +1,4 @@
-//! `pqr-node`: a whole node, which finds other nodes, syncs with them and serves programs on the same
+//! `continuon-node`: a whole node, which finds other nodes, syncs with them and serves programs on the same
 //! computer. `docs/running-a-node.md` says how to use it.
 //!
 //! **For tests only.** Testnet v0 has not started, so it runs only the local test network and

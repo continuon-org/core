@@ -9,11 +9,11 @@ A pool that only miners on the same computer can reach is of no use. But a pool 
 ## 1. The design in short
 
 ```text
-pqr-pool mine, audit ── this computer only ── pqr-pool connect ══ internet ══ pqr-pool run ── its node
+continuon-pool mine, audit ── this computer only ── continuon-pool connect ══ internet ══ continuon-pool run ── its node
         └── the miner's own node
 ```
 
-- **The miner's side is a program of its own,** `pqr-pool connect`. It keeps one connection, checks everything that comes, and then looks like a pool on the miner's computer. `mine` and `audit` work with it without any change. All of the checks of [section 7 there](./mining-pool.md#7-checking-the-pool) still hold.
+- **The miner's side is a program of its own,** `continuon-pool connect`. It keeps one connection, checks everything that comes, and then looks like a pool on the miner's computer. `mine` and `audit` work with it without any change. All of the checks of [section 7 there](./mining-pool.md#7-checking-the-pool) still hold.
 - **The pool has a name:** the digest of the first line of its log, which contains a public key. A miner gets it together with the address, for example from the pool's web page: `<name>@<host>:<port>`. Whoever gives a miner a false name can send it to another pool, as with any address.
 - **The pool signs every job.** The header of a job fixes the payments, the transactions, and every earlier line of the log. So one signature covers all of it.
 - **The line is not encrypted.** Section 5 says what a listener sees.
@@ -124,15 +124,15 @@ Each row has a test, in [`tests/remote.rs`](../crates/mining-pool/tests/remote.r
 On the pool's computer, with a [node](./running-a-node.md) on port 19332:
 
 ```bash
-target/release/pqr-pool run /tmp/pqr-pool 19333 19332 0.0.0.0:19335 <address>
+target/release/continuon-pool run /tmp/continuon-pool 19333 19332 0.0.0.0:19335 <address>
 ```
 
 The last address gets the reward of all blocks before the pool's first share, for example the operator's own. A new pool does not open without one. It prints the pool's name and where it listens. On the miner's computer, with a node of its own on the same network:
 
 ```bash
-target/release/pqr-pool connect /tmp/pqr-far <name>@<host>:19335 19333 19332
-target/release/pqr-pool mine <address> 200
-target/release/pqr-pool audit
+target/release/continuon-pool connect /tmp/pqr-far <name>@<host>:19335 19333 19332
+target/release/continuon-pool mine <address> 200
+target/release/continuon-pool audit
 ```
 
 **On the local test network, ask for at most 40 shares at a time.** A block takes about 15 hashes there, so the time for a signature is longer than the time for a block. The miners wait for most of the time, and `mine` then blames the pool: after 5 seconds and half of its run without a job on the tip, it stops. With two minutes between blocks, the wait is 0.3% of the time.

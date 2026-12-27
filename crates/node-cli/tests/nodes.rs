@@ -34,7 +34,7 @@ impl Dir {
     fn new() -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let number = COUNT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("pqr-node-{}-{number}", std::process::id());
+        let name = format!("continuon-node-{}-{number}", std::process::id());
         let dir = std::env::temp_dir().join(name);
         std::fs::create_dir(&dir).unwrap();
         Dir(dir)
@@ -52,7 +52,7 @@ impl Drop for Dir {
 }
 
 fn program(dir: &Path, options: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_pqr-node"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_continuon-node"));
     command.arg("run").arg(dir).args(options);
     command
 }
@@ -462,7 +462,7 @@ fn a_node_that_cannot_write_a_block_ends() {
     let mut limited = Command::new("sh");
     // 512-byte or 1,024-byte units. Without the trap the system would kill the program.
     let limit = "trap '' XFSZ; ulimit -f 800; exec \"$0\" \"$@\"";
-    limited.args(["-c", limit, env!("CARGO_BIN_EXE_pqr-node"), "run"]);
+    limited.args(["-c", limit, env!("CARGO_BIN_EXE_continuon-node"), "run"]);
     limited.arg(&dir).args(["--rpc-port", "0"]);
     let node = Node::watch(limited);
     // Mines until the node refuses a block or is gone.

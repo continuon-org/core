@@ -26,7 +26,7 @@ pub struct Place(pub PathBuf);
 
 impl Place {
     pub fn new(name: &str) -> Self {
-        let name = format!("pqr-pool-{name}-{}", std::process::id());
+        let name = format!("continuon-pool-{name}-{}", std::process::id());
         let place = std::env::temp_dir().join(name);
         std::fs::create_dir(&place).unwrap();
         Place(place)
@@ -96,7 +96,7 @@ pub fn ticking() -> u64 {
     NOW + SECONDS.fetch_add(1, Ordering::SeqCst)
 }
 
-/// Runs `pqr-pool mine` for `count` shares in the directory. Returns whether it succeeds, and what it
+/// Runs `continuon-pool mine` for `count` shares in the directory. Returns whether it succeeds, and what it
 /// prints.
 pub fn mine_program(
     pool: SocketAddr,
@@ -110,7 +110,7 @@ pub fn mine_program(
         locking_digest: payee,
     };
     let ports = [pool, node].map(|at| at.port().to_string());
-    let mut program = std::process::Command::new(env!("CARGO_BIN_EXE_pqr-pool"));
+    let mut program = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-pool"));
     program
         .args(["mine", &address.to_string(), &count.to_string()])
         .args(ports)

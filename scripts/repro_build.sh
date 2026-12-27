@@ -4,7 +4,7 @@
 # releases (#99, #71). It follows aegis/android/build.sh release, which already
 # builds the Aegis APK reproducibly (#217).
 #
-# Usage: scripts/repro_build.sh [package] [binary]     (default: wallet pqr-wallet)
+# Usage: scripts/repro_build.sh [package] [binary]     (default: wallet continuon-wallet)
 #
 # The compiler and target come from scripts/release-toolchain.env, which this
 # script reads as text and never runs. The result is
@@ -21,7 +21,7 @@
 set -euo pipefail
 
 pkg="${1:-wallet}"
-bin="${2:-pqr-wallet}"
+bin="${2:-continuon-wallet}"
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 die() {

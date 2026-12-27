@@ -687,7 +687,10 @@ fn a_full_list_stays_full() {
     assert!(node.send(&paying(0, 10)));
     let mined = confirm(&node);
 
-    let dir = std::env::temp_dir().join(format!("pqr-devnet-room-store-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "continuon-devnet-room-store-{}",
+        std::process::id()
+    ));
     std::fs::create_dir(&dir).unwrap();
     let fs = DirFs::open(&dir).unwrap();
     let genesis = genesis_block().unwrap();

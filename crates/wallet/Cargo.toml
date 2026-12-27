@@ -8,7 +8,7 @@ publish = false
 description = "Testnet v0 wallet prototype: key derivation, addresses and the SingleSig signer (#96, #162)"
 
 [[bin]]
-name = "pqr-wallet"
+name = "continuon-wallet"
 path = "src/main.rs"
 
 [dependencies]
