@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import sys
@@ -720,13 +721,41 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
                 self.assertEqual(
                     check_review_passes.matches(f"lean/CoreLemmas/{name}", check_review_passes.G1_GLOBS), locked)
 
+    @staticmethod
+    def files_named_in(script: str) -> set[str]:
+        # Every file of the repository that a line of code in scripts/ names, however it writes the folder.
+        found = set()
+        code = "\n".join(line for line in script.splitlines() if not line.lstrip().startswith("#"))
+        for token in re.findall(r"[\w./-]+", code):
+            parts = token.rstrip(".").split("/")
+            for start in range(len(parts)):
+                for folder in ("", "scripts/"):
+                    path = os.path.normpath(folder + "/".join(parts[start:]))
+                    if not path.startswith("..") and (REPO_ROOT / path).is_file():
+                        found.add(path)
+        return found
+
     def test_what_builds_the_released_programs_is_locked(self) -> None:
         # The proofs of the rule code are about the programs that this script builds (#600).
         script = "scripts/repro_build.sh"
-        read = set(re.findall(r"\$root/(scripts/[\w./-]+)", (REPO_ROOT / script).read_text(encoding="utf-8")))
-        self.assertEqual(read, {"scripts/release-toolchain.env"})
-        for path in (script, *read):
-            self.assertIn(path, check_review_passes.G1_GLOBS)
+        named = self.files_named_in((REPO_ROOT / script).read_text(encoding="utf-8"))
+        self.assertLessEqual({script, "scripts/release-toolchain.env"}, named)
+        for path in named:
+            self.assertTrue(check_review_passes.matches(path, check_review_passes.G1_GLOBS), path)
+
+    def test_files_named_in_finds_every_spelling(self) -> None:
+        for line, path in (
+            ('. "$root/aegis/android/release-toolchain.env"', "aegis/android/release-toolchain.env"),
+            ('. "${root}/scripts/repo_lint.py"', "scripts/repo_lint.py"),
+            ('. "$(dirname "$0")/repo_lint.py"', "scripts/repo_lint.py"),
+            ('. "$(dirname "$0")/../Cargo.toml"', "Cargo.toml"),
+            ('git -C "$root" show HEAD:scripts/repo_lint.py', "scripts/repo_lint.py"),
+            ("for file in scripts/repro_build.sh scripts/repo_lint.py; do", "scripts/repo_lint.py"),
+            ('cd "$src"; ./scripts/repo_lint.py', "scripts/repo_lint.py"),
+            ("bash repo_lint.py", "scripts/repo_lint.py"),
+        ):
+            with self.subTest(line=line):
+                self.assertIn(path, self.files_named_in(line))
 
     def test_g2_runs_only_locked_scripts(self) -> None:
         # G2 runs the PR's own copy, so each script that judges the PR must be G1-locked (L009).
