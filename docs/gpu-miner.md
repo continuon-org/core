@@ -61,11 +61,14 @@ On a device that is no graphics card, or if `CI`, `GITHUB_ACTIONS` or `CODESPACE
 - It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time.
 - At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory.
 
-Four things differ, because it runs for days and works on while an answer is on its way:
+Seven things differ, because it runs for days and works on while an answer is on its way:
 
 - A pool that cannot be reached is no fault at first. The time counts as time without a job. After ten minutes in a row the miner stops.
 - A share that could not be sent is sent again while its job is on the tip. Afterwards it counts as refused.
 - A share that is still in the queue when a new block comes is not sent. It counts as refused if it waited for more than two seconds, because then the pool was slow.
+- A slow answer with a good job counts too, if the card had no work for more than two seconds. A pool could otherwise leave the card idle most of the time without a fault.
+- Time in which your own node is away or slow does not count against the pool.
+- It does not look whether your node still had the same tip when the pool refused a share as too late. In a run of days that can happen to an honest pool, whose node is a moment ahead of yours. Only the limit for late shares applies.
 - If the block of a refused share is in the chain, it warns and does not call it a fault. An honest pool with a node of its own can cause this too (section 9 there).
 
 It picks the [level](./mining-pool.md#2-counting-work) of its shares so that it finds about one in ten seconds, as far as the pool allows.

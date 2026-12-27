@@ -483,7 +483,7 @@ fn it_works_on_no_block_that_pays_somebody_else() {
         match source.latest() {
             Ok(work) => assert!(good && work.is_some()),
             Err(Problem::Wrong(_)) => assert!(!good),
-            Err(Problem::Away(e)) => panic!("{e}"),
+            Err(e) => panic!("{e}"),
         }
     }
 }
@@ -587,6 +587,60 @@ fn a_pool_that_is_too_slow_for_the_shares_is_left() {
         ..settings(node)
     };
     let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool"), "{events:?}");
+}
+
+/// It is away for longer than a pool could be, but that is not the pool's fault.
+#[test]
+fn the_pool_is_not_blamed_for_the_own_node() {
+    let (node, pool, _) = odd_pool("own-node", |_| None);
+    let pool = serve(pool);
+    let away = Arc::new(AtomicBool::new(false));
+    let flag = away.clone();
+    let change = move |method: &str| {
+        let gone = method != "submitblock" && flag.load(Ordering::SeqCst);
+        gone.then(|| refusal(NOT_READY, "it starts")).flatten()
+    };
+    let odd = serve(Arc::new(Between { pool: node, change }));
+    let miner = Running::start(
+        work(source::pool(pool, odd, &address())),
+        Cpu::new(),
+        settings(odd),
+    );
+    miner.wait_for(|event| matches!(event, Event::Share { accepted: true, .. }));
+    away.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(14));
+    assert!(!miner.thread.is_finished(), "{:?}", miner.events);
+    away.store(false, Ordering::SeqCst);
+    let before = miner.events.lock().unwrap().len();
+    let start = Instant::now();
+    let again = |event: &Event| matches!(event, Event::Share { accepted: true, .. });
+    while !miner.events.lock().unwrap()[before..].iter().any(again) {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "{:?}",
+            miner.events
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+}
+
+/// Every job is good and on the tip, but comes so late that the card mostly has nothing to do.
+#[test]
+fn a_pool_that_is_too_slow_with_its_jobs_is_left() {
+    let (node, _pool, source) = odd_pool("late-jobs", |method| {
+        if method == "getwork" {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        None
+    });
+    let miner = Running::start(source, Cpu::new(), settings(node));
+    assert!(ends(&miner), "{:?}", miner.events);
+    let (clean, events) = miner.end();
     assert!(!clean);
     assert_eq!(code(&events), Some("pool"), "{events:?}");
 }

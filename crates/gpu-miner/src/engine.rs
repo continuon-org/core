@@ -234,6 +234,14 @@ impl State {
         }
     }
 
+    /// Zero while there is some, and while nobody wants any.
+    fn time_without_work(&self) -> Duration {
+        if self.work.is_some() || self.paused {
+            return Duration::ZERO;
+        }
+        self.without.elapsed()
+    }
+
     fn has(&self, work: &Arc<Work>) -> bool {
         self.work.as_ref().is_some_and(|now| Arc::ptr_eq(now, work))
     }
@@ -254,7 +262,9 @@ pub fn connect<T>(
             match source() {
                 Ok(source) => return Ok(Some(source)),
                 Err(Problem::Wrong(message)) => return Err(message),
-                Err(Problem::Away(reason)) => shared.change(|state| state.reason = Some(reason)),
+                Err(Problem::Away(reason) | Problem::NodeAway(reason)) => {
+                    shared.change(|state| state.reason = Some(reason))
+                }
             }
             let start = Instant::now();
             while start.elapsed() < RETRY {
@@ -647,14 +657,17 @@ fn serve_source<'scope>(
         match next {
             Ok(Some(work)) => {
                 confirmed = Instant::now();
-                source.works_on(&work);
-                shared.change(|state| state.take_work(work));
+                let without = shared.lock().time_without_work();
+                match source.works_on(&work, without) {
+                    Ok(()) => shared.change(|state| state.take_work(work)),
+                    Err(problem) => shared.fail(code, problem.to_string()),
+                }
             }
             // What the card has now can still be good. Its node says when it is not.
             Ok(None) => shared.change(|state| {
                 state.reason = Some("the pool's job is not on the tip of your node".into());
             }),
-            Err(Problem::Away(reason)) => shared.change(|state| {
+            Err(Problem::Away(reason) | Problem::NodeAway(reason)) => shared.change(|state| {
                 state.reason = Some(reason);
                 if confirmed.elapsed() > OLDEST_WORK {
                     state.drop_work();

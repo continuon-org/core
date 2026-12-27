@@ -137,6 +137,10 @@ impl Source {
                     *without = None;
                     return Work::of_pool(job).map(Some);
                 }
+                if matches!(job, Err(Problem::NodeAway(_))) {
+                    *without = None;
+                    return job?.map(Work::of_pool).transpose();
+                }
                 // A pool that was never there is not a fault: it may still be starting.
                 let since = *without.get_or_insert_with(Instant::now);
                 if miner.has_begun() && since.elapsed() > LONGEST_WAIT {
@@ -150,11 +154,13 @@ impl Source {
         }
     }
 
-    /// To call before the search for a pool's job.
-    pub fn works_on(&mut self, work: &Work) {
+    /// To call before the search for a pool's job, with the time that the card had no work before it.
+    pub fn works_on(&mut self, work: &Work, without: Duration) -> Result<(), Problem> {
         if let (Source::Pool { miner, .. }, Some(job)) = (self, &work.pool) {
             miner.works_on(job);
+            return miner.had_no_work(without);
         }
+        Ok(())
     }
 
     pub fn send_share(&mut self, work: &Work, nonce: Hash32) -> Result<Sent, Problem> {
