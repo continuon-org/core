@@ -1,6 +1,6 @@
 # Testnet emergency plan
 
-- **Status:** Approved by the maintainer on 2026-12-27, not in use yet: the public testnet has not opened. The pinned issue, `docs/testnet.md` and `continuon.org/status` named below do not exist yet. Pre-launch: no coin exists yet, and testnet coins will have no value.
+- **Status:** Not in use yet: the public testnet has not opened. The pinned issue, `docs/testnet.md` and `continuon.org/status` named below do not exist yet. Pre-launch: no coin exists yet, and testnet coins will have no value.
 - **Scope:** Item T8 of the [testnet work list](./roadmap.md#testnet-work-list). It extends [`SECURITY.md`](../SECURITY.md), which says where to report a flaw.
 
 ## If something looks wrong
@@ -39,7 +39,7 @@ curl -s http://127.0.0.1:19332/ -H 'Content-Type: application/json' \
   | grep -o '"id":"[0-9a-f]*"'
 ```
 
-The same ID means the same chain up to that block. Different IDs in the newest block or two are normal and settle with the next blocks. Different IDs ten blocks down are worth a report.
+The same ID means the same chain up to that block. Different IDs in the newest block or two are normal and settle with the next blocks. Different IDs ten blocks down are worth a report. If a command prints nothing, that node does not have the block yet or is not running.
 
 ## The likely cases
 
@@ -52,7 +52,7 @@ The same ID means the same chain up to that block. Different IDs in the newest b
 
 **The maintainer** finds the first block where the chains differ. The notice gives its height and both IDs, and says which one follows the rules and why.
 
-**Node operators** install the current release if theirs is older, then restart the node so that it connects again at once. Do not count payments as final until the notice says that it is over.
+**Node operators** install the current release if theirs is older, then restart the node so that it connects again at once. Then they compare their chain at the height in the notice. If their ID is not the right one, they [start fresh](#starting-fresh), because a node does not check its old blocks again. Do not count payments as final until the notice says that it is over.
 
 ### 2. Blocks are slow or have stopped
 
@@ -66,15 +66,15 @@ The same ID means the same chain up to that block. Different IDs in the newest b
 
 Nodes crash on a block, refuse a good one or accept a bad one.
 
-**The maintainer** posts a warning, then writes a test that shows the fault, fixes it and publishes a release. If nodes have accepted a bad block, or if the written rule itself is wrong, the testnet is reset. A changed rule goes through the normal review.
+**The maintainer** posts a warning, then writes a test that shows the fault, fixes it and publishes a release. If nodes have accepted a bad block, the network goes on with the valid chain, as in case 1. The testnet is reset only if no valid chain is left to go on with, for example because nearly everyone built on the bad block, or if the written rule itself is wrong. A changed rule goes through the normal review.
 
-**Node operators** install the release. If the notice says "start fresh", they rename the data directory and start with an empty one, because a node does not check its old blocks again. The wallet stays as it is.
+**Node operators** install the release. They [start fresh](#starting-fresh) if the notice says so.
 
 ### 4. Someone can steal coins, create coins or harm your computer
 
 **The finder** follows [`SECURITY.md`](../SECURITY.md). Flaws in test software are reported in public, except during a red-team window. A flaw that could harm a computer or reach files on it is reported privately.
 
-**The maintainer** warns at once and says what is at risk, without details that would help an attacker harm computers. After the fix, the testnet is reset if coins were stolen or created.
+**The maintainer** warns at once and says what is at risk, without details that would help an attacker harm computers. After the fix, the testnet is reset if coins were stolen or created in the chain that goes on.
 
 **Node operators** treat every testnet payment as worthless until the notice says that it is over. If the notice says "stop your node", stop it at once and start it again only with the fixed release.
 
@@ -96,23 +96,32 @@ Nodes that are already connected carry on. Only new nodes are stuck, because the
 
 Install only a release that a notice or `docs/testnet.md` names. Run `sha256sum` on the download and compare the result with the one on GitHub and on `continuon.org/status`. Testnet releases carry no signature, so this check does not help if someone has taken over both places. You can also build the release yourself and compare.
 
+## Starting fresh
+
+This removes bad blocks that a node has accepted. The network and the wallet stay the same.
+
+1. Stop the node.
+2. Rename its data directory. Do not delete it until the incident is over, because it can show what happened.
+3. Start the current release with an empty directory and the same `--seed` addresses as before, if you used any. The addresses of other nodes were in the old directory.
+4. Check that the height rises, and compare your chain at the height in the notice.
+
 ## When the testnet is reset
 
 A reset is a new network with its own first block and round name, such as testnet-2. All coins of the old round are gone.
 
 | Reset | No reset |
 | --- | --- |
-| Nodes have accepted a block that breaks the rules | Blocks are slow |
-| A rule itself has to change | A longer valid chain has undone payments |
-| Coins were stolen or created through a flaw | Somebody lost their own test coins |
-| No block for three days, and miners do not come back | The first nodes are down |
+| Nodes have accepted a block that breaks the rules, and no valid chain is left to go on with | Blocks are slow |
+| A rule itself has to change | Some nodes have accepted a bad block, and the valid chain goes on |
+| Coins were stolen or created through a flaw, in the chain that goes on | A longer valid chain has undone payments |
+| No block for three days, and miners do not come back | Somebody lost their own test coins |
+| | The first nodes are down |
 
 The maintainer announces a reset at least 48 hours before the new round opens, so that everyone can mine from the first block. To join it:
 
-1. Stop the node and install the new release.
-2. Rename the old data directory. Do not delete it until the incident is over, because it can show what happened.
-3. Start with an empty directory, and compare the genesis ID with the notice.
-4. Make a new wallet. The old one belongs to the old round.
+1. Install the new release and [start fresh](#starting-fresh), but with the `--seed` addresses of the new round, if the notice names any.
+2. Compare the genesis ID with the notice.
+3. Make a new wallet. The old one belongs to the old round.
 
 ## Text for a notice
 
@@ -135,7 +144,8 @@ The last notice says that the incident is over, what caused it and what now prev
 - [ ] The pinned "Testnet status" issue exists, and only maintainers can write in it
 - [ ] `continuon.org/status` exists and is not hosted on GitHub
 - [ ] Every operator of a first node is subscribed to the issue
-- [ ] One practice run: split a private test network with a planted fault, find the first different block, post a notice, publish a fix and bring all nodes back to one chain
+- [ ] [`SECURITY.md`](../SECURITY.md) also says that a flaw that could harm a computer is reported privately
+- [ ] One practice run: split a private test network with a planted fault, find the first different block, post a notice, publish a fix and bring all nodes back to one chain, also those that had accepted the bad block
 
 ## The real network has no reset
 
