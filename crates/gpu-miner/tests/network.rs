@@ -456,6 +456,38 @@ fn it_reports_also_while_a_node_hangs() {
     hangs.join().unwrap();
 }
 
+/// Another program answers in the node's place and wants the coins.
+#[test]
+fn it_works_on_no_block_that_pays_somebody_else() {
+    let real = node("false-node");
+    let template = |payee: Hash32| -> Value {
+        let params = json!({ "locking_digest": node_rpc::hex::encode(&payee) });
+        call(real, "getblocktemplate", params).unwrap()
+    };
+    let (own, other) = (template(PAYEE), template([8; 32]));
+    let bytes =
+        |template: &Value| node_rpc::hex::decode(template["block"].as_str().unwrap()).unwrap();
+    // The own coinbase, below a header for the other one.
+    let mut mixed = own.clone();
+    mixed["block"] = json!(node_rpc::hex::encode(
+        &[&bytes(&other)[..144], &bytes(&own)[144..]].concat()
+    ));
+    // The height decides how much has to be paid.
+    let mut high = own.clone();
+    high["height"] = json!(2);
+
+    for (answer, good) in [(own, true), (other, false), (mixed, false), (high, false)] {
+        let change = move |method: &str| (method == "getblocktemplate").then(|| Ok(answer.clone()));
+        let node = serve(Arc::new(Between { pool: real, change }));
+        let (mut source, _) = work(source::solo(node, &address()));
+        match source.latest() {
+            Ok(work) => assert!(good && work.is_some()),
+            Err(Problem::Wrong(_)) => assert!(!good),
+            Err(Problem::Away(e)) => panic!("{e}"),
+        }
+    }
+}
+
 /// Passes calls on to a pool, except those that `change` answers.
 struct Between<F> {
     pool: SocketAddr,

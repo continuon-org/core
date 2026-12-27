@@ -1,13 +1,15 @@
 //! Where the work comes from: the miner's own node, or a pool.
 
 use crate::hasher::Header;
-use core_types::codec::{Block, Wire, HEADER_BYTES};
+use core_types::codec::{tx_merkle_root, txid, BaseTx, Block, TxOut, Wire, HEADER_BYTES};
+use core_types::emission::subsidy_at_height;
 use core_types::u256::U256;
 use core_types::Hash32;
 use mining_pool::miner::{Job, Miner, Problem};
 use mining_pool::pool::PoolInfo;
 use mining_pool::share::{level_for, nonce, share_target, tail};
 use mining_pool::watch::{digest_on, Copied};
+use node::rules::sha3;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
 use serde::Deserialize;
@@ -209,6 +211,10 @@ fn template(node: SocketAddr, payee: &Hash32) -> Result<Work, Problem> {
     let params = json!({ "locking_digest": Hex(*payee) });
     let template: Template = call(node, "getblocktemplate", params)?;
     let block = template.block.0;
+    // Another program on this computer could answer in the node's place.
+    if !pays_only(&block, template.height, payee) {
+        return Err("the node's block does not pay the whole reward to your address".into());
+    }
     Ok(Work {
         height: template.height,
         parent: template.parent.0,
@@ -217,6 +223,31 @@ fn template(node: SocketAddr, payee: &Hash32) -> Result<Work, Problem> {
         block,
         pool: None,
     })
+}
+
+/// Whether the header of this block commits to a coinbase that pays at least the subsidy, all of it to
+/// `payee`.
+fn pays_only(block: &[u8], height: u64, payee: &Hash32) -> bool {
+    let Ok(Block { header, txs }) = Block::decode(block) else {
+        return false;
+    };
+    let txids: Vec<_> = txs
+        .as_slice()
+        .iter()
+        .map(|tx| txid(&sha3, tx.base()))
+        .collect();
+    let Some(BaseTx::Coinbase(coinbase)) = txs.as_slice().first().map(|tx| tx.base()) else {
+        return false;
+    };
+    let atoms = coinbase.outputs().iter().map(|output| match output {
+        TxOut::Spendable(to) if to.locking_digest == *payee => Some(to.amount.get()),
+        _ => None,
+    });
+    // `None` if one output pays somebody else.
+    let total: Option<u64> = atoms.sum();
+    total.is_some_and(|total| total >= subsidy_at_height(height))
+        && coinbase.block_height() == height
+        && tx_merkle_root(&sha3, &txids).is_ok_and(|root| root == header.tx_merkle_root)
 }
 
 fn header_of(block: &[u8]) -> Result<Header, Problem> {

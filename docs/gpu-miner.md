@@ -49,6 +49,8 @@ On a device that is no graphics card, or if `CI`, `GITHUB_ACTIONS` or `CODESPACE
 
 **The search.** A run on the card should take about a tenth of a second: until it ends, a pause or a new block has to wait. The size of a run adapts to the card. No two runs try the same nonce, because each start of the program picks random bytes for its nonces.
 
+**Alone, it checks whom a block pays.** The interface of the node has no password, so another program on your computer could answer in its place. If a block does not pay the whole reward to your address, the miner stops.
+
 **Checks of the card.** Before the first search it compares the card with the processor, on under 100,000 hashes. Every minute it repeats this with 4,096 hashes. A card that has stopped finding hashes would otherwise look like one with bad luck. The processor computes the hash of every find again, with the node's own code, before it is sent. If the card is wrong, the miner stops.
 
 **Solved blocks go to your own node at once,** also in a pool, and also while the pool does not answer. If the node is away, the miner tries for about 30 seconds.
