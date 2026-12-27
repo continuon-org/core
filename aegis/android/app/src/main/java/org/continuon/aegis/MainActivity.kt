@@ -1018,7 +1018,7 @@ class MainActivity : Activity() {
         }
         gap()
         button("Add payee by scanning their QR") {
-            synced(Aegis.Need.CHECK, true) {
+            synced(Aegis.Need.CHECK, false) {
                 go {
                     scan(Purpose.Text { s ->
                         val r = Aegis.readPayee(s, "scanned")
@@ -1028,7 +1028,7 @@ class MainActivity : Activity() {
             }
         }
         button("Add payee by typing") {
-            synced(Aegis.Need.CHECK, true) {
+            synced(Aegis.Need.CHECK, false) {
                 val typed = Typed()
                 go { typePayee(typed) }
             }
@@ -1073,11 +1073,14 @@ class MainActivity : Activity() {
             if (confirm != null && !confirm.isChecked) return@button toast("Confirm the address with the payee first.")
             val h = (hours.text.toString().toLongOrNull() ?: 0L).coerceAtLeast(24L)
             val n = name.text.toString()
-            unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
-                if (r.optString("result") == "ok") {
-                    Reminders.scheduleAll(this)
-                    reset { payees() }
-                } else toast(errorText(r))
+            // Comparing the address with the payee can take longer than an hour.
+            synced(Aegis.Need.DATE, true) {
+                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
+                    if (r.optString("result") == "ok") {
+                        Reminders.scheduleAll(this)
+                        reset { payees() }
+                    } else toast(errorText(r))
+                }
             }
         }
     }

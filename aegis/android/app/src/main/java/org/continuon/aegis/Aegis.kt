@@ -232,18 +232,16 @@ object Aegis {
     @Synchronized
     fun recover(authed: Signature) {
         val raw = checkNotNull(chain.reimported) { "Sync the chain first." }
-        check(raw == chain.get() && Native.freshChain(raw, now(), boot(), uptime())) { "Sync the chain again: fresh, valid chain data is needed." }
+        check(raw == chain.get()) { "Sync the chain again: the stored chain data changed." }
         // Before the freeze is lifted, and keeping the import until then:
         vault.recover(authed, raw) {
             // The restored file may be ahead of this process's memory.
             check(reload()) { "The restored state did not open; still frozen." }
             // The import was made while frozen, so its spends are not yet in the
-            // rollback-protected ledger. Record them now; an older chain.sealed
-            // put back later must not be able to hide them.
-            val r = JSONObject(Native.appObserve(handle, vault.Writer(null), raw, now()))
-            check(r.optString("result") == "ok") {
-                "Still frozen: the chain's spends were not recorded (" + r.optString("error") + "). Try again."
-            }
+            // rollback-protected ledger. Rust checks that the sync is new and
+            // covers the restored state, then records them.
+            val r = JSONObject(Native.appRecover(handle, vault.Writer(null), raw, now()))
+            check(r.optString("result") == "ok") { "Still frozen: " + r.optString("error") }
         }
         chain.consumeReimport()
     }
@@ -424,9 +422,15 @@ class ChainStore(context: Context, private val vault: Vault) {
     var reimported: String? = null
         private set
 
+    // The digest of the file as this process last stored it, empty after
+    // [forget]: another sealed file put in its place does not open. Null until
+    // then, so after a start of the app the file counts by its own age.
+    private var stored: ByteArray? = null
+
     /** Drop the snapshot: every check holds until the next sync. False if the file is still there. */
     fun forget(): Boolean {
         AtomicFile(file).delete()
+        stored = ByteArray(0)
         head = null
         reimported = null
         unreadable = false
@@ -447,7 +451,9 @@ class ChainStore(context: Context, private val vault: Vault) {
     fun get(): String? {
         if (!file.exists()) return null
         return try {
-            String(vault.openFile(WHAT, AtomicFile(file).readFully()), Charsets.UTF_8).also { unreadable = false }
+            val sealed = AtomicFile(file).readFully()
+            check(stored?.contentEquals(digest(sealed)) != false) { "not the file last stored" }
+            String(vault.openFile(WHAT, sealed), Charsets.UTF_8).also { unreadable = false }
         } catch (e: Exception) {
             unreadable = true
             null
@@ -465,9 +471,11 @@ class ChainStore(context: Context, private val vault: Vault) {
         val a = AtomicFile(file)
         val out = a.startWrite()
         try {
-            out.write(vault.sealFile(WHAT, json.toByteArray(Charsets.UTF_8)))
+            val sealed = vault.sealFile(WHAT, json.toByteArray(Charsets.UTF_8))
+            out.write(sealed)
             out.fd.sync()
             a.finishWrite(out)
+            stored = digest(sealed)
             // Only an import made while frozen can authorise recovery, so a
             // snapshot imported before the freeze never counts as fresh.
             reimported = if (vault.frozen) json else null
@@ -493,6 +501,8 @@ class ChainStore(context: Context, private val vault: Vault) {
         head = null
         return get()?.let(Native::chainHead)?.ifEmpty { null }?.also { head = stamp to it }
     }
+
+    private fun digest(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(b)
 
     private companion object {
         const val WHAT = "aegis chain v2"

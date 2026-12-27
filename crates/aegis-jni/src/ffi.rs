@@ -17,7 +17,7 @@ use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
-use crate::app::{parse_setting, proves_recovery, App, Sink};
+use crate::app::{parse_setting, App, Sink};
 use crate::sync::{broadcast, sync, Link, Plan, Settings};
 use crate::trezor::Trezor;
 use aegis_check::address::Network;
@@ -538,6 +538,22 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appRedisplay<'l>(
     })
 }
 
+/// Check the snapshot against the restored state and record its spends, before
+/// the freeze is lifted (§5.6), see [`App::recover`].
+#[no_mangle]
+pub extern "system" fn Java_org_continuon_aegis_Native_appRecover<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    sink: JObject<'l>,
+    chain: JString<'l>,
+    now: JavaTime,
+) -> jstring {
+    let now = take!(env, clock(now));
+    let c = take!(env, jstr(&mut env, &chain));
+    with_app(&mut env, h, |a, env| a.recover(&mut JniSink { env, obj: &sink }, &c, now))
+}
+
 /// Record a just-imported chain snapshot's spends in the ledger (no unlock).
 #[no_mangle]
 pub extern "system" fn Java_org_continuon_aegis_Native_appObserve<'l>(
@@ -1046,27 +1062,6 @@ pub extern "system" fn Java_org_continuon_aegis_Native_trezorSave<'l>(
         let m = unsafe { &*(h as *const Mutex<Trezor>) };
         let mut t = m.lock().unwrap_or_else(|p| p.into_inner());
         t.save(a, &mut JniSink { env, obj: &sink }, now)
-    })
-}
-
-/// Whether the snapshot is new enough for a recovery, see [`proves_recovery`].
-#[no_mangle]
-pub extern "system" fn Java_org_continuon_aegis_Native_freshChain<'l>(
-    mut env: JNIEnv<'l>,
-    _: JClass<'l>,
-    chain: JString<'l>,
-    now: JavaTime,
-    boot: JString<'l>,
-    uptime: JavaTime,
-) -> jboolean {
-    guard(0, || {
-        let (Some(now), Some(uptime)) = (now.seconds(), uptime.seconds()) else {
-            return 0;
-        };
-        let (Ok(c), Ok(b)) = (jstr(&mut env, &chain), jstr(&mut env, &boot)) else {
-            return 0;
-        };
-        proves_recovery(&c, now, &b, uptime).into()
     })
 }
 

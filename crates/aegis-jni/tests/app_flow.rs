@@ -4028,15 +4028,20 @@ fn the_app_is_told_when_to_sync() {
         (601, 601, false, false, true),
         (3600, 3600, false, false, true),
         (3601, 3601, false, false, false),
-        // The phone clock set back, and set forward: only the first can date a record too early.
+        // The phone clock set back, and set forward: the later of the two counts.
         (0, 3601, false, false, false),
-        (3601, 0, true, false, true),
+        (3601, 0, false, false, false),
+        (3600, 0, false, false, true),
     ] {
         let s = app.chain_status(&head(&raw), NOW + clock, began + ran);
         let want = json!({"release": release, "check": check, "date": date});
         for k in ["release", "check", "date"] {
             assert_eq!(s[k], want[k], "{clock} {ran} {k}: {s}");
         }
+        // The core refuses by the same rule.
+        let (mut app, _) = phone();
+        app.tick(began + ran);
+        assert_eq!(app.dated_chain(&raw, NOW + clock).is_ok(), date, "{clock} {ran}");
     }
     assert_eq!(app.chain_status(&head(&raw), NOW, began + 1800)["summary"], "Tip 200, synced 30 min ago");
     // Another start of the phone, another account, a snapshot from a build that did
@@ -4071,22 +4076,36 @@ fn a_shown_address_says_how_long_its_sync_is_new() {
     assert_eq!(app.receive(&mut m, None, NOW)["fresh_for"], 0);
 }
 
-/// §5.6: recovery needs a sync from the last hour by both clocks.
+/// §5.6: recovery needs a sync from the last hour by both clocks, in this start of
+/// the phone, that covers the restored window (F-12). The restored file can hold a
+/// wider one than the app knew when it synced.
 #[test]
-fn an_old_sync_proves_no_recovery() {
-    use aegis_jni::app::proves_recovery;
-    let (app, _) = phone();
-    let raw = stored(&app, NOW, 1_000, 20);
-    assert!(proves_recovery(&raw, NOW + 3600, "one", 4_600));
-    for (now, boot, up) in [(NOW + 3601, "one", 4_600), (NOW, "one", 4_601), (NOW - 1, "one", 1_000), (NOW, "one", 999), (NOW, "two", 1_000)] {
-        assert!(!proves_recovery(&raw, now, boot, up), "{now} {boot} {up}");
+fn an_old_or_narrower_sync_proves_no_recovery() {
+    let began = 41 * DAY;
+    let recovers = |raw: &str, now: u64, up: u64, window: u32| {
+        let (mut app, mut m) = phone();
+        app.state.window.external = window;
+        app.tick(up);
+        app.recover(&mut m, raw, now)["result"] == "ok"
+    };
+    let raw = stored(&phone().0, NOW, began, 20);
+    assert!(recovers(&raw, NOW + 3600, began + 3600, 20));
+    for (now, up, window) in [(NOW + 3601, began + 3600, 20), (NOW, began + 3601, 20), (NOW, began - 1, 20), (NOW, began, 21)] {
+        assert!(!recovers(&raw, now, up, window), "{now} {up} {window}");
     }
-    assert!(!proves_recovery("{}", NOW, "one", 1_000));
-    // Nor does one without a block time, or with one after its own sync.
+    assert!(recovers(&stored(&phone().0, NOW, began, 21), NOW, began, 21));
+    assert!(!recovers(&raw.replace(r#""boot":"one""#, r#""boot":"two""#), NOW, began, 20));
+    for bad in ["{}", ""] {
+        assert!(!recovers(bad, NOW, began, 20));
+    }
+    // Another account's, and one without a block time or with one of the future.
+    let mut v: Value = serde_json::from_str(&raw).unwrap();
+    v["origin"]["account"] = json!("00");
+    assert!(!recovers(&v.to_string(), NOW, began, 20));
     for (mtp, proves) in [(0, false), (1, true), (NOW, true), (NOW + 1, false)] {
         let mut v: Value = serde_json::from_str(&raw).unwrap();
         v["mtp"] = mtp.into();
-        assert_eq!(proves_recovery(&v.to_string(), NOW, "one", 1_000), proves, "{mtp}");
+        assert_eq!(recovers(&v.to_string(), NOW, began, 20), proves, "{mtp}");
     }
     // A sync time after the phone clock is not stored at all.
     assert!(aegis_jni::codec::chain_store(&raw, NOW - 1, "one", 1_000).unwrap_err().contains("in the future"));

@@ -124,10 +124,9 @@ fun main() {
     check(JSONObject(Native.appEnroll(h, auth, desc, "regtest", 1_800_000_000)).getString("result") == "ok", "enroll with auth")
     check(auth.last!!.second, "config flagged changed")
     val chain = """{"tip":200,"mtp":1800000000,"synced_at":1800000000,"began":{"boot":"one","uptime":1000},"highest_used":{"external":null,"internal":null},"used":[],"utxos":[],"confirmations":[],"txs":[]}"""
-    fun proves(now: Long, uptime: Long, boot: String = "one", c: String = chain) = Native.freshChain(c, now, boot, uptime)
-    check(proves(1_800_003_600, 4_600) && !proves(1_800_003_601, 4_600), "fresh chain boundary")
-    check(!proves(1_800_000_000, 4_601) && !proves(1_800_000_000, 999) && !proves(1_800_000_000, 1_000, "two"), "nor does a clock set back make it fresh")
-    check(!proves(1_800_000_000, 1_000, c = "{}"), "incomplete chain refused")
+    fun proves(now: Long, c: String = chain) = JSONObject(Native.appRecover(h, auth, c, now)).getString("result") == "ok"
+    check(proves(1_800_000_000) && proves(1_800_003_600) && !proves(1_800_003_601), "fresh chain boundary")
+    check(!proves(1_800_000_000, chain.replace("\"one\"", "\"two\"")) && !proves(1_800_000_000, "{}"), "nor does another start of the phone or incomplete data recover")
     // The core says what to store, and from a small part of it how old it is.
     val kept = JSONObject(Native.chainStore(chain, 1_800_000_000, "two", 7))
     check(kept.getString("result") == "ok" && JSONObject(kept.getString("chain")).getJSONObject("began").toString() == """{"boot":"two","uptime":7}""", "what is stored: $kept")
@@ -179,7 +178,7 @@ fun main() {
         check(JSONObject(Native.appRelease(h, auth, "00".repeat(32), chain, t)).getString("error") == unset, "no release at clock $t")
         check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, t, chain)).getString("error") == unset, "no payee at clock $t")
         check(JSONObject(Native.appSetRule(h, auth, rule, t, chain)).getString("error") == unset, "no rule at clock $t")
-        check(Native.appLoosens(h, rule, t, chain) && !proves(t, 1_000) && listOf(Native.appChainStatus(h, "", t, 1_000), Native.chainStore(chain, t, "one", 1_000)).all { JSONObject(it).getString("error") == unset }, "nothing is fresh at clock $t")
+        check(Native.appLoosens(h, rule, t, chain) && !proves(t) && listOf(Native.appChainStatus(h, "", t, 1_000), Native.chainStore(chain, t, "one", 1_000)).all { JSONObject(it).getString("error") == unset }, "nothing is fresh at clock $t")
         val f = JSONObject(Native.appBackupFrame(h, auth, desc, t))
         check(f.getString("state") == "error" && f.getString("error") == unset, "no backup check at clock $t")
         val id = "00".repeat(32)
@@ -187,6 +186,7 @@ fun main() {
         for ((what, answer) in listOf(
             "appEnroll" to Native.appEnroll(h, auth, desc, "regtest", t),
             "appRedisplay" to Native.appRedisplay(h, auth, id, chain, t),
+            "appRecover" to Native.appRecover(h, auth, chain, t),
             "appObserve" to Native.appObserve(h, auth, chain, t),
             "appReceive" to Native.appReceive(h, auth, chain, t),
             "appExposure" to Native.appExposure(h, chain, t),

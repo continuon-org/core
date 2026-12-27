@@ -89,6 +89,15 @@ private fun clockSetBack(dir: File) {
     check(Aegis.chainStore().put(JSONObject(older).put("tip", synced.getLong("tip") + 1).toString()) == null && Aegis.chainFits(Aegis.Need.RELEASE), "a new sync")
     file.writeBytes(sealed)
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "an older snapshot put back dates nothing")
+    // Nor does one that is itself from the last hour, over a newer one or after Start over.
+    check(Aegis.importChain(older) == null && Aegis.chainFits(Aegis.Need.RELEASE), "a new sync")
+    val recent = file.readBytes()
+    check(Aegis.importChain(older) == null && Aegis.chainFits(Aegis.Need.RELEASE), "and another")
+    file.writeBytes(recent)
+    check(!Aegis.chainFits(Aegis.Need.DATE) && payee("Bob", BOB).getString("error").contains("sync from the last hour"), "nor one from the last hour over a newer one")
+    check(Aegis.forgetChain(), "Start over drops the snapshot")
+    file.writeBytes(recent)
+    check(!Aegis.chainFits(Aegis.Need.DATE) && payee("Bob", BOB).getString("error").contains("sync from the last hour"), "nor after Start over")
     // The hour starts at the first request, however long the sync then takes.
     check(Aegis.importChain(older, up - 3601) == null, "a sync that was paused for an hour")
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "dates nothing")

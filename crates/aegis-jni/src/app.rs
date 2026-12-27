@@ -629,6 +629,18 @@ impl App {
         json!({"result": "ok"})
     }
 
+    /// The last step before a freeze is lifted (§5.6), on the state restored from
+    /// the file: `json` must be a sync from the last hour that covers this account
+    /// and its window, as for dating a record, and its spends are recorded.
+    pub fn recover<S: Sink>(&mut self, sink: &mut S, json: &str, now: u64) -> Value {
+        let error = |e: &str| json!({"result": "error", "error": e});
+        match self.dated_chain(json, now) {
+            Ok(c) if c.chain.mtp == 0 || c.chain.mtp > now => error("The chain data has no valid block time. Sync again."),
+            Ok(c) => self.observe_chain(sink, &c, now),
+            Err(e) => error(&e),
+        }
+    }
+
     /// Record the chain's spends of approved inputs (§5.5) before acting on
     /// approvals, so a payment replaced or mined on chain cannot be shown again.
     /// Record the keys it proves to be public (§4.6) as well.
@@ -710,9 +722,12 @@ impl App {
     /// clock cannot show that: set back to the time of an old snapshot, it makes
     /// that snapshot look new, and a record dated then has its waiting period
     /// already behind it (§3.1). Nor can one that did not cover the window in
-    /// force: it may not know which addresses are used.
-    fn dates(&self, chain: &ChainInput) -> bool {
-        chain.chain.synced_at != 0 && self.sync_age(chain).is_some_and(|a| a <= Need::Date.max_age())
+    /// force: it may not know which addresses are used. The age is the later of
+    /// the two clocks', as at a check, so that nothing is dated on data that the
+    /// checker calls old.
+    fn dates(&self, chain: &ChainInput, now: u64) -> bool {
+        let at = chain.chain.synced_at;
+        at != 0 && self.sync_age(chain).is_some() && now.checked_sub(at).is_some_and(|a| a <= Need::Date.max_age())
     }
 
     /// [`App::chain`] for what may only be done on a sync from the last hour:
@@ -721,7 +736,7 @@ impl App {
         if json.is_empty() {
             return Err(NOT_DATED.into());
         }
-        self.chain(json, now).and_then(|c| if self.dates(&c) { Ok(c) } else { Err(NOT_DATED.into()) })
+        self.chain(json, now).and_then(|c| if self.dates(&c, now) { Ok(c) } else { Err(NOT_DATED.into()) })
     }
 
     /// How new the stored snapshot is, from its [`ChainHead::text`]: for every
@@ -735,7 +750,7 @@ impl App {
         let age = at.map(|at| now.saturating_sub(at));
         let fits = |n: Need| match n {
             Need::Check => age.is_some_and(|a| a <= n.max_age()),
-            Need::Date | Need::Release => age.is_some() && ran.is_some_and(|a| a <= n.max_age()),
+            Need::Date | Need::Release => ran.is_some() && age.is_some_and(|a| a <= n.max_age()),
         };
         json!({
             "result": "ok",
@@ -1895,7 +1910,7 @@ impl App {
     pub fn change_rule<S: Sink>(&mut self, sink: &mut S, setting: Setting, chain: &str, now: u64) -> Value {
         let c = self.chain(chain, now).ok();
         let mtp = c.as_ref().map_or(0, |c| c.chain.mtp);
-        if !c.is_some_and(|c| self.dates(&c)) && self.loosens(&setting, now, mtp) {
+        if !c.is_some_and(|c| self.dates(&c, now)) && self.loosens(&setting, now, mtp) {
             return json!({"result": "error", "error": "Loosening a rule needs a chain sync from the last hour. Sync the chain, then try again."});
         }
         self.set_rule(sink, setting, now, mtp)
@@ -2080,20 +2095,6 @@ impl App {
 fn ran_since(began: &Option<(String, u64)>, boot: &str, uptime: u64) -> Option<u64> {
     let (then, at) = began.as_ref()?;
     (!then.is_empty() && then == boot).then(|| uptime.checked_sub(*at))?
-}
-
-/// Whether a snapshot can prove a recovery (§5.6): it was synced in the last
-/// hour, by the phone clock and by the running time. It reads no state, since
-/// the state is what is being recovered.
-pub fn proves_recovery(json: &str, now: u64, boot: &str, uptime: u64) -> bool {
-    codec::chain_parse(json).is_ok_and(|c| {
-        let synced = c.chain.synced_at;
-        let hour = Need::Date.max_age();
-        c.chain.mtp > 0
-            && c.chain.mtp <= synced
-            && now.checked_sub(synced).is_some_and(|age| age <= hour)
-            && ran_since(&c.began, boot, uptime).is_some_and(|age| age <= hour)
-    })
 }
 
 /// An unsigned decimal with at most `places` decimals, times 10^`places`.
