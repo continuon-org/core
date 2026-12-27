@@ -5,12 +5,15 @@ use core_types::codec::HEADER_BYTES;
 use gpu_miner::engine::{connect, run, Control, Settings, Shared, LOG_CHECK};
 use gpu_miner::event::Event;
 use gpu_miner::source::{self, LONGEST_WAIT};
+use mine::computer::Computer;
+use mine::{files, permit};
 use pow_gpu::{hosted, list_devices, DeviceInfo, Miner};
 use serde_json::json;
 use signal_hook::consts::{SIGINT, SIGTERM};
 use signal_hook::flag;
 use std::io::{BufRead, Write};
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -18,6 +21,9 @@ use std::sync::Arc;
 const USAGE: &str = "\
 continuon-gpu-miner: a miner for graphics cards. FOR TESTS ONLY: no public network exists yet, and coins of
 the test networks have no value. Use it only on a computer whose owner has agreed.
+
+To mine, use continuon-mine: it asks the owner, keeps the limits and starts this program. Without it,
+this program runs only short tests.
 
   list [--json]
       Lists the devices and their numbers.
@@ -33,13 +39,17 @@ the test networks have no value. Use it only on a computer whose owner has agree
   --count <n>       Stop after so many blocks, or shares in a pool
   --max-hashes <n>  Stop after so many hashes
   --json            One JSON object on each line instead of text
+  --permission <directory>
+                    Where continuon-mine keeps the owner's permission, ~/.continuon-mine if it is
+                    left out
   --control         Start paused, and read the lines resume, pause, stop and load <percent> from the
                     standard input. When it ends, the miner stops
 
 Ctrl-C stops the miner after the current run of the card. It never asks for a key or a seed.
 ";
 
-/// The most hashes on a hosted machine, and on a device that is no graphics card.
+/// The most hashes without the owner's permission, on a hosted machine, and on a device that is no graphics
+/// card.
 const TEST_HASHES: u64 = 1 << 24;
 
 const NODE_PORT: u16 = 19332;
@@ -54,7 +64,9 @@ struct Options {
     device: Option<usize>,
     json: bool,
     control: bool,
-    load: u8,
+    load: Option<u8>,
+    /// The directory of `continuon-mine`.
+    permission: Option<PathBuf>,
     count: Option<u64>,
     max_hashes: Option<u64>,
 }
@@ -110,7 +122,8 @@ fn parse(args: &[&str]) -> Result<Options, Fault> {
         device: None,
         json: false,
         control: false,
-        load: 100,
+        load: None,
+        permission: None,
         count: None,
         max_hashes: None,
     };
@@ -129,12 +142,13 @@ fn parse(args: &[&str]) -> Result<Options, Fault> {
                     "--pool" => options.pool = Some(number(name, value)?),
                     "--node" => options.node = number(name, value)?,
                     "--device" => options.device = Some(number(name, value)?),
+                    "--permission" => options.permission = Some(PathBuf::from(value)),
                     "--count" => options.count = Some(number(name, value)?),
                     "--max-hashes" => options.max_hashes = Some(number(name, value)?),
                     "--load" => {
                         let load = percent(value);
-                        options.load =
-                            load.ok_or_else(|| usage("--load must be 1 to 100".into()))?;
+                        let load = load.ok_or_else(|| usage("--load must be 1 to 100".into()))?;
+                        options.load = Some(load);
                     }
                     _ => return Err(usage(format!("there is no option {name}\n\n{USAGE}"))),
                 }
@@ -170,6 +184,40 @@ fn list(json: bool) -> Result<(), Fault> {
     Ok(())
 }
 
+/// Whether this is only a short test, which needs no permission.
+fn is_test(max_hashes: Option<u64>) -> bool {
+    max_hashes.is_some_and(|most| most <= TEST_HASHES)
+}
+
+/// The highest load that the owner of the computer allows. Only `continuon-mine` keeps the hours, so mining
+/// needs a program that controls it.
+fn permitted(options: &Options, computer: &Computer) -> Result<u8, Fault> {
+    if is_test(options.max_hashes) {
+        return Ok(100);
+    }
+    if !options.control {
+        let message = format!(
+            "to mine, use continuon-mine start: it keeps the limits of the computer's owner and starts this \
+             program. Without it only short tests are allowed: --max-hashes of at most {TEST_HASHES}"
+        );
+        return Err(("use_continuon_mine", message));
+    }
+    let dir = options.permission.clone().or_else(files::default_dir);
+    let dir = dir.ok_or_else(|| ("usage", "--permission is missing".to_owned()))?;
+    let permit = permit::check(&dir, computer).map_err(|e| (e.code, e.message))?;
+    if options.to != permit.address {
+        let message = format!("the owner has allowed only coins for {}", permit.address);
+        return Err(("beyond_permission", message));
+    }
+    // Between 1 and 100, as the check has made sure.
+    let most = u8::try_from(permit.load()).unwrap_or(1);
+    if options.load.is_some_and(|load| load > most) {
+        let message = format!("the owner has allowed a load of at most {most} percent");
+        return Err(("beyond_permission", message));
+    }
+    Ok(most)
+}
+
 /// The device's number, if the program may hash that much on it.
 fn choose(options: &Options) -> Result<usize, Fault> {
     let devices = devices()?;
@@ -190,7 +238,7 @@ fn allowed(hosted: Option<&str>, is_gpu: bool, max_hashes: Option<u64>) -> Resul
         None if !is_gpu => "this device is no graphics card".into(),
         None => return Ok(()),
     };
-    if max_hashes.is_some_and(|most| most <= TEST_HASHES) {
+    if is_test(max_hashes) {
         return Ok(());
     }
     Err((
@@ -203,26 +251,30 @@ fn local(port: u16) -> SocketAddr {
     (Ipv4Addr::LOCALHOST, port).into()
 }
 
-/// The commands on the standard input.
-fn control(line: &str) -> Option<Control> {
-    match line.split_whitespace().collect::<Vec<_>>()[..] {
+/// The commands on the standard input, or why a line is ignored.
+fn control(line: &str, most_load: u8) -> Result<Control, String> {
+    let command = match line.split_whitespace().collect::<Vec<_>>()[..] {
         ["resume"] => Some(Control::Resume),
         ["pause"] => Some(Control::Pause),
         ["stop"] => Some(Control::Stop),
-        ["load", text] => percent(text).map(Control::Load),
+        ["load", text] => match percent(text) {
+            Some(load) if load > most_load => {
+                let most = format!("the owner has allowed a load of at most {most_load} percent");
+                return Err(most);
+            }
+            load => load.map(Control::Load),
+        },
         _ => None,
-    }
+    };
+    command.ok_or_else(|| "a line on the standard input is no command".into())
 }
 
-fn listen(shared: &Shared, json: bool, input: impl BufRead) {
+fn listen(shared: &Shared, json: bool, most_load: u8, input: impl BufRead) {
     for line in input.lines() {
         let Ok(line) = line else { break };
-        match control(&line) {
-            Some(control) => shared.control(control),
-            None => {
-                let message = "a line on the standard input is no command".into();
-                say(json, &Event::Warning { message });
-            }
+        match control(&line, most_load) {
+            Ok(control) => shared.control(control),
+            Err(message) => say(json, &Event::Warning { message }),
         }
     }
     shared.control(Control::Stop);
@@ -230,6 +282,8 @@ fn listen(shared: &Shared, json: bool, input: impl BufRead) {
 
 fn mine(options: Options) -> Result<bool, Fault> {
     let json = options.json;
+    // Before anything else, also before a word about the card.
+    let most_load = permitted(&options, &Computer::this())?;
     let index = choose(&options)?;
     let mut miner = Miner::new(index, HEADER_BYTES).map_err(|e| ("card", e.to_string()))?;
 
@@ -243,7 +297,7 @@ fn mine(options: Options) -> Result<bool, Fault> {
     let settings = Settings {
         node: local(options.node),
         speed: FIRST_SPEED,
-        load: options.load,
+        load: options.load.unwrap_or(most_load),
         paused: options.control,
         count: options.count,
         max_hashes: options.max_hashes,
@@ -253,7 +307,7 @@ fn mine(options: Options) -> Result<bool, Fault> {
     let shared = Arc::new(Shared::new(&settings, stop));
     if options.control {
         let shared = shared.clone();
-        std::thread::spawn(move || listen(&shared, json, std::io::stdin().lock()));
+        std::thread::spawn(move || listen(&shared, json, most_load, std::io::stdin().lock()));
     }
 
     let tell = |event: Event| say(json, &event);
@@ -277,6 +331,7 @@ mod tests {
 
     #[test]
     fn commands() {
+        let control = |line| control(line, 100).ok();
         assert_eq!(control("resume"), Some(Control::Resume));
         assert_eq!(control(" pause "), Some(Control::Pause));
         assert_eq!(control("stop"), Some(Control::Stop));
@@ -285,6 +340,9 @@ mod tests {
         for wrong in ["", "load", "load 0", "load 101", "load 5 5", "Resume", "go"] {
             assert_eq!(control(wrong), None, "{wrong}");
         }
+        // No more than the owner allows.
+        assert_eq!(super::control("load 37", 37), Ok(Control::Load(37)));
+        assert!(super::control("load 38", 37).is_err());
     }
 
     /// The miner must not outlive the program that started it.
@@ -302,7 +360,7 @@ mod tests {
         };
         let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
         assert!(!shared.stopped());
-        listen(&shared, true, &b"resume\nload 5\n"[..]);
+        listen(&shared, true, 100, &b"resume\nload 5\n"[..]);
         assert!(shared.stopped());
     }
 

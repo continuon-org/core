@@ -37,7 +37,7 @@ target/release/continuon-mine start --practice     # 10 blocks, on the processor
 target/release/continuon-mine pause                # also: resume, stop, status
 ```
 
-`start` runs a node if there is none, prints one JSON object on each line, and keeps running until it has its blocks (`--blocks`, at most 1,000). Run it where the owner can see it. Without `--practice` it needs [`continuon-gpu-miner`](../../docs/gpu-miner.md), the program for graphics cards, next to it: build it with `cargo build --release --locked -p gpu-miner`. It has never run on a graphics card.
+`start` runs a node if there is none, prints one JSON object on each line, and keeps running until it has its blocks (`--blocks`, at most 1,000). Run it where the owner can see it. Without `--practice` it needs [`continuon-gpu-miner`](../../docs/gpu-miner.md), the program for graphics cards, next to it: build it with `cargo build --release --locked -p gpu-miner`. It has never run on a graphics card, only in short tests on a processor.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -47,10 +47,10 @@ target/release/continuon-mine pause                # also: resume, stop, status
 
 ## What the owner can rely on
 
-- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. A miner that somebody starts directly, without this program, does not ask.
+- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. The program for graphics cards checks the permission itself too, so starting it directly does not get around the owner: without `continuon-mine` it runs only short tests. The practice miner does not ask when somebody starts it directly.
 - **Hours:** counted over the last 24 hours and the hour that has begun, also after a restart.
 - **Watts:** a limit on the average. The card works only part of the time: 150 of 300 watts means half. The program does not measure the draw, so this rests on the number that the owner gave. The card still draws up to its full power for moments, and some while it rests. For a fixed ceiling, set the limit of the card itself, for example with `nvidia-smi -pl`.
-- **Stopping:** `continuon-mine stop`, Ctrl-C or closing the terminal. If the program is killed, the miner stops too, but a node that it started goes on. The node does not mine, and the next `start` uses it.
+- **Stopping:** `continuon-mine stop`, Ctrl-C or closing the terminal. The card stops at once. With a slow pool the program can then take up to 15 minutes to check the pool's log. If the program is killed, the miner stops too, but a node that it started goes on. The node does not mine, and the next `start` uses it.
 - `continuon-mine revoke` takes the permission back and stops the mining.
 - It never starts by itself, and an agent has no option to change the address that the owner saw. The program for graphics cards also checks that the node's block pays this address. The practice miner solves the block that the node gives it and does not check whom it pays. So with `--practice` this holds only if the node on this computer is honest: do not use `--node-port` for a node that the owner does not know.
 - On a rented computer it asks whether the provider allows mining. It knows the large clouds, but not every rented machine.

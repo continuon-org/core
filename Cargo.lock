@@ -651,6 +651,7 @@ dependencies = [
  "core-types",
  "devnet",
  "getrandom",
+ "mine",
  "mining-pool",
  "node",
  "node-rpc",

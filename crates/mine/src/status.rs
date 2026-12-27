@@ -1,7 +1,7 @@
 //! The commands that look at a running program or ask something of it. None of them hashes.
 
 use crate::computer::{Computer, Host};
-use crate::run::limits;
+use crate::run::{limits, LAST_CHECK};
 use crate::{files, permit, Failure, Result};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 /// For the miner to pause, or for everything to stop. The miner may check a pool's log first.
 const PAUSE: Duration = Duration::from_secs(15);
-const STOP: Duration = Duration::from_secs(400);
+const STOP: Duration = LAST_CHECK.saturating_add(Duration::from_secs(100));
 
 fn is_running(dir: &Path) -> Result<bool> {
     Ok(dir.exists() && files::lock(dir)?.is_none())
