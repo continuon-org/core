@@ -933,8 +933,11 @@ fn a_share_can_be_in_the_log_before() {
     let job = work(one, payee).unwrap();
     work(other, payee).unwrap();
     let nonce = no_block(one, payee, &job);
-    for at in [one, other, one] {
-        assert_eq!(send_share(at, &job, payee, nonce).unwrap().shares, 1);
+    // The questions at the end come without a pause, because the pool forgets the job after 16 newer ones.
+    for sent in [&[one][..], &[other, one]] {
+        for at in sent {
+            assert_eq!(send_share(*at, &job, payee, nonce).unwrap().shares, 1);
+        }
         let start = Instant::now();
         info(one).unwrap();
         info(other).unwrap();
