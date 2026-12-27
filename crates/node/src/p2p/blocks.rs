@@ -50,8 +50,9 @@ pub const MAX_SILENT_INBOUND: usize = 2;
 pub const STALL_LEAST: Duration = Duration::from_secs(2);
 pub const STALL_MOST: Duration = Duration::from_secs(64);
 pub const STALL_AT_END: Duration = Duration::from_secs(20);
-/// How long a peer may deliver no block while the node asks fewer than [`MAX_AT_ONCE`]: the time
-/// that C3 gives a full block, and 10 s for the request to get there.
+/// How long a peer may deliver no block while others need its place: the time that C3 gives a full
+/// block, and 10 s for the request to get there. That is so for every peer while the node asks fewer
+/// than [`MAX_AT_ONCE`], and for an inbound one while it keeps an outbound one waiting.
 pub const SILENT_FOR: Duration = Duration::from_secs(104);
 /// A block that takes longer than this is slow: half of the time that C3 gives a full one.
 pub const SLOW_BLOCK: Duration = Duration::from_secs(47);
@@ -1019,8 +1020,10 @@ impl BlockSync {
         {
             return;
         }
+        let mut waits = false;
         for (supplier, part) in able {
             let owes = self.peers.get(&supplier.id).map_or(0, |p| p.owes.len());
+            waits |= supplier.outbound && owes == 0 && asked >= MAX_ASKED;
             if owes > MAX_BLOCKS_ASKED - BATCH {
                 continue;
             }
@@ -1034,6 +1037,11 @@ impl BlockSync {
                 asked += 1;
                 expected += 1;
             }
+        }
+        // Inbound peers that came first may hold all of G6, so that the end of the window stays out of
+        // reach and the stall rule does not start.
+        if waits {
+            self.drop_silent(|p| !p.outbound, now);
         }
         // The stall rule starts when the end of the window or of the chain prevents the next request.
         if first_in(&open, &(0..of_all)).is_none() {
@@ -1092,15 +1100,20 @@ impl BlockSync {
         // have all of them, because C3 ends only the others. The limit for a silent peer with
         // 16 blocks (C13) is 18 minutes.
         if self.at_once < MAX_AT_ONCE {
-            let is_silent = |p: &Peer| !p.owes.is_empty() && p.waits(now) >= SILENT_FOR;
-            let silent = self.peers.iter().filter(|(_, p)| is_silent(p));
-            for id in silent.map(|(id, _)| *id).collect::<Vec<_>>() {
-                self.disconnect(id);
-            }
+            self.drop_silent(|_| true, now);
         }
         if let Some(stall) = self.stall.take_if(|s| now.mono >= s.until) {
             self.disconnect(stall.peer);
             self.stall_time = (self.stall_time * 2).min(STALL_MOST);
+        }
+    }
+
+    /// Disconnects those of these peers that owe blocks and have delivered none for too long.
+    fn drop_silent(&mut self, of: impl Fn(&Peer) -> bool, now: Now) {
+        let is_silent = |p: &Peer| !p.owes.is_empty() && p.waits(now) >= SILENT_FOR;
+        let silent = self.peers.iter().filter(|(_, p)| of(p) && is_silent(p));
+        for id in silent.map(|(id, _)| *id).collect::<Vec<_>>() {
+            self.disconnect(id);
         }
     }
 

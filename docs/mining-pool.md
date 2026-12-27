@@ -2,7 +2,7 @@
 
 - **Status:** Draft and first working version for the local test network (item T12 of the [testnet work list](./roadmap.md#testnet-work-list), [#95](https://github.com/continuon-org/core/issues/95)). Pre-launch: no coin exists yet. **Not ready for the public testnet:** section 9 lists what is missing.
 - **Scope:** how a pool counts work and pays for it. None of this is a consensus rule, and it needs no change to one. Anybody can run a pool with other rules.
-- **Code:** [`crates/mining-pool`](../crates/mining-pool/src/lib.rs), program `pqr-pool`.
+- **Code:** [`crates/mining-pool`](../crates/mining-pool/src/lib.rs), program `continuon-pool`.
 
 One miner alone waits long for a block. A pool shares the reward of each block among all who worked, so that each is paid little and often. Most pools receive the reward themselves and owe it to their miners. If such a pool is robbed, seized or dishonest, the coins are gone.
 
@@ -221,7 +221,7 @@ The test miner does not check that the miner itself is paid, or how much. That n
 
 **A pool could also show another log the next time,** one that goes on from before the miner came. Such a log has no fault. So `mine` and `audit` remember how many lines the log had, and the digest after them, in the file `pool-seen-<port>.json`. A later log must have the same digest at that place. This also covers the last few shares, which no job counts yet. Two people who audit the same pool can compare the digests that they are shown. Programs in the same directory copy and check the log one after the other. At the first run nobody remembers anything, so a new miner can still be given a log of its own (see below).
 
-**`pqr-pool audit` replays the whole log against a node that the auditor trusts.** It reports:
+**`continuon-pool audit` replays the whole log against a node that the auditor trusts.** It reports:
 
 - a log without its first line, also an empty one;
 - shares without real work, or counted twice;
@@ -236,7 +236,7 @@ It cannot see shares that the pool never wrote down. It does not know the exact 
 
 **Nothing shows that a log was made for one miner, also on the local test network.** An operator can open a new pool and work in it alone. The blocks that it finds pay it for this work in full. After eight blocks' worth it gives the pool to one new miner, and opens the next one. The miner's blocks then pay for the operator's work once more, until the miner alone has done eight blocks' worth. Each of these logs has a name of its own and no fault. In a test, 20 miners did 1.6 blocks' worth of work each. In one shared pool they got 32.5 rewards for it, and 1.4 with a pool for each. The operator got 209 rewards for 160 blocks' worth of work `[measured, one run each, unchanged code]`. It does not even need to work: before the first share there is nobody to pay, so the first job of a log pays whoever asked first, and its block can pay the operator alone. It can stretch this over more blocks: it refuses each share that solves a block as too late, after the next block is there, and sends the block itself. The log then has blocks and no shares, and every block pays the operator. `mine` fails if it finds the block of a refused share in the chain while the log had less than one block's worth of work, but only at the end of its run, and only for its own shares. The only remedy today is that miners compare: `audit` in a directory with the file `pool-seen-<port>.json` of another miner fails if the pool shows another log than that miner saw.
 
-**A pool cannot hold back blocks that miners find, if the miners have a node.** Without one, nobody else learns of a block that the pool does not send. The operator gains from that if it also mines for itself outside the pool: with a quarter of the work, it then got all coins in a test with an earlier version. It can hide it too. It waits with its answer to a share that solves a block until there is a newer block, and says that the share came too late. So the audit also says how many blocks the shares are worth, next to those that were found and those in the chain. By chance alone, much work practically never finds no block (section 8). But an operator can mine alone and honestly in its own pool first, which is paid in full, and hide later blocks behind these. **So a miner without a node has to trust the operator to pass its blocks on, and to give it good jobs:** those that are too hard or below the tip are only noticed with a node. `pqr-pool mine` always needs one.
+**A pool cannot hold back blocks that miners find, if the miners have a node.** Without one, nobody else learns of a block that the pool does not send. The operator gains from that if it also mines for itself outside the pool: with a quarter of the work, it then got all coins in a test with an earlier version. It can hide it too. It waits with its answer to a share that solves a block until there is a newer block, and says that the share came too late. So the audit also says how many blocks the shares are worth, next to those that were found and those in the chain. By chance alone, much work practically never finds no block (section 8). But an operator can mine alone and honestly in its own pool first, which is paid in full, and hide later blocks behind these. **So a miner without a node has to trust the operator to pass its blocks on, and to give it good jobs:** those that are too hard or below the tip are only noticed with a node. `continuon-pool mine` always needs one.
 
 **A pool can refuse shares that came in time.** The operator can hold back its answer until there is a newer block, and then say that the share came too late. The miner loses the pay for this share, but not its blocks. So the program counts these refusals, and stops at more than five and a fifth of all shares. In a test in which the operator refused every share like this, it stopped after about seven for each miner. An operator that refuses exactly as many as the program allows is not noticed. In a test it did 25% of the work and got 29% of the coins with 300 shares for each miner. With 50 shares, of which the five free ones are a larger part, it did 31% and got 39% `[measured, eight and six runs]`. With a quarter of the work, a fifth of refusals makes it 29% of the counted work `[computed]`.
 
@@ -270,7 +270,7 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 - **One log for all miners.** A miner cannot tell whether others are shown the same log (section 7). The latest digests must stand where all miners see the same, for example with several people who audit the pool.
 - **The cost of the miner's check.** Its node checks each new job in full, twice: once to learn the time, and once for the job. With a full block this has not been measured. A miner that has seen the transactions before need not check their signatures again.
 - **Miners without a node** must trust the operator to pass their blocks on and to give out good jobs (section 7). They could send their blocks to several public nodes, and ask these for the tip and the difficulty.
-- **The GPU miner.** `pqr-pool mine` is a small test miner that gives up after 100,000 hashes.
+- **The GPU miner.** `continuon-pool mine` is a small test miner that gives up after 100,000 hashes.
 - **Work for its own transactions.** Miners cannot choose the transactions. A remedy is a job that a miner proposes and the pool only checks for its coinbase, as in Stratum V2's job declaration.
 - **Work measured in hashes.** A share counts as a part of a block at the difficulty of its own job. It must count by its hashes, compared with the difficulty of the block that pays for it. Otherwise an operator can start logs with easy work on old blocks (section 7).
 - **Slow answers.** `mine` and `audit` stop at a log of 1 GiB or after ten minutes. A pool can still keep a program waiting longer by sending one answer byte by byte.
@@ -290,22 +290,22 @@ You need two terminals, and a third one for the commands. All coins of this netw
 
 ```bash
 cargo build --release -p devnet -p wallet -p mining-pool
-target/release/pqr-devnet run /tmp/pqr-node     # first terminal
-target/release/pqr-pool run /tmp/pqr-pool       # second terminal
+target/release/continuon-devnet run /tmp/continuon-node     # first terminal
+target/release/continuon-pool run /tmp/continuon-pool       # second terminal
 ```
 
 Then make a wallet and mine for its address:
 
 ```bash
 genesis=1ce1c3569331b2e18dc02c15bc65163edba6048f3d095e7894cf938d50560ad3
-target/release/pqr-wallet new miner.txt --network regtest --genesis $genesis
-target/release/pqr-wallet address miner.txt
-target/release/pqr-pool mine <address> 200
-target/release/pqr-pool account <address>
-target/release/pqr-pool audit
+target/release/continuon-wallet new miner.txt --network regtest --genesis $genesis
+target/release/continuon-wallet address miner.txt
+target/release/continuon-pool mine <address> 200
+target/release/continuon-pool account <address>
+target/release/continuon-pool audit
 ```
 
-The pool and the miners can also use different nodes, each with [`pqr-node`](./running-a-node.md). `mine` takes the port of the node as its last value, and `run` after its own port. [Miners on other computers](./mining-pool-remote.md#6-trying-it) can connect too.
+The pool and the miners can also use different nodes, each with [`continuon-node`](./running-a-node.md). `mine` takes the port of the node as its last value, and `run` after its own port. [Miners on other computers](./mining-pool-remote.md#6-trying-it) can connect too.
 
 `mine` can run several times at once, with different addresses. A few blocks are then `side_branch`: a block takes about 15 hashes here, so two miners can find one at the same height. With three miners at once, 125 of 129 blocks were in the chain `[measured, one run]`.
 

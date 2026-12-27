@@ -162,7 +162,7 @@ These are working defaults that Claude chose. Each can change in a release, befo
 
 ## 9. What is left
 
-Nothing in this draft. [`pqr-node`](./running-a-node.md) uses one list for its peers and for the programs on the same computer.
+Nothing in this draft. [`continuon-node`](./running-a-node.md) uses one list for its peers and for the programs on the same computer.
 
 ## 10. Tests
 

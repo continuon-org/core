@@ -1,4 +1,4 @@
-//! `pqr-devnet`: a node of the local test network, and a small miner for it.
+//! `continuon-devnet`: a node of the local test network, and a small miner for it.
 #![forbid(unsafe_code)]
 
 use core_types::u256::U256;
@@ -27,7 +27,7 @@ use wallet::keys::Network;
 use wallet::text::Address;
 
 const USAGE: &str = "\
-pqr-devnet: a local test network for miners and wallets. FOR TESTS ONLY: its coins have no value
+continuon-devnet: a local test network for miners and wallets. FOR TESTS ONLY: its coins have no value
 and its rules can still change. Pre-launch: no coin exists yet.
 
   run <directory> [port]

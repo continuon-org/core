@@ -8,7 +8,7 @@ publish = false
 description = "Mining pool prototype for Testnet v0 that never holds miners' coins (#95)"
 
 [[bin]]
-name = "pqr-pool"
+name = "continuon-pool"
 path = "src/main.rs"
 
 [dependencies]

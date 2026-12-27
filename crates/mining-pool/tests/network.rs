@@ -2348,7 +2348,7 @@ fn a_block_can_come_while_the_audit_starts() {
         node: net.node,
         block: Mutex::new(Some(block.encode())),
     }));
-    let audit = std::process::Command::new(env!("CARGO_BIN_EXE_pqr-pool"))
+    let audit = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-pool"))
         .args([
             "audit",
             &net.at.port().to_string(),

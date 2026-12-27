@@ -185,7 +185,7 @@ impl Parts {
         let config = Config {
             genesis_id: network.expected_genesis_id,
             services: FULL_HISTORY,
-            agent: concat!("/pqr-node:", env!("CARGO_PKG_VERSION"), "/").into(),
+            agent: concat!("/continuon-node:", env!("CARGO_PKG_VERSION"), "/").into(),
             wants_transactions: true,
         };
         let finder = finder(options, now)?;

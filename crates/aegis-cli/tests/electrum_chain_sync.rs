@@ -1393,8 +1393,14 @@ fn a_cancelled_payment_that_is_on_chain_counts_from_the_cache_too() {
     let (state, cache) = (tmp.path.join("state.json"), tmp.path.join("chain.bin"));
     let run = |cmd: &str, more: &[&str]| {
         let mut args = Vec::from([cmd]);
-        for (flag, path) in [("--context", &ctx), ("--psbt", &psbt), ("--state", &state), ("--chain-cache", &cache)] {
+        for (flag, path) in [("--context", &ctx), ("--state", &state), ("--chain-cache", &cache)] {
             args.extend([flag, path.to_str().expect("path")]);
+        }
+        let psbt = psbt.to_str().expect("path");
+        match cmd {
+            "check-signed" => args.extend(["--approved-psbt", psbt, "--signed", psbt]),
+            "set-rule" => args.extend(["--rule", "fee_cap", "--value", "1"]),
+            _ => args.extend(["--psbt", psbt]),
         }
         args.extend(more);
         let (code, out, err) = run_bin(&args, None);
@@ -1418,6 +1424,17 @@ fn a_cancelled_payment_that_is_on_chain_counts_from_the_cache_too() {
         assert_eq!(status(), if cmd == "check" { Status::Cancelled } else { Status::OnChain }, "{cmd}");
     }
     assert!(status().counted());
+    for (cmd, exit, says) in [("check-signed", 3, "already confirmed (mined)"), ("set-rule", 0, "")] {
+        fs::write(&state, &cancelled).expect("state");
+        let (code, text) = run(cmd, &[]);
+        assert_eq!((code, text.contains(says), status()), (exit, true, Status::OnChain), "{cmd}: {text}");
+    }
+    // A clock that runs 40 days ahead forgets nothing: the blocks do not confirm it.
+    fx.ctx_no_chain["now"] = json!(fx.now + 40 * 86_400);
+    tmp.write("ctx.json", fx.ctx_no_chain.to_string().as_bytes());
+    fs::write(&state, &cancelled).expect("state");
+    let (code, text) = run("set-rule", &[]);
+    assert_eq!((code, status()), (0, Status::OnChain), "{text}");
 }
 
 #[test]
