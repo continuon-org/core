@@ -421,10 +421,11 @@ fn submit_file(
                          of this one: {}\nIf both were meant to pay the same thing, for example \
                          because one was sent instead of the other, the other one has paid it, \
                          so do not pay anew. Otherwise, if this one was sent instead of an older \
-                         one, submit that one: it may still go through. You can pay anew when some \
-                         more blocks have followed and this message comes for every payment you \
-                         signed for the same thing. This one cannot go through unless that block \
-                         is replaced.",
+                         one, that one may still go through. Submit it, or, if its address or \
+                         amount was wrong, use send with --instead-of and its file. You can pay \
+                         anew when this message comes for every payment you signed for the same \
+                         thing, and some more blocks have followed each block that it names. This \
+                         one cannot go through unless that block is replaced.",
                         to_hex(&by)
                     ));
                 }

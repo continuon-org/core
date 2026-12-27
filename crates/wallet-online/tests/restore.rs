@@ -392,9 +392,10 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         format!("Block 724 contains another payment that spent a coin of this one: {second_id}\n");
     let advice = "If both were meant to pay the same thing, for example because one was sent \
                   instead of the other, the other one has paid it, so do not pay anew. Otherwise, if \
-                  this one was sent instead of an older one, submit that one: it may still go \
-                  through. You can pay anew when some more blocks have followed and this message \
-                  comes for every payment you signed for the same thing.";
+                  this one was sent instead of an older one, that one may still go through. Submit \
+                  it, or, if its address or amount was wrong, use send with --instead-of and its \
+                  file. You can pay anew when this message comes for every payment you signed for \
+                  the same thing, and some more blocks have followed each block that it names.";
     for part in [&by, advice] {
         assert!(error.contains(part), "{error}");
     }
@@ -612,7 +613,8 @@ fn a_lost_replacement_leads_back_to_the_first_payment() {
 
     let error = submit(&second).unwrap_err();
     assert!(error.starts_with("Not paid: "), "{error}");
-    let advice = "if this one was sent instead of an older one, submit that one";
+    let advice =
+        "if this one was sent instead of an older one, that one may still go through. Submit it";
     assert!(error.contains(advice), "{error}");
     // The advice is right: the first payment still goes through, and Alice is paid once.
     let answer = submit(&first).unwrap();
