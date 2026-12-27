@@ -26,10 +26,11 @@ version = "2.0.0"
 checksum = "bb"
 """
 METADATA = """<verification-metadata xmlns="https://schema.gradle.org/dependency-verification"><components>
-<component group="g" name="lib" version="3"><artifact name="lib-3.pom"><sha256 value="p"/></artifact><artifact name="lib-3.jar"><sha256 value="j"/></artifact></component>
+<component group="g" name="lib" version="3"><artifact name="lib-3-all.jar"><sha256 value="a"/></artifact><artifact name="lib-3.pom"><sha256 value="p"/></artifact><artifact name="lib-3.jar"><sha256 value="j"/></artifact></component>
 <component group="g" name="tool" version="4"><artifact name="tool-4.pom"><sha256 value="q"/></artifact></component>
 <component group="g" name="empty" version="5"/>
 <component group="g" name="native" version="6"><artifact name="native-6-linux.jar"><sha256 value="n"/></artifact><artifact name="native-6.pom"><sha256 value="r"/></artifact></component>
+<component group="g" name="droid" version="7"><artifact name="droid-7.aar"><sha256 value="d"/></artifact><artifact name="droid-7.pom"><sha256 value="s"/></artifact></component>
 </components></verification-metadata>"""
 
 
@@ -47,8 +48,11 @@ class Sbom(unittest.TestCase):
     def test_maven(self):
         out = {c["name"]: c for c in sbom.maven(METADATA, {"g:lib:3"})}
         self.assertEqual({n: (c["scope"], c.get("hashes", [{}])[0].get("content")) for n, c in out.items()},
-                         {"lib": ("required", "j"), "tool": ("excluded", "q"), "empty": ("excluded", None), "native": ("excluded", "n")})
-        self.assertEqual(out["lib"]["purl"], "pkg:maven/g/lib@3")
+                         {"lib": ("required", "j"), "tool": ("excluded", "q"), "empty": ("excluded", None), "native": ("excluded", "n"), "droid": ("excluded", "d")})
+        # An address without a type means the plain jar.
+        self.assertEqual({n: c["purl"] for n, c in out.items()}, {
+            "lib": "pkg:maven/g/lib@3", "tool": "pkg:maven/g/tool@4?type=pom", "empty": "pkg:maven/g/empty@5",
+            "native": "pkg:maven/g/native@6?classifier=linux", "droid": "pkg:maven/g/droid@7?type=aar"})
         for shipped in ({"g:lib:4"}, {"g:empty:5"}):
             with self.assertRaises(SystemExit):
                 sbom.maven(METADATA, shipped)

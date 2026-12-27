@@ -210,11 +210,15 @@ def own_crates(top: str = "crates/aegis-jni") -> set[str]:
             continue
         out.add(name)
         manifest = tomllib.loads((folder / "Cargo.toml").read_text())
+        if "project" in manifest:
+            raise Bad(f"{name} calls its [package] table [project], which cargo reads and this does not")
         # Anywhere else, in_app could take the code for a test or for another crate's.
         library, script = manifest.get("lib", {}).get("path", "src/lib.rs"), manifest.get("package", {}).get("build", "build.rs")
         if not re.fullmatch(r"src/(?!.*\.\.).+\.rs", library) or script not in ("build.rs", True, False):
             raise Bad(f"{name} keeps its code outside src/ and build.rs, where this may not see it")
-        if any(manifest.get("lib", {}).get(k) for k in ("proc-macro", "proc_macro")) or script and (folder / "build.rs").exists():
+        lib = manifest.get("lib", {})
+        macro = any(lib.get(k) for k in ("proc-macro", "proc_macro")) or "proc-macro" in (*lib.get("crate-type", ()), *lib.get("crate_type", ()))
+        if macro or script and (folder / "build.rs").exists():
             raise Bad(f"{name} runs code while the app is compiled, which can bring in files that cargo does not list")
         for part in (manifest, *manifest.get("target", {}).values()):
             if "build_dependencies" in part:
@@ -245,9 +249,9 @@ def app_sources() -> set[str]:
     out = {p.relative_to(ROOT).as_posix() for p in files if p.suffix in (".kt", ".java", ".rs")}
     out = {u for u in out if in_app(u)}
     for u in sorted(out):
-        # Cargo does not list the files that assembly reads (`.include`, `.incbin`).
-        if u.endswith(".rs") and re.search(r"\b(global_|naked_)?asm\b", (ROOT / u).read_text()):
-            raise Bad(f"{u} can take code from files that cargo does not list")
+        # Cargo does not list the files that assembly reads (`.include`, `.incbin`), nor a library behind `#[link(name = "..")]`.
+        if u.endswith(".rs") and (found := re.search(r"\b((global_|naked_)?asm\b|link\s*[(/])", (ROOT / u).read_text())):
+            raise Bad(f"{u} can take code from files that cargo does not list: it has {found[0]!r}")
     return out
 
 
@@ -258,7 +262,8 @@ def compiled_elsewhere(listed: str) -> list[str]:
     files = [Path(os.path.normpath(n.replace("\0", " "))) for n in names]
     if not files:
         raise Bad("cargo names no source file")
-    return sorted(str(f) for f in files if f.suffix != ".rs" or not f.is_relative_to(ROOT) or not in_app(f.relative_to(ROOT).as_posix()))
+    ours = {ROOT / u for u in app_sources() if u.endswith(".rs")}  # this also refuses links and assembly
+    return sorted(str(f) for f in files if f not in ours)
 
 
 def source_line(uri: str, line: int) -> str:

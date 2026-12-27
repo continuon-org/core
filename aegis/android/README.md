@@ -137,13 +137,13 @@ The [release workflow](../../.github/workflows/aegis-android-release.yml) builds
 
 ### What is in the APK
 
-Each run also writes `aegis-sbom.json`, a bill of materials in the CycloneDX format ([aegis_sbom.py](../../scripts/aegis_sbom.py)). It names every crate and Maven library that can put code into the APK, with the Rust and NDK whose own libraries are linked in (`"scope": "required"`), and every other build tool (`"excluded"`), with version and hash, and the SHA-256 of the unsigned APK. The hashes come from the files that pin them, and the safety gate refuses the file if it lists other parts than the flaw scan looked at. It has no date, so your own build gives the same file:
+Each run also writes `aegis-sbom.json`, a bill of materials in the CycloneDX format ([aegis_sbom.py](../../scripts/aegis_sbom.py)). It names every crate and Maven library that can put code into the APK, with the Rust and NDK whose own libraries are linked in (`"scope": "required"`), and every other build tool (`"excluded"`), with version and hash (the JDK and platform 35 have no pinned hash), and the SHA-256 of the unsigned APK. The hashes come from the files that pin them, and the safety gate refuses the file if it lists other parts than the flaw scan looked at. It has no date, so your own build gives the same file:
 
 ```bash
 python3 scripts/aegis_sbom.py aegis/android/app/build/outputs/apk/release/app-release-unsigned.apk aegis/android/app/build/shipped-components.txt aegis-sbom.json
 ```
 
-On `main` the workflow records on GitHub which commit made the unsigned APK and this list. That record is made in a job of its own, which runs no code from the repository, so no build step can forge it. GitHub describes this set-up as [SLSA Build Level 3](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating). To check a file (the same works for `aegis-sbom.json`):
+On `main` the workflow records on GitHub which commit made the unsigned APK and this list. That record is made in a job of its own, which runs no code from the repository, so no build step can forge which commit and workflow it names. It covers the APK only if both builds made the same one; the list comes from the first build alone. GitHub describes this set-up as [SLSA Build Level 3](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating). To check a file (the same works for `aegis-sbom.json`):
 
 ```bash
 gh attestation verify app-release-unsigned.apk --repo continuon-org/core \

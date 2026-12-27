@@ -38,6 +38,10 @@ on:
 permissions:
   contents: read
 
+# A repeated run keeps the uploads of its earlier attempts, and of two with one
+# name a download takes the one with the higher number, which can be the older
+# one. So each `gate-` upload replaces the one before it (`overwrite`).
+
 concurrency:
   group: aegis-release-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -84,6 +88,7 @@ jobs:
         if: always()
         with:
           name: gate-result-candidate
+          overwrite: true
           path: results/
           if-no-files-found: error
           retention-days: 14
@@ -92,6 +97,7 @@ jobs:
         if: always()
         with:
           name: gate-candidate
+          overwrite: true
           path: candidate/aegis-test.apk
           if-no-files-found: error
           retention-days: 14
@@ -122,6 +128,7 @@ jobs:
         if: always()
         with:
           name: gate-result-network
+          overwrite: true
           path: results/
           if-no-files-found: warn
           retention-days: 14
@@ -158,6 +165,7 @@ jobs:
         if: always()
         with:
           name: gate-result-mobsf
+          overwrite: true
           path: results/
           if-no-files-found: warn
           retention-days: 14
@@ -196,6 +204,7 @@ jobs:
         if: always()
         with:
           name: gate-result-osv
+          overwrite: true
           path: results/
           if-no-files-found: warn
           retention-days: 14
@@ -243,6 +252,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gate-codeql-${{ matrix.language }}
+          overwrite: true
           path: sarif/
           if-no-files-found: error
           retention-days: 14
@@ -266,6 +276,7 @@ jobs:
         if: always()
         with:
           name: gate-result-codeql
+          overwrite: true
           path: results/
           if-no-files-found: warn
           retention-days: 14
