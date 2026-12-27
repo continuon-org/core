@@ -435,15 +435,32 @@ fn thief(pool: SocketAddr) -> SocketAddr {
     between(pool, Arc::new(change))
 }
 
+/// New miners work for the thief until the pool has a new block. Each stops after some shares, because
+/// they are not in the log, and by chance none of these solves a block. The most blocks of one miner.
+fn robbed(net: &Network) -> usize {
+    let blocks = || net.pool.info().unwrap().blocks_found;
+    let before = blocks();
+    for number in 0..50 {
+        let at = net.proxy(&format!("robbed-{number}"), thief(net.open));
+        let mut miner = net.miner(at, [2; 32]);
+        // On a busy computer, the miner can also find the pool behind its node.
+        until(|| {
+            let error = miner.step().err().unwrap_or_default();
+            error.contains("an accepted share is not in")
+        });
+        until(|| net.pool.refresh().is_ok());
+        if blocks() > before {
+            return blocks() - before;
+        }
+    }
+    panic!("nobody found a block");
+}
+
 /// The blocks of a new pool pay whom its operator has named, whatever a thief on the way does.
 #[test]
 fn nobody_on_the_way_can_name_who_is_paid() {
     let net = network("payee", Limits::DEFAULT);
-    let mut miner = net.miner(net.proxy("miner", thief(net.open)), [2; 32]);
-    until(|| {
-        let _ = miner.step();
-        net.pool.info().unwrap().blocks_found > 0
-    });
+    robbed(&net);
     assert_eq!(net.shares(), 0);
     let log = std::fs::read_to_string(net.place.0.join("pool").join(LOG_NAME)).unwrap();
     let named = log.lines().filter_map(|line| match parse(line).unwrap() {
@@ -460,17 +477,8 @@ fn nobody_works_long_for_a_thief() {
     let net = network("thief", Limits::DEFAULT);
     let mut own = net.miner(net.proxy("own", net.open), [0x66; 32]);
     until(|| own.step().is_ok());
-    let blocks = || net.pool.info().unwrap().blocks_found;
-    let before = blocks();
-    let at = net.proxy("miner", thief(net.open));
-    let mut miner = net.miner(at, [2; 32]);
-    // On a busy computer, the miner can also find the pool behind its node.
-    until(|| {
-        let error = miner.step().err().unwrap_or_default();
-        error.contains("an accepted share is not in")
-    });
     // At most one for each job, the first eight and the one before them.
-    assert!((1..=9).contains(&(blocks() - before)));
+    assert!(robbed(&net) <= 9);
     assert_eq!(net.shares(), 1);
 }
 
