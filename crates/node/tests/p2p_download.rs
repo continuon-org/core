@@ -291,6 +291,14 @@ impl Node {
         self.tick();
     }
 
+    /// The same, while other connections send enough that the node does not take its line for a slow one.
+    fn pass_busy(&mut self, seconds: u64) {
+        for _ in 0..seconds {
+            self.received.fetch_add(500_000, Ordering::Relaxed);
+            self.pass(secs(1));
+        }
+    }
+
     fn asked(&mut self) -> Vec<(u64, Vec<Hash32>)> {
         let asked = std::mem::take(&mut self.asked);
         asked.into_iter().map(|(peer, ids)| (peer.0, ids)).collect()
@@ -725,9 +733,9 @@ fn silent_inbound_peers_do_not_keep_outbound_ones_waiting() {
     node.acts.clear();
     // Nobody goes before the time is over, and the outbound peer is asked for nothing. The silent
     // outbound one stays, because the stall rule can start then.
-    node.pass(secs(103));
+    node.pass_busy(103);
     assert_eq!((node.asked(), node.acts.len()), (vec![], 0));
-    node.pass(secs(1));
+    node.pass_busy(1);
     let gone = node.acts.drain(..).map(|act| match act {
         Action::Disconnect(PeerId(id)) => id,
         other => panic!("{other:?}"),
@@ -753,7 +761,7 @@ fn silent_inbound_peers_stay_if_no_outbound_one_waits() {
         node.announce(id);
     }
     node.acts.clear();
-    node.pass(secs(200));
+    node.pass_busy(200);
     assert_eq!((node.blocks.asked(), node.acts.len()), (160, 0));
 }
 
