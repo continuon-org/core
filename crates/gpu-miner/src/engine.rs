@@ -848,6 +848,8 @@ fn report(shared: &Shared, over: &AtomicBool, say: &(dyn Fn(Event) + Sync)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core_types::u256::U256;
+    use mining_pool::miner::Miner;
 
     #[test]
     fn runs_stay_short_and_have_few_hits() {
@@ -863,6 +865,36 @@ mod tests {
         assert_eq!(adapted(1 << 20, RUN_TIME * 3), 1 << 19);
         assert_eq!(adapted(MAX_RUN, Duration::ZERO), MAX_RUN);
         assert_eq!(adapted(1, RUN_TIME * 9), 1);
+    }
+
+    /// A new block makes shares late, and so does a pool that does not take them.
+    #[test]
+    fn a_share_that_waited_long_counts_as_refused() {
+        let work = Arc::new(Work {
+            height: 1,
+            parent: [0; 32],
+            target: U256::ZERO,
+            block: Vec::new(),
+            header: [0; 144],
+            pool: None,
+        });
+        for (waited, late) in [(0, 0), (1, 0), (3, 1)] {
+            let miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
+            let mut source = Source::Pool {
+                miner: Box::new(miner),
+                without: None,
+            };
+            let share = Found {
+                work: work.clone(),
+                nonce: [0; 32],
+                solves: false,
+                at: Instant::now()
+                    .checked_sub(Duration::from_secs(waited))
+                    .unwrap(),
+            };
+            skip_share(&mut source, &share, &|_| ()).unwrap();
+            assert_eq!(source.record().unwrap().late, late, "{waited} seconds");
+        }
     }
 
     /// Each second without work counts once, and none of a pause.

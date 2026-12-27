@@ -6,7 +6,7 @@ mod parts;
 
 use common::{owner, FEE, NOW};
 use core_types::asert::expand;
-use core_types::codec::{pow_context, Block, NBits, Timestamp, Wire};
+use core_types::codec::{pow_context, Block, BoundedVec, NBits, Timestamp, Wire};
 use core_types::emission::subsidy_at_height;
 use core_types::u256::U256;
 use core_types::weight::W_MAX;
@@ -17,7 +17,7 @@ use mining_pool::book::Rules;
 use mining_pool::job::{coinbase_weight, read_coinbase, with_payments, Work};
 use mining_pool::journal::parse;
 use mining_pool::ledger::{Entry, Fault, Ledger, Mark};
-use mining_pool::miner::Miner;
+use mining_pool::miner::{Miner, Problem};
 use mining_pool::pool::{AccountInfo, LogPage, Pool, PoolInfo, LOG_NAME, NOT_READY, SHARE_REFUSED};
 use mining_pool::share::{miner_id, nonce, share_target, tail, Tail};
 use node::rules::sha3;
@@ -2519,6 +2519,65 @@ fn the_pool_can_get_a_block_first() {
             "{fault}"
         );
     }
+}
+
+/// The miner's node cannot read this block, and would look as if it were away.
+#[test]
+fn a_too_large_block_before_a_job_is_refused() {
+    struct Large(SocketAddr);
+    impl Service for Large {
+        fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+            let mut answer: Value = call(self.0, method, params.read::<Value>()?).unwrap();
+            if method == "getparentblock" {
+                let mut block = decode(&answer["block"]);
+                let paid: Vec<_> = (0..=255).map(|payee| ([payee; 32], 1)).collect();
+                let long = with_payments(block.clone(), 1, &NO_LOG, &paid).unwrap();
+                let long = long.txs.as_slice()[0].clone();
+                let mut txs = block.txs.as_slice().to_vec();
+                txs.resize(2 + W_MAX as usize / long.encode().len(), long);
+                block.txs = BoundedVec::new(txs).unwrap();
+                answer["block"] = json!(Hex(block.encode()));
+            }
+            result(&answer)
+        }
+    }
+
+    let split = Split::new("large-parent");
+    mine_and_send(split.net.node);
+    mine_and_send(split.other);
+    assert!(split.tied());
+    split.net.pool.refresh().unwrap();
+    let mut miner = split.miner(serve(Arc::new(Large(split.net.at))));
+    let problem = miner.try_job().err().unwrap();
+    assert!(matches!(problem, Problem::Wrong(_)), "{problem:?}");
+    assert!(split.tied(), "the node has not changed");
+}
+
+/// The miner can have a newer job when the answer to a share comes, and it can send a share again.
+#[test]
+fn a_refusal_is_compared_with_the_shares_own_job() {
+    let net = network("own-job");
+    net.mine(&mut [net.miner([1; 32], 3)], 1);
+    let mut miner = net.miner([1; 32], 3);
+    miner.node = Some(net.node);
+    let mut job = || loop {
+        if let Some(job) = miner.try_job().unwrap() {
+            miner.works_on(&job);
+            return job;
+        }
+    };
+    let old = job();
+    mine_and_send(net.node);
+    net.pool.refresh().unwrap();
+    let new = job();
+    assert_ne!(old.checked.header.prev_hash, new.checked.header.prev_hash);
+
+    let refused = |miner: &Miner| miner.check_log(&net.log()).unwrap().len();
+    miner.refused_as_late(&old, [1; 32]).unwrap();
+    assert_eq!(refused(&miner), 0, "it was late");
+    miner.refused_as_late(&new, [1; 32]).unwrap();
+    miner.refused_as_late(&new, [1; 32]).unwrap();
+    assert_eq!(refused(&miner), 1, "it is one share");
 }
 
 /// Two blocks of the pool at the same height, or two of others: the miner's node takes the one that the

@@ -2,6 +2,7 @@
 //! place of the card. It hashes at most a fixed number of times, so this is safe on a hosted machine.
 
 use core_types::codec::{Block, BlockHeader, BoundedVec, Wire};
+use core_types::emission::subsidy_at_height;
 use core_types::weight::W_MAX;
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
@@ -12,6 +13,7 @@ use gpu_miner::hasher::{hash_at, nonce_at, Hasher, Header, PROBE};
 use gpu_miner::source::{self, check_pool, Nonces, Sent, Source};
 use mining_pool::book::Rules;
 use mining_pool::job::{read_coinbase, with_payments};
+use mining_pool::ledger::Mark;
 use mining_pool::miner::Problem;
 use mining_pool::pool::{Pool, NOT_READY, SHARE_REFUSED};
 use node::chain::ChainStore;
@@ -592,7 +594,25 @@ fn it_works_on_no_block_that_pays_somebody_else() {
     let mut high = own.clone();
     high["height"] = json!(2);
 
-    for (answer, good) in [(own, true), (other, false), (mixed, false), (high, false)] {
+    let paying = |payments: &[(Hash32, u64)]| {
+        let block = Block::decode(&bytes(&own)).unwrap();
+        let mark = Mark {
+            log: [0; 32],
+            head: [0; 32],
+        };
+        let block = with_payments(block, 1, &mark, payments).unwrap();
+        let mut template = own.clone();
+        template["block"] = json!(node_rpc::hex::encode(&block.encode()));
+        template
+    };
+    let all = subsidy_at_height(1);
+    let whole = paying(&[(PAYEE, all)]);
+    let less = paying(&[(PAYEE, all - 1)]);
+    let shared = paying(&[(PAYEE, all), ([8; 32], 1)]);
+
+    let good = [own, whole].map(|answer| (answer, true));
+    let bad = [other, mixed, high, less, shared].map(|answer| (answer, false));
+    for (answer, good) in good.into_iter().chain(bad) {
         let change = move |method: &str| (method == "getblocktemplate").then(|| Ok(answer.clone()));
         let node = serve(Arc::new(Between { pool: real, change }));
         let (mut source, _) = work(source::solo(node, &address()));
@@ -819,6 +839,37 @@ fn it_stops_at_the_most_hashes_also_without_the_pool() {
     }
 }
 
+/// The log has everything of this miner, and one share twice.
+#[test]
+fn a_log_with_a_fault_is_found_out() {
+    let node = node("twice-node");
+    let real = serve(pool("twice", node));
+    let change = move |method: &str| {
+        (method == "getlog").then(|| {
+            static ASKED: AtomicBool = AtomicBool::new(false);
+            if ASKED.swap(true, Ordering::SeqCst) {
+                return Ok(json!({ "text": "", "next": 0 }));
+            }
+            let page: Value = call(real, "getlog", json!({ "from": 0 })).unwrap();
+            let text = page["text"].as_str().unwrap();
+            let share = text
+                .lines()
+                .rfind(|line| line.contains("share\":"))
+                .unwrap();
+            Ok(json!({ "text": format!("{text}{share}\n"), "next": 0 }))
+        })
+    };
+    let odd = serve(Arc::new(Between { pool: real, change }));
+    let settings = Settings {
+        count: Some(2),
+        ..settings(node)
+    };
+    let source = work(source::pool(odd, node, &address()));
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+}
+
 #[test]
 fn a_pool_that_hides_shares_is_found_out() {
     let (node, _pool, source) = odd_pool("hides", |method| {
@@ -896,6 +947,11 @@ fn a_pool_with_too_large_blocks_is_left() {
     let (clean, events) = Running::start(source, Cpu::new(), settings(node)).end();
     assert!(!clean);
     assert_eq!(code(&events), Some("pool"), "{events:?}");
+    let last = format!("{:?}", events.last());
+    assert!(
+        last.contains("the pool's block is too large"),
+        "at once, not after a while: {last}"
+    );
 }
 
 /// The miner's node answers everything else, so the pool's block is why it fails.
@@ -914,14 +970,25 @@ fn a_pool_whose_blocks_no_node_can_check_is_left() {
     assert_eq!(code(&events), Some("pool"), "{events:?}");
 }
 
-/// The owner pauses for long while the miner tries to send a share. The pool was away for a moment only.
+/// The owner pauses for long while the miner tries to send a share, or to get a job. The pool was away
+/// for a moment only.
 #[test]
 fn a_pause_does_not_count_while_a_share_waits() {
+    pause_while_away("pause-share", |_| true);
+}
+
+#[test]
+fn a_pause_does_not_count_while_there_is_no_job() {
+    pause_while_away("pause-job", |method| method == "getwork");
+}
+
+fn pause_while_away(name: &str, fails: fn(&str) -> bool) {
     let away = Arc::new(AtomicBool::new(false));
     let flag = away.clone();
-    let (node, _pool, source) = odd_pool("pause", move |_| {
+    let (node, _pool, source) = odd_pool(name, move |method| {
         let gone = || refusal(NOT_READY, "no node");
-        flag.load(Ordering::SeqCst).then(gone).flatten()
+        let away = flag.load(Ordering::SeqCst) && fails(method);
+        away.then(gone).flatten()
     });
     let cpu = Cpu {
         time: Duration::from_millis(200),
