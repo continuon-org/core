@@ -157,7 +157,7 @@ class SlhDsa:
 
 # docs/wallet-format.md §2: keys.
 SUITES = {suite.scheme: suite for suite in (Sha2, Shake)}
-NETWORKS = {"testnet": (0x01, "tpqr"), "regtest": (0x02, "rpqr")}
+NETWORKS = {"testnet": (0x01, "tctn"), "regtest": (0x02, "rctn")}
 
 
 def sha3(tag, data):
@@ -169,7 +169,7 @@ def path_bytes(scheme, branch, index):
 
 
 def key_seeds(seed, network, path):
-    data = b"PQR-WALLET-KEY-V1" + seed + bytes([NETWORKS[network][0]]) + path_bytes(*path)
+    data = b"CTN-WALLET-KEY-V1" + seed + bytes([NETWORKS[network][0]]) + path_bytes(*path)
     return hashlib.shake_256(data).digest(48)
 
 
@@ -240,7 +240,7 @@ def request_and_transaction(seed, network, genesis, min_height, inputs, outputs,
     )
     sources = [a + d + path_bytes(*i[-1]) for a, d, i in zip(amounts, locks, inputs)]
     claims = [struct.pack("<I", vout) + path_bytes(*path) for vout, path in change]
-    request = b"PQRSIGN1" + genesis + base + listed(sources) + listed(claims)
+    request = b"CTNSIGN1" + genesis + base + listed(sources) + listed(claims)
 
     total = sum(amount for *_, amount, _ in inputs)
     fee = total - sum(amount for _, amount in outputs)

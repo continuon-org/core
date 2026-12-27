@@ -121,28 +121,28 @@ fn a_correct_checksum_is_not_enough() {
     let mut version_one = good;
     version_one[0] = 1;
     for (text, error) in [
-        (checksummed("pqr", &good), TextError::UnknownPrefix),
-        (checksummed("tpqrseed", &good), TextError::UnknownPrefix),
-        (checksummed("tpqr", &version_one), TextError::UnknownVersion),
-        (checksummed("tpqr", &[]), TextError::WrongLength),
-        (checksummed("tpqr", &good[..32]), TextError::WrongLength),
-        (checksummed("tpqr", &[0; 34]), TextError::WrongLength),
+        (checksummed("ctn", &good), TextError::UnknownPrefix),
+        (checksummed("tctnseed", &good), TextError::UnknownPrefix),
+        (checksummed("tctn", &version_one), TextError::UnknownVersion),
+        (checksummed("tctn", &[]), TextError::WrongLength),
+        (checksummed("tctn", &good[..32]), TextError::WrongLength),
+        (checksummed("tctn", &[0; 34]), TextError::WrongLength),
         // The older checksum of BIP-173.
         (
-            bech32::encode::<Bech32>(Hrp::parse("tpqr").unwrap(), &good).unwrap(),
+            bech32::encode::<Bech32>(Hrp::parse("tctn").unwrap(), &good).unwrap(),
             TextError::Damaged,
         ),
     ] {
         assert_eq!(text.parse::<Address>(), Err(error), "{text}");
     }
-    assert!(checksummed("tpqr", &good).parse::<Address>().is_ok());
+    assert!(checksummed("tctn", &good).parse::<Address>().is_ok());
 
     // An address is no recovery text, and upper and lower case do not mix.
     assert!(matches!(
         seed_from_text(sample()),
         Err(TextError::UnknownPrefix)
     ));
-    let mixed = sample().replacen("tpqr", "TPQR", 1);
+    let mixed = sample().replacen("tctn", "TCTN", 1);
     assert_eq!(mixed.parse::<Address>(), Err(TextError::Damaged));
 }
 
@@ -152,7 +152,7 @@ fn a_correct_checksum_is_not_enough() {
 fn the_spare_bit_must_be_zero() {
     use bech32::primitives::iter::{ByteIterExt, Fe32IterExt};
     use bech32::Fe32;
-    let hrp = Hrp::parse("tpqr").unwrap();
+    let hrp = Hrp::parse("tctn").unwrap();
     let mut values: Vec<Fe32> = [0u8; 33].into_iter().bytes_to_fes().collect();
     assert_eq!(values.len(), 53);
     let text = |values: &[Fe32]| -> String {

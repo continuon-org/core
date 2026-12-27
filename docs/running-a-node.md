@@ -18,7 +18,7 @@ target/release/pqr-node run ./node-data --listen 0.0.0.0:19333 --seed 10.0.0.1:1
 
 # On either, in another terminal:
 target/release/pqr-node status
-target/release/pqr-devnet mine rpqr1... 10      # an address from pqr-wallet
+target/release/pqr-devnet mine rctn1... 10      # an address from pqr-wallet
 ```
 
 The blocks appear on both. The wallet and `pqr-devnet mine` work with this node as they do with [`pqr-devnet run`](./node-rpc.md#5-a-local-test-network). Do not run both programs at once on one computer with the same port. [`AGENTS.md`](../AGENTS.md) §3 item 5 bans long mining on hosted computers.

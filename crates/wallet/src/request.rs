@@ -17,7 +17,7 @@ use core_types::Hash32;
 use std::collections::HashSet;
 use std::fmt;
 
-const MAGIC: [u8; 8] = *b"PQRSIGN1";
+const MAGIC: [u8; 8] = *b"CTNSIGN1";
 
 /// The highest index at which a signer calls an output change (`docs/wallet-format.md` §4). It does
 /// not know which indexes the wallet has used, and a restore must be able to try all up to here.
