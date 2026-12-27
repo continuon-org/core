@@ -115,6 +115,16 @@ SAFE_STD_PROD_MACROS = frozenset(
     }
 )
 
+# What Java may pass to an export. A number other than a handle comes in as JavaTime,
+# whose sign must be checked (crates/aegis-jni/src/java_time.rs).
+JNI_ARG_TYPE_RE = re.compile(r"&?(?:mut\s+)?(?:JNIEnv|JClass|JObject|JString|JByteArray|JavaTime|jboolean|jint)(?:\s*<\s*'\w+\s*>)?$")
+JNI_HANDLE_NAMES = frozenset({"h", "app"})
+JNI_EXPORT_RE = re.compile(r"\bextern\b\s*fn\s+([^\s(<]+)")
+JNI_CAST_RE = re.compile(r"\b(?:as\b(?!\s*(?:\*\s*(?:mut|const)\b|jlong\b))\s*\S+|cast_unsigned\b)")
+JNI_REDEFINED_RE = re.compile(r"\b(?:type|struct|enum|union|use\b[^;]*\bas)\s+(JavaTime|jint|jboolean)\b")
+JAVA_TIME = "crates/aegis-jni/src/java_time.rs"
+KOTLIN_NATIVE = "aegis/android/app/src/main/java/org/continuon/aegis/Native.kt"
+
 L005_PATTERNS = [
     ("sorry", re.compile(r"\bsorry\b")),
     ("sorryAx", re.compile(r"\bsorryAx\b")),
@@ -2325,6 +2335,83 @@ def check_rust_consensus_rules(files_root: Path) -> list[LintFinding]:
     return findings
 
 
+def _jni_findings(rel: str, text: str) -> tuple[int, list[LintFinding]]:
+    """The number of Java exports in one Rust file, and what is wrong with the numbers they take."""
+    prod = extract_rust_prod_code(text)
+    findings: list[LintFinding] = []
+    exports = 0
+    for m in JNI_EXPORT_RE.finditer(prod):
+        exports += 1
+        line = _line_number_at(prod, m.start())
+        open_idx = _skip_rust_generics(prod, m.end())
+        end = _scan_delimited_span(prod, open_idx) if prod[open_idx : open_idx + 1] == "(" else -1
+        if end == -1:
+            findings.append(LintFinding("L012", rel, line, f"Cannot read the arguments of export '{m.group(1)}'."))
+            continue
+        for arg in _split_top_level_args(prod[open_idx + 1 : end - 1]):
+            name, _, kind = (part.strip() for part in arg.partition(":"))
+            name = name.removeprefix("mut ").strip()
+            if JNI_ARG_TYPE_RE.fullmatch(kind) or (kind == "jlong" and name in JNI_HANDLE_NAMES):
+                continue
+            findings.append(
+                LintFinding(
+                    "L012",
+                    rel,
+                    line,
+                    f"Export '{m.group(1)}' takes '{' '.join(arg.split())}'. Take a time or duration as JavaTime, "
+                    "which makes the caller check for a negative number, and name a handle h or app.",
+                )
+            )
+    if rel != JAVA_TIME:
+        for m in JNI_REDEFINED_RE.finditer(prod):
+            findings.append(
+                LintFinding("L012", rel, _line_number_at(prod, m.start()), f"'{m.group(1)}' may not be defined again outside {JAVA_TIME}.")
+            )
+    if exports or rel == JAVA_TIME:
+        for m in JNI_CAST_RE.finditer(prod):
+            findings.append(
+                LintFinding(
+                    "L012",
+                    rel,
+                    _line_number_at(prod, m.start()),
+                    f"Cast '{' '.join(m.group(0).split())}' next to numbers from Java: a negative Java number would turn into a huge one. "
+                    "Use try_from. Only handles may be cast, to a pointer or jlong.",
+                )
+            )
+    return exports, findings
+
+
+def _skip_rust_generics(clean: str, idx: int) -> int:
+    """Index after the whitespace and `<...>` at idx."""
+    depth = 0
+    while idx < len(clean) and (depth or clean[idx].isspace() or clean[idx] == "<"):
+        depth += (clean[idx] == "<") - (clean[idx] == ">")
+        idx += 1
+    return idx
+
+
+def check_jni_numbers(files_root: Path) -> list[LintFinding]:
+    """L012: numbers from Java are checked for their sign (#686, F-23)."""
+    root = files_root.resolve()
+    findings: list[LintFinding] = []
+    exports = 0
+    crates = root / "crates"
+    if os.path.lexists(crates):
+        files, walk_findings = _walk_contained_files(root, crates, "L012", suffix=".rs", prune_dirs={"target"})
+        findings.extend(walk_findings)
+        for path in files:
+            text, read_finding = _read_contained_regular_text(root, path, "L012")
+            if read_finding is not None:
+                findings.append(read_finding)
+            elif text is not None:
+                count, found = _jni_findings(path.relative_to(root).as_posix(), text)
+                exports += count
+                findings.extend(found)
+    if not exports and os.path.lexists(root / KOTLIN_NATIVE):
+        findings.append(LintFinding("L012", KOTLIN_NATIVE, 0, "The app has native functions, but no Rust export was found under crates/."))
+    return findings
+
+
 def check_lean_rules(files_root: Path) -> list[LintFinding]:
     root_resolved = files_root.resolve()
     findings: list[LintFinding] = []
@@ -3533,6 +3620,131 @@ def check_discovery_manifests(files_root: Path) -> list[LintFinding]:
     return findings
 
 
+THREAT_MODEL_PATH = "docs/threat-model.md"
+THREAT_MODEL_HEADING = "### Every program, and where it is covered"
+# Each directory inside these needs a row of its own. Every other top-level directory needs one row.
+THREAT_MODEL_SPLIT_DIRS = ("aegis", "crates", "hardware", "tools")
+THREAT_MODEL_IGNORED_DIRS = frozenset({"__pycache__", "node_modules", "target"})
+# An attacker of the page counts only if its row says something about it.
+THREAT_MODEL_ATTACKER_RE = re.compile(r"^\| \*\*([AP]\d+)\*\* \|.*\w", flags=re.MULTILINE)
+THREAT_MODEL_UNFINISHED_RE = re.compile(r"\b(?:TODO|TBD|FIXME)\b", flags=re.IGNORECASE)
+
+
+def _threat_model_status_ok(status: str, paths: list[str]) -> bool:
+    """"Covered:" names an attacker (A1, P1), or for Aegis its own model. "Out of scope:" gives a
+    reason of at least three words."""
+    if status.startswith("Covered: "):
+        aegis = "Aegis model" in status and all("aegis" in path for path in paths)
+        return aegis or re.search(r"\b[AP]\d+\b", status) is not None
+    prefix, reason = status[:14], status[14:]
+    return prefix == "Out of scope: " and sum(bool(re.search(r"\w", w)) for w in reason.split()) >= 3
+
+
+def _threat_model_dirs(root_resolved: Path) -> list[str]:
+    """Directories that need a row in the threat model.
+
+    Hidden directories hold tool settings and need none, except `.github`, whose workflows run
+    code. A directory without any file is ignored: git does not track it, so it is only left over
+    from another branch.
+    """
+
+    def children(rel: str) -> list[str]:
+        found = []
+        for name in sorted(os.listdir(root_resolved / rel)):
+            path = root_resolved / rel / name
+            if name in THREAT_MODEL_IGNORED_DIRS or (name.startswith(".") and name != ".github"):
+                continue
+            if path.is_dir() and not path.is_symlink() and holds_a_file(path):
+                found.append(f"{rel}/{name}" if rel else name)
+        return found
+
+    def holds_a_file(path: Path) -> bool:
+        for _, dirnames, filenames in os.walk(path):
+            if filenames:
+                return True
+            dirnames[:] = [d for d in dirnames if d not in THREAT_MODEL_IGNORED_DIRS]
+        return False
+
+    needed: list[str] = []
+    for top in children(""):
+        needed.extend(children(top) if top in THREAT_MODEL_SPLIT_DIRS else [top])
+    return needed
+
+
+def check_threat_model(files_root: Path) -> list[LintFinding]:
+    """Every program has a row in the threat model, and every row names a directory that exists.
+
+    This shows that a program is listed, not that what the page says about it is right.
+    """
+    root_resolved = files_root.resolve()
+    doc = root_resolved / THREAT_MODEL_PATH
+
+    def finding(line: int, message: str) -> LintFinding:
+        return LintFinding("THREATS", THREAT_MODEL_PATH, line, message)
+
+    text, read_finding = _read_contained_regular_text(root_resolved, doc, "THREATS")
+    if read_finding is not None:
+        return [read_finding]
+    if text is None:
+        return [finding(0, "Missing required threat model.")]
+    # A row in a comment is not on the page. Blank it, and keep the line numbers.
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", lambda m: "\n" * m.group().count("\n"), text, flags=re.DOTALL)
+    attackers = set(THREAT_MODEL_ATTACKER_RE.findall(visible))
+    lines = visible.split("\n")
+    if lines.count(THREAT_MODEL_HEADING) != 1:
+        return [finding(0, f"Expected the heading '{THREAT_MODEL_HEADING}' exactly once.")]
+
+    findings = _validate_markdown_links(root_resolved, doc, "THREATS", preloaded_text=text)
+    needed = _threat_model_dirs(root_resolved)
+    listed: dict[str, int] = {}
+    start = lines.index(THREAT_MODEL_HEADING) + 1
+    rows = 0
+    for number, line in enumerate(lines[start:], start + 1):
+        if line.startswith("#"):
+            break
+        if not line.startswith("|"):
+            continue
+        rows += 1
+        if rows <= 2:  # The table's head and the line under it.
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        paths = re.findall(r"`([^`]+)`", cells[0])
+        if len(cells) != 3 or not paths:
+            findings.append(finding(number, "A row needs three cells, with directories in backticks in the first."))
+            continue
+        if not re.search(r"\w", cells[1]):
+            findings.append(finding(number, "The second cell must say what it is."))
+        if THREAT_MODEL_UNFINISHED_RE.search(line):
+            findings.append(finding(number, "The row is not finished."))
+        if not _threat_model_status_ok(cells[2], paths):
+            findings.append(
+                finding(
+                    number,
+                    "The last cell must say 'Covered: <attackers, such as P3, or for Aegis code the Aegis model>' or "
+                    "'Out of scope: <why, in at least three words>'.",
+                )
+            )
+        for name in re.findall(r"\b[AP]\d+\b", cells[2]) if cells[2].startswith("Covered: ") else ():
+            if name not in attackers:
+                findings.append(finding(number, f"'{name}' is not an attacker with a filled row on this page."))
+        for path in paths:
+            if path in listed:
+                findings.append(finding(number, f"'{path}' is already listed in line {listed[path]}."))
+            elif path not in needed:
+                findings.append(finding(number, f"'{path}' is not a directory that needs a row. Remove it."))
+            listed.setdefault(path, number)
+    for path in needed:
+        if path not in listed:
+            findings.append(
+                finding(
+                    0,
+                    f"'{path}' has no row under '{THREAT_MODEL_HEADING}'. Say who might attack it and "
+                    "where that is covered, or why it is out of scope.",
+                )
+            )
+    return findings
+
+
 def run_lints(
     files_root: Path,
     skip_leaderboard: bool = False,
@@ -3540,11 +3752,13 @@ def run_lints(
 ) -> list[LintFinding]:
     findings: list[LintFinding] = []
     findings.extend(check_rust_consensus_rules(files_root))
+    findings.extend(check_jni_numbers(files_root))
     findings.extend(check_lean_rules(files_root))
     findings.extend(check_skills_and_bridge(files_root))
     findings.extend(check_leaderboard_parity(files_root, code_root=code_root, skip_leaderboard=skip_leaderboard))
     findings.extend(check_lessons_register(files_root, code_root=code_root))
     findings.extend(check_discovery_manifests(files_root))
+    findings.extend(check_threat_model(files_root))
     return findings
 
 
@@ -3627,6 +3841,7 @@ def main(argv: list[str] | None = None) -> int:
 
     groups = [
         ("L001-L003 (Rust consensus bounds, panics & float ban)", check_rust_consensus_rules(files_root)),
+        ("L012 (Numbers from Java are checked for their sign)", check_jni_numbers(files_root)),
         ("L005,L007 (Lean safety & Gate G2 package completeness)", check_lean_rules(files_root)),
         ("L006 (Skills portability, symlinks & CLAUDE.md bridge)", check_skills_and_bridge(files_root)),
         (
@@ -3635,6 +3850,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         ("L011 (LESSONS.md, entries schema & lessons-kept)", check_lessons_register(files_root, code_root=CODE_ROOT)),
         ("DISCOVERY (Honest discovery manifests & cross-file parity)", check_discovery_manifests(files_root)),
+        ("THREATS (every program is in docs/threat-model.md)", check_threat_model(files_root)),
     ]
 
     all_findings: list[LintFinding] = []

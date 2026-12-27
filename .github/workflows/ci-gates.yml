@@ -473,8 +473,8 @@ jobs:
   spec-manifest:
     # The specification manifest that defines Mainnet's rules (Constitution §1.7, wave2 §6.1,
     # #253). `check` verifies SPEC-MANIFEST.sha256 byte for byte once it is committed, and until
-    # then requires that it can be generated. While no spec is admitted there is nothing to
-    # generate, so one of the tests rehearses the admission of every finished consensus spec.
+    # then requires that it can be generated. One of the tests rehearses the admission of every
+    # locked consensus spec, so that a new one is known to fit before its admission.
     name: "G2 manifest: generate & verify SPEC-MANIFEST.sha256"
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -500,10 +500,12 @@ jobs:
 
   g2-required:
     # The G2 check that main requires, for all the jobs above. GitHub counts a skipped required
-    # job as passed, and a job is skipped when one it needs fails. So this one always runs, and
-    # it passes only if every part succeeded (scripts/test_g2_required.py).
+    # job as passed, and a job is skipped when one it needs fails. So this one runs whatever they
+    # did, and it passes only if every part succeeded (scripts/test_g2_required.py). In a cancelled
+    # run it ends as cancelled, which does not count as passed. With `always()` it would still wait
+    # for a runner there, and the run that replaces it would wait too.
     name: "G2: Lean 4 Build & Standard Axioms"
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     needs: [g2-audit-tests, g2-lake-packages, g2-lake-check, spec-manifest]
     runs-on: ubuntu-latest
     timeout-minutes: 5

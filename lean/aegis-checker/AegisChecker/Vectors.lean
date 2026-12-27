@@ -590,6 +590,18 @@ def r_payee_renamed_second_address : Vector := ⟨{ ctx with
                             dayCap := some 129999 }]
     history := [approval (now - 7200) 81000 (paid := [⟨"payee", bobScript, 80000⟩])] },
   baseline, .wait, [.payeeDayCapExceeded "renamed"]⟩
+/-- The same name with a new address, in the 30-day window. -/
+def r_payee_same_name_new_address_month : Vector := ⟨{ ctx with
+    payees := [{ payee with monthCap := some 129999 }]
+    history := [approval (now - 2 * day) 81000 (paid := [⟨"payee", bobScript, 80000⟩])] },
+  baseline, .wait, [.payeeMonthCapExceeded "payee"]⟩
+/-- One name on two entries is one payee: what went to the first entry's address
+under an older name counts for the cap on the second. -/
+def r_payee_renamed_two_entries : Vector := ⟨{ ctx with
+    payees := [{ payee with name := "renamed", scripts := [bobScript] },
+               { payee with name := "renamed", dayCap := some 129999 }]
+    history := [approval (now - 7200) 81000 (paid := [⟨"payee", bobScript, 80000⟩])] },
+  baseline, .wait, [.payeeDayCapExceeded "renamed"]⟩
 def r_payee_day_cap_at : Vector := ⟨ctxPayeeWindow (some 130000) none 7200, baseline, .matched, []⟩
 def r_payee_month_cap : Vector := ⟨ctxPayeeWindow (some 120000) (some 120000) (2 * day), baseline,
   .wait, [.payeeMonthCapExceeded "payee"]⟩
@@ -1005,6 +1017,8 @@ theorem r_payee_renamed_month_cap_ok : r_payee_renamed_month_cap.passes = true :
 theorem r_payee_other_address_other_name_ok : r_payee_other_address_other_name.passes = true := by decide +kernel
 theorem r_payee_same_name_new_address_ok : r_payee_same_name_new_address.passes = true := by decide +kernel
 theorem r_payee_renamed_second_address_ok : r_payee_renamed_second_address.passes = true := by decide +kernel
+theorem r_payee_same_name_new_address_month_ok : r_payee_same_name_new_address_month.passes = true := by decide +kernel
+theorem r_payee_renamed_two_entries_ok : r_payee_renamed_two_entries.passes = true := by decide +kernel
 theorem r_payee_day_cap_at_ok : r_payee_day_cap_at.passes = true := by decide +kernel
 theorem r_payee_month_cap_ok : r_payee_month_cap.passes = true := by decide +kernel
 theorem r_change_reserved_elsewhere_ok : r_change_reserved_elsewhere.passes = true := by decide +kernel
@@ -1198,6 +1212,8 @@ def ruleVectors : List (String × Vector) := [
   ("r_payee_other_address_other_name", r_payee_other_address_other_name),
   ("r_payee_same_name_new_address", r_payee_same_name_new_address),
   ("r_payee_renamed_second_address", r_payee_renamed_second_address),
+  ("r_payee_same_name_new_address_month", r_payee_same_name_new_address_month),
+  ("r_payee_renamed_two_entries", r_payee_renamed_two_entries),
   ("r_payee_day_cap_at", r_payee_day_cap_at),
   ("r_payee_month_cap", r_payee_month_cap),
   ("r_change_reserved_elsewhere", r_change_reserved_elsewhere),

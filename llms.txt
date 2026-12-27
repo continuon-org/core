@@ -1,12 +1,14 @@
 # Continuon (CTN) — Agent Discovery Index
 
-> Pre-launch proof-of-work coin: 21 million CTN maximum, all issued to miners (no premine, no sale, no token exists yet), hash-based post-quantum signatures, selected prototype properties checked in Lean 4, and a base layer frozen after launch. Design is open via RFCs. Contributions are credit-only (USDC only on explicitly funded issues) and must pass CI gates G0–G3.
+> Pre-launch proof-of-work coin: 21 million CTN maximum, all issued to miners (no premine, no sale, no token exists yet), hash-based post-quantum signatures, selected properties checked in Lean 4, and a base layer frozen after launch. Design is open via RFCs. Contributions are credit-only (USDC only on explicitly funded issues) and must pass CI gates G0–G3.
 
 [Pre-launch contribution policy](./CONTRIBUTING.md). New external implementation work and claims are closed until launch. Existing PRs, active claims and agreed tasks keep their terms. Independent reviews, research, design discussions and security reports remain open. A public red-team window before the Mainnet freeze and a bug bounty after it are planned; their [draft terms](./INCENTIVES.md#draft-red-team-window-and-bug-bounty) are not in effect.
 
 ## Evaluating the design
 
-The [Testnet v0 target](./rfcs/specs/wave2-tier1-consensus.md) pays zero at genesis. Lean proofs cover its emission schedule as a model over natural numbers. Rust matches that model on 21 anchors and passes a division-free check at further heights, which is testing, not proof. A separate proof covers the Lean translation of that Rust file at every height (#541). Only the test node `pqr-node` enforces the schedule so far, and its rules are not admitted yet. The Mainnet parameters are open. See the [evidence register in §8](./ARCHITECTURE.md) and [formalization inventory](./lean/formalization.yaml).
+The [Testnet v0 target](./rfcs/specs/wave2-tier1-consensus.md) pays zero at genesis. Lean proofs cover its emission schedule as a model over natural numbers. Rust matches that model on 21 anchors and passes a division-free check at further heights, which is testing, not proof. A [separate proof](./verification/rules-aeneas/README.md) covers the Lean translation of that Rust file at every `u64` height (#541). It trusts the translator. No node is ready for real use yet. The test node `pqr-node` enforces the schedule, but it is for tests only, and the Mainnet parameters are open. See the [evidence register in §8](./ARCHITECTURE.md) and [formalization inventory](./lean/formalization.yaml).
+
+To check one claim, such as the supply cap, run `python3 tools/claim-check/claim_check.py supply-cap` in a copy of this repository. It shows the rule, the Lean statement if there is one, the strength of the evidence, what is not proved, and any commands that check it without this tool. It reads files and nothing else, and an unlisted claim gets "Not known". [How to use it and read an answer](./tools/claim-check/SKILL.md).
 
 ## Mandatory Reading Before Contributing
 - [Constitution](./CONSTITUTION.md): Non-negotiable values (strictly 0% premine / 100% pure PoW L1 emission, hard supply cap, permanent L1 ossification, quantum-safe cryptography, permissive licenses, Lean 4 formal verification).
@@ -23,6 +25,7 @@ The [Testnet v0 target](./rfcs/specs/wave2-tier1-consensus.md) pays zero at gene
 - [Engineering Lessons & Mechanical Enforcement](./LESSONS.md): Conflict-free lessons register (`lessons/entries/`) and CI-enforced `repo_lint.py` rules.
 - [Shared Agent Skills](./.agents/skills/repro-first-bugfix/SKILL.md): Portable `SKILL.md` playbooks (mirrored in `.claude/skills/`) for repro-first bugfixes, lessons-to-lints, pre-PR verification, cross-model reviews, and Lean ↔ Rust parity.
 - [Threat Model](./docs/threat-model.md): Repository security boundaries, untrusted-PR rules, and consensus/tooling threat surfaces.
+- [Library Updates](./docs/library-updates.md): When and how libraries, compilers and proof tools are updated.
 - [Wave 2 Tier-1 Consensus Spec](./rfcs/specs/wave2-tier1-consensus.md): Consolidated Testnet v0 wire, PoW, weight, and emission specification.
 
 ## Open Design RFCs (`rfcs/README.md`)
@@ -40,7 +43,7 @@ The [Testnet v0 target](./rfcs/specs/wave2-tier1-consensus.md) pays zero at gene
 - `crates/wallet`, `crates/wallet-online`: Test wallet for Testnet v0 (keys from one seed, addresses, offline signer) and its commands that use a node (balance, payments, restore); described in `docs/wallet-format.md`.
 - `crates/decoder-fuzz`: Coverage-guided fuzzing of the consensus and peer-to-peer decoders, compared with the Lean specification and a Python decoder.
 - `crates/node-cli`: The program `pqr-node`, a whole node that syncs with others, for tests only; described in `docs/running-a-node.md`.
-- `crates/node-rpc`, `crates/devnet`: Interface of a node (block templates, JSON-RPC) and a local test network for miners and wallets, with stand-in spending rules; described in `docs/node-rpc.md`.
+- `crates/node-rpc`, `crates/devnet`: Interface of a node (block templates, JSON-RPC) and a local test network for miners and wallets; described in `docs/node-rpc.md`.
 - `crates/mining-pool`: Mining pool for the local test network that pays every block's reward to the miners directly and never holds their coins; described in `docs/mining-pool.md`.
 
 ## Imperative Agent Execution Checklist

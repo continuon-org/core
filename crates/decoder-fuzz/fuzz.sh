@@ -46,35 +46,76 @@ for target in "${targets[@]}"; do
   pids+=("$!")
 done
 
+# save <target> <name> <input>: keeps an input that failed. GitHub refuses to store a file with a
+# colon in its name.
+save() {
+  mkdir -p "$dir/failures/$1"
+  cp "$3" "$dir/failures/$1/${2//:/_}"
+}
+
 failed=0
 for i in "${!targets[@]}"; do
   target=${targets[$i]}
+  found="$dir/out/$target/default"
+  log="$dir/out/$target.log"
+  # A target that failed keeps its corpus as it was, so the next run meets the same input again.
+  good=1
   if ! wait "${pids[$i]}"; then
     echo "error: the fuzzer of $target stopped early:" >&2
-    tail -n 30 "$dir/out/$target.log" >&2
+    tail -n 30 "$log" >&2
+    good=0
+  elif ! grep -E '^(execs_done|execs_per_sec|corpus_count|edges_found|total_edges|stability|saved_crashes|saved_hangs) ' \
+    "$found/fuzzer_stats" | sed "s/^/$target /"; then
+    echo "error: the fuzzer of $target left no figures" >&2
+    good=0
+  fi
+  for input in "$found"/crashes/id* "$found"/hangs/id*; do
+    if [ -f "$input" ]; then
+      save "$target" "$(basename "$input")" "$input"
+      good=0
+    fi
+  done
+  # AFL++ leaves out an input of the corpus that takes too long at the start, and goes on. Only its
+  # log says so. The number of an input is enough to find it, and works for every file name.
+  while IFS= read -r number; do
+    for input in "$found/queue/id:$number,"*; do save "$target" "start_$number" "$input"; done
+  done < <(sed -nE "/Attempting dry run with/{s/^[^']*'id:([0-9]+),.*/\1/;h}; /results in a timeout/{g;p}" "$log")
+  if grep -qE 'results in a timeout|Skipped [0-9]+ test cases' "$log"; then good=0; fi
+  if [ "$good" -eq 0 ]; then
     failed=1
     continue
   fi
-  found="$dir/out/$target/default"
-  grep -E '^(execs_done|execs_per_sec|corpus_count|edges_found|total_edges|stability|saved_crashes|saved_hangs) ' \
-    "$found/fuzzer_stats" | sed "s/^/$target /"
-  for input in "$found"/crashes/id* "$found"/hangs/id*; do
-    if [ -f "$input" ]; then
-      mkdir -p "$dir/failures/$target"
-      # GitHub refuses to store a file with a colon in its name.
-      name=$(basename "$input")
-      cp "$input" "$dir/failures/$target/${name//:/_}"
-      failed=1
-    fi
-  done
+
   # Keeps the smallest set of inputs that reaches the same code. Not with `cargo afl cmin`: the
   # Python script behind it keeps nothing in 4.40c and still says that all went well. The bash one
   # is 20 times slower.
-  AFL_PATH=$(dirname "$cmin") "$cmin" -i "$found/queue" -o "$dir/out/$target/smallest" -t 1000 -m 512 \
-    -- "$PWD/$fuzzer" "$target" > "$dir/out/$target.cmin.log" 2>&1
-  if [ -z "$(ls "$dir/out/$target/smallest")" ]; then
+  log="$dir/out/$target.cmin.log"
+  if ! AFL_PATH=$(dirname "$cmin") "$cmin" -i "$found/queue" -o "$dir/out/$target/smallest" -t 1000 -m 512 \
+    -- "$PWD/$fuzzer" "$target" > "$log" 2>&1; then
+    # An input failed, but it doesn't say which one. So try each on its own.
+    echo "error: could not make the corpus of $target smaller:" >&2
+    tail -n 10 "$log" >&2
+    for input in "$found"/queue/id:*; do
+      if ! timeout 1 "$tool" check "$target" "$input" > /dev/null 2>&1; then
+        number=${input##*/id:}
+        save "$target" "cmin_${number%%,*}" "$input"
+      fi
+    done
+    good=0
+  fi
+  # AFL++ gives an input of an older corpus 1.25 s at the start. This step gives it 1 s, and leaves
+  # it out if it takes longer. Again only the log says so.
+  while IFS= read -r number; do
+    for input in "$found/queue/id:$number,"*; do save "$target" "cmin_$number" "$input"; done
+    good=0
+  done < <(sed -nE 's/^.*WARNING: file id:([0-9]+),.* is crashing the target.*/\1/p' "$log")
+  if [ "$good" -eq 1 ] && [ -z "$(ls "$dir/out/$target/smallest")" ]; then
     echo "error: no input of $target was kept" >&2
-    exit 1
+    good=0
+  fi
+  if [ "$good" -eq 0 ]; then
+    failed=1
+    continue
   fi
   rm -rf "${dir:?}/corpus/$target"
   mv "$dir/out/$target/smallest" "$dir/corpus/$target"

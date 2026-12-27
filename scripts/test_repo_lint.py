@@ -28,6 +28,12 @@ def _write_lesson(root: Path, lid: str, payload: dict) -> None:
     (entries / f"{lid}.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def _list_in_threat_model(root: Path, *paths: str) -> None:
+    """Give more directories of a scaffolded repository their row in the threat model."""
+    with (root / "docs" / "threat-model.md").open("a", encoding="utf-8") as doc:
+        doc.writelines(f"| `{path}` | Fixture | Covered: section 4 (A1) |\n" for path in paths)
+
+
 def _scaffold_valid_repo(root: Path) -> None:
     """Create a minimal clean repository layout passing all repo_lint rules."""
     (root / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
@@ -38,6 +44,14 @@ def _scaffold_valid_repo(root: Path) -> None:
     (root / "INCENTIVES.md").write_text("# INCENTIVES.md\n", encoding="utf-8")
     (root / "LEDGER.json").write_text('{"entries": []}\n', encoding="utf-8")
     (root / "deny.toml").write_text('[licenses]\nversion = 2\nallow = ["MIT", "Apache-2.0"]\n', encoding="utf-8")
+    (root / "docs").mkdir(parents=True, exist_ok=True)
+    (root / "docs" / "threat-model.md").write_text(
+        f"# Threat model\n\n| **A1** | Someone |\n\n{repo_lint.THREAT_MODEL_HEADING}\n\n"
+        "| Directory | What it is | Threats |\n| --- | --- | --- |\n"
+        "| `crates/core-types` | Rules | Covered: section 4 (A1) |\n"
+        "| `docs`, `lean`, `lessons`, `rfcs` | Text and proofs | Out of scope: no program runs |\n",
+        encoding="utf-8",
+    )
     rfcs_dir = root / "rfcs"
     rfcs_dir.mkdir(parents=True, exist_ok=True)
     (rfcs_dir / "001-consensus-and-propagation.md").write_text("# RFC-001\n", encoding="utf-8")
@@ -1386,6 +1400,7 @@ class RepoLintTests(unittest.TestCase):
                         "coverage": "judgment",
                     },
                 )
+            _list_in_threat_model(files_root, "scripts")
             (files_root / "scripts").mkdir(parents=True)
             (files_root / "scripts" / "generate_leaderboard.py").write_text(
                 'raise RuntimeError("POISON: untrusted FILES_ROOT script must never run!")\n',
@@ -1823,6 +1838,7 @@ class RepoLintTests(unittest.TestCase):
                 "pub fn sample_degree(p: f64) -> bool { p > 0.5 }\n",
                 encoding="utf-8",
             )
+            _list_in_threat_model(root, "crates/aegis-demo", "crates/qr-helper")
             self.assertEqual(repo_lint.run_lints(root, skip_leaderboard=True, code_root=root), [])
 
             # A symlinked crates/aegis-* directory fails closed under L001 containment.
@@ -1847,6 +1863,90 @@ class RepoLintTests(unittest.TestCase):
                 any(f.rule == "L003" and f.path == "crates/aegis-demo/src/lib.rs" for f in findings),
                 [f.format() for f in findings],
             )
+
+
+class JniNumbers(unittest.TestCase):
+    """L012: a negative number from Java must not become a huge one (#686, F-23)."""
+
+    GOOD = """
+use crate::java_time::JavaTime;
+/// Not code: now: jlong, now as u64
+#[no_mangle]
+pub extern "system" fn Java_x_Native_view<'l>(mut env: JNIEnv<'l>, _: JClass<'l>, h: jlong, psbt: JByteArray<'l>, now: JavaTime, n: jint) -> jlong {
+    let app = unsafe { &*(h as *const Mutex<App>) };
+    Box::into_raw(Box::new(1)) as jlong
+}
+#[cfg(test)]
+mod tests { fn t() { let _ = -1i64 as u64; } }
+"""
+
+    def lint(self, text, path="crates/aegis-jni/src/ffi.rs", kotlin=True):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            for name, body in ((path, text), (repo_lint.KOTLIN_NATIVE, "object Native")):
+                if body is not None and (kotlin or name == path):
+                    (root / name).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name).write_text(body, encoding="utf-8")
+            return [f.message for f in repo_lint.check_jni_numbers(root)]
+
+    def test_accepts_checked_times_and_handles(self):
+        self.assertEqual(self.lint(self.GOOD), [])
+
+    def test_refuses_a_plain_number_however_it_is_written(self):
+        for arg in (
+            "now: jlong",
+            "when: jlong",
+            "now: i64",
+            "now : jni::sys::jlong",
+            "mut now: jlong",
+            "r#now: jlong",
+            "/* a time */ now:\n    jlong",
+            "now: Seconds",
+            "(now): jlong",
+            "now: u64",
+            "args: (jlong, jlong)",
+            "now: JavaTime2",
+            "h2: jlong",
+        ):
+            for fn in ('pub extern "system" fn', 'pub unsafe extern "C" fn', "extern fn", 'extern\n"system"\nfn'):
+                text = self.GOOD + f"{fn} Java_x_Native_other<'l>(env: JNIEnv<'l>, {arg}, b: jint) {{}}\n"
+                self.assertEqual(len(self.lint(text)), 1, (fn, arg))
+
+    def test_finds_exports_in_macros_and_other_crates(self):
+        macro = 'macro_rules! e { ($n:ident) => { pub extern "system" fn $n(env: JNIEnv, now: jlong) {} } }\n'
+        self.assertEqual(len(self.lint(self.GOOD + macro)), 1)
+        self.assertEqual(len(self.lint(self.GOOD.replace("now: JavaTime", "now: jlong"), "crates/aegis-new/src/deep/x.rs")), 1)
+
+    def test_refuses_casts_beside_exports(self):
+        for cast in ("x as u64", "x as\n u64", "x as usize as u64", "(x) as _", "x as Secs", "x/**/as/**/u64", "x.max(0) as u64", "x as jint", "x.cast_unsigned()", "x\n.cast_unsigned ()", "i64::cast_unsigned(x)"):
+            self.assertTrue(self.lint(self.GOOD + f"fn f(x: i64) {{ let _ = {cast}; }}\n"), cast)
+        self.assertEqual(self.lint("fn f(x: i64) { let _ = x as u64; }\n", "crates/core-types/src/lib.rs", kotlin=False), [])
+
+    def test_refuses_another_meaning_of_an_allowed_type(self):
+        for line in ("type JavaTime = jlong;", "pub struct JavaTime(pub i64);", "type jint = i64;", "use jni::sys::jlong as JavaTime;", "pub use jni::{sys::{jboolean, jlong as\n jint}};"):
+            self.assertTrue(self.lint(self.GOOD + line), line)
+            # Another file, without exports, can hand the wrong type to the exports.
+            self.assertEqual(len(self.lint(line, "crates/aegis-jni/src/types.rs", kotlin=False)), 1, line)
+        self.assertEqual(self.lint("use a::b as c; fn f(x: i64) -> jint { x as jint }", "crates/aegis-jni/src/types.rs", kotlin=False), [])
+
+    def test_refuses_an_unchecked_cast_where_the_time_is_read(self):
+        text = (REPO_ROOT / repo_lint.JAVA_TIME).read_text(encoding="utf-8")
+        self.assertEqual(self.lint(text, repo_lint.JAVA_TIME, kotlin=False), [])
+        for unchecked in ("Some(self.0 as u64)", "Some(self.0.cast_unsigned())"):
+            bad = text.replace("u64::try_from(self.0).ok()", unchecked)
+            self.assertEqual(len(self.lint(bad, repo_lint.JAVA_TIME, kotlin=False)), 1, unchecked)
+
+    def test_fails_when_it_cannot_see_the_exports(self):
+        self.assertEqual(len(self.lint("fn f() {}\n")), 1)
+        self.assertEqual(len(self.lint(None)), 1)
+        self.assertEqual(len(self.lint(self.GOOD + 'extern "system" fn Java_x(now: jlong')), 1)
+        self.assertEqual(self.lint("fn f() {}\n", kotlin=False), [])
+
+    def test_the_real_exports_are_read(self):
+        ffi = REPO_ROOT / "crates/aegis-jni/src/ffi.rs"
+        native = (REPO_ROOT / repo_lint.KOTLIN_NATIVE).read_text(encoding="utf-8")
+        count, findings = repo_lint._jni_findings("crates/aegis-jni/src/ffi.rs", ffi.read_text(encoding="utf-8"))
+        self.assertEqual((count, findings), (len(re.findall(r"\bexternal fun\b", native)), []))
 
 
 if __name__ == "__main__":
