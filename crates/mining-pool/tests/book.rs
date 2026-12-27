@@ -1,6 +1,6 @@
 //! How rewards are split: small cases by hand, and long random runs of a pool.
 
-use mining_pool::book::{split, Book, Claim, Miner, Rules};
+use mining_pool::book::{split, Book, Claim, Miner, Rules, LEAST_OUTPUT};
 use mining_pool::share::BLOCK_UNITS;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +12,7 @@ fn small(usual_payees: usize, most_payees: usize) -> Rules {
         window_blocks: 1,
         usual_payees,
         most_payees,
-        least_payout_atoms: 20,
+        least_payout_atoms: 20_000,
         max_level: 10,
     }
 }
@@ -25,11 +25,11 @@ fn atoms(claims: &[Claim]) -> Vec<(Miner, i64, u64)> {
 }
 
 /// The window is one block's worth. From the newest: C has a quarter, B half, and A's half counts
-/// only by half. So of 100 atoms, B gets 50 and the others 25 each.
+/// only by half. So of 100,000 atoms, B gets 50,000 and the others 25,000 each.
 ///
 /// The advance is a quarter of what the work will still earn. All of C's work has 3 quarters of the
-/// window ahead of it, so it will earn about 25 * 3/4 = 18.75: the advance is 4.69. B's has one
-/// quarter ahead: 50 / 4 / 4 = 3.1. A's is at the end.
+/// window ahead of it, so it will earn about 25,000 * 3/4 = 18,750: the advance is 4,687. B's has one
+/// quarter ahead: 50,000 / 4 / 4 = 3,125. A's is at the end.
 #[test]
 fn a_window_by_hand() {
     let rules = small(3, 3);
@@ -37,17 +37,23 @@ fn a_window_by_hand() {
     for (miner, units) in [(9, BLOCK_UNITS), (0, HALF), (1, HALF), (2, QUARTER)] {
         book.add_share(miner, units);
     }
-    let claims = book.claims(&rules, 4, 100, |_| true);
-    assert_eq!(atoms(&claims), [(0, 25, 0), (1, 50, 3), (2, 25, 4)]);
-    assert_eq!(split(&rules, &claims, 100), [(1, 50), (0, 25), (2, 25)]);
+    let claims = book.claims(&rules, 4, 100_000, |_| true);
+    assert_eq!(
+        atoms(&claims),
+        [(0, 25_000, 0), (1, 50_000, 3_125), (2, 25_000, 4_687)]
+    );
+    assert_eq!(
+        split(&rules, &claims, 100_000),
+        [(1, 50_000), (0, 25_000), (2, 25_000)]
+    );
 
     // Before the last share: half and half. Later work does not change an earlier job.
-    let claims = book.claims(&rules, 3, 101, |_| true);
-    assert_eq!(atoms(&claims), [(0, 51, 0), (1, 50, 6)]);
+    let claims = book.claims(&rules, 3, 100_001, |_| true);
+    assert_eq!(atoms(&claims), [(0, 50_001, 0), (1, 50_000, 6_250)]);
 
     // Before any work there is nothing to split.
-    assert!(book.claims(&rules, 0, 100, |_| true).is_empty());
-    assert!(split(&rules, &[], 100).is_empty());
+    assert!(book.claims(&rules, 0, 100_000, |_| true).is_empty());
+    assert!(split(&rules, &[], 100_000).is_empty());
 }
 
 /// One miner did the last eight blocks' worth, one share for each. If others go on, the next blocks
@@ -62,8 +68,8 @@ fn the_advance_of_a_wide_window() {
     assert_eq!(atoms(&claims), [(0, 800, 700)]);
 }
 
-/// Miners 0, 1 and 2 did 60%, 30% and 10% of the work. Nothing is paid to 2, whose 10 atoms are
-/// less than 20. The other two get them as an advance, and 2 is paid by the third block.
+/// Miners 0, 1 and 2 did 60%, 30% and 10% of the work. Nothing is paid to 2, whose 10,000 atoms
+/// are less than 20,000. The other two get them as an advance, and 2 is paid by the third block.
 #[test]
 fn small_claims_wait_as_credit() {
     let rules = small(2, 2);
@@ -75,10 +81,11 @@ fn small_claims_wait_as_credit() {
     }
     let mut paid = Vec::new();
     for block in 0..3 {
-        let claims = book.claims(&rules, 3, 100, |_| true);
-        assert_eq!(claims.iter().map(|c| c.atoms).sum::<i64>(), 100);
-        let payments = split(&rules, &claims, 100);
-        assert_eq!(payments.iter().map(|(_, atoms)| atoms).sum::<u64>(), 100);
+        let claims = book.claims(&rules, 3, 100_000, |_| true);
+        assert_eq!(claims.iter().map(|c| c.atoms).sum::<i64>(), 100_000);
+        let payments = split(&rules, &claims, 100_000);
+        let total: u64 = payments.iter().map(|(_, atoms)| atoms).sum();
+        assert_eq!(total, 100_000);
         book.add_found(&rules, ([block; 32], u64::from(block)), 3, payments.clone());
         let accounts = book.accounts(|_| true);
         assert_eq!(accounts.values().map(|a| a.balance).sum::<i64>(), 0);
@@ -88,44 +95,133 @@ fn small_claims_wait_as_credit() {
     assert_eq!(payees(0), BTreeSet::from([0, 1]));
     assert_eq!(payees(1), BTreeSet::from([0, 1]));
     assert!(payees(2).contains(&2));
-    // The share is a little smaller than a tenth, so it earns 9.99 atoms. The rest goes to miner 0.
-    assert_eq!(book.accounts(|at| at < 2)[&2].balance, 9 + 9);
+    // The share is a little smaller than a tenth, so it earns 9,999.99 atoms. The rest goes to miner 0.
+    assert_eq!(book.accounts(|at| at < 2)[&2].balance, 9_999 + 9_999);
     // If the second block leaves the chain, its payments never happened.
-    assert_eq!(book.accounts(|at| at == 0)[&2].balance, 9);
+    assert_eq!(book.accounts(|at| at == 0)[&2].balance, 9_999);
+}
+
+fn claim(miner: Miner, atoms: i64, advance: u64) -> Claim {
+    let mut book = Book::default();
+    book.add_share(miner, 1);
+    let mut claim = book.claims(&small(1, 1), 1, 1, |_| true)[0];
+    (claim.atoms, claim.advance) = (atoms, advance);
+    claim
 }
 
 #[test]
 fn split_by_hand() {
-    let claim = |miner, atoms: i64, advance| {
-        let mut book = Book::default();
-        book.add_share(miner, 1);
-        let mut claim = book.claims(&small(1, 1), 1, 1, |_| true)[0];
-        (claim.atoms, claim.advance) = (atoms, advance);
-        claim
-    };
-    // 40 are free. They go to the paid ones by their room for advances, 30 and 10.
-    let claims = [claim(0, 100, 30), claim(1, 60, 10), claim(2, 40, 9)];
-    assert_eq!(split(&small(2, 2), &claims, 200), [(0, 130), (1, 70)]);
-    // With less room, a third one is paid instead.
-    let claims = [claim(0, 100, 20), claim(1, 60, 10), claim(2, 40, 9)];
+    // 40,000 are free. They go to the paid ones by their room for advances, 30,000 and 10,000.
+    let claims = [
+        claim(0, 100_000, 30_000),
+        claim(1, 60_000, 10_000),
+        claim(2, 40_000, 9_000),
+    ];
     assert_eq!(
-        split(&small(2, 3), &claims, 200),
-        [(0, 100), (1, 60), (2, 40)]
+        split(&small(2, 2), &claims, 200_000),
+        [(0, 130_000), (1, 70_000)]
     );
-    // If no more may be paid, the advances get larger than they should: 27 and 13.
-    let over = split(&small(2, 2), &claims, 200);
-    assert_eq!(over, [(0, 127), (1, 73)]);
-    // Miner 2 was paid 50 in advance, so 250 are claimed and 200 are there.
-    let claims = [claim(0, 150, 9), claim(1, 100, 9), claim(2, -50, 9)];
-    assert_eq!(split(&small(3, 3), &claims, 200), [(0, 120), (1, 80)]);
+    // With less room, a third one is paid instead.
+    let claims = [
+        claim(0, 100_000, 20_000),
+        claim(1, 60_000, 10_000),
+        claim(2, 40_000, 9_000),
+    ];
+    assert_eq!(
+        split(&small(2, 3), &claims, 200_000),
+        [(0, 100_000), (1, 60_000), (2, 40_000)]
+    );
+    // If no more may be paid, the advances get larger than they should: 26,667 and 13,333.
+    let over = split(&small(2, 2), &claims, 200_000);
+    assert_eq!(over, [(0, 126_667), (1, 73_333)]);
+    // Miner 2 was paid 50,000 in advance, so 250,000 are claimed and 200,000 are there.
+    let claims = [
+        claim(0, 150_000, 9_000),
+        claim(1, 100_000, 9_000),
+        claim(2, -50_000, 9_000),
+    ];
+    assert_eq!(
+        split(&small(3, 3), &claims, 200_000),
+        [(0, 120_000), (1, 80_000)]
+    );
     // Nobody reaches the least payout, and the block still pays all of its reward.
-    let claims = [claim(0, 9, 9), claim(1, 8, 9), claim(2, 3, 0)];
-    assert_eq!(split(&small(2, 3), &claims, 20), [(0, 11), (1, 9)]);
+    let claims = [
+        claim(0, 9_000, 9_000),
+        claim(1, 8_000, 9_000),
+        claim(2, 3_000, 0),
+    ];
+    assert_eq!(
+        split(&small(2, 3), &claims, 20_000),
+        [(0, 10_500), (1, 9_500)]
+    );
     assert!(split(&small(2, 3), &[claim(0, 0, 0)], 0).is_empty());
 }
 
+/// A coin below 1,000 atoms can never exist, so whoever would get one waits.
+#[test]
+fn nobody_is_paid_less_than_the_smallest_coin() {
+    assert_eq!(LEAST_OUTPUT, 1_000);
+    let rules = small(3, 3);
+    // A small claim that is needed because the others have no room for advances.
+    let two = |small| [claim(0, 100_000, 0), claim(1, small, 0)];
+    let paid = |small| split(&rules, &two(small), 100_000 + small as u64);
+    assert_eq!(paid(1_000), [(0, 100_000), (1, 1_000)]);
+    assert_eq!(paid(999), [(0, 100_999)]);
+    // An advance can lift a claim to 1,000: 1,000 more are there, by room 1 to 9.
+    let claims = [claim(0, 100_000, 90), claim(1, 900, 10)];
+    let lifted = split(&rules, &claims, 101_900);
+    assert_eq!(lifted, [(0, 100_900), (1, 1_000)]);
+    // Everybody gets a hundredth of the claim, because of earlier advances: 1,000 and 999.
+    let scaled = |second| {
+        let claims = [claim(0, 9_900_000 - second, 0), claim(1, second, 0)];
+        split(&rules, &claims, 99_000)
+    };
+    assert_eq!(scaled(100_000), [(0, 98_000), (1, 1_000)]);
+    assert_eq!(scaled(99_900), [(0, 99_000)]);
+    // Of equal claims, the later miners wait. 2,999 atoms are enough for two coins, not for three.
+    let equal = [claim(0, 999, 0), claim(1, 1_000, 0), claim(2, 1_000, 0)];
+    assert_eq!(split(&rules, &equal, 2_999), [(1, 1_500), (2, 1_499)]);
+    let equal = [claim(0, 700, 0), claim(1, 700, 0), claim(2, 700, 0)];
+    assert_eq!(split(&rules, &equal, 2_100), [(0, 1_050), (1, 1_050)]);
+    // A reward that is no coin itself is not paid.
+    assert_eq!(split(&rules, &equal[..1], 1_000), [(0, 1_000)]);
+    assert!(split(&rules, &equal[..1], 999).is_empty());
+}
+
+/// Claims of all sizes, with small rewards, so that many payments would be too small.
+#[test]
+fn random_small_claims() {
+    let mut random = Random(4);
+    let (mut waited, mut single) = (0, 0);
+    for _ in 0..3_000 {
+        let count = 1 + (random.next() * 40.0) as Miner;
+        let most = 10f64.powf(1.0 + 5.0 * random.next());
+        let mut claims: Vec<_> = (0..count)
+            .map(|miner| {
+                let atoms = most * (random.next() - 0.2);
+                claim(miner, atoms as i64, (most * random.next() / 4.0) as u64)
+            })
+            .collect();
+        let sum = claims.iter().map(|c| c.atoms).sum::<i64>();
+        claims[0].atoms += (1_000 - sum).max(0);
+        let reward = claims.iter().map(|c| c.atoms).sum::<i64>() as u64;
+        let rules = small(1 + (random.next() * 10.0) as usize, 20);
+        let payments = split(&rules, &claims, reward);
+        assert_eq!(payments.iter().map(|(_, a)| a).sum::<u64>(), reward);
+        assert!(payments.len() <= rules.most_payees);
+        assert!(payments.iter().all(|(_, atoms)| *atoms >= 1_000));
+        let payees: BTreeSet<_> = payments.iter().map(|(miner, _)| *miner).collect();
+        assert_eq!(payees.len(), payments.len());
+        assert!(payees.iter().all(|m| claims[*m as usize].atoms > 0));
+        let small = |c: &&Claim| c.atoms > 0 && c.atoms < 1_000;
+        waited += claims.iter().filter(small).count();
+        single += usize::from(payments.len() == 1);
+    }
+    assert!(waited > 1_000 && single > 10, "{waited} {single}");
+}
+
 /// The fourth place goes to the longest waiting claim, not to the larger one. Each block here pays
-/// 1,000 atoms for its own window. Miner 4 has a credit since the first block. Miner 5 was paid
+/// 1,000,000 atoms for its own window. Miner 4 has a credit since the first block. Miner 5 was paid
 /// exactly what it had earned there, and has a credit only since the second one.
 #[test]
 fn the_longest_waiting_claim_is_paid() {
@@ -139,32 +235,32 @@ fn the_longest_waiting_claim_is_paid() {
         book.shares()
     };
     let shares = work(&mut book, &[(0, 60), (4, 10), (5, 30)]);
-    let earned = book.claims(&rules, shares, 1_000, |_| true);
+    let earned = book.claims(&rules, shares, 1_000_000, |_| true);
     let of = |claims: &[Claim], miner| claims.iter().find(|c| c.miner == miner).unwrap().atoms;
     let five = of(&earned, 5) as u64;
     book.add_found(
         &rules,
         ([0; 32], 1),
         shares,
-        vec![(0, 1_000 - five), (5, five)],
+        vec![(0, 1_000_000 - five), (5, five)],
     );
     assert_eq!(book.accounts(|_| true)[&5].balance, 0);
     let shares = work(&mut book, &[(0, 75), (4, 5), (5, 20)]);
-    book.add_found(&rules, ([1; 32], 2), shares, vec![(0, 1_000)]);
+    book.add_found(&rules, ([1; 32], 2), shares, vec![(0, 1_000_000)]);
 
     let shares = work(&mut book, &[(1, 40), (2, 30), (3, 30)]);
-    let claims = book.claims(&rules, shares, 1_000, |_| true);
-    assert!(of(&claims, 5) > of(&claims, 4) && of(&claims, 4) >= 20);
-    let payments = split(&rules, &claims, 1_000);
+    let claims = book.claims(&rules, shares, 1_000_000, |_| true);
+    assert!(of(&claims, 5) > of(&claims, 4) && of(&claims, 4) >= 20_000);
+    let payments = split(&rules, &claims, 1_000_000);
     let payees = |payments: &[(Miner, u64)]| payments.iter().map(|p| p.0).collect::<Vec<_>>();
     assert_eq!(payees(&payments), [1, 2, 3, 4]);
 
     // Now miner 4 has been paid and waits from here on, so miner 5 is next.
     book.add_found(&rules, ([2; 32], 3), shares, payments);
     let shares = work(&mut book, &[(1, 40), (2, 26), (3, 24), (4, 10)]);
-    let claims = book.claims(&rules, shares, 1_000, |_| true);
-    assert!(book.accounts(|_| true)[&4].balance > 0 && of(&claims, 4) >= 20);
-    assert_eq!(payees(&split(&rules, &claims, 1_000)), [1, 2, 3, 5]);
+    let claims = book.claims(&rules, shares, 1_000_000, |_| true);
+    assert!(book.accounts(|_| true)[&4].balance > 0 && of(&claims, 4) >= 20_000);
+    assert_eq!(payees(&split(&rules, &claims, 1_000_000)), [1, 2, 3, 5]);
 }
 
 /// The limits of the rules, with one step beyond each.
@@ -254,7 +350,7 @@ impl Run {
         self.most_paid = self.most_paid.max(payments.len());
         self.blocks += 1;
         for &(miner, atoms) in &payments {
-            assert!(atoms > 0);
+            assert!(atoms >= LEAST_OUTPUT);
             *self.paid.entry(miner).or_default() += atoms;
         }
         let place = ([0; 32], self.blocks);

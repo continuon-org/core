@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -2010,6 +2011,7 @@ class CargoTests(unittest.TestCase):
             ("[package]\nautoexamples = false", "package.autoexamples"),
             ("[[example]]\ntest = false", "example.test"),
             ("[profile.dev.build-override]\noverflow-checks = false", "profile.dev: overflow-checks"),
+            ("[profile.test]\ninherits = 'release'", "profile.test: inherits"),
             ("[lib]\ntest = false", "lib.test"),
             ("[lib]\ndoctest = false", "lib.doctest"),
             ("[[bin]]\ntest = false", "bin.test"),
@@ -2022,6 +2024,13 @@ class CargoTests(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.lint(text), [("crates/a/Cargo.toml", key)])
                 self.assertEqual(self.lint(text, "Cargo.toml"), [("Cargo.toml", key)])
+                self.assertEqual(self.lint(text, "crates/target/Cargo.toml"), [("crates/target/Cargo.toml", key)])
+                self.assertEqual(self.lint(text, "target/package/a/Cargo.toml"), [])  # cargo writes such files itself
+
+    def test_the_command_line_runs_every_check(self):
+        lints, main = (set(re.findall(r"\bcheck_\w+(?=\()", inspect.getsource(f))) for f in (repo_lint.run_lints, repo_lint.main))
+        self.assertGreater(len(lints), 8)
+        self.assertEqual(lints, main)
 
     def test_accepts_ordinary_manifests(self):
         self.assertEqual(self.lint("[package]\nautotests = true\n[lib]\npath = 'lib.rs'\n[[bin]]\nrequired-features = ['afl']\n"

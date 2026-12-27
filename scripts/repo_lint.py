@@ -1088,7 +1088,7 @@ def _walk_contained_files(
 ) -> tuple[list[Path], list[LintFinding]]:
     """Walk base_dir without following symlinks, flagging unexpected symlinked dirs or files.
 
-    A directory named in prune_dirs is skipped, unless it lies in one named keep_under.
+    A directory named in prune_dirs is skipped, unless it lies in one named keep_under. "/name" means only the one in base_dir.
     """
     ok, findings = _validate_contained_dir(files_root, base_dir, rule)
     if not ok:
@@ -1102,7 +1102,7 @@ def _walk_contained_files(
         cur_dir = Path(dirpath)
         may_prune = keep_under not in cur_dir.relative_to(base_dir).parts
         for d in dirnames:
-            if may_prune and d in pruned:
+            if may_prune and (d in pruned or cur_dir == base_dir and f"/{d}" in pruned):
                 continue
             d_path = cur_dir / d
             if d_path.is_symlink():
@@ -2446,7 +2446,7 @@ def check_jni_numbers(files_root: Path) -> list[LintFinding]:
 def check_cargo_tests(files_root: Path) -> list[LintFinding]:
     """L013: no Cargo.toml switches tests, or a check that they rely on, off."""
     root = files_root.resolve()
-    files, findings = _walk_contained_files(root, root, "L013", suffix=".toml", prune_dirs={".git", ".claude", ".lake", "target"})
+    files, findings = _walk_contained_files(root, root, "L013", suffix=".toml", prune_dirs={".git", ".claude", ".lake", "/target"})
     for path in files:
         if path.name != "Cargo.toml":
             continue
@@ -2464,6 +2464,7 @@ def check_cargo_tests(files_root: Path) -> list[LintFinding]:
                     off += [f"test.{key}" for key in ("required-features", "path") if key in table]
         for name, profile in _toml_table(manifest.get("profile")).items():
             profile = _toml_table(profile)
+            off += [f"profile.{name}: inherits"] if "inherits" in profile else []  # release has both checks off
             for table in (profile, _toml_table(profile.get("build-override")),
                           *map(_toml_table, _toml_table(profile.get("package")).values())):
                 off += [f"profile.{name}: {key}" for key in ("overflow-checks", "debug-assertions") if table.get(key) is False]
