@@ -10,7 +10,6 @@
 //! | 17..24 | Free, for the miner's own machines |
 //! | 24..32 | Counter, where the GPU kernel of `hardware/gpu` has it |
 
-use core_types::chainwork::block_work;
 use core_types::u256::U256;
 use core_types::Hash32;
 use node::rules::sha3;
@@ -53,26 +52,9 @@ pub fn level(tail: &Tail) -> u8 {
     tail[0]
 }
 
-/// What a share is worth at `level`, which is at most 32, compared with a block of its own job.
+/// What a share is worth at `level`, which is at most 32.
 pub fn units(level: u8) -> u64 {
     BLOCK_UNITS >> level
-}
-
-/// How many hashes a block with this target takes on average, up to 2^96 - 1. Bitcoin's blocks take
-/// about 2^79.
-pub fn hashes(target: &U256) -> u128 {
-    // For a target of 0 it is 2^256.
-    let [low, high, rest @ ..] = block_work(target).unwrap_or(U256::MAX).0;
-    if rest != [0, 0] || high >= 1 << 32 {
-        return (1 << 96) - 1;
-    }
-    u128::from(high) << 64 | u128::from(low)
-}
-
-/// The work of a share at `level`, in 2^-32 hashes. `hashes` is what a block of its job takes. A share
-/// proves the same work wherever it is counted, while a block's worth changes with the difficulty.
-pub fn work(hashes: u128, level: u8) -> u128 {
-    hashes * u128::from(units(level))
 }
 
 /// The largest hash that counts at `level`: `(target + 1) * 2^level - 1`, so that exactly one in
@@ -144,23 +126,6 @@ mod tests {
         assert_eq!(share_target(&half, 0), Some(half));
         assert_eq!(share_target(&half, 1), None);
         assert_eq!(share_target(&U256::MAX, 0), None);
-    }
-
-    /// By hand: 2^256 / (target + 1), rounded down.
-    #[test]
-    fn hashes_of_a_block() {
-        assert_eq!(hashes(&U256::MAX), 1);
-        assert_eq!(hashes(&U256::MAX.shr(1)), 2);
-        // 2^252 + 1 good hashes are a little more than one in 16.
-        assert_eq!(hashes(&U256::ONE.shl(252)), 15);
-        assert_eq!(hashes(&U256::MAX.shr(70)), 1 << 70);
-        assert_eq!(hashes(&U256::MAX.shr(95)), 1 << 95);
-        let most = (1 << 96) - 1;
-        for harder in [96, 127, 128, 200, 256] {
-            assert_eq!(hashes(&U256::MAX.shr(harder)), most, "{harder}");
-        }
-        assert_eq!(work(most, 0), most << 32);
-        assert_eq!(work(3, 20), 3 << 12);
     }
 
     /// By hand: a target of 2^240 - 1 is met by one hash in 2^16.

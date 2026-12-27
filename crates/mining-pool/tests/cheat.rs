@@ -20,7 +20,7 @@ use mining_pool::job::{read_coinbase, with_payments, Work};
 use mining_pool::ledger::{Entry, Ledger, Mark};
 use mining_pool::miner::Miner;
 use mining_pool::pool::{PoolInfo, SHARE_REFUSED};
-use mining_pool::share::{hashes, miner_id, Tail};
+use mining_pool::share::{miner_id, Tail};
 use node::rules::{blake3, sha3};
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
@@ -207,12 +207,10 @@ impl State {
 fn right_job(chain: &[Hash32], ledger: &Ledger, template: &Template) -> (Entry, Block) {
     let (height, reward) = (template.height, template.reward);
     let (book, shares) = (ledger.book(), ledger.book().shares());
-    let target = expand(template.block.header.n_bits.get()).unwrap();
-    let hashes = hashes(&target);
     let paid = if shares == 0 {
         vec![(0, reward)]
     } else {
-        let claims = book.claims(&RULES, (shares, hashes), reward, |at| {
+        let claims = book.claims(&RULES, shares, reward, |at| {
             let found = &book.found()[at];
             found.height < height && chain.get(found.height as usize - 1) == Some(&found.id)
         });

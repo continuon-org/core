@@ -59,17 +59,12 @@ fn job(ledger: &Ledger, number: u8, shares: usize, height: u64) -> Entry {
 /// The first tail at `level` for the log's first job whose hash is between the target of `above`,
 /// if any, and that of `level`.
 fn work(ledger: &Ledger, level: u8, above: Option<u8>) -> Tail {
-    work_of(&PAYEE, ledger, 0, level, above)
-}
-
-/// The same for another miner or job.
-fn work_of(payee: &Hash32, ledger: &Ledger, job: usize, level: u8, above: Option<u8>) -> Tail {
-    let mut header = ledger.jobs()[job].header.clone();
+    let mut header = ledger.jobs()[0].header.clone();
     let target = core_types::asert::expand(header.n_bits.get()).unwrap();
     let most = share_target(&target, level).unwrap();
     let mut tails = (0..10_000).map(|counter| tail(level, [0; 7], counter));
     let found = tails.find(|tail| {
-        header.nonce = nonce(payee, tail);
+        header.nonce = nonce(&PAYEE, tail);
         let hash = U256::from_be_bytes(&pow_hash(&sha3, &blake3, &header));
         hash <= most && above.is_none_or(|n| hash > share_target(&target, n).unwrap())
     });
@@ -100,16 +95,6 @@ fn the_first_line() {
     ledger.apply(&name([9; 32], RULES)).unwrap();
     assert_eq!(ledger.apply(&name([9; 32], RULES)), Err(Fault::Name));
     ledger.apply(&Entry::Miner(Hex(PAYEE))).unwrap();
-}
-
-/// A log from before work was counted in hashes would pay others than it did, so it cannot be read.
-#[test]
-fn a_log_says_how_it_counts() {
-    let line = serde_json::to_string(&name([9; 32], RULES)).unwrap();
-    assert!(serde_json::from_str::<Entry>(&line).is_ok());
-    let old = line.replace(r#","counted_in":"hashes""#, "");
-    assert_ne!(old, line);
-    assert!(serde_json::from_str::<Entry>(&old).is_err());
 }
 
 /// Two pools with the same rules have logs with different names, so a job is for one of them only.
@@ -251,10 +236,6 @@ fn shares() {
     let mut ledger = ledger();
     let (first, second) = (work(&ledger, 1, Some(0)), work(&ledger, 0, None));
     ledger.apply(&share(0, first)).unwrap();
-    // Half a block of its own job, and a quarter of one that takes twice as many hashes.
-    let of = |hashes| ledger.book().window(&RULES, 1, hashes)[&0].units;
-    let hashes = ledger.jobs()[0].hashes;
-    assert_eq!((of(hashes), of(2 * hashes)), (1 << 31, 1 << 30));
     for level in [2, 3] {
         let high = share(0, work(&ledger, level, None));
         assert_eq!(ledger.apply(&high), Err(Fault::Level), "{level}");
@@ -293,23 +274,6 @@ fn blocks() {
         (ledger.book().shares(), ledger.book().found().len()),
         (1, 1)
     );
-}
-
-/// Two miners did half a block's worth each, so they share the next block's 9 atoms equally: 5 and 4,
-/// as it pays them.
-#[test]
-fn a_block_pays_for_its_own_worth_of_work() {
-    let mut ledger = ledger();
-    for (miner, payee) in [(0, PAYEE), (1, [2; 32])] {
-        let tail = work_of(&payee, &ledger, 0, 1, Some(0));
-        ledger.apply(&Entry::Share(0, miner, Hex(tail))).unwrap();
-    }
-    ledger.apply(&job(&ledger, 1, 2, 1)).unwrap();
-    let block = work_of(&PAYEE, &ledger, 1, 0, None);
-    ledger.apply(&share(1, block)).unwrap();
-    assert_eq!(ledger.book().found().len(), 1);
-    let accounts = ledger.book().accounts(|_| true);
-    assert!(accounts.values().all(|a| a.balance == 0), "{accounts:?}");
 }
 
 /// A share that is a block needs no other line, so nobody can leave out that it was found.

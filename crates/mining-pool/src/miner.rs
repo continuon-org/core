@@ -8,8 +8,7 @@ use crate::job::{read_coinbase, Checked, Work};
 use crate::journal::parse;
 use crate::ledger::{Entry, HeaderRest};
 use crate::pool::{Accepted, ParentBlock, NOT_READY};
-use crate::share::{hashes, level, nonce, share_target, tail, work, Tail};
-use core_types::asert::expand;
+use crate::share::{level, nonce, share_target, tail, units, Tail, BLOCK_UNITS};
 use core_types::block::pow_hash;
 use core_types::codec::{block_id, Block, BlockHeader, Wire};
 use core_types::u256::U256;
@@ -694,28 +693,27 @@ impl Miner {
         let (mut jobs, mut shares) = (self.jobs.clone(), self.shares.clone());
         let mut refused = self.refused.clone();
         let (mut number, mut payees) = (0, Vec::new());
-        // The hashes that a block takes for each job, and all work so far. A job counts every share before
-        // it, or the audit finds a fault.
-        let (mut takes, mut done) = (Vec::new(), 0u128);
+        // How many shares it takes until they are worth one block.
+        let (mut count, mut work, mut enough) = (0, 0u64, usize::MAX);
         for line in log.lines() {
             match parse(line).map_err(|e| format!("the pool's log: {e}"))? {
                 Entry::Miner(payee) => payees.push(payee.0),
-                Entry::Job { header, .. } => {
-                    let whole = [&[0; 32][..], &header.0].concat();
-                    // Nobody works on a job without a difficulty. The audit finds it.
-                    let target = BlockHeader::decode(&whole).ok();
-                    let target = target.and_then(|header| expand(header.n_bits.get()));
-                    let block = target.map_or(0, |target| hashes(&target));
-                    takes.push(block);
+                Entry::Job {
+                    header,
+                    shares: counted,
+                    ..
+                } => {
                     jobs.remove(&(number, header.0));
                     let of_job = refused.iter_mut().filter(|r| r.share.0 == number);
-                    of_job.for_each(|r| r.new = block == 0 || done < work(block, 0));
+                    of_job.for_each(|r| r.new = counted < enough);
                     number += 1;
                 }
                 Entry::Share(job, miner, tail) => {
-                    // Without its job, a share counts for nothing here, and the log lacks a line.
-                    let block = takes.get(job as usize).copied().unwrap_or(0);
-                    done = done.saturating_add(work(block, level(&tail.0).min(32)));
+                    count += 1;
+                    work = work.saturating_add(units(level(&tail.0).min(32)));
+                    if work >= BLOCK_UNITS {
+                        enough = enough.min(count);
+                    }
                     if payees.get(miner as usize) == Some(&self.payee) {
                         shares.remove(&(job, tail.0));
                         refused.retain(|r| r.share != (job, tail.0));
@@ -752,8 +750,6 @@ impl Miner {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core_types::asert::compress;
-    use core_types::codec::NBits;
 
     /// Nobody listens at port 1. A pool that is away uses up the miner's patience, but not while the
     /// miner is paused.
@@ -778,42 +774,6 @@ mod tests {
         assert!(miner.idle < Duration::from_secs(1));
         let run = miner.started.map(|at| at.elapsed());
         assert!(run.is_some_and(|run| run < Duration::from_secs(15)));
-    }
-
-    /// The operator did 8 blocks' worth when a block took 15 hashes. That is 120 hashes, less than a block
-    /// that takes 127 and more than one that takes 63.
-    #[test]
-    fn a_job_is_new_by_its_hashes() {
-        let job = |target: U256| {
-            let mut header = Block::decode(&devnet::genesis::genesis_block().unwrap())
-                .unwrap()
-                .header;
-            header.n_bits = NBits::new(compress(&target)).unwrap();
-            assert_eq!(expand(header.n_bits.get()), Some(target));
-            let entry = Entry::Job {
-                shares: 0,
-                height: 1,
-                header: Hex(header.encode()[32..].try_into().unwrap()),
-                paid: Vec::new(),
-                transactions: 1,
-                path: Vec::new(),
-            };
-            serde_json::to_string(&entry).unwrap() + "\n"
-        };
-        let share = Entry::Share(0, 0, Hex([0; 16]));
-        let share = serde_json::to_string(&share).unwrap() + "\n";
-        let mut miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
-        miner.refused.push(Refused {
-            share: (1, [0; 16]),
-            early: false,
-            block: None,
-            new: false,
-        });
-        // The hashes that are good, so that a block takes 2^256 / good.
-        for (good, new) in [(U256::ONE.shl(249), true), (U256::ONE.shl(250), false)] {
-            let log = job(U256::ONE.shl(252)) + &share.repeat(8) + &job(good);
-            assert_eq!(miner.check_log(&log).unwrap()[0].new, new);
-        }
     }
 
     /// The card waits, and the job is good when it comes.
