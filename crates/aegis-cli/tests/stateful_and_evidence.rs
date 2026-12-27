@@ -958,6 +958,19 @@ fn a_waiting_payment_keeps_its_change_address() {
             assert_eq!(text.contains("TAMPERING ALERT:"), !ok, "{cmd}: {text}");
             assert_eq!(code == 4, !ok, "{cmd}: {text}");
         }
+        // A window that the owner tightened since still counts: the payment
+        // to 1/0 does not bring it back into reach.
+        let kept = fs::read_to_string(&st).expect("state");
+        let mut narrow: Value = serde_json::from_str(&kept).expect("json");
+        narrow["window"]["internal"] = json!(0);
+        fs::write(&st, narrow.to_string()).expect("write");
+        let mut doc = ctx_doc.clone();
+        doc["account"]["highest_used"]["internal"] = json!(0);
+        let ctx3 = tmp.write("ctx3.json", &serde_json::to_vec(&doc).expect("ctx"));
+        let (code, text) = run("check", &ctx3, &a, &[]);
+        assert_eq!((code, text.contains("unknown_output")), (4, true), "{text}");
+        fs::write(&st, kept).expect("write");
+        assert_eq!(run("check", &ctx3, &a, &[]).0, 0);
         // Voided by a fee bump with six confirmations, it has no reservation
         // left. Like the app, check says that it is settled, also when it was
         // mined itself. A wrong amount typed for it is still tampering.

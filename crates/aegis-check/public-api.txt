@@ -547,6 +547,7 @@ pub aegis_check::rules::Account::keys: alloc::vec::Vec<aegis_check::rules::Deriv
 pub aegis_check::rules::Account::kind: aegis_check::rules::ScriptKind
 pub aegis_check::rules::Account::window: aegis_check::rules::PerChain<u32>
 impl aegis_check::rules::Account
+pub fn aegis_check::rules::Account::drop_late_paid(&mut self, &[aegis_check::rules::Bytes], &[aegis_check::rules::Bytes])
 pub fn aegis_check::rules::Account::drop_lost_change(&mut self, &[aegis_check::rules::Bytes])
 impl core::clone::Clone for aegis_check::rules::Account
 pub fn aegis_check::rules::Account::clone(&self) -> Self
@@ -1208,6 +1209,7 @@ pub fn aegis_check::state::State::hold_timer(&self, &aegis_check::rules::Psbt) -
 pub fn aegis_check::state::State::new(aegis_check::rules::Rules) -> aegis_check::state::State
 pub fn aegis_check::state::State::observe_spends<S: aegis_check::state::Store>(&mut self, &mut S, &[(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)], aegis_check::time::Clocks) -> core::result::Result<(), aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
 pub fn aegis_check::state::State::own_payee(&self, &aegis_check::rules::Account) -> core::option::Option<&str>
+pub fn aegis_check::state::State::own_scripts(&self, &aegis_check::rules::Txid) -> &[aegis_check::rules::Bytes]
 pub fn aegis_check::state::State::payee_named(&self, &aegis_check::payee::PayeeName) -> core::result::Result<core::option::Option<&aegis_check::state::PayeeEntry>, &aegis_check::state::PayeeEntry>
 pub fn aegis_check::state::State::pending_from(&self, aegis_check::time::Clocks) -> alloc::vec::Vec<(u64, &aegis_check::state::Setting)>
 pub fn aegis_check::state::State::release<S: aegis_check::state::Store>(&mut self, &mut S, aegis_check::state::External, &aegis_check::rules::Psbt) -> core::result::Result<aegis_check::state::ShowQr, aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>

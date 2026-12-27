@@ -332,6 +332,28 @@ impl Enrollment {
 }
 
 impl Account {
+    /// Takes out the addresses in `own` that are inside the window only because
+    /// they are `used`: `own` are the addresses that a live approval pays, which
+    /// may be paid once more while it waits ([`State::own_scripts`]). Such a
+    /// payment must not take back a window that the owner tightened since (§5.3).
+    ///
+    /// [`State::own_scripts`]: crate::state::State::own_scripts
+    pub fn drop_late_paid(&mut self, used: &[crate::rules::Bytes], own: &[crate::rules::Bytes]) {
+        for c in [Chain::External, Chain::Internal] {
+            let at = |k: &DerivedKey| {
+                (k.chain == c && used.contains(&k.script)).then(|| own.contains(&k.script))
+            };
+            if !self.keys.iter().any(|k| at(k) == Some(true)) {
+                continue;
+            }
+            let others = self.keys.iter().filter(|k| at(k) == Some(false));
+            let next = others.map(|k| u64::from(k.index) + 1).max().unwrap_or(0);
+            let end = next + u64::from(self.window.get(c));
+            self.keys
+                .retain(|k| at(k) != Some(true) || u64::from(k.index) < end);
+        }
+    }
+
     /// Takes out the unpaid change addresses that another wallet would not find
     /// again (§5.3). It looks at most the change window past the last used
     /// address that it has found so far, and a single payment further out, which

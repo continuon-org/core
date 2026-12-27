@@ -625,6 +625,15 @@ impl State {
         Ok(())
     }
 
+    /// The change and self addresses of the live approval of `txid`, which count
+    /// as unused for it ([`State::context`]).
+    pub fn own_scripts(&self, txid: &Txid) -> &[Bytes] {
+        self.approvals
+            .iter()
+            .find(|a| a.txid == *txid && a.status.live())
+            .map_or(&[], |a| &a.reserved)
+    }
+
     /// The approval for `txid`. A cancelled one is none: the payment may be
     /// confirmed again, as if for the first time.
     pub fn approval(&self, txid: &Txid) -> Option<&ApprovalRecord> {
@@ -951,10 +960,8 @@ impl State {
         }
         // Unused at Confirm: a payment to it since then does not take back an
         // approval that waits or was shown and is not in a block (§5.3).
-        let own = |a: &&ApprovalRecord| a.txid == p.txid && a.status.live();
-        if let Some(a) = st.approvals.iter().find(own) {
-            chain.used.retain(|s| !a.reserved.contains(s));
-        }
+        let own = st.own_scripts(&p.txid);
+        chain.used.retain(|s| !own.contains(s));
         Context {
             now: ext.now,
             account,

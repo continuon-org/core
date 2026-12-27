@@ -32,7 +32,7 @@ use aegis_qr::payee::{read_payee, read_request};
 use aegis_qr::ur::UrEncoder;
 use aegis_qr::MAX_MESSAGE_LEN;
 use aegis_check::rules::{
-    input_funding, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Psbt, Rules, ScriptKind, Txid, DAY,
+    input_funding, locate, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Psbt, Rules, ScriptKind, Txid, DAY,
 };
 use aegis_check::signed::{check_signed_with_history, unsigned_tx, Approved, SignedFinding, SignedNonce};
 use aegis_check::state::{
@@ -686,7 +686,8 @@ impl App {
         chain.snapshot(self.network())
     }
 
-    fn external(&self, chain: &ChainInput, now: u64, intended: Option<Intended>) -> R<External> {
+    /// `txid` is the payment that the rules will read.
+    fn external(&self, chain: &ChainInput, now: u64, intended: Option<Intended>, txid: &Txid) -> R<External> {
         let e = self
             .enrollment
             .as_ref()
@@ -695,7 +696,11 @@ impl App {
         if let Some(name) = self.state.own_payee(&account) {
             return Err(describe::own_payee(name));
         }
-        account.drop_lost_change(&chain.chain.used);
+        // A payment to its own change address does not bring that back into reach.
+        let own = self.state.own_scripts(txid);
+        account.drop_late_paid(&chain.chain.used, own);
+        let others: Vec<_> = chain.chain.used.iter().filter(|s| !own.contains(s)).cloned().collect();
+        account.drop_lost_change(&others);
         Ok(External {
             now,
             account,
@@ -913,13 +918,13 @@ impl App {
             let mut v = summary_json(s, None);
             v["left_behind"] = self.left_behind(chain, ctx, &p);
             v["conflicts"] = json!(self.conflicts(&p));
-            let far = self.far_change(chain, s);
+            let far = self.far_change(chain, ctx, &p, s);
             v["findings"].as_array_mut().into_iter().for_each(|f| f.extend(far.iter().map(|t| json!(t))));
             v
         };
         let intended = self.by_stored_name(intended);
         let typed = intended.clone();
-        let ext = match self.external(chain, now, intended) {
+        let ext = match self.external(chain, now, intended, &p.txid) {
             Ok(e) => e,
             Err(e) => return json!({"decision": "HOLD", "findings": [e]}),
         };
@@ -997,7 +1002,7 @@ impl App {
         let a = extra.approved.as_ref()?;
         let p = decoded(&extra.psbt).ok()?;
         let intended = self.state.approval(txid)?.intended.clone();
-        let ctx = self.state.context(self.external(chain, now, intended).ok()?, &p);
+        let ctx = self.state.context(self.external(chain, now, intended, &p.txid).ok()?, &p);
         Some(self.report(chain, now, a.tx(), |meta, scope| build_signed_report(&ctx, a, findings, meta, scope)))
     }
 
@@ -1058,18 +1063,22 @@ impl App {
 
     /// What to say of an unknown output that is an own change address too far
     /// ahead (§5.3). A wallet that skipped more addresses than the change window
-    /// offers such a one without any fault of the computer.
-    fn far_change(&self, chain: &ChainInput, s: &Summary) -> Vec<String> {
+    /// offers such a one without any fault of the computer. Not one inside the
+    /// window, which is refused because it was used, nor one that `p` spends from:
+    /// no window allows those.
+    fn far_change(&self, chain: &ChainInput, ctx: &aegis_check::rules::Context, p: &Psbt, s: &Summary) -> Vec<String> {
         let unknown: Vec<_> = s.findings.iter().filter_map(|f| if let Finding::UnknownOutput(x) = f { Some(x) } else { None }).collect();
         let Some(e) = self.enrollment.as_ref().filter(|_| !unknown.is_empty()) else {
             return Vec::new();
         };
         let own = e.account(chain.highest_used, PerChain { external: 0, internal: FAR_CHANGE });
+        let spent: Vec<_> = input_funding(ctx, p).into_iter().flatten().map(|f| f.txout.script.clone()).collect();
         // The window that reaches an address: the widest step from one paid address to the next.
         let (mut found, mut next, mut window) = (Vec::new(), 0, 0);
         for k in own.keys.iter().filter(|k| k.chain == Chain::Internal) {
             let reaches = window.max(k.index + 1 - next);
-            if unknown.iter().any(|u| **u == k.script) {
+            let far = locate(&ctx.account, &k.script).is_none() && !spent.contains(&k.script) && reaches <= aegis_check::state::MAX_WINDOW;
+            if far && unknown.iter().any(|u| **u == k.script) {
                 found.push(describe::far_change(self.network(), &k.script, k.index, reaches));
             }
             if chain.chain.used.contains(&k.script) {
@@ -1363,7 +1372,7 @@ impl App {
             v["proposal"] = json!(hex(&extra.psbt));
         }
         if v["decision"] == "WAIT" {
-            if let (Ok(p), Ok(ext)) = (decoded(&extra.psbt), self.external(chain, now, a.intended.clone())) {
+            if let (Ok(p), Ok(ext)) = (decoded(&extra.psbt), self.external(chain, now, a.intended.clone(), &extra.txid)) {
                 v["release_at"] = match self.state.clone().release(&mut Preview, ext, &p) {
                     Err(StateError::TooEarly { release_at }) => json!(self.wait_end(&p, release_at, Clocks::new(now, chain.chain.mtp))),
                     _ => Value::Null,
@@ -1418,7 +1427,7 @@ impl App {
             return Err(hold("Missing approval data."));
         };
         let p = decoded(psbt)?;
-        let ext = self.external(chain, now, a.intended.clone()).map_err(|e| hold(&e))?;
+        let ext = self.external(chain, now, a.intended.clone(), &p.txid).map_err(|e| hold(&e))?;
         // The permission itself, on a copy: `redisplay` returns its bytes only.
         let permit = match self.state.clone().confirm(&mut Preview, ext.clone(), &p) {
             Ok(Confirmed::Show(q)) => q,
@@ -1505,7 +1514,7 @@ impl App {
             return hold("Instruction unavailable. Cancel the held payment.");
         }
         let intended = self.by_stored_name(intended);
-        let ext = match self.external(chain, now, intended) {
+        let ext = match self.external(chain, now, intended, &p.txid) {
             Ok(e) => e,
             Err(e) => return hold(&e),
         };

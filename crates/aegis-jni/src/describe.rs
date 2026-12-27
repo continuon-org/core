@@ -218,7 +218,8 @@ pub const EXPOSURE_LIMITS: &str = "This covers only what your server showed the 
 pub fn far_change(n: Network, script: &[u8], index: u32, window: u32) -> String {
     format!(
         "{} is your own change address 1/{index}, but too far ahead for other wallets to find it after a restore. \
-         If your own wallet chose it, because it skipped addresses, set the change window to {window} or more: Rules, then Address windows.",
+         If your own wallet chose it, because it skipped addresses, set the change window to {window} or more: Rules, then Address windows. \
+         Any other wallet you restore from your words then needs a gap limit of {window} too, or it will not show that change.",
         addr(n, script)
     )
 }

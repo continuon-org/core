@@ -3497,6 +3497,7 @@ fn a_released_move_refused_later_gives_no_evidence_against_the_computer() {
         let to = parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(Chain::External, 2).unwrap();
         later.chain.used.push(to.script);
         later.wallet.as_mut().unwrap().paths.push((Chain::External, 2));
+        later.highest_used.external = Some(2);
         assert_eq!(app.redisplay(&mut m, &id, &later, NOW)["result"], "show");
         let window = parse_setting(r#"{"kind": "window", "chain": "external", "value": 0}"#).unwrap();
         assert_eq!(app.set_rule(&mut m, window, NOW, NOW)["result"], "ok");
@@ -3719,14 +3720,14 @@ fn a_lone_payment_far_ahead_does_not_move_the_change_window() {
         }
         // A coin in a block is the owner's wherever it is.
         for &i in &paid {
-            let s = app.check(&spends_change(i), &c, NOW, None);
+            let s = app.check(&spends_change(i, &unhex(ALICE_SCRIPT).unwrap()), &c, NOW, None);
             assert_eq!(s["decision"], "MATCH", "paid {paid:?}, a coin on {i}: {s}");
         }
     }
 }
 
-/// A payment to Alice of the whole coin on change address 1/`at`.
-fn spends_change(at: u32) -> Vec<u8> {
+/// A payment to `to` of the whole coin on change address 1/`at`.
+fn spends_change(at: u32, to: &[u8]) -> Vec<u8> {
     let k = parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, at).unwrap();
     let spend = |txid, vout, value, script| Tx {
         version: 2,
@@ -3735,7 +3736,7 @@ fn spends_change(at: u32) -> Vec<u8> {
         locktime: 0,
     };
     let funding = spend([7; 32], 3, 60_000, k.script.clone());
-    let unsigned = spend(funding.txid(), 0, 59_500, unhex(ALICE_SCRIPT).unwrap());
+    let unsigned = spend(funding.txid(), 0, 59_500, to.to_vec());
     let mut coin = Vec::new();
     tx::write_txout(&mut coin, &funding.outputs[0]);
     let (path_key, path) = bip32(&hex(&k.origin.key), 1, at);
@@ -3785,6 +3786,16 @@ fn a_change_address_too_far_ahead_is_named_as_the_owners() {
         app.state.window.internal = window;
         assert_eq!(app.check(&psbt(i), &c, NOW, None)["decision"], "MATCH", "paid {paid:?}, change to {i}");
     }
+    // One that was used, or that the payment itself spends from, is refused for that. No window helps.
+    let mut c = chain(NOW);
+    let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+    c.highest_used.internal = Some(19);
+    c.chain.used.extend([key(0), key(19)]);
+    let (app, _) = enrolled();
+    for (what, p) in [("used", psbt(0)), ("used, far", psbt(19)), ("spent", spends_change(25, &key(25)))] {
+        let f = app.check(&p, &c, NOW, None)["findings"].to_string();
+        assert!(f.contains("Unknown recipient") && !f.contains("your own change address"), "{what}: {f}");
+    }
 }
 
 /// A payee whose address is the owner's own, far ahead on the change chain, stops
@@ -3823,6 +3834,29 @@ fn the_phone_builds_no_change_that_it_refuses_itself() {
     for paid in [None, Some(19)] {
         let b = app.build(&request(50_000, "2", false, false), &c(paid), NOW);
         assert!(b["error"].as_str().unwrap_or_default().starts_with("No unused change address is left."), "{paid:?} {b}");
+    }
+}
+
+/// Paid while its payment waits, a change address stays allowed, but only inside
+/// the window that the owner set since: the payment to it does not widen that.
+#[test]
+fn a_payment_to_its_change_address_does_not_undo_a_tightened_window() {
+    let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+    // The change address, other paid ones, the new window, and whether the payment may still go.
+    for (i, others, window, ok) in [(0, &[][..], 0, false), (8, &[], 5, false), (4, &[], 5, true), (8, &[3], 5, true), (9, &[3], 5, false), (8, &[19], 5, false)] {
+        let (mut app, mut m) = enrolled();
+        let r = app.confirm(&mut m, &wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0, &chain(NOW), NOW, None);
+        assert_eq!(r["result"], "show", "{r}");
+        let id = r["txid"].as_str().unwrap();
+        let mut c = chain(NOW);
+        c.chain.used.extend(others.iter().chain([&i]).map(|&i| key(i)));
+        c.highest_used.internal = others.iter().chain([&i]).max().copied();
+        let r = app.redisplay(&mut m, id, &c, NOW);
+        assert_eq!(r["result"], "show", "paid, 1/{i}: {r}");
+        let s = parse_setting(&format!(r#"{{"kind": "window", "chain": "internal", "value": {window}}}"#)).unwrap();
+        assert_eq!(app.set_rule(&mut m, s, NOW, NOW)["result"], "ok");
+        let r = app.redisplay(&mut m, id, &c, NOW);
+        assert_eq!(r["result"], if ok { "show" } else { "refused" }, "window {window}, others {others:?}, 1/{i}: {r}");
     }
 }
 
