@@ -9,10 +9,18 @@ others are silent, and join, leave and come back as they like. Each peer has roo
 the node). `total` blocks may be asked for (G6, 160), within `window` of the first missing one (G7, 1,024).
 
 Claim: once the honest peer is connected, the node never waits longer than `bound` ticks for the first
-missing block. ASSUMPTION, in `tick`: time passes only when the node has done all that its rules allow.
+missing block.
 
-Left out: the measured line speed and the rules that use it, `notfound`, peers that deliver now and then,
-several chains, blocks that the store refuses. The Boolean constants plant one mistake each. -/
+ASSUMPTIONS
+- `tick`: time passes only when the node has done all that its rules allow.
+- `maxOut < total`: silent outbound peers alone cannot take all places of G6. Without that the claim is
+  false, because the rule that drops silent peers is only for inbound ones. In the node, nine silent
+  outbound peers hold at most 9 × 16 = 144 of the 160 places.
+
+Left out: the measured line speed and the rules that use it; the stall time that doubles and falls; one
+block at a time for a peer that held up the sync; requests in groups of eight; at most ten peers asked at
+once; `notfound`; peers that deliver now and then; several chains; blocks that the store refuses.
+The Boolean constants plant one mistake each. -/
 
 veil module SyncRun
 
@@ -23,7 +31,6 @@ immutable individual window : Nat
 immutable individual chain : Nat
 immutable individual stallTime : Nat
 immutable individual bound : Nat
-immutable individual maxJoins : Nat
 immutable individual maxOut : Nat       -- silent outbound peers at once
 immutable individual silentTime : Nat   -- after it, a silent inbound peer may go
 immutable individual noStall : Bool     -- planted: no stall rule
@@ -40,7 +47,6 @@ individual armed : Bool
 individual target : peer
 individual left : Nat
 individual waited : Nat
-individual joins : Nat
 individual peers : List peer            -- those connected
 
 #gen_state
@@ -56,13 +62,12 @@ after_init {
   target := honest
   left := 0
   waited := 0
-  joins := 0
   peers := []
 }
 
 -- A block that somebody else has delivered no longer counts in G6.
-ghost relation open_ (b : Nat) := first ≤ b ∧ b < first + window ∧ b < chain ∧ b ∉ here ∧ peers.all (fun p => asked p != b + 1)
-ghost relation someOpen := (List.range chain).any (fun b => first ≤ b && b < first + window && !(here.contains b) && peers.all (fun p => asked p != b + 1))
+ghost relation isOpen (b : Nat) := first ≤ b && b < first + window && !(here.contains b) && peers.all (fun p => asked p != b + 1)
+ghost relation someOpen := (List.range chain).any isOpen
 ghost relation someOut := peers.any (fun p => outb p)
 ghost relation mayAsk (p : peer) := conn p ∧ asked p = 0 ∧ (outb p ∨ ¬ someOut)
   ∧ (peers.filter (fun q => asked q > first && !(here.contains (asked q - 1)))).length < total
@@ -72,7 +77,6 @@ ghost relation oneHolder := (peers.filter (fun q => asked q == first + 1)).lengt
 action joins_in (p : peer) (o : Bool) {
   require ¬ conn p
   require p = honest → o
-  require p ≠ honest → joins < maxJoins
   require p ≠ honest ∧ o → (peers.filter (fun q => outb q && q != honest)).length < maxOut
   conn p := true
   outb p := o
@@ -81,16 +85,13 @@ action joins_in (p : peer) (o : Bool) {
   peers := peers ++ [p]
   if p = honest then
     waited := 0
-  else
-    joins := joins + 1
 }
 
 -- The lowest block that nobody was asked for.
-action ask (p : peer) (b : Fin 6) {
+action ask (p : peer) {
   require mayAsk p
-  require open_ b.val
-  require (List.range b.val).all (fun c => c < first || here.contains c || peers.any (fun q => asked q == c + 1))
-  asked p := b.val + 1
+  require someOpen
+  asked p := ((List.range chain).find? isOpen).getD 0 + 1
   since p := 0
 }
 
@@ -155,6 +156,16 @@ action drops_silent (p : peer) {
   peers := peers.erase p
 }
 
+action leaves (p : peer) {
+  require conn p ∧ p ≠ honest
+  conn p := false
+  outb p := false
+  asked p := 0
+  peers := peers.erase p
+  if armed ∧ target = p then
+    armed := false
+}
+
 action tick {
   require conn honest ∧ first < chain
   require waited ≤ bound
@@ -174,6 +185,6 @@ action tick {
 safety [never_stuck] waited ≤ bound
 
 #gen_spec
--- 6 ticks is the least that holds: with 5, the correct rules fail too.
-#model_check interpreted { peer := Fin 3 } { honest := 0, total := 2, window := 3, chain := 5, stallTime := 2, bound := 6, maxJoins := 2, maxOut := 1, silentTime := 3, noStall := false, silentStay := false, noSecond := false }
+-- 10 ticks is the least that holds: with 9, the correct rules fail too.
+#model_check interpreted { peer := Fin 3 } { honest := 0, total := 2, window := 3, chain := 5, stallTime := 2, bound := 10, maxOut := 1, silentTime := 3, noStall := false, silentStay := false, noSecond := false }
 end SyncRun
