@@ -116,7 +116,7 @@ Status at `eb43d29`, 25 December 2026. F-numbers are findings from the review in
 | 5. Signing | No known break | Rust tests, published signature cases, a lying signer; promise machine | A Lean model of the signed check |
 | 6. Screen | Smaller faults in dates and very large numbers (F-10, F-11) | Tests of the summary text, reports and payee names; promise machine | Reading each screen back and comparing it with the decision |
 | 7. Failures | No known break | Lean model of approvals; restart test on Android; promise machine | The same on a real phone, with its own storage and Keystore |
-| 8. Servers | Old data can pass as fresh (F-12); after a sync with the phone clock far ahead and blocks from the future, an honest sync does not put things right (#631) | Tests with a lying server; promise machine | Blocks from the future in random histories |
+| 8. Servers | After a sync with the phone clock far ahead and blocks from the future, an honest sync does not put things right (#631) | Tests with a lying server; promise machine | Blocks from the future in random histories |
 | 9. Account | No known break | Tests against known addresses; one list of good and bad account descriptions, tried in the QR reader, the app and the command line; backup check tests; promise machine | Harmful account codes in random histories; a comparison on the signer before Receive shows an address, also with a QR signer (#696) |
 | 10. Secrets | No known break | Leak test for reports; promise machine | Dialogs, notifications and files |
 | 11. Release | The check skips some code, files and settings (F-04, F-17 to F-22, F-31) | Release checks with tests | Harmful test APKs that must fail |

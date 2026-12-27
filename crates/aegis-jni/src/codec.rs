@@ -1247,25 +1247,103 @@ fn chain_write(
 /// reads as never synced, or §4.4 could offer an address with a pending one.
 pub fn chain_parse_origin(b: &str) -> R<(ChainInput, Option<ChainOrigin>)> {
     let v: Value = serde_json::from_str(b).map_err(|e| format!("chain: {e}"))?;
-    let origin = match obj(&v, "chain")?.get("origin") {
-        None => None,
-        Some(x) => {
-            let o = obj(x, "origin")?;
-            let w = obj(field(o, "window")?, "window")?;
-            Some(ChainOrigin {
-                account: str_of(o, "account")?.to_string(),
-                window: PerChain {
-                    external: u32_of(w, "external")?,
-                    internal: u32_of(w, "internal")?,
-                },
-            })
-        }
-    };
+    let origin = origin_parse(&v)?;
     let mut c = chain_value(&v)?;
-    if origin.is_some() && v.get("unconfirmed").is_none() {
+    if unrecorded(&v, &origin) {
         c.chain.synced_at = 0;
     }
     Ok((c, origin))
+}
+
+fn origin_parse(v: &Value) -> R<Option<ChainOrigin>> {
+    let Some(x) = obj(v, "chain")?.get("origin") else {
+        return Ok(None);
+    };
+    let o = obj(x, "origin")?;
+    let w = obj(field(o, "window")?, "window")?;
+    Ok(Some(ChainOrigin {
+        account: str_of(o, "account")?.to_string(),
+        window: PerChain {
+            external: u32_of(w, "external")?,
+            internal: u32_of(w, "internal")?,
+        },
+    }))
+}
+
+/// Whether an older build synced this without recording unconfirmed payments:
+/// it then reads as never synced.
+fn unrecorded(v: &Value, origin: &Option<ChainOrigin>) -> bool {
+    origin.is_some() && v.get("unconfirmed").is_none()
+}
+
+fn began_parse(o: &Map<String, Value>) -> R<Option<(String, u64)>> {
+    let Some(b) = o.get("began") else {
+        return Ok(None);
+    };
+    let b = obj(b, "began")?;
+    Ok(Some((str_of(b, "boot")?.to_string(), u64_of(b, "uptime")?)))
+}
+
+/// What says how old a stored snapshot is, for whom it was made and when.
+/// [`ChainHead::text`] is small, so the app keeps that instead of opening the
+/// whole file for every screen. It only passes the text back: no check of a
+/// payment reads it.
+#[derive(Clone, Debug)]
+pub struct ChainHead {
+    pub origin: Option<ChainOrigin>,
+    pub tip: u64,
+    pub mtp: u64,
+    /// As [`ChainState::synced_at`]: 0 if no check may use the snapshot.
+    pub synced_at: u64,
+    pub began: Option<(String, u64)>,
+}
+
+impl ChainHead {
+    pub fn text(snapshot: &str) -> R<String> {
+        let v: Value = serde_json::from_str(snapshot).map_err(|e| format!("chain: {e}"))?;
+        let mut head = Map::new();
+        for k in ["tip", "mtp", "synced_at", "origin", "began"] {
+            if let Some(x) = v.get(k) {
+                head.insert(k.into(), x.clone());
+            }
+        }
+        if v.get("unconfirmed").is_some() {
+            head.insert("unconfirmed".into(), json!([]));
+        }
+        let head = Value::Object(head).to_string();
+        ChainHead::parse(&head).map(|_| head)
+    }
+
+    /// Read a [`ChainHead::text`].
+    pub fn parse(text: &str) -> R<ChainHead> {
+        let v: Value = serde_json::from_str(text).map_err(|e| format!("chain: {e}"))?;
+        let o = obj(&v, "chain")?;
+        let origin = origin_parse(&v)?;
+        Ok(ChainHead {
+            synced_at: if unrecorded(&v, &origin) { 0 } else { u64_of(o, "synced_at")? },
+            origin,
+            tip: u64_of(o, "tip")?,
+            mtp: u64_of(o, "mtp")?,
+            began: began_parse(o)?,
+        })
+    }
+}
+
+/// The text to store for a snapshot that a sync or an import has just made, if
+/// the checks can read it. It adds in which start of the phone the sync was
+/// made (`boot`) and the running time at its first request (`uptime`), from
+/// which its age is read later.
+pub fn chain_store(json: &str, now: u64, boot: &str, uptime: u64) -> R<String> {
+    let mut v: Value = serde_json::from_str(json).map_err(|e| format!("chain: {e}"))?;
+    v.as_object_mut()
+        .ok_or("chain: not an object")?
+        .insert("began".into(), json!({"boot": boot, "uptime": uptime}));
+    origin_parse(&v)?;
+    // A sync time in the future would never age out of the 24-hour limit.
+    if chain_value(&v)?.chain.synced_at > now {
+        return Err("synced_at is in the future".into());
+    }
+    Ok(v.to_string())
 }
 
 pub fn chain_parse(b: &str) -> R<ChainInput> {
@@ -1277,13 +1355,7 @@ fn chain_value(v: &Value) -> R<ChainInput> {
     let hu = obj(field(o, "highest_used")?, "highest_used")?;
     let c = ChainInput {
         clock: u64_of(o, "synced_at")?,
-        began: match o.get("began") {
-            None => None,
-            Some(b) => {
-                let b = obj(b, "began")?;
-                Some((str_of(b, "boot")?.to_string(), u64_of(b, "uptime")?))
-            }
-        },
+        began: began_parse(o)?,
         chain: ChainState {
             tip: u64_of(o, "tip")?,
             synced_at: u64_of(o, "synced_at")?,

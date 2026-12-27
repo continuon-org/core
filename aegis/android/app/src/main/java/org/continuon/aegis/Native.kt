@@ -51,7 +51,7 @@ object Native {
     @JvmStatic external fun appSaveTimer(h: Long, sink: Sink): String
     @JvmStatic external fun lastError(): String
     @JvmStatic external fun appFree(h: Long)
-    @JvmStatic external fun appView(h: Long, now: Long, mtp: Long): String
+    @JvmStatic external fun appView(h: Long, now: Long, head: String): String
     @JvmStatic external fun appEnroll(h: Long, sink: Sink, descriptor: String, network: String, now: Long): String
     @JvmStatic external fun appCheck(h: Long, psbt: ByteArray, chain: String, now: Long, intended: String): String
     @JvmStatic external fun appConfirm(h: Long, sink: Sink, psbt: ByteArray, chain: String, now: Long, intended: String, shown: String): String
@@ -66,7 +66,7 @@ object Native {
     @JvmStatic external fun appReadPayee(h: Long, text: String, method: String): String
     @JvmStatic external fun appAddPayee(h: Long, sink: Sink, name: String, address: String, method: String, coolingOff: Long, now: Long, chain: String): String
     @JvmStatic external fun appRemovePayee(h: Long, sink: Sink, name: String, now: Long): String
-    @JvmStatic external fun appSetRule(h: Long, sink: Sink, setting: String, now: Long, chain: String, dated: Boolean): String
+    @JvmStatic external fun appSetRule(h: Long, sink: Sink, setting: String, now: Long, chain: String): String
     @JvmStatic external fun appLoosens(h: Long, setting: String, now: Long, chain: String): Boolean
     /** Each call may use up an address (§4.4): call it only when the owner asks for one. */
     @JvmStatic external fun appReceive(h: Long, sink: Sink, chain: String, now: Long): String
@@ -98,6 +98,13 @@ object Native {
     /** Needs the owner's unlock, as [appEnroll] does. */
     @JvmStatic external fun trezorSave(t: Long, h: Long, sink: Sink, now: Long): String
 
-    @JvmStatic external fun freshChain(chain: String, now: Long): Boolean
+    /** Whether [chain] is new enough to recover with. */
+    @JvmStatic external fun freshChain(chain: String, now: Long, boot: String, uptime: Long): Boolean
+    /** What to store for the snapshot [chain], whose sync began at [uptime]; refused if no check could read it. */
+    @JvmStatic external fun chainStore(chain: String, now: Long, boot: String, uptime: Long): String
+    /** The small part of a stored snapshot that [appView] and [appChainStatus] take; empty if it cannot be read. */
+    @JvmStatic external fun chainHead(chain: String): String
+    /** For every [Aegis.Need] whether the snapshot is new enough, and a line for the owner. */
+    @JvmStatic external fun appChainStatus(h: Long, head: String, now: Long, uptime: Long): String
     @JvmStatic external fun selfTest(): String
 }

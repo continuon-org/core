@@ -126,10 +126,10 @@ object ChainSync {
     var lastError: String? = null
         private set
 
-    /** Sync unless the snapshot is at most [maxAge] seconds old; −1 always syncs.
+    /** Sync unless the snapshot is new enough for [need]; null always syncs.
      * [startOver] syncs from the checkpoint. It drops the snapshot at once, so
      * checks HOLD until a sync succeeds, and replaces the stored blocks only then. */
-    fun start(maxAge: Long, main: Executor, startOver: Boolean = false, done: (Result) -> Unit) {
+    fun start(need: Aegis.Need?, main: Executor, startOver: Boolean = false, done: (Result) -> Unit) {
         val at = stops.get()
         // Before the job waits its turn, so that Stop cannot keep the old snapshot.
         if (startOver) Aegis.forgetChain()
@@ -140,7 +140,7 @@ object ChainSync {
                 if (startOver) check(Aegis.forgetChain()) { "The old chain state could not be deleted." }
                 when {
                     stops.get() != at -> Result(false, CANCELLED)
-                    !startOver && Aegis.chainAge() <= maxAge -> Result(true, "Up to date.")
+                    !startOver && need != null && Aegis.chainFits(need) -> Result(true, "Up to date.")
                     else -> run(at, startOver)
                 }
             } catch (e: Exception) {
@@ -192,7 +192,7 @@ object ChainSync {
             return Result(false, r.optString("error", "Sync failed.") + more)
         }
         fresh?.let { if (!Aegis.saveHeaders(it)) return Result(false, "The synced headers could not be saved on this phone.") }
-        Aegis.importChain(r.getJSONObject("chain"), began)?.let { return Result(false, it) }
+        Aegis.importChain(r.getJSONObject("chain").toString(), began)?.let { return Result(false, it) }
         return Result(true, "Synced to block ${r.getLong("tip")}.")
     }
 

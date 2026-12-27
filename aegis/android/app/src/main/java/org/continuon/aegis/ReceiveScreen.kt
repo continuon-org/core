@@ -10,7 +10,7 @@ import org.json.JSONObject
  * Its sync is a day old at [old], in [Aegis.uptime], whatever the phone clock says by then. */
 internal class Receiving(
     val address: JSONObject, val compared: Boolean,
-    val old: Long = Aegis.uptime() + 86_400 - if (address.isNull("synced_at")) 0 else Aegis.now() - address.getLong("synced_at"),
+    val old: Long = Aegis.uptime() + address.getLong("fresh_for"),
 )
 
 // The Receive screen (phone-verifier.md §4.4). Rust picks the address and
@@ -23,7 +23,7 @@ internal fun MainActivity.receive(): Unit = page {
     button("Show a new address") {
         // The checks this makes are not a payment's: without a sync it still
         // shows an address, with a warning.
-        synced(MainActivity.FRESH, false) {
+        synced(Aegis.Need.CHECK, false) {
             val r = Aegis.receive()
             go { if (r.optString("result") == "ok") received(Receiving(r, false)) else noAddress(errorText(r)) }
         }

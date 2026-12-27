@@ -76,7 +76,7 @@ private fun MainActivity.amount(to: Pay): Unit = page {
     }
 }
 
-private fun MainActivity.build(ask: JSONObject): Unit = synced(MainActivity.FRESH, false) {
+private fun MainActivity.build(ask: JSONObject): Unit = synced(Aegis.Need.CHECK, false) {
     val r = Aegis.build(ask)
     when (r.optString("result")) {
         "ok" -> go { summary(unhex(r.getString("psbt")), r.getJSONObject("intended").toString()) }

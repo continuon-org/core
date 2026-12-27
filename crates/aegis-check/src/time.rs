@@ -12,7 +12,7 @@
 //!   before the synced tip ([`Clocks::date`]). That tip may itself be old, and
 //!   nothing here can tell, because a clock set back to the time of the sync
 //!   agrees with it. The caller must pass a tip synced recently by a clock
-//!   nobody can set, as the app's `Aegis.datedChain` does. A wrong date still
+//!   nobody can set, as the bridge's `App::dated_chain` does. A wrong date still
 //!   ends no wait early where the state has a [`crate::timer::Timer`]:
 //!   [`RuleTime::since`] then counts from the later date. Dating is
 //!   refused while the phone clock runs more than [`MAX_CLOCK_AHEAD`] ahead of

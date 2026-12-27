@@ -24,7 +24,7 @@ internal fun MainActivity.sendOffer(ui: Ui, txid: String, returned: ByteArray): 
 }
 
 /** Sync and check the signer's result once more, then send it. */
-private fun MainActivity.send(txid: String, returned: ByteArray): Unit = synced(MainActivity.RELEASE_FRESH, true) {
+private fun MainActivity.send(txid: String, returned: ByteArray): Unit = synced(Aegis.Need.RELEASE, true) {
     val r = Aegis.checkSigned(txid, returned)
     if (r.getString("decision") != "MATCH" || r.isNull("tx") || !r.optBoolean("built")) {
         // The sync may have shown it spent or replaced: say what the check says.
