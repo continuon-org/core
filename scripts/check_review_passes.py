@@ -52,6 +52,10 @@ G1_GLOBS = [
     "verification/rules-aeneas/lakefile.*", "verification/rules-aeneas/lake-manifest.json",
     "verification/rules-aeneas/lean-toolchain", "verification/rules-aeneas/check.sh",
     "verification/rules-aeneas/install.sh",
+    # The proof that the Aegis spending limits follow their rules.
+    "verification/aegis-aeneas/*Spec.lean", "verification/aegis-aeneas/Axioms.lean",
+    "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
+    "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
     # What G2 runs to judge a PR. It runs the PR's own copy, which a PR without the label cannot change.
     "scripts/install_lean.sh", "scripts/lean_check.py", "scripts/lean_export.lean",
     "scripts/spec_manifest.py", "scripts/test_axiom_audits.py", "scripts/test_g2_stmt_binding.py",

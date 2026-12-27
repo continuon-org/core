@@ -54,6 +54,7 @@ pub mod address;
 pub mod backup;
 pub mod bip32;
 pub mod intake;
+mod limits;
 pub mod payee;
 pub mod psbt;
 pub mod receive;
