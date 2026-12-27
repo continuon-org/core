@@ -1227,6 +1227,7 @@ pub fn aegis_check::state::State::eq(&self, &Self) -> bool
 impl core::fmt::Debug for aegis_check::state::State
 pub fn aegis_check::state::State::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for aegis_check::state::State
+pub const aegis_check::state::CHANGE_WINDOW: u32
 pub const aegis_check::state::LOOSEN_DELAY: u64
 pub const aegis_check::state::MAX_CLOCK_AHEAD: u64
 pub const aegis_check::state::MAX_WINDOW: u32

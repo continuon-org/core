@@ -44,6 +44,11 @@ pub const MONTH: u64 = 30 * DAY;
 pub const RELEASE_CONFIRMATIONS: u64 = 6;
 /// The largest receive gap limit or change window the owner may set (§5.3).
 pub const MAX_WINDOW: u32 = 1000;
+
+/// The change window of a new state (§5.3): Electrum looks no further past the
+/// last used change address when it restores a wallet, and other wallets look
+/// further.
+pub const CHANGE_WINDOW: u32 = 10;
 pub use crate::time::MAX_CLOCK_AHEAD;
 
 /// How a payee address reached the phone (§4.2).
@@ -442,7 +447,7 @@ impl State {
             rules,
             window: PerChain {
                 external: 20,
-                internal: 20,
+                internal: CHANGE_WINDOW,
             },
             pending: Vec::new(),
             approvals: Vec::new(),
@@ -466,14 +471,30 @@ impl State {
         self.timer.as_ref().map_or(u64::MAX, |t| t.loosening(p))
     }
 
+    /// `date`, or 0 if it is `wrong` and the timer can stand in for it. A record
+    /// made while the phone clock and the chain were both far ahead would else
+    /// count, or wait, until that date comes (promise 8). The timer alone still
+    /// gives it its full length.
+    fn known(&self, date: u64, wrong: bool) -> u64 {
+        if wrong && self.timer.is_some() {
+            0
+        } else {
+            date
+        }
+    }
+
     /// The date from which the rules count the approval ([`RuleTime::since`]).
     fn approval_from(&self, a: &ApprovalRecord, clock: RuleTime) -> u64 {
-        clock.since(a.confirmed_at, self.waited(&a.txid))
+        let waited = self.waited(&a.txid);
+        let date = self.known(a.confirmed_at, clock.cannot_be(a.confirmed_at, waited));
+        clock.since(date, waited)
     }
 
     /// The date from which the rules count the payee address.
     fn address_from(&self, a: &PayeeAddress, clocks: Clocks) -> u64 {
-        clocks.rule().since(a.added_at, self.address_waited(a))
+        let (clock, waited) = (clocks.rule(), self.address_waited(a));
+        let date = self.known(a.added_at, clock.cannot_be(a.added_at, waited));
+        clock.since(date, waited)
     }
 
     /// The pending loosenings, each with the earliest time it can take effect
@@ -566,14 +587,27 @@ impl State {
         let left = self
             .hold_timer(p)
             .map_or_else(|| self.cooling_left(p), |(_, left)| left);
-        end.max(clocks.shown_after(left))
+        let waited = self.waited(&p.txid);
+        let wrong = self.timer.is_some()
+            && self
+                .approval(&p.txid)
+                .is_some_and(|a| clocks.cannot_be(a.confirmed_at, waited));
+        match (wrong, left) {
+            (false, _) => end.max(clocks.shown_after(left)),
+            (true, 0) => clocks.shown_end(DAY, waited).min(clocks.phone()),
+            (true, _) => clocks.shown_after(left),
+        }
     }
 
     /// When the cooling-off of `a`, an address of `e`, can end at the earliest,
     /// for the screens.
     pub fn cooling_until(&self, e: &PayeeEntry, a: &PayeeAddress, clocks: Clocks) -> u64 {
+        let (wait, waited) = (e.cooling_off.max(DAY), self.address_waited(a));
+        if self.timer.is_some() && clocks.cannot_be(a.added_at, waited) {
+            return clocks.shown_end(wait, waited);
+        }
         a.added_at
-            .saturating_add(e.cooling_off.max(DAY))
+            .saturating_add(wait)
             .max(clocks.shown_after(self.address_left(e, a)))
     }
 

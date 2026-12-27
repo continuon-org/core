@@ -7,8 +7,8 @@ use devnet::genesis::{genesis_block, GENESIS_ID};
 use devnet::rules::regtest;
 use gpu_miner::engine::{connect, run, Control, Settings, Shared};
 use gpu_miner::event::{Activity, Event};
-use gpu_miner::hasher::{hash_at, Hasher, Header};
-use gpu_miner::source::{self, Nonces, Source};
+use gpu_miner::hasher::{hash_at, nonce_at, Hasher, Header};
+use gpu_miner::source::{self, check_pool, Nonces, Sent, Source};
 use mining_pool::book::Rules;
 use mining_pool::miner::Problem;
 use mining_pool::pool::{Pool, NOT_READY, SHARE_REFUSED};
@@ -524,6 +524,44 @@ fn refusal(code: i32, message: &'static str) -> Option<Result<Value, RpcError>> 
 }
 
 /// The miner stops, and its solved blocks are in the chain all the same.
+/// Fewer than the limit for late shares, but the miner's node still has the same tip. One can be an
+/// accident.
+#[test]
+fn a_pool_that_refuses_two_shares_for_no_reason_is_found_out() {
+    for count in [1, 2] {
+        let (_, _pool, (mut source, nonces)) = odd_pool(&format!("few-{count}"), |method| {
+            let refused = || refusal(SHARE_REFUSED, "the job is out of date");
+            (method == "submitshare").then(refused).flatten()
+        });
+        let work = loop {
+            if let Some(work) = source.latest().unwrap() {
+                break work;
+            }
+        };
+        source.works_on(&work, Duration::ZERO).unwrap();
+        let goal = work.goal(&nonces, 0.0).unwrap();
+        // No blocks: the miner's node would then have another tip.
+        let shares = (0..MOST_HASHES).filter(|at| {
+            let hash = hash_at(&goal.header, *at).unwrap();
+            hash <= goal.target && hash > work.target
+        });
+        for at in shares.take(count) {
+            let sent = source
+                .send_share(&work, nonce_at(&goal.header, at))
+                .unwrap();
+            assert!(matches!(sent, Sent::Refused(_)));
+        }
+        let checked = check_pool(&source.record().unwrap());
+        if count == 1 {
+            let warnings = checked.unwrap();
+            assert!(warnings[0].contains("did not look late"), "{warnings:?}");
+        } else {
+            let fault = checked.unwrap_err();
+            assert!(fault.contains("still had the same tip"), "{fault}");
+        }
+    }
+}
+
 #[test]
 fn a_pool_that_refuses_shares_is_left() {
     let (node, _pool, source) = odd_pool("refuses", |method| {

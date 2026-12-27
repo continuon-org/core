@@ -52,6 +52,27 @@ impl fmt::Display for Proven {
 impl Error for Doubtful {}
 impl Error for Proven {}
 
+/// What an audit found that is no fault of the pool, or not yet.
+pub fn warnings(report: &Report) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if !report.not_in_log.is_empty() {
+        warnings.push(format!(
+            "{} block(s) in the chain name this log but are not in it: {:?}. The pool \
+             hides them, or shows other people another log, or somebody else copied its tag.",
+            report.not_in_log.len(),
+            report.not_in_log
+        ));
+    }
+    if !report.too_new.is_empty() {
+        warnings.push(format!(
+            "Block(s) {:?} of this pool are not in its log. They are so new that its node may not have \
+             them yet. If they are still missing later, the pool hides them.",
+            report.too_new
+        ));
+    }
+    warnings
+}
+
 /// A copy of the pool's log, and what was known before it was made. A block can come while the copy
 /// is checked.
 pub struct Copied {

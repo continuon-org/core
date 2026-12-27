@@ -76,7 +76,7 @@ use crate::context::{
 use crate::error::CliError;
 use crate::evidence::{
     export_postsign_evidence, export_presign_evidence, has_presign_tampering,
-    is_postsign_tampering, needs_emergency_self_spend, refusal_note, PreSignEvidence, COMPROMISE_ADVISORY,
+    needs_emergency_self_spend, refusal_note, PreSignEvidence, COMPROMISE_ADVISORY,
     EMERGENCY_SELF_SPEND_ADVISORY,
 };
 use crate::report::{
@@ -1716,7 +1716,7 @@ fn run_check_signed(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOu
                     decision_name(d),
                     reasons.join(", ")
                 );
-                if sc.findings.iter().any(is_postsign_tampering) {
+                if sc.findings.iter().any(|f| f.is_tampering()) {
                     msg.push_str(&format!("TAMPERING ALERT: {COMPROMISE_ADVISORY}\n"));
                 }
                 if needs_emergency_self_spend(&sc.findings) {
@@ -1759,7 +1759,7 @@ fn run_check_signed(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOu
                 decision_name(d),
                 reasons.join(", ")
             );
-            if sc.findings.iter().any(is_postsign_tampering) {
+            if sc.findings.iter().any(|f| f.is_tampering()) {
                 msg.push_str(&format!("TAMPERING ALERT: {COMPROMISE_ADVISORY}\n"));
             }
             if needs_emergency_self_spend(&sc.findings) {

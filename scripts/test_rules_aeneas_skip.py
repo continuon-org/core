@@ -19,6 +19,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "rules-aeneas.yml"
 LAKEFILE = REPO_ROOT / "verification" / "rules-aeneas" / "lakefile.lean"
+CARGO = '[workspace]\nmembers = ["crates/core-types"]\npackage.edition = "2021"\n[profile.dev]\ndebug = 1\n'
 
 
 def step_script(step: str) -> str:
@@ -43,6 +44,7 @@ class Steps(unittest.TestCase):
             "RUNNER_TEMP": str(self.tmp),
         }
         self.git("init", "-q", "-b", "main")
+        self.commit("Cargo.toml", CARGO)
         self.commit("README.md", "base")
 
     def git(self, *args: str) -> None:
@@ -97,8 +99,8 @@ class Steps(unittest.TestCase):
         self.assertTrue(specs)
         for path in [f"{s}/XSpec.lean" for s in specs] + [
             "crates/core-types/src/emission.rs", "crates/core-types/.cargo/config.toml",
-            "crates/.cargo/config.toml", ".cargo/config.toml", "Cargo.toml", "Cargo.lock",
-            "rust-toolchain.toml", ".gitattributes", "crates/.gitattributes", "verification/rules-aeneas/check.sh",
+            "crates/.cargo/config.toml", ".cargo/config.toml", "rust-toolchain.toml",
+            ".gitattributes", "crates/.gitattributes", "verification/rules-aeneas/check.sh",
             "verification/rules-aeneas/RulesAeneas/Generated.lean",
             ".github/workflows/rules-aeneas.yml", "scripts/test_rules_aeneas_check.py",
             "scripts/release-toolchain.env", "scripts/repro_build.sh", "crates/Cargo.toml",
@@ -107,6 +109,25 @@ class Steps(unittest.TestCase):
                 self.commit(path, "changed")
                 self.assertTrue(self.proofs_run())
                 self.assertTrue(self.proofs_run("merge_group"))
+
+    def test_build_settings_run_the_proofs(self) -> None:
+        for old, new in [("2021", "2024"), ("debug = 1", "debug = true"), ("[profile", "[patch.x]\n[profile"),
+                         ("members", "exclude"), ("[workspace]", "[workspace")]:
+            with self.subTest(new=new):
+                self.commit("Cargo.toml", CARGO.replace(old, new))
+                self.assertTrue(self.proofs_run())
+                self.commit("Cargo.toml", CARGO)
+        self.git("rm", "-q", "Cargo.toml")
+        self.git("commit", "-q", "-m", "rm")
+        self.assertTrue(self.proofs_run())
+
+    def test_other_crates_do_not_run_the_proofs(self) -> None:
+        # A new crate or a new version of a dependency. Neither can reach core-types.
+        self.commit("Cargo.toml", CARGO.replace("core-types", 'core-types", "crates/new'))
+        self.assertFalse(self.proofs_run())
+        self.commit("Cargo.lock", "changed")
+        self.assertFalse(self.proofs_run())
+        self.assertFalse(self.proofs_run("merge_group"))
 
     def test_a_link_to_a_cargo_config_runs_the_proofs(self) -> None:
         # Cargo follows the link, so this is a config for core-types. Git sees no .cargo folder.
@@ -139,7 +160,7 @@ class Steps(unittest.TestCase):
         # GitHub checks out the pull request merged into main: only its own changes count, but all
         # of its commits do.
         self.git("checkout", "-q", "-b", "pr")
-        self.commit("Cargo.toml", "changed")
+        self.commit("crates/core-types/src/lib.rs", "changed")
         self.commit("docs/x.md", "changed")
         self.git("checkout", "-q", "main")
         self.commit("docs/y.md", "main moves")
@@ -150,12 +171,14 @@ class Steps(unittest.TestCase):
         self.git("checkout", "-q", "-b", "pr")
         self.commit("docs/x.md", "changed")
         self.git("checkout", "-q", "main")
-        self.commit("Cargo.toml", "main moves")
+        self.commit("crates/core-types/src/lib.rs", "main moves")
         self.git("merge", "-q", "--no-ff", "-m", "merge", "pr")
         self.assertFalse(self.proofs_run())
 
     def test_missing_parent_runs_the_proofs(self) -> None:
-        # HEAD has no parent here, as in a checkout that is too shallow.
+        # As in a checkout that is too shallow.
+        self.git("checkout", "-q", "--orphan", "new")
+        self.git("commit", "-q", "-m", "no parent")
         self.assertTrue(self.proofs_run())
 
 

@@ -8,7 +8,7 @@ use core_types::Hash32;
 use mining_pool::miner::{Job, Miner, Problem};
 use mining_pool::pool::PoolInfo;
 use mining_pool::share::{level_for, nonce, share_target, tail};
-use mining_pool::watch::{digest_on, Copied};
+use mining_pool::watch::{digest_on, warnings, Copied};
 use node::rules::sha3;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
@@ -170,7 +170,14 @@ impl Source {
         let late = miner.late;
         match miner.send_share(job, nonce) {
             Ok(_) => Ok(Sent::Accepted),
-            Err(e) if miner.late > late => late_share(miner).map(|()| Sent::Refused(e.to_string())),
+            Err(e) if miner.late > late => {
+                match miner.refused_as_late(job, nonce) {
+                    // Then nobody can say, and that is not the pool's fault.
+                    Ok(()) | Err(Problem::NodeAway(_)) => {}
+                    Err(problem) => return Err(problem),
+                }
+                late_share(miner).map(|()| Sent::Refused(e.to_string()))
+            }
             Err(e) => match Problem::from(e) {
                 Problem::Away(_) => Ok(Sent::Away),
                 wrong => Err(wrong),
@@ -308,23 +315,18 @@ pub fn check_pool(record: &Miner) -> Result<Vec<String>, String> {
     let node = record.node.ok_or("the audit needs a node")?;
     let check = || -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let copy = Copied::get(record.pool, node)?;
-        let unpaid = record.check_log(&copy.log)?;
+        let refused = record.check_log(&copy.log)?;
         let report = copy.audit()?;
         copy.faults(&report)?;
         copy.remember(&report)?;
-        let mut warnings = Vec::new();
-        for block in &unpaid {
-            if record.in_chain(block)? {
-                let id = node_rpc::hex::encode(block);
-                warnings.push(format!(
-                    "the pool refused a share as out of date, but its block {id} is in the chain"
-                ));
-            }
+        let mut warnings = warnings(&report);
+        let (doubtful, complaint) = record.judge(&refused)?;
+        if let Some(complaint) = complaint {
+            return Err(complaint.into());
         }
-        if !report.not_in_log.is_empty() {
+        if doubtful > 0 {
             warnings.push(format!(
-                "blocks in the chain name the pool's log but are not in it: {:?}",
-                report.not_in_log
+                "{doubtful} of the refused shares did not look late from here. So few can be an accident"
             ));
         }
         Ok(warnings)

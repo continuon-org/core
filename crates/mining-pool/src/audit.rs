@@ -60,6 +60,10 @@ pub fn copy_log(pool: SocketAddr, most: usize, within: Duration) -> Result<Strin
 /// The only fault that somebody can cause who holds back the end of a log.
 pub const MISSING: &str = "it is missing in the log";
 
+/// So many blocks must follow one before it has to be in the log. A new block takes a moment to the pool's
+/// node, and if there are two at the same height, that node can have the other one until the next.
+pub const SETTLED: u64 = 2;
+
 /// What an audit found. The pool kept its promises if `faults` is empty.
 #[derive(Debug, Default)]
 pub struct Report {
@@ -78,6 +82,8 @@ pub struct Report {
     /// it shows other people another log with the same start, or somebody copied its tag. The miners
     /// who found them know, from their jobs.
     pub not_in_log: Vec<u64>,
+    /// Heights of blocks for jobs of this log that are not in it, but may only be too new.
+    pub too_new: Vec<u64>,
     /// Payee, and credit or negative advance, without the zeros.
     pub balances: Vec<(Hash32, i64)>,
     pub faults: Vec<String>,
@@ -298,8 +304,12 @@ pub fn audit(
                 continue;
             }
             if ledger.job_of(&pow_context(&sha3, &block.header)).is_some() {
-                let fault = format!("block {height}: {MISSING}");
-                report.faults.push(fault);
+                if height.saturating_add(SETTLED) > report.chain_height {
+                    report.too_new.push(height);
+                } else {
+                    let fault = format!("block {height}: {MISSING}");
+                    report.faults.push(fault);
+                }
             } else if block.log.as_ref() == ledger.id() {
                 report.not_in_log.push(height);
             }
