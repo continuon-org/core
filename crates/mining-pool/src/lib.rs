@@ -7,6 +7,7 @@
 //! | [`ledger`] | The public log of all work, checked entry by entry |
 //! | [`journal`] | The log's file |
 //! | [`job`] | The block to mine: built by the pool, checked by the miner |
+//! | `unsent` | Found blocks on the disk, until the node has answered for them |
 //! | [`pool`] | The pool itself, between its miners and its node |
 //! | [`miner`] | A small miner for the test network |
 //! | [`sign`] | The pool's key and name, for miners on other computers |
@@ -31,4 +32,5 @@ pub mod proxy;
 pub mod remote;
 pub mod share;
 pub mod sign;
+mod unsent;
 pub mod wire;
