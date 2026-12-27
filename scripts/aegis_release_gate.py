@@ -183,8 +183,11 @@ def mobsf(scan: dict, sha256: str, libraries: set[str], classes: set[str]) -> di
         out[f"domain {d}"] = "an internet address in the app"
     for u in scan["firebase_urls"]:
         out[f"firebase {u}"] = "a cloud database"
-    for x in scan.get("secrets") or []:
-        out[f"secret {x}"] = "looks like a password or key in the app"
+    # "GitHub token: ghp_..." is of a known kind, and a text resource is listed as "name" : "value". An entry without a
+    # name only looks random: MobSF finds those in the names that the compiler glues together, others after each change.
+    for x in scan["secrets"]:
+        if ": " in x:
+            out[f"secret {x}"] = "looks like a password or key in the app"
     for x in scan.get("browsable_activities") or {}:
         out[f"browsable {x}"] = "a web page can open this screen"
     if scan["exported_count"] != {k: 0 for k in ("exported_activities", "exported_services", "exported_receivers", "exported_providers")}:

@@ -300,7 +300,7 @@ class Scanners(unittest.TestCase):
                 "network_security": {"network_findings": []}, "code_analysis": {"findings": {}, "summary": {"high": 0, "info": 1}}, "android_api": {"api_tcp": {"files": {"org/continuon/aegis/A.java": "5"}, "metadata": {}}},
                 "logs": [{"status": "Decompiling APK to Java with JADX", "exception": None}], "java_files": ["kotlin.K", "org.continuon.aegis.A"],
                 "binary_analysis": [{"name": f"lib/{a}/l.so", "nx": {"severity": "info", "description": "d"}} for a in "xy"],
-                "trackers": {"trackers": []}, "domains": {}, "firebase_urls": [],
+                "trackers": {"trackers": []}, "domains": {}, "firebase_urls": [], "secrets": [],
                 "exported_count": {"exported_activities": 0, "exported_services": 0, "exported_receivers": 0, "exported_providers": 0}}
 
     def test_mobsf(self):
@@ -343,7 +343,12 @@ class Scanners(unittest.TestCase):
             s = self.scan()
             change(s)
             self.assertEqual(len(gate.mobsf(s, "aa", libs)), 1)
-        for change in ({"secrets": ["x"]}, {"browsable_activities": {"X": {}}}):
+        # Two that MobSF 4.7.1 only guessed from the native library: a table of digits, and names glued together.
+        guesses = ["00010203040506070809101112131415161718192021", "IsAssignableFrom0123456789abcdef"]
+        self.assertEqual(gate.mobsf(self.scan() | {"secrets": guesses}, "aa", libs), {})
+        for secret in ("GitHub token: ghp_x", '"api_password" : "hunter2"'):  # MobSF's two ways to name one
+            self.assertEqual(list(gate.mobsf(self.scan() | {"secrets": [secret, *guesses]}, "aa", libs)), [f"secret {secret}"])
+        for change in ({"browsable_activities": {"X": {}}},):
             self.assertEqual(len(gate.mobsf(self.scan() | change, "aa", libs)), 1)
         # A severity that this does not know counts.
         for severity, count in (("critical", 1), ("medium", 1), ("info", 0), ("secure", 0)):
