@@ -711,7 +711,10 @@ def review(family: str, out_dir: str, requested_model: str, effort: str, handle:
 if __name__ == "__main__":
     cmd, *args = sys.argv[1:] or [""]
     if cmd == "disclosures" and len(args) == 3:
-        why = check_disclosures(Path(args[1]).read_text() + "\n" + Path(args[2]).read_text(), args[0])
+        # The workflow joins commit messages with one line feed, and a disclosure also takes in the lines
+        # below it. A blank line before each line that starts with a letter keeps the next subject out.
+        commits = re.sub(r"(?m)^(?=[^\W\d_])", "\n", Path(args[2]).read_text())
+        why = check_disclosures(Path(args[1]).read_text() + "\n\n" + commits, args[0])
         if why:
             # A distinct status for "this pass cannot count", apart from a crash or
             # usage error. The workflow fails on both.
