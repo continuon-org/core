@@ -15,6 +15,9 @@ pub struct Journal {
     /// The next sync fails, as on a damaged disk.
     #[cfg(test)]
     pub fail_once: bool,
+    /// The disk has no room for another line.
+    #[cfg(test)]
+    pub full: bool,
 }
 
 fn damaged(line: usize, reason: impl std::fmt::Display) -> io::Error {
@@ -63,6 +66,8 @@ impl Journal {
             syncs: 0,
             #[cfg(test)]
             fail_once: false,
+            #[cfg(test)]
+            full: false,
         })
     }
 
@@ -77,6 +82,10 @@ impl Journal {
         let mut line = serde_json::to_vec(entry)?;
         line.push(b'\n');
         self.unsynced = true;
+        #[cfg(test)]
+        if self.full {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         self.file.write_all(&line)?;
         self.length += line.len() as u64;
         Ok(())
