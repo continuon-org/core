@@ -82,8 +82,8 @@ def with_mistake(source: str, flag: str) -> str:
     """The model with one mistake planted and without its proof."""
     source = re.sub(r"(?m)^assumption \[no_mistake\].*\n", "", source).replace(PROOF, "")
     source, count = re.subn(rf"(?m)^({re.escape(RUN)}.*\b{flag} := )false\b", r"\1true", source)
-    if count != 1:
-        raise ValueError(f"{flag} := false is not in exactly one line that starts with {RUN!r}")
+    if not count or count != source.count(RUN):
+        raise ValueError(f"{flag} := false is not in every line that starts with {RUN!r}")
     return source
 
 
@@ -93,8 +93,6 @@ def jobs(name: str, source: str, entry: dict) -> list[tuple[str, str, str | None
     if not proofs + runs or proofs != source.count(PROOF.strip()) or runs != source.count(RUN.split()[0]):
         raise ValueError(f"{name}: write {PROOF.strip()!r} alone on a line, or a line that starts with {RUN!r}, "
                          "and name neither anywhere else")
-    if runs > 1:
-        raise ValueError(f"{name}: one {RUN!r} line for each file, or a mistake would be planted in only one of them")
     mistakes, claims = entry["mistakes"], entry["claims"]
     missing = set(claims) - set(re.findall(r"(?m)^safety \[(\w+)\]", source))
     if missing or not claims:
@@ -110,12 +108,13 @@ def problem(source: str, clause: str | None, code: int, output: str) -> str | No
     """Why this is not the result that we expect, or None."""
     if clause is not None:
         # Lake also fails for a typing mistake. The named clause must be what fails.
-        broken = re.search(r"Violation: safety_failure \(violates: (.*?)\)", output)
-        return None if code and broken and clause in broken[1].split(", ") else f"{clause} should fail"
+        # With several searches, one that finds the mistake is enough.
+        broken = re.findall(r"Violation: safety_failure \(violates: (.*?)\)", output)
+        return None if code and any(clause in found.split(", ") for found in broken) else f"{clause} should fail"
     if code or "error:" in output or "sorry" in output:
         return "failed"
-    if RUN in source and not re.search(r"No violation \(explored [1-9]", output):
-        return "the search of all cases did not finish"
+    if len(re.findall(r"No violation \(explored [1-9]", output)) != source.count(RUN):
+        return "a search of all cases did not finish"
     if PROOF in source:
         for name in re.findall(r"(?m)^safety \[(\w+)\]", source):
             if not re.search(rf"(?m)^\s+{name} \.\.\. ✅", output):

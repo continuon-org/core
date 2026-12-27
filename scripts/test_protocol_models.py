@@ -66,10 +66,16 @@ class Models(unittest.TestCase):
             with self.subTest(new), self.assertRaises(ValueError):
                 check.jobs("M", MODEL.replace(old, new), ENTRY)
 
-    def test_a_second_search_in_one_file_is_refused(self) -> None:
+    def test_a_mistake_is_planted_in_every_search(self) -> None:
         line = next(line for line in MODEL.splitlines(True) if line.startswith("#model_check"))
+        two = MODEL.replace(line, line + line)
+        self.assertEqual(check.with_mistake(two, "bad").count("bad := true"), 2)
         with self.assertRaises(ValueError):
-            check.jobs("M", MODEL.replace(line, line + "#model_check interpreted { n := Fin 3 } {}\n"), ENTRY)
+            check.jobs("M", MODEL.replace(line, line + line.replace("bad := false, ", "")), ENTRY)
+        self.assertIsNotNone(check.problem(two, None, 0, RESULT))
+        self.assertIsNone(check.problem(two, None, 0, RESULT + "\nNo violation (explored 7 states)"))
+        found = "No violation (explored 5 states)\nViolation: safety_failure (violates: kept)"
+        self.assertIsNone(check.problem(two, "kept", 1, found))
 
     def test_a_claim_cannot_disappear(self) -> None:
         for claims in (["kept", "gone"], []):

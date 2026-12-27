@@ -235,7 +235,7 @@ A node replaces an outbound peer that sets `FULL_HISTORY` and answers `notfound`
 
 The deadline alone is too weak: a peer that holds 16 blocks may take 1,054 s `[computed]`, and the window cannot move past the lowest missing block. So when G7, and not merely G6, prevents the next request, the node:
 
-1. asks another peer for the lowest missing block at once, even if this exceeds G6 by one. `notfound` counts as an answer: the node asks elsewhere, and steps 2 and 3 do not apply;
+1. asks another peer for the lowest missing block at once, even if this exceeds G6 by one. It takes an outbound peer before an inbound one, then the peer that owes the fewest blocks, then the one that has been connected longest. Otherwise silent peers that come back could be asked each time before an honest one, and the sync might never end. `notfound` counts as an answer: the node asks elsewhere, and steps 2 and 3 do not apply;
 2. gives the peer that held it only one block at a time, until it has delivered everything it owes;
 3. disconnects that peer if it delivers no requested block within the stall time.
 

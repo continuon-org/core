@@ -36,6 +36,7 @@ immutable individual silentTime : Nat   -- after it, a silent inbound peer may g
 immutable individual noStall : Bool     -- planted: no stall rule
 immutable individual silentStay : Bool  -- planted: silent inbound peers keep their places
 immutable individual noSecond : Bool    -- planted: no second peer is asked for the first missing block
+immutable individual anySecond : Bool   -- planted: any idle outbound peer may be the second
 
 function conn : peer → Bool
 function outb : peer → Bool
@@ -47,7 +48,7 @@ individual armed : Bool
 individual target : peer
 individual left : Nat
 individual waited : Nat
-individual peers : List peer            -- those connected
+individual peers : List peer            -- those connected, the longest first
 
 #gen_state
 
@@ -110,7 +111,8 @@ action ask_second (p : peer) {
   require ¬ noSecond
   require armed ∧ blocked ∧ oneHolder
   require conn p ∧ asked p = 0
-  -- Outbound first.
+  -- Outbound first, and the one that has been connected longest.
+  require anySecond ∨ peers.find? (fun q => asked q == 0 && outb q == outb p) = some p
   require outb p ∨ peers.all (fun q => !(outb q) || asked q != 0)
   asked p := first + 1
   since p := 0
@@ -185,6 +187,8 @@ action tick {
 safety [never_stuck] waited ≤ bound
 
 #gen_spec
--- 10 ticks is the least that holds: with 9, the correct rules fail too.
-#model_check interpreted { peer := Fin 3 } { honest := 0, total := 2, window := 3, chain := 5, stallTime := 2, bound := 10, maxOut := 1, silentTime := 3, noStall := false, silentStay := false, noSecond := false }
+-- At most one silent peer is outbound. 8 ticks is the least that holds.
+#model_check interpreted { peer := Fin 3 } { honest := 0, total := 2, window := 3, chain := 5, stallTime := 2, bound := 8, maxOut := 1, silentTime := 3, noStall := false, silentStay := false, noSecond := false, anySecond := false }
+-- Both may be. 5 ticks is the least that holds. `silentStay` cannot show here: two peers never fill three places.
+#model_check interpreted { peer := Fin 3 } { honest := 0, total := 3, window := 3, chain := 5, stallTime := 2, bound := 5, maxOut := 2, silentTime := 3, noStall := false, silentStay := false, noSecond := false, anySecond := false }
 end SyncRun
