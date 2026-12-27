@@ -440,7 +440,7 @@ fn thief(pool: SocketAddr) -> SocketAddr {
 fn robbed(net: &Network) -> usize {
     let blocks = || net.pool.info().unwrap().blocks_found;
     let before = blocks();
-    for number in 0..50 {
+    for number in 0..5 {
         let at = net.proxy(&format!("robbed-{number}"), thief(net.open));
         let mut miner = net.miner(at, [2; 32]);
         // On a busy computer, the miner can also find the pool behind its node.

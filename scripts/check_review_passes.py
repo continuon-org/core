@@ -52,6 +52,10 @@ G1_GLOBS = [
     "verification/rules-aeneas/lakefile.*", "verification/rules-aeneas/lake-manifest.json",
     "verification/rules-aeneas/lean-toolchain", "verification/rules-aeneas/check.sh",
     "verification/rules-aeneas/install.sh",
+    # The proof that the Aegis spending limits follow their rules.
+    "verification/aegis-aeneas/*Spec.lean", "verification/aegis-aeneas/Axioms.lean",
+    "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
+    "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
     # What decides if the signature check is proved. It is not in a CI job yet.
     "verification/slh-verify-aeneas/Axioms.lean",
     # The rule proofs are about the programs that these two build. A change here could build other rules, and the

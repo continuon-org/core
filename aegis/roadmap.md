@@ -58,6 +58,7 @@ Aegis v1 is the phone verifier in Relay mode with QR signers and with Trezor dev
 | --- | --- | --- |
 | 3 | Compare (PSBT-exporting desktop wallets) and Gate (Trezor Suite, a Ledger route), labelled advisory | Answer [open questions](phone-verifier.md#13-open-questions) 1 and 2 on current Suite and Live releases |
 | 4 | iOS app, same acceptance set as phase 2 | After phase 2 passes |
+| 5, started beside v1 | Prove that the shipped Rust core follows the Lean rules, one part at a time | First part: the wallet-wide spending limits, the total of earlier approvals and the timed hold ([what is proved](../verification/aegis-aeneas/README.md)). Next: the comparison of payee names and addresses. v1 does not wait for it |
 | 5 | `PaymentGuaranteesSpec.lean` and the AArch64 kernel proof for P2WPKH and P2TR over the §5.2 policy table (#268) | Builds on the proof track (#219, #223, #225; [verification.md](verification.md) §3) and #252; includes type-checking `PaymentGuaranteesSpec.lean` in CI on Lean 4.36.0; measures the Lean x86-model route of verification.md §3 step 3 beside ProofLib, as an intermediate result that does not cover the AArch64 code |
 | 5 | Try DeepMind's ARM64 proof tools on a small part of the kernel, beside the route measured on #268 (#746) | Prove one function that calls two others by both routes, within two agent-days; not before v1 ships |
 | 5 | A Lean model of the signed-transaction checks (§5.4) | After v1; v1 tests them in Rust only (#258). Approval state already has a Lean model with proofs (#356) |

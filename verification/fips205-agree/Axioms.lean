@@ -26,6 +26,10 @@ def claims : List Claim := [
     [ours `Fips205.slh_verify, ours `Fips205.shake_128s, (`Spec.slhVerify, `Spec.SlhDsa),
       (`Spec.shake_128s, `Spec.SlhDsa), (`Spec.shake256, `Spec.Shake256)]⟩]
 
+/-- The modules that may declare anything, besides Lean's own. A new one must be added here and in check.sh. -/
+def checked : List Name := [`SlhVerifyAeneas.Fips205, `Spec.Sha256, `Spec.Sha512, `Spec.Shake256, `Spec.SlhDsa,
+  `Fips205Agree.Statements, `Fips205Agree.Basic, `Fips205Agree.Proofs]
+
 abbrev EnvM := StateM Environment
 
 instance : MonadEnv EnvM where
@@ -57,5 +61,8 @@ def main : IO UInt32 := do
   let env ← importModules #[{ module := `Fips205Agree }] {} 0
   let mut errors : List String := []
   for c in claims do errors := errors ++ (← checkClaim env c)
+  for (mod, data) in env.header.moduleNames.zip env.header.moduleData do
+    unless [`Init, `Std, `Lean].contains mod.getRoot || checked.contains mod || data.constants.isEmpty do
+      errors := s!"{mod} may not declare anything" :: errors
   for e in errors do IO.eprintln s!"error: {e}"
   return if errors.isEmpty then 0 else 1
