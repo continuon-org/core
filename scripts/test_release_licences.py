@@ -39,10 +39,16 @@ class Licences(unittest.TestCase):
 
     def test_the_text(self) -> None:
         text = r.licences([self.package("lib", "LICENSE-MIT", "COPYING", "README.md"), self.package("app", own=True)], self.root)
-        for part in "our LICENSE-MIT", "our LICENSE-APACHE", "lib 1.0.0: MIT", "LICENSE-MIT of lib", "COPYING of lib":
+        for part in "our LICENSE-MIT", "our LICENSE-APACHE", "lib 1.0.0: MIT", "Rich Felker", "LICENSE-MIT of lib", "COPYING of lib":
             self.assertIn(part, text)
         self.assertNotIn("README", text)
         self.assertNotIn(str(self.root), text)
+
+    def test_another_c_library_stops_it(self) -> None:
+        r.check_musl(b"GCC: (GNU) 9.4.0\0\x011.2.5\0y")
+        for library in b"", b"1.2.6\0", b"1.2.5\0\x011.2.6\0", b"11.2.5\0", b"1.2.5":
+            with self.subTest(library=library), self.assertRaisesRegex(SystemExit, "not 1.2.5"):
+                r.check_musl(library)
 
     def test_a_library_without_a_licence_file_stops_it(self) -> None:
         with self.assertRaisesRegex(SystemExit, "bare 1.0.0 comes without a licence file"):
