@@ -40,7 +40,8 @@ class SettingsFileTests(unittest.TestCase):
     def test_settings_files_are_refused(self) -> None:
         for path in ("rust-toolchain", "rust-toolchain.toml", "crates/node/rust-toolchain.toml", ".cargo/config.toml",
                      ".cargo/config", "crates/.cargo/config.toml", ".Cargo/config.toml", ".cargo", "unittest.py",
-                     "unittest/__init__.py", "tools/a/unittest.py", "a\nb/.cargo/config"):
+                     "unittest/__init__.py", "tools/a/unittest.py", "a\nb/.cargo/config",
+                     "deny.exceptions.toml", ".deny.exceptions.toml", ".config/deny.exceptions.toml"):
             with self.subTest(path):
                 self.assertFalse(self.passes(path))
 
@@ -50,7 +51,9 @@ class SettingsFileTests(unittest.TestCase):
 
     def test_the_refusal_comes_before_any_code_of_the_pull_request(self) -> None:
         steps = job("docs-and-manifests")
-        self.assertLess(steps.index(STEP), steps.index("working-directory: pr"))
+        for step in (STEP, "python3 -I base/scripts/repo_lint.py --files pr",
+                     "python3 -I base/scripts/check_dependency_zones.py --root pr\n"):
+            self.assertLess(steps.index(step), steps.index("working-directory: pr"))
 
 
 class WorkflowTests(unittest.TestCase):
