@@ -128,12 +128,29 @@ This builds an unsigned release APK that anyone can rebuild byte for byte: `app/
 
 What keeps the bytes the same:
 
-* **Pinned tools.** [release-toolchain.env](release-toolchain.env) names the exact Rust and NDK versions, which the script installs if they are missing. Gradle is pinned by hash in [gradle.sh](gradle.sh), and every Maven artifact in `gradle/verification-metadata.xml`. The script accepts any JDK 17 and any revision of platform 35, because Google serves only the newest revision; it prints both. Use a Temurin JDK, which brings its own zlib. Zulu and some Linux distributions' JDKs compress with the system's zlib. Ubuntu 24.04's gives the same bytes, but Fedora's (zlib-ng) does not, so the check below would fail.
+* **Pinned tools.** [release-toolchain.env](release-toolchain.env) names the exact Rust and NDK versions, which the script installs if they are missing, and the hash of all their files, which it checks ([tree-hash.sh](tree-hash.sh)). Gradle is pinned by hash in [gradle.sh](gradle.sh), and every Maven artifact in `gradle/verification-metadata.xml`. The script accepts any JDK 17 and any revision of platform 35, because Google serves only the newest revision and a JDK is replaced every three months; it prints both. Neither has a hash here. Use a Temurin JDK, which brings its own zlib. Zulu and some Linux distributions' JDKs compress with the system's zlib. Ubuntu 24.04's gives the same bytes, but Fedora's (zlib-ng) does not, so the check below would fail.
 * **No machine paths.** Rust panic messages carry source paths, so the checkout, cargo's home and an installed `rust-src` map to fixed names.
-* **A clean start.** The script removes earlier output, uses no Gradle build cache and drops environment settings that would change the APK, such as `RUSTFLAGS`, `GRADLE_OPTS` and `LIBRARY_PATH`. It gives `rustup`, cargo and Gradle new homes under `target/`, so it reads none of your settings and downloads everything again each time. This matters: these tools check a file when they download it, not when they use the unpacked copy again, so an altered library in your own cargo home would go into the APK without a message. `build.sh release` stops if the checkout or a folder above it has a `.cargo/config.toml`, because cargo would read it, or if there is an `aegis/android/local.properties`, which can name another Android SDK. The Android SDK and NDK are the ones in `ANDROID_HOME`; the script checks only their versions.
+* **A clean start.** The script removes earlier output, uses no Gradle build cache and drops environment settings that would change the APK, such as `RUSTFLAGS`, `GRADLE_OPTS` and `LIBRARY_PATH`. It gives `rustup`, cargo and Gradle new homes under `target/`, so it reads none of your settings and downloads everything again each time. This matters: these tools check a file when they download it, not when they use the unpacked copy again, so an altered library in your own cargo home would go into the APK without a message. `build.sh release` stops if the checkout or a folder above it has a `.cargo/config.toml`, because cargo would read it, or if there is an `aegis/android/local.properties`, which can name another Android SDK. The SDK is the one in `ANDROID_HOME`; apart from the NDK, the script does not check its files.
 * **Nothing extra in the APK.** No git revision, and no dependency list encrypted to Google.
 
 The [release workflow](../../.github/workflows/aegis-android-release.yml) builds the APK twice, on two OS images with different paths, home directories, time zones, locales and umasks, and fails if one byte differs.
+
+### What is in the APK
+
+Each run also writes `aegis-sbom.json`, a bill of materials in the CycloneDX format ([aegis_sbom.py](../../scripts/aegis_sbom.py)). It names every crate and Maven library that can put code into the APK (`"scope": "required"`) and every build tool (`"excluded"`), with version and hash, and the SHA-256 of the unsigned APK. The hashes come from the files that pin them, and the safety gate refuses the file if it lists other parts than the flaw scan looked at. It has no date, so your own build gives the same file:
+
+```bash
+python3 scripts/aegis_sbom.py aegis/android/app/build/outputs/apk/release/app-release-unsigned.apk aegis/android/app/build/shipped-components.txt aegis-sbom.json
+```
+
+On `main` the workflow records on GitHub which commit made the unsigned APK and this list. That record is made in a job of its own, which runs no code from the repository, so no build step can forge it. GitHub describes this set-up as [SLSA Build Level 3](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating). To check a file (the same works for `aegis-sbom.json`):
+
+```bash
+gh attestation verify app-release-unsigned.apk --repo continuon-org/core \
+  --signer-workflow continuon-org/core/.github/workflows/aegis-android-release.yml --source-ref refs/heads/main
+```
+
+It shows where the file was built, not that the source is right, and it trusts GitHub. A rebuild of your own does not. A signed APK has another hash: `verify_aegis_apk.py` links it to the unsigned one.
 
 ### Check a published APK
 
@@ -181,14 +198,14 @@ The [release gate](../../.github/workflows/aegis-release-gate.yml) answers one q
 | Build | the two builds differ, or the signed copy is anything but that build plus a signature ([make-candidate.sh](make-candidate.sh)) |
 | Reach | permissions, entry points, Android classes or native functions differ in any line from the reviewed [apk-surface.txt](apk-surface.txt) ([aegis_apk_surface.py](../../scripts/aegis_apk_surface.py)). Contacts, SMS, microphone, location, accessibility, web views and code loading are refused even if someone adds them to the list. The list also says what each package uses by itself, so the app cannot use the web or reflection classes that the Kotlin library names |
 | Network | the app sends one packet before the owner sets a server, or one packet anywhere else afterwards, or looks up any name ([network-test](network-test/drive.py), on an emulator). It also fails if the app's window does not hide what other apps draw over it. The run ends by pointing the app at another address, another port and another name, to show that each would have been noticed |
-| Known flaws | OSV-Scanner knows a flaw in a library inside the app, or malware in a build tool. Flaws in build tools are listed, not failed |
+| Known flaws | OSV-Scanner knows a flaw in a library inside the app, or malware in a build tool. Flaws in build tools are listed, not failed. It also fails if the bill of materials lists other parts of the app than were scanned |
 | MobSF, CodeQL | either has a finding that is not in the table below. MobSF runs in a container without a network |
 
 [accepted-findings.json](accepted-findings.json) names each finding that was looked at and accepted in review, with the reason. A known flaw is accepted only until a date. For CodeQL the entry holds the line of code, and which one it is if the file has that line more than once, so it covers no other place in that file. A scanner that stopped half-way fails: each must show that it read the app and had its data. For MobSF that includes one decompiled file for each of the app's own top-level classes (a nested class is in its outer class's file).
 
-The run's `aegis-test-build` artifact holds `aegis-test.apk`, the unsigned build it was made from (which Android will not install), `report.md` and `report.json`, which name the test APK's SHA-256. The report says "Ready to install for testing" only if every check passed on that file and [security-review.json](security-review.json) records a finished security review of that same build, with no serious finding open, and the run was on `main`. After an app change the unsigned SHA-256 differs, so the report says "Do not install yet" until someone reviews the change and updates that file.
+The run's `aegis-test-build` artifact holds `aegis-test.apk`, the unsigned build it was made from (which Android will not install), `aegis-sbom.json`, `report.md` and `report.json`, which name the test APK's SHA-256. The report says "Ready to install for testing" only if every check passed on that file and [security-review.json](security-review.json) records a finished security review of that same build, with no serious finding open, and the run was on `main`. After an app change the unsigned SHA-256 differs, so the report says "Do not install yet" until someone reviews the change and updates that file.
 
-A run on `main` whose checks all pass also records on GitHub which commit made both APKs and the report. That shows where a file comes from, not that it is ready to install: read the report too. To check a download: `sha256sum aegis-test.apk`, and that `main` made it:
+A run on `main` whose checks all pass also records on GitHub which commit made the test APK and the report. That shows where a file comes from, not that it is ready to install: read the report too. To check a download: `sha256sum aegis-test.apk`, and that `main` made it:
 
 ```bash
 gh attestation verify aegis-test.apk --repo continuon-org/core \
@@ -196,6 +213,13 @@ gh attestation verify aegis-test.apk --repo continuon-org/core \
 ```
 
 The command refuses an APK built before 26 December 2026, because GitHub recorded it under the old name, `post-quantum-reserve/core`. Use a newer build.
+
+The report also says what a **public release** still needs. This never changes its answer about the test copy:
+
+* a decision, under `build_tools` in accepted-findings.json, about each known flaw in a build tool: fixed, out of reach, or accepted until a date. The key is the flaw's id and `group:name:version`, so a new version needs a new decision;
+* a run of the signed APK on a real phone, a rebuild by someone outside the project, and VirusTotal's report once the APK is public. These are recorded by hand in [release-evidence.json](release-evidence.json), tied to the APK's SHA-256. A test build never goes to VirusTotal.
+
+It says "test networks only" unless security-review.json has `"cleared_for_real_funds": true` for that same build.
 
 If the reach check fails, read each line it prints. If the change is wanted, take the lines over (`python3 scripts/aegis_apk_surface.py APK --bless` with your own release build) and say why in the pull request.
 

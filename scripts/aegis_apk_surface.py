@@ -109,7 +109,13 @@ def manifest_lines(dump: str) -> list[str]:
             out.append("/".join(name for _, name in path))
         elif (m := re.fullmatch(r"A: (?:http://schemas\.android\.com/apk/res/android:)?([A-Za-z0-9_.:]+)"
                                 r"(?:\(0x[0-9a-f]+\))?=(.*)", text)) and out:
-            value = re.sub(r' \(Raw: ".*"\)$', "", m[2])
+            # A text can hold ` (Raw: "` itself, so cut only what repeats the text before it.
+            if same := re.fullmatch(r'(".*") \(Raw: \1\)', m[2]):
+                value = same[1]
+            elif m[2].count(' (Raw: "') < 2:
+                value = re.sub(r' \(Raw: ".*"\)$', "", m[2])
+            else:
+                raise Bad(f"unclear line from aapt2: {raw!r}")
             out[-1] += f" {m[1]}={value}"
         else:
             raise Bad(f"unexpected line from aapt2: {raw!r}")
@@ -233,12 +239,14 @@ def native_imports(readelf: str) -> list[str]:
     """Imported functions and libraries from `readelf -W --dyn-syms -d`."""
     out = set()
     for line in readelf.splitlines():
-        if m := re.search(r"\bUND\s+([^\s@]+)(@\S+)?(\s+\(\d+\))?\s*$", line):
+        if m := re.search(r"\bUND\s+([^\s@]+)(@\S+)?(\s+\(\d+\))?(\s+\[[^\]]*\])?\s*$", line):
             out.add(m[1])
         elif m := re.search(r"\(NEEDED\).*\[(.+)\]", line):
             out.add("library:" + m[1])
-        elif "(RPATH)" in line or "(RUNPATH)" in line:
-            raise Bad("the native library sets a library search path")
+        elif re.search(r"\bUND\s+\S", line):
+            raise Bad(f"unexpected line from readelf: {line!r}")
+        elif re.search(r"\((RPATH|RUNPATH|FILTER|AUXILIARY|AUDIT|DEPAUDIT)\)", line):
+            raise Bad("the native library sets a library search path, or loads a library in an unusual way")
     if not any(x.startswith("library:") for x in out):
         raise Bad("readelf printed no libraries")
     return sorted(out)

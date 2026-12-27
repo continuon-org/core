@@ -7,8 +7,8 @@ name: Aegis release gate
 # or looks at another file fails the report.
 #
 # Every job that runs code from a pull request has a read-only token and no
-# secret. Only `attest` can write, and it runs on main alone, after the
-# report, and runs no code from the repository.
+# secret. Only the two `attest` jobs, here and in the build workflow, can
+# write. They run on main alone, and run no code from the repository.
 
 on:
   pull_request:
@@ -23,6 +23,7 @@ on:
       - 'rust-toolchain.toml'
       - 'scripts/aegis_apk_surface.py'
       - 'scripts/aegis_release_gate.py'
+      - 'scripts/aegis_sbom.py'
       - 'scripts/check_gradle_licences.py'
       - 'scripts/verify_aegis_apk.py'
       - 'deny.toml'
@@ -50,6 +51,11 @@ jobs:
     name: Build
     needs: inputs
     if: needs.inputs.outputs.run == 'true'
+    # The most that a job in there may ask for. Only its `attest` job does.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/aegis-android-release.yml
 
   candidate:
@@ -185,7 +191,7 @@ jobs:
             -L Cargo.lock -L aegis/android/gradle/verification-metadata.xml > osv.json || status=$?
           [ "$status" -le 1 ] || { echo "::error::OSV-Scanner stopped with $status."; exit 1; }
           aegis/android/shipped-crates.sh > crates.txt
-          python3 -I "$PWD/scripts/aegis_release_gate.py" osv osv.json "$RUNNER_TEMP/osv" crates.txt shipped/shipped-components.txt results/osv.json
+          python3 -I "$PWD/scripts/aegis_release_gate.py" osv osv.json "$RUNNER_TEMP/osv" crates.txt shipped/shipped-components.txt shipped/aegis-sbom.json results/osv.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
@@ -271,6 +277,8 @@ jobs:
     if: ${{ !cancelled() && needs.inputs.outputs.run != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -288,16 +296,25 @@ jobs:
         with:
           name: aegis-release-unsigned-apk
           path: out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: aegis-release-shipped
+          path: shipped
       - name: Write the report
         env:
           UNSIGNED: ${{ needs.build.outputs.sha256 }}
+          JOBS: ${{ toJSON(needs) }}
         run: |
+          echo "$JOBS" > jobs.json
           echo "$UNSIGNED  out/app-release-unsigned.apk" | sha256sum -c
+          grep -q "$UNSIGNED" shipped/aegis-sbom.json
+          cp shipped/aegis-sbom.json out/
           status=0
-          python3 -I "$PWD/scripts/aegis_release_gate.py" report results out/aegis-test.apk "$UNSIGNED" "$GITHUB_SHA" "$GITHUB_REF" out || status=$?
+          python3 -I "$PWD/scripts/aegis_release_gate.py" report results jobs.json out/aegis-test.apk "$UNSIGNED" "$GITHUB_SHA" "$GITHUB_REF" out || status=$?
           cat out/report.md >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
       - name: Upload the APK with its report
+        id: upload
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -319,11 +336,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: aegis-test-build
+          # By number: a repeated run has one of this name for each attempt.
+          artifact-ids: ${{ needs.report.outputs.artifact }}
           path: out
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
+          # The build workflow already did so for the unsigned APK and the bill of materials.
           subject-path: |
             out/aegis-test.apk
-            out/app-release-unsigned.apk
             out/report.json

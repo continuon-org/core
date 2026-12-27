@@ -1,11 +1,12 @@
 {
-  "_note": "Scanner findings that were looked at and accepted in review, with the reason. Read by scripts/aegis_release_gate.py; any other finding fails the Aegis release gate. An osv entry needs an until date, after which the gate fails until someone looks again.",
+  "_note": "Scanner findings that were looked at and accepted in review, with the reason. Read by scripts/aegis_release_gate.py; any other finding fails the Aegis release gate. An osv entry needs an until date, after which the gate fails until someone looks again. The build_tools entries are decisions about flaws in tools that are not in the app: they are needed for a public release, not for a test build.",
   "osv": {
-    "RUSTSEC-2026-0387 crypto-bigint": {
+    "RUSTSEC-2026-0387 crypto-bigint@0.5.5": {
       "reason": "A timing leak that matters only when computing with secret numbers. Aegis holds no private key: it computes only with public keys and signatures (k256 in aegis-check, aegis-qr). Fixed in crypto-bigint 0.7.6, which needs the next major k256.",
       "until": "2027-03-31"
     }
   },
+  "build_tools": {},
   "mobsf": {
     "binary stack_canary lib/arm64-v8a/libaegis_jni.so": {
       "reason": "Rust does not use stack canaries; its bounds checks stop the overwrites that canaries detect."

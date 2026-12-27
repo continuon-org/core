@@ -78,6 +78,7 @@ release)
   mkdir -p "$RUSTUP_HOME" "$CARGO_HOME" "$GRADLE_USER_HOME" "$ANDROID_USER_HOME"
   rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update \
     --target aarch64-linux-android --target x86_64-linux-android
+  "$here/tree-hash.sh" "$RUSTUP_HOME/toolchains/$RUST_VERSION" "$RUST_TREE_SHA256"
   toolchain=("+$RUST_VERSION")
   ndk="${ANDROID_HOME:?Set ANDROID_HOME to an Android SDK.}/ndk/$NDK_VERSION"
   if [ ! -d "$ndk" ]; then
@@ -85,6 +86,7 @@ release)
     "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" < /dev/null
   fi
   grep -qx "Pkg.Revision *= *$NDK_VERSION" "$ndk/source.properties"
+  "$here/tree-hash.sh" "$ndk" "$NDK_TREE_SHA256"
   cd "$root" # so that cargo reads no settings from the caller's folder
   target_dir="$root/target/aegis-release"
   rm -rf "$target_dir" "$jni" "$here/.gradle"
@@ -132,12 +134,19 @@ for pair in aarch64-linux-android:arm64-v8a x86_64-linux-android:x86_64; do
     --locked --release -p aegis-jni --target "$target"
   mkdir -p "$jni/$abi"
   cp "$target_dir/$target/release/libaegis_jni.so" "$jni/$abi/"
+  if [ "$mode" = release ]; then # cargo's own list of the files it read
+    python3 -I "$root/scripts/aegis_release_gate.py" sources "$target_dir/$target/release/libaegis_jni.d"
+  fi
 done
 
 cd "$here"
 "$here/gradle.sh" --no-daemon "${tasks[@]}" :app:shippedComponents
-python3 "$root/scripts/check_gradle_licences.py" --shipped app/build/shipped-components.txt
+python3 -I "$root/scripts/check_gradle_licences.py" --shipped app/build/shipped-components.txt
 if [ "$mode" = release ]; then
+  # A library in another source set, such as src/release/jniLibs, would win over the one built above.
+  for abi in arm64-v8a x86_64; do
+    cmp <(unzip -p "$apk" "lib/$abi/libaegis_jni.so") "$jni/$abi/libaegis_jni.so"
+  done
   echo "Built with: $(rustc "${toolchain[@]}" -V); NDK $NDK_VERSION; $("$java" -version 2>&1 | sed -n 2p);" \
     "Android platform 35 revision $(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_HOME/platforms/android-35/source.properties")"
 fi

@@ -1,0 +1,4 @@
+{
+  "_note": "What people did with each published release, one entry per release: unsigned_sha256 (the build), apk_sha256 (the signed file that was published), device_tests (date, by, phone, android, url: a run of that signed file on a real phone), rebuilds (date, by, url: someone outside the project got the same unsigned_sha256) and virustotal (https://www.virustotal.com/gui/file/ and the apk_sha256, or null). Only public releases go to VirusTotal, never a test build. Read by scripts/aegis_release_gate.py.",
+  "releases": []
+}

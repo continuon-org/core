@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Judge the scanners of the Aegis release gate and write its report.
 
-    aegis_release_gate.py osv OSV.json DATABASES_DIR CRATES.txt SHIPPED.txt OUT.json
+    aegis_release_gate.py osv OSV.json DATABASES_DIR CRATES.txt SHIPPED.txt SBOM.json OUT.json
     aegis_release_gate.py mobsf MOBSF.json APK OUT.json
     aegis_release_gate.py codeql SARIF_DIR OUT.json
-    aegis_release_gate.py report RESULTS_DIR APK UNSIGNED_SHA256 COMMIT GIT_REF OUT_DIR
+    aegis_release_gate.py sources LIBRARY.d
+    aegis_release_gate.py report RESULTS_DIR JOBS.json APK UNSIGNED_SHA256 COMMIT GIT_REF OUT_DIR
 
 The first three turn one scanner's output into a result: every finding that
 counts must be named, with a reason, in aegis/android/accepted-findings.json,
@@ -12,12 +13,15 @@ or the check fails. An entry with an `until` date stops counting on that day.
 A scanner that stopped part-way finds nothing and looks clean, so each must
 also show that it looked: both flaw databases, MobSF's own log without an
 error and a decompiled file for each of the app's classes, and CodeQL's list of
-the files it read.
+the files it read. `osv` also refuses a bill of materials (aegis_sbom.py) that
+lists other parts of the app than the scanner was asked about.
 
 `report` writes report.md and report.json for one APK. It passes only if every
 check in CHECKS has a result, each passed, and each that looked at an APK
 looked at this one. Only a run on main can say "Ready to install": anywhere
-else the checks themselves may have been changed. Standard library only.
+else the checks themselves may have been changed. What only a public release
+needs is listed as done or not, and never changes that answer. Standard library
+only.
 """
 from __future__ import annotations
 
@@ -25,6 +29,8 @@ import datetime
 import functools
 import hashlib
 import json
+import os
+import posixpath
 import re
 import sys
 import tomllib
@@ -34,9 +40,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "scripts"))  # python3 -I leaves it out; last, so that no file there replaces one of Python's
 import aegis_apk_surface  # noqa: E402
+import aegis_sbom  # noqa: E402
 
 ACCEPTED = ROOT / "aegis" / "android" / "accepted-findings.json"
 REVIEW = ROOT / "aegis" / "android" / "security-review.json"
+EVIDENCE = ROOT / "aegis" / "android" / "release-evidence.json"
 
 # Every check the report needs: (what it shows, whether it examines the APK).
 CHECKS = {
@@ -79,19 +87,26 @@ def accepted(tool: str, path: Path | None = None) -> dict:
     return table
 
 
+# Both databases list thousands of flaws. Fewer than this is a broken download.
+FEWEST_FLAWS = 500
+
+
 def databases(folder: Path) -> None:
     """OSV-Scanner goes on without a database that it could not load, and exits as if it had found flaws elsewhere."""
     for name in ("crates.io", "Maven"):
         path = folder / "osv-scalibr" / name / "all.zip"
         if not zipfile.is_zipfile(path) or not zipfile.ZipFile(path).namelist():
             raise Bad(f"OSV-Scanner had no {name} database")
+        if (count := sum(n.endswith(".json") for n in zipfile.ZipFile(path).namelist())) < FEWEST_FLAWS:
+            raise Bad(f"OSV-Scanner's {name} database has only {count} entries")
 
 
-def osv(scan: dict, crates: set[str], shipped: set[str]) -> tuple[dict[str, str], list[str], int]:
-    """(findings in the app, notes, packages scanned). Packages are name@version
-    for crates and group:name:version for Maven."""
+def osv(scan: dict, crates: set[str], shipped: set[str]) -> tuple[dict[str, str], dict[str, str], list[str], int]:
+    """(findings in the app, findings in its build tools, notes, packages scanned).
+    Packages are name@version for crates and group:name:version for Maven."""
     findings: dict[str, str] = {}
-    build: dict[str, int] = {}
+    tools: dict[str, str] = {}
+    other: dict[str, int] = {}
     seen: set[str] = set()
     for source in scan["results"]:
         for p in source["packages"]:
@@ -101,15 +116,17 @@ def osv(scan: dict, crates: set[str], shipped: set[str]) -> tuple[dict[str, str]
             for v in p.get("vulnerabilities", []):
                 bad = v["id"].startswith("MAL-") or any(a.startswith("MAL-") for a in v.get("aliases") or [])
                 if key in crates or key in shipped or bad:
-                    findings[f"{v['id']} {name}"] = f"{key}: {v.get('summary') or v['id']}"
+                    findings[f"{v['id']} {key}"] = f"{key}: {v.get('summary') or v['id']}"
+                elif eco == "Maven":  # Aegis alone uses this file; Cargo.lock is the whole repository's
+                    tools[f"{v['id']} {key}"] = v.get("summary") or v["id"]
                 else:
-                    build[key] = build.get(key, 0) + 1
+                    other[key] = other.get(key, 0) + 1
     # A scan that never saw a shipped library proves nothing about it.
     if lost := (crates | shipped) - seen:
         raise Bad(f"OSV-Scanner did not report on: {', '.join(sorted(lost))}")
-    notes = [f"Not in the app: {sum(build.values())} known flaws in {len(build)} build tools or other parts of the repository: "
-             + ", ".join(sorted(build))] if build else []
-    return findings, notes, len(seen)
+    notes = [f"Not in the app: {len(tools)} known flaws in build tools: {', '.join(sorted({k.split(' ')[1] for k in tools}))}"] if tools else []
+    notes += [f"Not in Aegis: {sum(other.values())} known flaws in other parts of the repository: {', '.join(sorted(other))}"] if other else []
+    return findings, tools, notes, len(seen)
 
 
 def mobsf(scan: dict, sha256: str, libraries: set[str], classes: set[str]) -> dict[str, str]:
@@ -123,15 +140,16 @@ def mobsf(scan: dict, sha256: str, libraries: set[str], classes: set[str]) -> di
     def add(key: str, what: str) -> None:
         places.setdefault(key, []).append(what)
 
-    serious = {"high", "warning", "hotspot", "dangerous"}
+    # Any other word counts, so that a new one is not overlooked.
+    harmless = {"info", "secure", "good", "suppressed"}
     for f in scan["manifest_analysis"]["manifest_findings"]:
-        if f["severity"] in serious:
+        if f["severity"] not in harmless:
             add(f"manifest {f['rule']}", re.sub(r"<[^>]+>", " ", f["title"]))
     for sev, text, title in scan["certificate_analysis"]["certificate_findings"]:
-        if sev in serious:
+        if sev not in harmless:
             add(f"certificate {title}", text)
     for f in scan["network_security"]["network_findings"]:
-        if f["severity"] in serious:
+        if f["severity"] not in harmless:
             add(f"network {f['description']}", str(f["scope"]))
     # The number is in the name, so an acceptance of one covers no second one.
     out |= {key + (f" x{len(what)}" if len(what) > 1 else ""): "; ".join(what) for key, what in places.items()}
@@ -148,7 +166,7 @@ def mobsf(scan: dict, sha256: str, libraries: set[str], classes: set[str]) -> di
     if not classes or (missed := sorted(classes - set(scan["java_files"]))):
         raise Bad(f"MobSF did not decompile {', '.join(missed) if classes else 'the app: it has no classes'}")
     for rule, f in scan["code_analysis"]["findings"].items():
-        if f["metadata"]["severity"] in serious:
+        if f["metadata"]["severity"] not in harmless:
             if not f["files"]:
                 out[f"code {rule} (no file)"] = f["metadata"]["description"]
             for file, at in f["files"].items():
@@ -157,7 +175,7 @@ def mobsf(scan: dict, sha256: str, libraries: set[str], classes: set[str]) -> di
         raise Bad("MobSF did not read the native libraries")
     for lib in scan["binary_analysis"]:
         for name, f in lib.items():
-            if isinstance(f, dict) and f["severity"] in serious:
+            if isinstance(f, dict) and f["severity"] not in harmless:
                 out[f"binary {name} {lib['name']}"] = f["description"]
     for t in scan["trackers"]["trackers"]:
         out[f"tracker {t['name']}"] = "a known tracking library"
@@ -165,6 +183,10 @@ def mobsf(scan: dict, sha256: str, libraries: set[str], classes: set[str]) -> di
         out[f"domain {d}"] = "an internet address in the app"
     for u in scan["firebase_urls"]:
         out[f"firebase {u}"] = "a cloud database"
+    for x in scan.get("secrets") or []:
+        out[f"secret {x}"] = "looks like a password or key in the app"
+    for x in scan.get("browsable_activities") or {}:
+        out[f"browsable {x}"] = "a web page can open this screen"
     if scan["exported_count"] != {k: 0 for k in ("exported_activities", "exported_services", "exported_receivers", "exported_providers")}:
         out["exported"] = f"entry points besides the main screen: {scan['exported_count']}"
     return out
@@ -216,11 +238,17 @@ def app_sources() -> set[str]:
     if links := [p.relative_to(ROOT).as_posix() for p in files if p.is_symlink()]:
         raise Bad(f"{links[0]} is a link, and what is behind it would not be counted as the app's")
     out = {p.relative_to(ROOT).as_posix() for p in files if p.suffix in (".kt", ".java", ".rs")}
-    out = {u for u in out if in_app(u)}
-    for u in sorted(out):
-        if u.endswith(".rs") and re.search(r'\binclude\b|\bpath\s*=\s*r?#*"', (ROOT / u).read_text()):
-            raise Bad(f"{u} takes code from a file by its path, which may be one that is not counted as the app's")
-    return out
+    return {u for u in out if in_app(u)}
+
+
+def compiled_elsewhere(listed: str) -> list[str]:
+    """Files that cargo read for the library (its .d file) but that are not among the app's sources, which
+    CodeQL must have read. `#[path]` and `include!` have too many spellings to look for in the text."""
+    names = listed.split(": ", 1)[1].replace("\\ ", "\0").split()
+    files = [Path(os.path.normpath(n.replace("\0", " "))) for n in names]
+    if not files:
+        raise Bad("cargo names no source file")
+    return sorted(str(f) for f in files if f.suffix != ".rs" or not f.is_relative_to(ROOT) or not in_app(f.relative_to(ROOT).as_posix()))
 
 
 def source_line(uri: str, line: int) -> str:
@@ -248,13 +276,15 @@ def codeql(files: dict[str, dict], sources: set[str]) -> tuple[dict[str, str], l
             tools.add(name)
             for n in (n for i in run.get("invocations", []) for n in i.get("toolExecutionNotifications", [])):
                 kind = n.get("descriptor", {}).get("id", "").split("/")[-1]
-                at = {loc["physicalLocation"]["artifactLocation"]["uri"] for loc in n.get("locations", []) if "physicalLocation" in loc}
+                at = {posixpath.normpath(loc["physicalLocation"]["artifactLocation"]["uri"]) for loc in n.get("locations", []) if "physicalLocation" in loc}
                 if kind == "successfully-extracted-files":
                     read |= at
                 elif kind in ("extraction-errors", "extraction-warnings"):
                     partly |= at
+                    if not at and kind == "extraction-errors":
+                        raise Bad(f"CodeQL could not read a file and does not say which: {n.get('message', {}).get('text', '')}")
             for r in run["results"]:
-                uri = r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+                uri = posixpath.normpath(r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"])
                 line = r["locations"][0]["physicalLocation"].get("region", {}).get("startLine", 0)
                 if in_app(uri):
                     message = r["message"]["text"].splitlines()[0]
@@ -282,12 +312,61 @@ def review(unsigned: str, record: dict | None) -> dict:
     where = f"{record['date']}, {record['reviewer']}, {record['url']}"
     if record["unsigned_sha256"] != unsigned:
         return {"covers": False, "text": f"The last security review ({where}) was of another build, {record['unsigned_sha256']}."}
+    if type(record["open_serious"]) is not int or record["open_serious"] < 0:
+        raise Bad("open_serious in security-review.json must be a number")
     if record["open_serious"]:
         return {"covers": False, "text": f"The security review of this build ({where}) has {record['open_serious']} open serious finding(s)."}
     return {"covers": True, "text": f"The security review of this build ({where}) has no open serious finding."}
 
 
-def report(results: dict[str, dict], apk: str, unsigned: str, commit: str, ref: str, now: str, record: dict | None) -> tuple[dict, str]:
+def evidence(unsigned: str, table: dict) -> dict:
+    """What people outside this run did with the release made from this build (release-evidence.json)."""
+    for r in table["releases"]:
+        if set(r) != {"unsigned_sha256", "apk_sha256", "device_tests", "rebuilds", "virustotal"} or not all(
+                re.fullmatch(r"[0-9a-f]{64}", r[k]) for k in ("unsigned_sha256", "apk_sha256")):
+            raise Bad("a release in release-evidence.json needs two hashes, device_tests, rebuilds and virustotal, nothing else")
+        for key, fields in (("device_tests", {"date", "by", "phone", "android", "url"}), ("rebuilds", {"date", "by", "url"})):
+            if any(set(x) != fields or not all(x.values()) for x in r[key]):
+                raise Bad(f"each entry of {key} in release-evidence.json needs {', '.join(sorted(fields))}")
+        # The address of a VirusTotal report holds the hash of the file it is about.
+        if r["virustotal"] not in (None, f"https://www.virustotal.com/gui/file/{r['apk_sha256']}"):
+            raise Bad("the VirusTotal link in release-evidence.json is not about that release's APK")
+    found = [r for r in table["releases"] if r["unsigned_sha256"] == unsigned]
+    if len(found) > 1:
+        raise Bad("release-evidence.json has this build twice")
+    return found[0] if found else {"unsigned_sha256": unsigned, "apk_sha256": None, "device_tests": [], "rebuilds": [], "virustotal": None}
+
+
+def public_release(found: dict, tools: dict | None) -> tuple[dict, list[str]]:
+    """What a public release needs beyond the checks, and the report's lines about it."""
+    undecided = None if tools is None else sorted(tools["open"])
+    count = lambda n, one: f"{n} {one}{'' if n == 1 else 's'}"
+    people = lambda key: "; ".join(f"{x['date']}, {x['by']}{', ' + x['phone'] + ' with Android ' + x['android'] if 'phone' in x else ''}, {x['url']}" for x in found[key])
+    rows = [
+        ("A written decision about each known flaw in a build tool", undecided == [],
+         "the scan has no result" if undecided is None else f"{count(len(undecided), 'flaw')} without one" if undecided else count(len(tools["accepted"]), "decision")),
+        ("The signed APK tested on a real phone, which runs the arm64 library", bool(found["device_tests"]), people("device_tests") or "no test recorded"),
+        ("The same build made by someone outside the project", bool(found["rebuilds"]), people("rebuilds") or "no rebuild recorded"),
+        ("VirusTotal's report on the signed APK, once it is public", bool(found["virustotal"]), found["virustotal"] or "no report recorded"),
+    ]
+    data = {k: found[k] for k in ("apk_sha256", "device_tests", "rebuilds", "virustotal")}
+    data |= {"undecided_build_tool_flaws": undecided, "missing": [what for what, done, _ in rows if not done]}
+    return data, [f"| {what} | {'Done' if done else '**Not yet**'}: {text} |" for what, done, text in rows]
+
+
+def of_this_attempt(results: dict[str, dict], jobs: dict[str, dict]) -> dict[str, dict]:
+    """A repeated run still has the files of its earlier attempts, so a pass counts only if its job
+    succeeded this time. `jobs` is GitHub's `needs`."""
+    out = {}
+    for name, r in results.items():
+        state = jobs.get({"build": "candidate", "surface": "candidate"}.get(name, name), {}).get("result")
+        stale = r.get("passed") is True and state != "success"
+        out[name] = r | {"passed": False, "open": {"job": f"its job ended with {state!r}, so this pass is from an earlier attempt"}} if stale else r
+    return out
+
+
+def report(results: dict[str, dict], apk: str, unsigned: str, commit: str, ref: str, now: str, record: dict | None,
+           recorded: dict | None = None) -> tuple[dict, str]:
     rows, problems = [], []
     for name, (what, about_apk) in CHECKS.items():
         r = results.get(name)
@@ -309,6 +388,10 @@ def report(results: dict[str, dict], apk: str, unsigned: str, commit: str, ref: 
     data = {"apk_sha256": apk, "unsigned_sha256": unsigned, "commit": commit, "ref": ref, "made": now, "passed": not problems,
             "problems": problems, "security_review": covered, "certificate_sha256": (results.get("build") or {}).get("certificate_sha256"),
             "checks": {n: results.get(n) for n in CHECKS}}
+    data["public_release"], public = public_release(evidence(unsigned, recorded or {"releases": []}), (results.get("osv") or {}).get("build_tools"))
+    # Only a review of this very build can lift the limit.
+    real = covered["covers"] and record.get("cleared_for_real_funds") is True
+    data["funds"] = "real funds" if real else "test networks only"
     merged = ref == "refs/heads/main"
     data["ready"] = not problems and covered["covers"] and merged
     md = [
@@ -324,12 +407,14 @@ def report(results: dict[str, dict], apk: str, unsigned: str, commit: str, ref: 
         f"- Source commit: `{commit}`",
         f"- Unsigned build: `{unsigned}`",
         f"- Signing certificate (SHA-256): `{data['certificate_sha256']}`",
+        f"- Made for: **{data['funds']}**",
         f"- Made: {now}", "",
         "| Check | Result |", "| --- | --- |",
     ]
     cell = lambda s: s.replace("|", "\\|").replace("\n", " ")
     md += [f"| {cell(what)} | {'Pass' if not why else '**FAIL**: ' + cell(why)} |" for _, what, why in rows]
     md += [f"| Security review against OWASP MASVS | {'Pass' if covered['covers'] else '**Not done**'}. {cell(covered['text'])} |", ""]
+    md += ["## Before a public release", "", "These don't change the answer above.", "", "| Needed | State |", "| --- | --- |", *public, ""]
     for title, key in (("Accepted findings", "accepted"),):
         lines = [f"- `{k}` ({n}): {v}" for n in CHECKS for k, v in (results.get(n) or {}).get(key, {}).items()]
         md += [f"## {title}", "", *(lines or ["None."]), ""]
@@ -339,7 +424,7 @@ def report(results: dict[str, dict], apk: str, unsigned: str, commit: str, ref: 
            "No scanner can certify that an app is safe. The network run covers the screens it opened and the time it ran, "
            "and it runs the app's native library for x86_64, not the arm64 one that phones use. "
            "The compilers are the same in both builds, so a match does not show that they are honest. "
-           "The app works on test networks only: do not use it for real funds.", ""]
+           + ("" if real else "The app works on test networks only: do not use it for real funds."), ""]
     return data, "\n".join(md)
 
 
@@ -348,11 +433,15 @@ def main(argv: list[str]) -> int:
     lines = lambda p: {x.strip() for x in Path(p).read_text().splitlines() if x.strip()}
     try:
         match argv:
-            case ["osv", scan, dbs, crates, shipped, out]:
+            case ["osv", scan, dbs, crates, shipped, sbom, out]:
                 databases(Path(dbs))
-                found, notes, count = osv(json.loads(Path(scan).read_text()), lines(crates), lines(shipped))
-                r = result("osv", found, accepted("osv"), today.date(), packages=count)
-                r["notes"] += notes
+                if aegis_sbom.in_app(json.loads(Path(sbom).read_text())) != (lines(crates), lines(shipped)):
+                    raise Bad("the bill of materials lists other parts of the app than this scan was asked about")
+                found, tools, notes, count = osv(json.loads(Path(scan).read_text()), lines(crates), lines(shipped))
+                decided = result("osv", tools, accepted("build_tools"), today.date())
+                r = result("osv", found, accepted("osv"), today.date(), packages=count,
+                           build_tools={k: decided[k] for k in ("open", "accepted")})
+                r["notes"] += notes + decided["notes"]
             case ["mobsf", scan, apk, out]:
                 sha = sha256(Path(apk))
                 files = zipfile.ZipFile(apk)
@@ -364,12 +453,18 @@ def main(argv: list[str]) -> int:
                 found, notes = codeql(files, app_sources())
                 r = result("codeql", found, accepted("codeql"), today.date())
                 r["notes"] += notes
-            case ["report", folder, apk, unsigned, commit, ref, out]:
+            case ["sources", listed]:
+                if other := compiled_elsewhere(Path(listed).read_text()):
+                    raise Bad(f"the native library has code from {', '.join(other)}, which is not counted as the app's")
+                return 0
+            case ["report", folder, jobs, apk, unsigned, commit, ref, out]:
                 if not re.fullmatch(r"[0-9a-f]{64}", unsigned) or not re.fullmatch(r"[0-9a-f]{40}", commit):
                     raise Bad("bad unsigned digest or commit")
                 results = {p.stem: json.loads(p.read_text()) for p in Path(folder).glob("*.json")}
+                results = of_this_attempt(results, json.loads(Path(jobs).read_text()))
                 record = json.loads(REVIEW.read_text()) if REVIEW.exists() else None
-                data, md = report(results, sha256(Path(apk)), unsigned, commit, ref, today.strftime("%Y-%m-%d %H:%M UTC"), record)
+                data, md = report(results, sha256(Path(apk)), unsigned, commit, ref, today.strftime("%Y-%m-%d %H:%M UTC"), record,
+                                  json.loads(EVIDENCE.read_text()))
                 Path(out).mkdir(parents=True, exist_ok=True)
                 (Path(out) / "report.json").write_text(json.dumps(data, indent=2) + "\n")
                 (Path(out) / "report.md").write_text(md)
@@ -387,6 +482,8 @@ def main(argv: list[str]) -> int:
         print(f"accepted  {k}: {v}")
     for k, v in r["open"].items():
         print(f"OPEN      {k}: {v}")
+    for k, v in r.get("build_tools", {}).get("open", {}).items():
+        print(f"undecided {k}: {v}")
     print("\n".join(r["notes"]))
     print("passed" if r["passed"] else "FAILED")
     return 0 if r["passed"] else 1

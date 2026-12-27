@@ -1,5 +1,6 @@
 """Tests for `aegis/android/build.sh release` with stand-in tools: what the
 caller's machine may not bring into the APK (#651)."""
+import hashlib
 import os
 import shutil
 import subprocess
@@ -23,6 +24,12 @@ echo lib > "$out/$target/release/libaegis_jni.so"
 """
 
 
+def tree_hash(files):
+    """Of plain files, worked out here from what tree-hash.sh says it does."""
+    lines = sorted(f"{hashlib.sha256(text.encode()).hexdigest()}  ./{name}\n" for name, text in files.items())
+    return hashlib.sha256("".join(lines).encode()).hexdigest()
+
+
 class ReleaseBuild(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -31,20 +38,28 @@ class ReleaseBuild(unittest.TestCase):
         self.root, self.home = self.top / "src/core", self.top / "home"
         here = self.root / "aegis/android"
         here.mkdir(parents=True)
-        for f in ("build.sh", "release-toolchain.env"):
+        for f in ("build.sh", "release-toolchain.env", "tree-hash.sh"):
             shutil.copy(ROOT / "aegis/android" / f, here)
         pins = dict(x.split("=") for x in (here / "release-toolchain.env").read_text().splitlines() if "=" in x and x[0] != "#")
         self.rust = pins["RUST_VERSION"] + "-x86_64-unknown-linux-gnu"
-        self.tool(here / "gradle.sh", RECORD + 'mkdir -p app/build/outputs/apk/release; echo apk > app/build/outputs/apk/release/app-release-unsigned.apk\n')
+        self.tool(here / "gradle.sh", RECORD + 'mkdir -p app/build/outputs/apk/release; '
+                  'mkdir lib; cp -r app/src/main/jniLibs/* lib; [ -z "${OTHER_LIBRARY-}" ] || echo other > lib/x86_64/libaegis_jni.so\n'
+                  'python3 -m zipfile -c app/build/outputs/apk/release/app-release-unsigned.apk lib; rm -r lib\n')
         (self.root / "scripts").mkdir()
         (self.root / "scripts/check_gradle_licences.py").write_text("")
-        for name, body in (("rustup", RECORD), ("cargo", RECORD + CARGO), ("rustc", "echo /sysroot\n"),
+        (self.root / "scripts/aegis_release_gate.py").write_text("import sys; assert sys.argv[1] == 'sources' and sys.argv[2].endswith('/release/libaegis_jni.d')")
+        for name, body in (("rustup", RECORD + f'mkdir -p "$RUSTUP_HOME/toolchains/{self.rust}/bin"; echo rust > "$RUSTUP_HOME/toolchains/{self.rust}/bin/rustc"\n'), ("cargo", RECORD + CARGO), ("rustc", "echo /sysroot\n"),
                            ("java", f'[ -z "${{JAVA_TOOL_OPTIONS-}}${{JDK_JAVA_OPTIONS-}}${{_JAVA_OPTIONS-}}" ]\necho \'openjdk version "{pins["JDK_MAJOR"]}.0.1"\' >&2\n')):
             self.tool(self.top / "bin" / name, body)
         sdk = self.top / "sdk"
         for f, text in ((f"ndk/{pins['NDK_VERSION']}", f"Pkg.Revision = {pins['NDK_VERSION']}\n"), ("platforms/android-35", "Pkg.Revision=2\n")):
             (sdk / f).mkdir(parents=True)
             (sdk / f / "source.properties").write_text(text)
+        self.ndk = sdk / f"ndk/{pins['NDK_VERSION']}"
+        env = (here / "release-toolchain.env").read_text()
+        for name, files in (("RUST_TREE_SHA256", {"bin/rustc": "rust\n"}), ("NDK_TREE_SHA256", {"source.properties": f"Pkg.Revision = {pins['NDK_VERSION']}\n"})):
+            env = env.replace(f"{name}={pins[name]}", f"{name}={tree_hash(files)}")
+        (here / "release-toolchain.env").write_text(env)
         # What the caller has: an altered crate and settings of their own.
         for f in (".cargo/registry/src/k/lib.rs", ".cargo/config.toml", ".gradle/init.d/x.gradle"):
             (self.home / f).parent.mkdir(parents=True, exist_ok=True)
@@ -101,13 +116,45 @@ class ReleaseBuild(unittest.TestCase):
         self.assertEqual((r.returncode, (self.top / "log").exists()), (1, False))
         self.assertIn(str(f), r.stderr)
 
+    def test_it_stops_if_a_compiler_is_not_the_pinned_one(self):
+        (self.ndk / "package.xml").write_text("written by sdkmanager")
+        self.assertEqual(self.build().returncode, 0)
+        extra = self.ndk / "extra.so"
+        for plant in (lambda: extra.write_text("x"), lambda: extra.symlink_to("source.properties")):
+            plant()
+            (self.top / "log").unlink()
+            r = self.build()
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(f"{self.ndk} is not what release-toolchain.env pins", r.stderr)
+            self.assertEqual([x.split("|")[0] for x in (self.top / "log").read_text().splitlines()], ["rustup"])
+            extra.unlink()
+        self.tool(self.top / "bin/rustup", f'mkdir -p "$RUSTUP_HOME/toolchains/{self.rust}/bin"; echo other > "$RUSTUP_HOME/toolchains/{self.rust}/bin/rustc"\n')
+        r = self.build()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(f"{self.rust} is not what", r.stderr)
+
+    def test_no_script_lets_python_load_files_beside_it(self):
+        # Without -I, a planted scripts/tomllib.py would run in place of Python's own.
+        scripts = [p for p in (ROOT / "aegis/android").rglob("*.sh") if "build" not in p.relative_to(ROOT).parts[:-1]]
+        self.assertGreater(len(scripts), 8)
+        for path in scripts:
+            for line in path.read_text().splitlines():
+                code = line.split("#")[0] if line.lstrip().startswith("#") else line
+                self.assertEqual(code.count("python"), code.count("python3 -I "), f"{path}: {line}")
+
+    def test_it_stops_if_the_apk_holds_another_library(self):
+        self.env["OTHER_LIBRARY"] = "1"
+        r = self.build()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("differ", r.stdout + r.stderr)
+
     def test_the_gate_loads_no_python_file_in_place_of_pythons_own(self):
         with tempfile.TemporaryDirectory() as tmp:
             scripts = Path(tmp) / "scripts"
             scripts.mkdir()
-            for name in ("aegis_release_gate.py", "aegis_apk_surface.py"):
+            for name in ("aegis_release_gate.py", "aegis_apk_surface.py", "aegis_sbom.py"):
                 shutil.copy(ROOT / "scripts" / name, scripts)
-            for name in ("subprocess", "tempfile", "struct"):
+            for name in ("subprocess", "tempfile", "struct", "xml"):
                 (scripts / f"{name}.py").write_text("raise SystemExit('planted')")
             r = subprocess.run([sys.executable, "-I", scripts / "aegis_release_gate.py", "--help"], capture_output=True, text=True)
             self.assertNotIn("planted", r.stderr + r.stdout)
@@ -116,20 +163,21 @@ class ReleaseBuild(unittest.TestCase):
         here = self.root / "aegis/android"
         shutil.copy(ROOT / "aegis/android/gradle.sh", here)
         self.tool(self.top / "bin/curl", "echo downloading >&2\nexit 7\n")
-        def run():
-            return subprocess.run([here / "gradle.sh", "help"], env={"PATH": self.env["PATH"], "HOME": str(self.home)}, capture_output=True, text=True).stderr
+        def run(*args):
+            return subprocess.run([here / "gradle.sh", *(args or ["help"])], env={"PATH": self.env["PATH"], "HOME": str(self.home)}, capture_output=True, text=True).stderr
         (here / ".gradle").mkdir()  # Gradle's own folder, and what a build leaves behind
         (here / "app/build").mkdir(parents=True)
         (here / "app/build/x.gradle").write_text("")
         (here / "settings.gradle.kts").write_text("")
         self.assertIn("downloading", run())
-        for name in ("settings.gradle", "build.gradle", "app/build.gradle", "settings.gradle.dcl", "gradle/gradle-daemon-jvm.properties", "buildSrc"):
+        for name in ("settings.gradle", "build.gradle", "app/build.gradle", "settings.gradle.dcl", "gradle/gradle-daemon-jvm.properties", "app/gradle.properties", "buildSrc"):
             f = here / name
             f.parent.mkdir(exist_ok=True)
             f.mkdir() if name == "buildSrc" else f.write_text("")
             err = run()
             self.assertIn(name, err)
             self.assertNotIn("downloading", err)
+            self.assertIn("downloading", run("--extract-to", self.top / "x"))  # runs no build script
             f.rmdir() if name == "buildSrc" else f.unlink()
 
 

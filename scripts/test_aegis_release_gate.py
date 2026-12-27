@@ -20,6 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import aegis_apk_surface as surface  # noqa: E402
 import aegis_release_gate as gate  # noqa: E402
+import aegis_sbom as sbom  # noqa: E402
 
 DAY = datetime.date(2026, 12, 24)
 A = "http://schemas.android.com/apk/res/android:"
@@ -103,6 +104,14 @@ class Surface(unittest.TestCase):
             'manifest/application/receiver name="org.example.R"',
             "manifest/uses-feature",
         ])
+
+    def test_a_text_cannot_hide_part_of_itself(self):
+        line = lambda v: f"E: manifest (line=1)\n  A: {A}label(0x01010001)={v}"
+        text = '"a" (Raw: "b")'
+        self.assertEqual(surface.manifest_lines(line(f'"{text}" (Raw: "{text}")')), [f'manifest label="{text}"'])
+        self.assertEqual(surface.manifest_lines(line('"a" (Raw: "a")')), ['manifest label="a"'])
+        with self.assertRaises(surface.Bad):
+            surface.manifest_lines(line('"a" (Raw: "b") (Raw: "c")'))
 
     def test_a_line_aapt2_never_printed_before_is_refused(self):
         for bad in ("        T: 'text'\n", "", "        A: strange\n"):
@@ -197,6 +206,13 @@ class Surface(unittest.TestCase):
             surface.native_imports("")
         with self.assertRaises(surface.Bad):
             surface.native_imports(text + " 0x1d (RUNPATH)  Library runpath: [/data/local/tmp]\n")
+        # As readelf prints a symbol with other flags, and the empty first entry.
+        more = text + "     4: 0000000000000000     0 FUNC    GLOBAL DEFAULT  UND socket@LIBC (2)  [VARIANT_PCS]\n     0: 0000000000000000     0 NOTYPE  LOCAL  DEFAULT  UND \n"
+        self.assertIn("socket", surface.native_imports(more))
+        for line in (" 0x7fffffff (FILTER)  Filter library: [x.so]", " 0x7ffffffd (AUXILIARY)  Auxiliary library: [x.so]",
+                     " 0x6ffffefc (AUDIT)  Audit library: [x.so]", "  5: 0  0 FUNC  GLOBAL DEFAULT  UND two names"):
+            with self.assertRaises(surface.Bad, msg=line):
+                surface.native_imports(f"{text}{line}\n")
 
     def test_every_kind_of_difference_is_refused(self):
         reviewed = ["file a", "class android.net.Uri", "class android.net.Uri"]
@@ -249,17 +265,20 @@ class Scanners(unittest.TestCase):
 
     def test_osv_counts_only_flaws_in_the_app(self):
         zx, k = package("g:zx", "3", "Maven"), package("k", "1.0.0", "crates.io", "RUSTSEC-1")
-        found, notes, n = self.osv(zx, k, package("g:tool", "1", "Maven", "GHSA-1"), package("k", "2.0.0", "crates.io", "RUSTSEC-2"))
-        self.assertEqual((found, n), ({"RUSTSEC-1 k": "k@1.0.0: bad"}, 4))
-        self.assertIn("2 known flaws in 2", notes[0])
-        self.assertEqual(list(self.osv(package("g:zx", "3", "Maven", "GHSA-9"), k)[0]), ["GHSA-9 g:zx", "RUSTSEC-1 k"])
+        found, tools, notes, n = self.osv(zx, k, package("g:tool", "1", "Maven", "GHSA-1"), package("k", "2.0.0", "crates.io", "RUSTSEC-2"))
+        self.assertEqual((found, n), ({"RUSTSEC-1 k@1.0.0": "k@1.0.0: bad"}, 4))
+        # Another part of the repository does not build Aegis.
+        self.assertEqual(tools, {"GHSA-1 g:tool:1": "bad"})
+        self.assertIn("1 known flaws in build tools: g:tool:1", notes[0])
+        self.assertIn("k@2.0.0", notes[1])
+        self.assertEqual(list(self.osv(package("g:zx", "3", "Maven", "GHSA-9"), k)[0]), ["GHSA-9 g:zx:3", "RUSTSEC-1 k@1.0.0"])
 
     def test_osv_refuses_malware_in_a_build_tool_and_a_scan_that_missed_a_library(self):
         zx, k = package("g:zx", "3", "Maven"), package("k", "1.0.0")
-        self.assertEqual(list(self.osv(zx, k, package("g:tool", "1", "Maven", "MAL-1"))[0]), ["MAL-1 g:tool"])
+        self.assertEqual(list(self.osv(zx, k, package("g:tool", "1", "Maven", "MAL-1"))[0]), ["MAL-1 g:tool:1"])
         alias = package("g:tool", "1", "Maven", "GHSA-2")
         alias["vulnerabilities"][0]["aliases"] = ["MAL-2"]
-        self.assertEqual(list(self.osv(zx, k, alias)[0]), ["GHSA-2 g:tool"])
+        self.assertEqual(list(self.osv(zx, k, alias)[0]), ["GHSA-2 g:tool:1"])
         for seen in ((zx,), (k,), (zx, package("k", "1.0.1"))):
             with self.assertRaises(gate.Bad):
                 self.osv(*seen)
@@ -273,7 +292,7 @@ class Scanners(unittest.TestCase):
         self.assertFalse(gate.result("osv", {"F": "x", "G": "y"}, table, DAY)["passed"])
 
     def test_the_committed_table_is_well_formed(self):
-        for tool in ("osv", "mobsf", "codeql"):
+        for tool in ("osv", "build_tools", "mobsf", "codeql"):
             gate.accepted(tool)
 
     def scan(self):
@@ -324,6 +343,13 @@ class Scanners(unittest.TestCase):
             s = self.scan()
             change(s)
             self.assertEqual(len(gate.mobsf(s, "aa", libs)), 1)
+        for change in ({"secrets": ["x"]}, {"browsable_activities": {"X": {}}}):
+            self.assertEqual(len(gate.mobsf(self.scan() | change, "aa", libs)), 1)
+        # A severity that this does not know counts.
+        for severity, count in (("critical", 1), ("medium", 1), ("info", 0), ("secure", 0)):
+            s = self.scan()
+            s["code_analysis"]["findings"].update(r={"metadata": {"severity": severity, "description": "d"}, "files": {"f": "1"}})
+            self.assertEqual(len(gate.mobsf(s, "aa", libs)), count)
         # The name says which library, or which file and how many places, so an acceptance covers no other.
         s = self.scan()
         s["binary_analysis"][1]["nx"].update(severity="high")
@@ -346,6 +372,14 @@ class Scanners(unittest.TestCase):
                  for k, us in ({"successfully_extracted_files": read} | kinds).items() for u in us]
         return {"runs": [{"invocations": [{"toolExecutionNotifications": notes}],
                           "results": [{"ruleId": "r", "message": {"text": "m"}, "locations": at([u])} for u in uris]}]}
+
+    def test_every_file_that_cargo_read_is_the_apps(self):
+        top = f"{gate.ROOT}/crates/aegis-jni"
+        self.assertEqual(gate.compiled_elsewhere(f"/t/libaegis_jni.so: {top}/src/lib.rs {top}/build.rs {top}/src/a\\ b.rs\n"), [])
+        for other in ("docs/x.rs", "docs/x.s", "crates/aegis-jni/src/x.inc", "crates/aegis-jni/tests/x.rs", "../x.rs"):
+            self.assertEqual(len(gate.compiled_elsewhere(f"/t/x.so: {top}/src/lib.rs {top}/src/../../../{other}\n")), 1, other)
+        with self.assertRaises(gate.Bad):
+            gate.compiled_elsewhere("/t/x.so: \n")
 
     def test_codeql_needs_both_languages_and_reads_only_the_app(self):
         sarif, app = self.sarif, "crates/aegis-check/src/tx.rs"
@@ -421,6 +455,15 @@ class Scanners(unittest.TestCase):
         for rust in (self.sarif(), self.sarif(read=[app], extraction_warnings=[app]), self.sarif(read=[app], extraction_errors=[app])):
             with self.assertRaises(gate.Bad):
                 gate.codeql(java | {"rust": rust}, {app})
+        # The same file under another spelling, and an error about no file in particular.
+        found, _ = gate.codeql(java | {"rust": self.sarif(f"./{app}", read=[f"crates/x/../aegis-check/src/tx.rs"])}, {app})
+        self.assertEqual([k.split(" x1")[0] for k in found], [f"r {app}"])
+        with self.assertRaises(gate.Bad):
+            gate.codeql(java | {"rust": self.sarif(read=[app], extraction_warnings=[f"./{app}"])}, {app})
+        lost = self.sarif(read=[app], extraction_errors=[app])
+        lost["runs"][0]["invocations"][0]["toolExecutionNotifications"][1]["locations"] = []
+        with self.assertRaisesRegex(gate.Bad, "does not say which"):
+            gate.codeql(java | {"rust": lost}, {app})
         sources = gate.app_sources()
         for path in ("crates/aegis-jni/src/lib.rs", "aegis/android/app/src/main/java/org/continuon/aegis/Vault.kt"):
             self.assertIn(path, sources)
@@ -432,13 +475,6 @@ class Scanners(unittest.TestCase):
                 f.parent.mkdir(parents=True)
                 f.write_text('mod path;\nconst X: &str = include_str!("x");\n')
                 self.assertEqual(gate.app_sources(), {"aegis/x/src/lib.rs"})
-                for line in ('#[path = "../tests/y.rs"]\nmod y;', '#[ path="y.rs" ]\nmod y;', '#[cfg_attr(unix, path = "y.rs")]\nmod y;', 'include!("../tests/y.rs");',
-                             'include ! ("../tests/y.rs");', '# [path = "../tests/y.rs"] mod y;', 'use core::include as pull; pull!("../tests/y.rs");',
-                             '#[cfg_attr(not(feature = "]"), path = "../tests/y.rs")] mod y;'):
-                    f.write_text(line)
-                    with self.assertRaises(gate.Bad, msg=line):
-                        gate.app_sources()
-                f.write_text("")
                 (Path(tmp) / "hidden").mkdir()
                 (f.parent / "sub").symlink_to(Path(tmp) / "hidden")
                 with self.assertRaisesRegex(gate.Bad, "is a link"):
@@ -450,11 +486,16 @@ class Scanners(unittest.TestCase):
             for z in zips:
                 z.parent.mkdir(parents=True)
                 with zipfile.ZipFile(z, "w") as f:
-                    f.writestr("GHSA-1.json", "{}")
+                    for i in range(500):
+                        f.writestr(f"GHSA-{i}.json", "{}")
             gate.databases(Path(tmp))
             good = zips[0].read_bytes()
             for z in zips:
-                for bad in (None, b"", good[:20], b"PK\5\6" + bytes(18)):  # the last is a zip with nothing in it
+                few = io.BytesIO()
+                with zipfile.ZipFile(few, "w") as f:
+                    for i in range(900):
+                        f.writestr(f"GHSA-{i}" + (".json" if i < 499 else ""), "{}")
+                for bad in (None, b"", good[:20], b"PK\5\6" + bytes(18), few.getvalue()):  # the fourth is a zip with nothing in it
                     z.unlink()
                     if bad is not None:
                         z.write_bytes(bad)
@@ -466,19 +507,29 @@ class Scanners(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             table = t / "accepted.json"
-            table.write_text(json.dumps({"osv": {}}))
+            table.write_text(json.dumps({"osv": {}, "build_tools": {"GHSA-1 g:t:1": {"reason": "why"}}}))
             for n in ("crates.io", "Maven"):
                 (t / "db/osv-scalibr" / n).mkdir(parents=True)
                 with zipfile.ZipFile(t / "db/osv-scalibr" / n / "all.zip", "w") as f:
                     f.writestr("x", "")
             (t / "crates").write_text("k@1.0.0\n")
             (t / "shipped").write_text("")
-            args = ["osv", *(str(t / x) for x in ("scan", "db", "crates", "shipped", "out/r.json"))]
-            with mock.patch.object(gate, "ACCEPTED", table):
+            k = sbom.component("library", "k", "1.0.0", "excluded", "pkg:cargo/k@1.0.0")
+            (t / "sbom").write_text(json.dumps({"components": [k, sbom.component("application", "jdk", "17", "excluded")]}))
+            args = ["osv", *(str(t / x) for x in ("scan", "db", "crates", "shipped", "sbom", "out/r.json"))]
+            with mock.patch.object(gate, "ACCEPTED", table), mock.patch.object(gate, "FEWEST_FLAWS", 0):
                 for flaws, code in (((), 0), (("RUSTSEC-1",), 1)):
-                    (t / "scan").write_text(json.dumps({"results": [{"packages": [package("k", "1.0.0", "crates.io", *flaws)]}]}))
+                    (t / "scan").write_text(json.dumps({"results": [{"packages": [package("k", "1.0.0", "crates.io", *flaws), package("g:t", "1", "Maven", "GHSA-1", "GHSA-2")]}]}))
                     self.assertEqual(quietly(gate.main, *args)[0], code)
-                    self.assertEqual(json.loads((t / "out/r.json").read_text())["passed"], code == 0)
+                    r = json.loads((t / "out/r.json").read_text())
+                    self.assertEqual(r["passed"], code == 0)
+                    # A flaw in a build tool never fails the check, decided or not.
+                    self.assertEqual({k: list(v) for k, v in r["build_tools"].items()}, {"open": ["GHSA-2 g:t:1"], "accepted": ["GHSA-1 g:t:1"]})
+                good = (t / "sbom").read_text()
+                for other in ([], [k, sbom.component("library", "n", "1", "required", "pkg:maven/g/n@1", group="g")], [k, k | {"name": "l"}]):
+                    (t / "sbom").write_text(json.dumps({"components": other}))
+                    self.assertEqual(quietly(gate.main, *args)[0], 1)
+                (t / "sbom").write_text(good)
                 (t / "out/r.json").unlink()
                 (t / "db/osv-scalibr/Maven/all.zip").unlink()
                 self.assertEqual(quietly(gate.main, *args)[0], 1)
@@ -520,6 +571,17 @@ class Report(unittest.TestCase):
     def make(self, results, record=None, ref="refs/heads/main"):
         return gate.report(results, self.APK, self.UNSIGNED, self.COMMIT, ref, "now", record)
 
+    def test_a_pass_from_an_earlier_attempt_does_not_count(self):
+        jobs = {n: {"result": "success", "outputs": {}} for n in ("inputs", "build", "candidate", "network", "mobsf", "osv", "codeql")}
+        self.assertEqual(gate.of_this_attempt(self.results(), jobs), self.results())
+        for job, checks in (("candidate", ["build", "surface"]), ("network", ["network"]), ("mobsf", ["mobsf"]), ("osv", ["osv"]), ("codeql", ["codeql"])):
+            for state in ("failure", "skipped", "cancelled", None):
+                now = {k: v for k, v in jobs.items() if k != job} | ({job: {"result": state}} if state else {})
+                data, _ = self.make(gate.of_this_attempt(self.results(), now))
+                self.assertEqual([p.split(":")[0] for p in data["problems"]], checks)
+        found = self.results()["osv"] | {"passed": False, "open": {"F": "x"}}
+        self.assertEqual(gate.of_this_attempt({"osv": found}, jobs | {"osv": {"result": "failure"}}), {"osv": found})
+
     def test_all_good_still_waits_for_the_review_of_this_build(self):
         record = {"unsigned_sha256": self.UNSIGNED, "open_serious": 0, "date": "d", "reviewer": "r", "url": "u"}
         data, md = self.make(self.results(), record)
@@ -529,6 +591,9 @@ class Report(unittest.TestCase):
             self.assertTrue(data["passed"])
             self.assertNotIn("Ready to install", md)
             self.assertIn("Do not install yet", md)
+        for unclear in (None, False, "", [], "0", -1):
+            with self.assertRaises(gate.Bad):
+                self.make(self.results(), record | {"open_serious": unclear})
 
     def test_only_main_can_say_ready(self):
         record = {"unsigned_sha256": self.UNSIGNED, "open_serious": 0, "date": "d", "reviewer": "r", "url": "u"}
@@ -547,6 +612,8 @@ class Report(unittest.TestCase):
             (t / "review.json").write_text(json.dumps(
                 {"unsigned_sha256": self.UNSIGNED, "open_serious": 0, "date": "d", "reviewer": "r", "url": "u"}))
             (t / "results").mkdir()
+            good = {n: {"result": "success"} for n in ("candidate", "network", "mobsf", "osv", "codeql")}
+            (t / "jobs.json").write_text(json.dumps(good))
 
             def run(change=lambda r: None):
                 results = self.results()
@@ -556,7 +623,7 @@ class Report(unittest.TestCase):
                 for n, r in results.items():
                     (t / "results" / f"{n}.json").write_text(json.dumps(r))
                 with mock.patch.object(gate, "REVIEW", t / "review.json"):
-                    code, _ = quietly(gate.main, "report", str(t / "results"), str(t / "a.apk"), self.UNSIGNED, self.COMMIT, "refs/heads/main", str(t / "out"))
+                    code, _ = quietly(gate.main, "report", str(t / "results"), str(t / "jobs.json"), str(t / "a.apk"), self.UNSIGNED, self.COMMIT, "refs/heads/main", str(t / "out"))
                 return code, json.loads((t / "out/report.json").read_text()), (t / "out/report.md").read_text()
             code, data, md = run()
             self.assertEqual((code, data["ready"], data["apk_sha256"]), (0, True, digest))
@@ -565,6 +632,8 @@ class Report(unittest.TestCase):
                 code, data, md = run(change)
                 self.assertEqual((code, data["ready"]), (1, False))
                 self.assertNotIn("Ready to install", md)
+            (t / "jobs.json").write_text(json.dumps(good | {"osv": {"result": "cancelled"}}))
+            self.assertEqual(run()[0], 1)
 
     def test_one_missing_failed_or_foreign_result_fails_it(self):
         for name, (_, about) in gate.CHECKS.items():
@@ -586,15 +655,57 @@ class Report(unittest.TestCase):
         for name in gate.CHECKS:
             self.assertRegex(text, rf"results/{name}\.json" if name != "build" else r"mv candidate/build\.json results/")
         self.assertIn('"$GITHUB_SHA" "$GITHUB_REF" out', text)
-        # Only the job without repository code may write anything.
+        # Only the jobs without repository code may write anything. A workflow that is called gets no more than its caller
+        # allows, and gives each of its own jobs less.
         head, attest = text.split("\n  attest:\n")
-        self.assertNotIn(": write", head)
+        start, build, rest = re.split(r"\n  (?=build:|candidate:)", head)
+        self.assertNotIn(": write", start + rest)
+        self.assertNotIn("steps:", build)
+        called, record = (HERE.parent / ".github/workflows/aegis-android-release.yml").read_text().split("\n  attest:\n")
+        self.assertNotIn(": write", called)
+        self.assertIn("\npermissions:\n  contents: read\n", called)
+        for job in (attest, record):
+            self.assertIn("if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'\n", job)
+            self.assertNotIn("actions/checkout", job)
+        self.assertIn('"$APK" out/app-release-unsigned.apk "$SBOM" out/aegis-sbom.json | sha256sum -c', record)
+        self.assertIn("            out/app-release-unsigned.apk\n            out/aegis-sbom.json\n", record)
         # Without these two a check still passes, but looks at less.
         self.assertIn('--config "$RUNNER_TEMP/no-exceptions.toml"', head)
         self.assertIn("\n    check_screens()\n", (HERE.parent / "aegis/android/network-test/drive.py").read_text())
         self.assertIn('echo "$UNSIGNED  out/app-release-unsigned.apk" | sha256sum -c', head)
-        self.assertIn("out/app-release-unsigned.apk\n", attest)
-        self.assertNotIn("actions/checkout", attest)
+
+    def test_what_a_public_release_still_needs(self):
+        tools = lambda *open_: {"open": dict.fromkeys(open_, "x"), "accepted": {"GHSA-1 g:t:1": "y"}}
+        entry = {"unsigned_sha256": self.UNSIGNED, "apk_sha256": "e" * 64, "virustotal": "https://www.virustotal.com/gui/file/" + "e" * 64,
+                 "device_tests": [{"date": "d", "by": "p", "phone": "Pixel", "android": "16", "url": "u"}], "rebuilds": [{"date": "d", "by": "q", "url": "u"}]}
+
+        def make(recorded, found, record=None):
+            r = self.results()
+            r["osv"]["build_tools"] = found
+            return gate.report(r, self.APK, self.UNSIGNED, self.COMMIT, "refs/heads/main", "now", record, {"releases": recorded})
+        data, md = make([entry], tools())
+        self.assertEqual((data["public_release"]["missing"], data["passed"]), ([], True))
+        self.assertIn("Done: d, p, Pixel with Android 16, u |", md)
+        for recorded, found, missing in (([], None, 4), ([], tools("GHSA-2 g:t:1"), 4), ([entry | {"unsigned_sha256": "f" * 64}], tools(), 3),
+                                         ([entry | {"virustotal": None}], tools(), 1), ([entry], tools("GHSA-2 g:t:1"), 1)):
+            data, md = make(recorded, found)
+            # It is about later, so this copy can still be installed for testing.
+            self.assertEqual((len(data["public_release"]["missing"]), data["passed"], md.count("**Not yet**")), (missing, True, missing))
+        for bad in (entry | {"virustotal": "https://www.virustotal.com/gui/file/" + "a" * 64}, entry | {"apk_sha256": "e"}, entry | {"x": 1},
+                    entry | {"rebuilds": [{"date": "d", "by": "", "url": "u"}]}, entry | {"device_tests": entry["rebuilds"]}):
+            with self.assertRaises(gate.Bad):
+                make([bad], tools())
+        with self.assertRaises(gate.Bad):
+            make([entry, entry], tools())
+        self.assertEqual(gate.evidence(self.UNSIGNED, json.loads(gate.EVIDENCE.read_text()))["apk_sha256"], None)
+
+    def test_real_funds_need_a_review_of_this_build_that_says_so(self):
+        record = {"unsigned_sha256": self.UNSIGNED, "open_serious": 0, "date": "d", "reviewer": "r", "url": "u", "cleared_for_real_funds": True}
+        for r, funds in ((record, "real funds"), (None, "test networks only"), (record | {"unsigned_sha256": "e" * 64}, "test networks only"),
+                         (record | {"open_serious": 1}, "test networks only"), (record | {"cleared_for_real_funds": "yes"}, "test networks only")):
+            data, md = self.make(self.results(), r)
+            self.assertEqual(data["funds"], funds)
+            self.assertEqual("do not use it for real funds" in md, funds != "real funds")
 
 
 if __name__ == "__main__":
