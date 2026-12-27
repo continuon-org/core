@@ -7,7 +7,7 @@ use aegis_check::state::Method;
 use aegis_check::tx::{self, Tx, TxIn};
 use aegis_jni::app::{parse_descriptor, parse_intended, parse_setting, App, Sink};
 use aegis_chain::wallet::{Snapshot, UsedScript, WalletTx};
-use aegis_jni::codec::{account_tag, chain_encode, chain_parse, hex, txid_display, unhex, ChainInput, ChainOrigin};
+use aegis_jni::codec::{config_decode, account_tag, chain_encode, chain_parse, hex, txid_display, unhex, ChainInput, ChainOrigin};
 use serde_json::{json, Value};
 
 #[path = "../../aegis-check/tests/support/ecdsa.rs"]
@@ -33,12 +33,14 @@ const CAROL: &str = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5
 const STRANGER: &str = "00145555555555555555555555555555555555555555";
 
 /// What the phone kept: the sealed file's two documents, the last chain
-/// snapshot, and the record of one refused payment.
+/// snapshot, the record of one refused payment, and since set 8 that of a refused
+/// result of the signer.
 struct Saved {
     config: Vec<u8>,
     ledger: Vec<u8>,
     chain: String,
     refused: String,
+    returned: Option<String>,
 }
 
 #[derive(Default)]
@@ -179,7 +181,13 @@ fn live() -> Saved {
     assert_eq!((&s["decision"], &s["tampering"]), (&json!("REJECT"), &json!(true)), "{s}");
     // As MainActivity.saveEvidence wrote it, in every version.
     let refused = json!({"time": NOW - HOUR, "why": "tampering", "psbt": hex(&bad), "summary": s}).to_string();
-    Saved { config: m.0, ledger: m.1, chain: snapshot(&app), refused }
+    // The signer returns payment 4 when 3 was asked for.
+    let id3 = id(3, ALICE.1, 20_000);
+    let mut r = app.check_signed(&mut m, &id3, &signed_4(), None, NOW - HOUR);
+    assert_eq!((&r["decision"], &r["tampering"]), (&json!("REJECT"), &json!(true)), "{r}");
+    r["txid"] = id3.into(); // as MainActivity.signedResult adds it
+    let returned = json!({"time": NOW - HOUR, "why": "signed-return", "psbt": hex(&signed_4()), "summary": r}).to_string();
+    Saved { config: m.0, ledger: m.1, chain: snapshot(&app), refused, returned: Some(returned) }
 }
 
 /// The snapshot as the app's sync writes it, an hour ago: the coins of payment
@@ -208,7 +216,7 @@ fn snapshot(app: &App) -> String {
 }
 
 /// The sets of files, oldest first (data/saved/README.md).
-const SETS: [&str; 7] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e", "6-sync-age", "7-cancelled"];
+const SETS: [&str; 8] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e", "6-sync-age", "7-cancelled", "8-no-latest-time"];
 
 fn dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/saved")
@@ -216,7 +224,7 @@ fn dir() -> std::path::PathBuf {
 
 fn set(name: &str) -> Saved {
     let read = |f: &str| std::fs::read_to_string(dir().join(name).join(f)).unwrap();
-    Saved { config: read("config.json").into(), ledger: read("ledger.json").into(), chain: read("chain.json"), refused: read("refused.json") }
+    Saved { config: read("config.json").into(), ledger: read("ledger.json").into(), chain: read("chain.json"), refused: read("refused.json"), returned: std::fs::read_to_string(dir().join(name).join("returned.json")).ok() }
 }
 
 /// Every field of `v` with its kind, whatever the values: `inputs[].sats: number`.
@@ -240,7 +248,7 @@ fn the_newest_set_is_what_this_version_saves() {
     if let Ok(name) = std::env::var("AEGIS_NEW_SET") {
         let d = dir().join(name);
         std::fs::create_dir(&d).expect("a set is never written again");
-        for (f, b) in [("config.json", now.config.as_slice()), ("ledger.json", &now.ledger), ("chain.json", now.chain.as_bytes()), ("refused.json", now.refused.as_bytes())] {
+        for (f, b) in [("config.json", now.config.as_slice()), ("ledger.json", &now.ledger), ("chain.json", now.chain.as_bytes()), ("refused.json", now.refused.as_bytes()), ("returned.json", now.returned.as_ref().unwrap().as_bytes())] {
             std::fs::write(d.join(f), b).unwrap();
         }
         return;
@@ -262,6 +270,7 @@ fn the_newest_set_is_what_this_version_saves() {
     assert!(same(now.chain.as_bytes(), newest.chain.as_bytes()), "{HOW}");
     // Its sentences may change; its fields may not.
     assert_eq!(fields(&now.refused), fields(&newest.refused), "{HOW}");
+    assert_eq!(now.returned.as_deref().map(fields), newest.returned.as_deref().map(fields), "{HOW}");
 }
 
 /// Opens a set, and says how long the phone had been on. For a version without
@@ -292,7 +301,7 @@ fn every_older_versions_records_open_and_every_action_works_on_them() {
         let mut want: Vec<_> = ids.iter().cloned().zip(["mined", "voided", "released", "released", "held"]).collect();
         // Since #702 a cancelled payment keeps its record, which is not listed.
         // Older versions forgot it, and had no word for one in a block.
-        let keeps = name == "7-cancelled";
+        let keeps = SETS[6..].contains(&name);
         if keeps {
             want.push((id(9, BOB.1, 11_000), "on_chain"));
         }
@@ -398,4 +407,21 @@ fn every_older_versions_snapshot_opens() {
         }
         assert!(app.exposure(&c, NOW).is_object(), "{name}");
     }
+}
+
+/// #696: a change window of 20 from an older version is where it started, not
+/// a choice. Any other value stays, and so does a 20 chosen since.
+#[test]
+fn an_older_change_window_of_twenty_becomes_ten() {
+    let old: Value = serde_json::from_slice(&set("7-cancelled").config).unwrap();
+    let read = |window: Value| {
+        let mut c = old.clone();
+        c["window"] = window;
+        let w = config_decode(c.to_string().as_bytes()).unwrap().window;
+        (w.external, w.internal)
+    };
+    for (was, is) in [(20, 10), (21, 21), (1_000, 1_000)] {
+        assert_eq!(read(json!({"external": 20, "internal": was})), (20, is));
+    }
+    assert_eq!(read(json!({"external": 25, "change": 20})), (25, 20));
 }

@@ -27,7 +27,7 @@ The rules will be finished at launch. What people and AI agents can do on top of
 ### Where it stands today
 
 - **Proved:** on the planned [Testnet v0 schedule](./rfcs/specs/wave2-tier1-consensus.md), nothing exists at genesis and supply always stays below the cap. This is proved about the written rule, in Lean, a language that lets computers check proofs. A [separate proof](./verification/rules-aeneas/README.md) covers the Rust code for that schedule, translated to Lean, at every `u64` height. It trusts the translator.
-- **Tested, not proved:** most of the rest. The Rust code that checks blocks is not proved in full ([which parts are](./docs/rust-rule-coverage.md)). No node is ready for real use yet: [`pqr-node`](./docs/running-a-node.md) is for tests only.
+- **Tested, not proved:** most of the rest. The Rust code that checks blocks is not proved in full ([which parts are](./docs/rust-rule-coverage.md)). No node is ready for real use yet: [`continuon-node`](./docs/running-a-node.md) is for tests only.
 - **Still to do before launch:** a public test network, proofs that the block-checking code matches the rules, and the attack period. The [roadmap](./docs/roadmap.md) has the full list.
 
 [What CI verifies](./docs/what-ci-verifies.md) and the [proof inventory](./lean/formalization.yaml) give the details and the limits.
@@ -74,7 +74,7 @@ Only the [Constitution](./CONSTITUTION.md) is fixed. Everything else is proposed
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Ratified Testnet v0 Tier-1 target and implementation status, adversary model (`A1`–`A5`), **rejected alternatives** (e.g., no custom STARK VM at genesis, no lattices/BlockDAG), permanent Mainnet decisions, and Lean proof bar. |
 | [`docs/monetary-policy.md`](./docs/monetary-policy.md) | The emission schedule in plain language: milestones, fairness, dilution versus Bitcoin, and what is still open. |
 | [`docs/roadmap.md`](./docs/roadmap.md) | Remaining L1 work to Testnet v0, the rules freeze, the red-team window and Mainnet, with open issues and pull requests. |
-| [`docs/what-ci-verifies.md`](./docs/what-ci-verifies.md) | What the automatic checks cover, package by package, and their limits. |
+| [`docs/what-ci-verifies.md`](./docs/what-ci-verifies.md) | The main automatic checks for Layer 1, and their limits. |
 | [`docs/library-updates.md`](./docs/library-updates.md) | When and how we update libraries, compilers and proof tools. |
 | [`INCENTIVES.md`](./INCENTIVES.md) | Phase 0 Credit-Only Mode (`LEDGER.json` recognition-only `credit_points`), contribution tiers (`T0`–`T4`, `SR`), claim rules, and executable-only Red-Team policy. |
 | [`AGENTS.md`](./AGENTS.md) | PR workflow, CI gates (`G0`–`G3`), `Assisted-by:` disclosure, and multi-pass review rules ([`REVIEW.md`](./REVIEW.md)). |

@@ -26,7 +26,7 @@ use aegis_check::rules::{
 };
 use aegis_check::signed::{Approved, SignedNonce};
 use aegis_check::state::{
-    ApprovalRecord, Method, PayeeAddress, PayeeEntry, Setting, State, Status,
+    ApprovalRecord, Method, PayeeAddress, PayeeEntry, Setting, State, Status, CHANGE_WINDOW,
 };
 use aegis_check::timer::Timer;
 use aegis_check::tx::{parse_tx, Tx};
@@ -346,11 +346,24 @@ pub fn config_encode(c: &Config) -> Vec<u8> {
         })),
         "payees": c.payees.iter().map(payee_json).collect::<Vec<_>>(),
         "rules": rules_json(&c.rules),
-        "window": {"external": c.window.external, "internal": c.window.internal},
+        "window": {"external": c.window.external, "change": c.window.internal},
         "pending": c.pending.iter().map(|(at, s)| json!({"at": at, "setting": setting_json(s)})).collect::<Vec<_>>(),
     })
     .to_string()
     .into_bytes()
+}
+
+/// Until the change window started at 10, every config held it as `internal`,
+/// and 20 was the least that the app let an owner choose. So a 20 there is
+/// where it started, not a choice.
+fn change_window(w: &Map<String, Value>) -> R<u32> {
+    if w.contains_key("change") {
+        return u32_of(w, "change");
+    }
+    Ok(match u32_of(w, "internal")? {
+        20 => CHANGE_WINDOW,
+        n => n,
+    })
 }
 
 pub fn config_decode(b: &[u8]) -> R<Config> {
@@ -377,7 +390,7 @@ pub fn config_decode(b: &[u8]) -> R<Config> {
         rules: rules_parse(field(o, "rules")?)?,
         window: PerChain {
             external: u32_of(w, "external")?,
-            internal: u32_of(w, "internal")?,
+            internal: change_window(w)?,
         },
         pending: arr_of(o, "pending")?
             .iter()
@@ -848,18 +861,6 @@ pub fn ledger_signed_nonces(b: &[u8]) -> R<Vec<SignedNonce>> {
     Ok(list)
 }
 
-/// The latest time a chain snapshot proved to this phone (§3.1). A ledger
-/// written before it was kept has no such field and reads as 0; the next sync
-/// fills it.
-pub fn ledger_latest_seen(b: &[u8]) -> R<u64> {
-    let v: Value = serde_json::from_slice(b).map_err(|e| format!("ledger: {e}"))?;
-    let o = obj(&v, "ledger")?;
-    if !o.contains_key("latest_seen") {
-        return Ok(0);
-    }
-    u64_of(o, "latest_seen")
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn ledger_encode(
     approvals: &[ApprovalRecord],
@@ -869,7 +870,6 @@ pub fn ledger_encode(
     backup: Option<&BackupRecord>,
     public_keys: &[Bytes],
     signed_nonces: &[SignedNonce],
-    latest_seen: u64,
     timer: Option<&Timer>,
 ) -> Vec<u8> {
     let mut v = json!({
@@ -884,7 +884,6 @@ pub fn ledger_encode(
         "backup": backup.map(backup_json),
         "proven_keys": public_keys.iter().map(|s| hex(s)).collect::<Vec<_>>(),
         "signed_nonces": signed_nonces.iter().map(|n| hex(&[n.nonce, n.digest].concat())).collect::<Vec<_>>(),
-        "latest_seen": latest_seen,
     });
     if let Some(t) = timer {
         v["timer"] = timer_json(t);
@@ -961,10 +960,11 @@ pub fn ledger_decode(b: &[u8]) -> R<Ledger> {
                 return Err("duplicate approval".into());
             }
             let a = approval_parse(v, x, ver)?;
-            // Before `built` was kept, a move said so, and of the payments only
-            // one built on the phone named its script.
+            // Before `built` was kept, only a move said that the phone made it.
+            // A payment with its script named may be a computer's, checked
+            // against a scanned request, so it counts as the computer's.
             if raw.get("built").is_none() {
-                x.built = raw.get("move").is_some_and(|m| *m == true) || a.intended.as_ref().is_some_and(|i| i.script.is_some());
+                x.built = raw.get("move").is_some_and(|m| *m == true);
             }
             Ok(a)
         })
@@ -1016,10 +1016,6 @@ pub fn ledger_decode(b: &[u8]) -> R<Ledger> {
 #[derive(Clone, Debug)]
 pub struct ChainInput {
     pub chain: ChainState,
-    /// The phone clock at the sync, as stored. `chain.synced_at` reads as 0 in
-    /// a snapshot no check may use; this still says when it was made, for the
-    /// time it proves (§3.1).
-    pub clock: u64,
     /// Which start of the phone the sync was in, and the seconds since that
     /// start when it began (`began`). The app adds it when it stores a snapshot.
     pub began: Option<(String, u64)>,
@@ -1354,7 +1350,6 @@ fn chain_value(v: &Value) -> R<ChainInput> {
     let o = obj(v, "chain")?;
     let hu = obj(field(o, "highest_used")?, "highest_used")?;
     let c = ChainInput {
-        clock: u64_of(o, "synced_at")?,
         began: began_parse(o)?,
         chain: ChainState {
             tip: u64_of(o, "tip")?,

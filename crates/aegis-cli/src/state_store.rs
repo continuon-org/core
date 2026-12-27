@@ -534,7 +534,8 @@ fn opt_u64(v: &Value, k: &str) -> Result<Option<u64>, CliError> {
 /// The state file's format. Version 2 stores an approval's life as one
 /// status (held, released, voided, mined, on_chain, cancelled); version 1
 /// stored held/released with separate `voided` and `mined` flags and is still
-/// read.
+/// read. A build from before `on_chain` and `cancelled` refuses a file that
+/// has them.
 pub const SCHEMA_VERSION: u64 = 2;
 
 /// Parse [`State`] from JSON produced by [`encode_state_json`].
@@ -786,9 +787,26 @@ pub(crate) fn decode_state_json_with_network(
             }
         };
 
+        let txid = parse_display_txid(req_str(a, "txid")?)?;
+        let confirmed_at = req_u64(a, "confirmed_at")?;
+        // As the app does: without its hold record, a payment on hold would
+        // skip the day that a limit makes it wait. A record that was cancelled
+        // or found on chain before its release had one too.
+        let waited = matches!(status, Status::Held | Status::OnChain | Status::Cancelled);
+        if hold.is_none() && waited
+            || hold
+                .as_ref()
+                .is_some_and(|h| h.txid != txid || h.confirmed_at != confirmed_at)
+        {
+            return Err(CliError::Config(format!(
+                "approval {} and its hold record do not agree",
+                format_display_txid(&txid)
+            )));
+        }
+
         approvals.push(ApprovalRecord {
-            txid: parse_display_txid(req_str(a, "txid")?)?,
-            confirmed_at: req_u64(a, "confirmed_at")?,
+            txid,
+            confirmed_at,
             debit: req_u64(a, "debit")?,
             paid,
             reserved,
@@ -814,6 +832,9 @@ pub(crate) fn decode_state_json_with_network(
     // The state keeps one record per txid, and a tombstoned txid has no
     // record (the table removes it); a file breaking either is refused.
     let spent_set: std::collections::BTreeSet<&Txid> = spent.iter().collect();
+    if spent_set.len() != spent.len() {
+        return Err(CliError::Config("a txid is in 'spent' twice".into()));
+    }
     let mut seen = std::collections::BTreeSet::new();
     for a in &approvals {
         if !seen.insert(a.txid) {
@@ -900,7 +921,14 @@ mod tests {
             reserved: Vec::new(),
             inputs: Vec::new(),
             status,
-            hold: None,
+            hold: matches!(status, Status::Held | Status::OnChain | Status::Cancelled).then(|| {
+                HoldRecord {
+                    txid: [id; 32],
+                    confirmed_at: 1_800_000_000,
+                    tip_at_confirm: 200,
+                    caps: vec![(CapKind::Payment, 50_000)],
+                }
+            }),
             release_at: 1_800_000_000,
             intended: None,
         }
@@ -937,6 +965,33 @@ mod tests {
         spent.spent.push([2; 32]);
         assert!(decode_state_json(&encode_state_json(&spent).to_string()).is_err());
         st.approvals.push(record(1, Status::Released));
+        assert!(decode_state_json(&encode_state_json(&st).to_string()).is_err());
+    }
+
+    /// #686, F-33: the app refuses these files too. Without its hold record, a
+    /// payment over a limit could be released at once.
+    #[test]
+    fn an_approval_needs_its_own_hold_record_and_a_txid_is_spent_once() {
+        for status in [Status::Held, Status::OnChain, Status::Cancelled] {
+            let mut st = seeded();
+            st.approvals = vec![record(1, status)];
+            let good = encode_state_json(&st);
+            assert_eq!(decode_state_json(&good.to_string()).expect("decode"), st);
+            for (field, value) in [
+                ("hold", Value::Null),
+                ("txid", json!("02".repeat(32))),
+                ("confirmed_at", json!(1_799_913_600)),
+            ] {
+                let mut bad = good.clone();
+                let a = &mut bad["approvals"][0];
+                *(if field == "hold" { &mut a["hold"] } else { &mut a["hold"][field] }) = value;
+                assert!(decode_state_json(&bad.to_string()).is_err(), "{status:?} {field}");
+            }
+        }
+        let mut st = seeded();
+        st.spent = vec![[3; 32], [4; 32]];
+        assert_eq!(decode_state_json(&encode_state_json(&st).to_string()).expect("decode"), st);
+        st.spent = vec![[3; 32], [3; 32]];
         assert!(decode_state_json(&encode_state_json(&st).to_string()).is_err());
     }
 

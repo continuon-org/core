@@ -592,41 +592,42 @@ fn per_payee_payment_and_month_cap_holds_record_and_waive_exact_boundaries() {
     );
 }
 
-/// §5.3: `State::new` starts with `window = 20` on both chains, and
+/// §5.3: `State::new` starts with a window of 20 for receive addresses and 10
+/// for change, which Electrum looks no further for, and
 /// `State::context` overwrites `External.account.window` with `state.window`.
-/// In `p01_00`, `highest_used.internal = None` (so internal bound is `0 + 20 = 20`:
-/// index `19` is in-window, `20` and `21` are out-of-window) and
+/// In `p01_00`, `highest_used.internal = None` (so internal bound is `0 + 10 = 10`:
+/// index `9` is in-window, `10` and `11` are out-of-window) and
 /// `highest_used.external = Some(3)` (so external bound is `4 + 20 = 24`:
 /// unused index `23` is in-window, `24` and `25` are out-of-window).
 #[test]
-fn default_windows_are_twenty_and_context_overwrites_caller_account_windows() {
+fn default_windows_are_twenty_and_ten_and_context_overwrites_caller_account_windows() {
     let b = base();
     let mut fresh = State::new(b.ctx.rules.clone());
     assert_eq!(
         fresh.window,
         PerChain {
             external: 20,
-            internal: 20,
+            internal: 10,
         }
     );
     fresh.payees = b.state.payees.clone();
 
-    // Caller supplies a wider `account.window` (26) than `State::new` (20):
-    // `State::context` must enforce `fresh.window` (20), not `26`.
+    // Caller supplies a wider `account.window` (26) than `State::new`:
+    // `State::context` must enforce `fresh.window`, not `26`.
     let mut ext = b.ext(NOW);
     ext.account.window = PerChain {
         external: 26,
         internal: 26,
     };
 
-    // Internal change indices around bound `20`: `19` MATCHes, `20` and `21` REJECT.
+    // Internal change indices around bound `10`: `9` MATCHes, `10` and `11` REJECT.
     let payee = b.payee_script();
-    let change_19 = b.payment(0x31, 19, &payee, 50_000);
+    let change_9 = b.payment(0x31, 9, &payee, 50_000);
     assert_eq!(
-        check(&fresh.context(ext.clone(), &change_19), &change_19),
+        check(&fresh.context(ext.clone(), &change_9), &change_9),
         Decision::Matched
     );
-    for (id, idx) in [(0x32, 20), (0x33, 21)] {
+    for (id, idx) in [(0x32, 10), (0x33, 11)] {
         let out_of_window = b.payment(id, idx, &payee, 50_000);
         let ctx = fresh.context(ext.clone(), &out_of_window);
         let fs = findings(&ctx, &out_of_window);
@@ -666,22 +667,31 @@ fn default_windows_are_twenty_and_context_overwrites_caller_account_windows() {
         assert!(fs.contains(&Finding::UnknownOutput(b.key(Chain::External, idx).script)));
     }
 
-    // `State::set` around default `20` on both chains: `19` and `20` apply at `NOW`;
-    // `21` defers to `NOW + 86_400`.
+    // `State::set` around the defaults: the default and less apply at `NOW`; one
+    // more defers to `NOW + 86_400`.
     let t = Clocks::new(NOW, NOW);
-    for chain in [Chain::External, Chain::Internal] {
+    for (chain, default) in [(Chain::External, 20), (Chain::Internal, 10)] {
         let mut st = State::new(b.ctx.rules.clone());
         let mut store = Mem::default();
-        assert_eq!(st.set(&mut store, Setting::Window(chain, 20), t), Ok(NOW));
+        assert_eq!(
+            st.set(&mut store, Setting::Window(chain, default), t),
+            Ok(NOW)
+        );
         assert!(st.pending.is_empty());
         assert_eq!(
-            st.set(&mut store, Setting::Window(chain, 21), t),
+            st.set(&mut store, Setting::Window(chain, default + 1), t),
             Ok(NOW + DAY)
         );
-        assert_eq!(st.pending, vec![(NOW + DAY, Setting::Window(chain, 21))]);
-        assert_eq!(st.set(&mut store, Setting::Window(chain, 19), t), Ok(NOW));
+        assert_eq!(
+            st.pending,
+            vec![(NOW + DAY, Setting::Window(chain, default + 1))]
+        );
+        assert_eq!(
+            st.set(&mut store, Setting::Window(chain, default - 1), t),
+            Ok(NOW)
+        );
         assert!(st.pending.is_empty());
-        assert_eq!(st.window.get(chain), 19);
+        assert_eq!(st.window.get(chain), default - 1);
     }
 }
 

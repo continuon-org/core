@@ -128,6 +128,17 @@ impl Clocks {
         }
     }
 
+    /// [`RuleTime::cannot_be`] on the later clock, for the screens.
+    pub(crate) fn cannot_be(self, date: u64, waited: u64) -> bool {
+        RuleTime(self.preview()).cannot_be(date, waited)
+    }
+
+    /// When a wait of `n` seconds ended or ends on the timer alone, for the
+    /// screens, after `waited` seconds of it.
+    pub(crate) fn shown_end(self, n: u64, waited: u64) -> u64 {
+        self.shown_after(n).saturating_sub(waited)
+    }
+
     /// The phone clock is within `secs` of `synced_at`, the phone-clock time
     /// of the last sync (§5.5). Both readings are phone time, so comparing
     /// them is sound.
@@ -154,8 +165,21 @@ impl RuleTime {
     /// timer has measured `waited` seconds since ([`crate::timer`]): never
     /// before `date`, and never longer ago than it has waited. A deadline
     /// `n` seconds after this one is reached only if both have passed `n`.
+    /// `State::approval_from` leaves out a date from the future.
     pub(crate) fn since(self, date: u64, waited: u64) -> u64 {
         date.max(self.0.saturating_sub(waited))
+    }
+
+    /// `date` is too late for a record that has waited `waited` seconds on the
+    /// timer: by more than [`Clocks::date`] allows and the day that the synced
+    /// tip may be old. So the phone clock was wrong then, together with the
+    /// chain, or one of them is now. While the phone is on, both sides grow
+    /// alike, so a date that is wrong stays wrong, also when it comes. Time
+    /// switched off counts on the clock only: then the date can count once more,
+    /// late and never early.
+    pub(crate) fn cannot_be(self, date: u64, waited: u64) -> bool {
+        u128::from(date) + u128::from(waited)
+            > u128::from(self.0) + u128::from(MAX_CLOCK_AHEAD + crate::rules::DAY)
     }
 
     /// How far `deadline` is away on this clock.

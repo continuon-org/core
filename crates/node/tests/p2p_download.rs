@@ -291,6 +291,14 @@ impl Node {
         self.tick();
     }
 
+    /// The same, while other connections send enough that the node does not take its line for a slow one.
+    fn pass_busy(&mut self, seconds: u64) {
+        for _ in 0..seconds {
+            self.received.fetch_add(500_000, Ordering::Relaxed);
+            self.pass(secs(1));
+        }
+    }
+
     fn asked(&mut self) -> Vec<(u64, Vec<Hash32>)> {
         let asked = std::mem::take(&mut self.asked);
         asked.into_iter().map(|(peer, ids)| (peer.0, ids)).collect()
@@ -705,6 +713,56 @@ fn inbound_peers_give_what_no_outbound_one_has() {
     // Nothing is left to request then, so the stall rule wants a second source for block 1.
     let new = [6, 7, 8, 1].map(|h| chain.ids[h]);
     assert_eq!(node.asked(), [(2, new.to_vec())]);
+}
+
+/// Inbound peers that came first and stay silent must not keep all 160 places of G6 from an outbound
+/// one. The node was offline for 400 blocks here, so nothing but G6 stops its requests, and the stall
+/// rule does not start.
+#[test]
+fn silent_inbound_peers_do_not_keep_outbound_ones_waiting() {
+    let (mut node, chain) = caught_up(300, 400, &[(99, FULL_PEER)]);
+    node.close(PeerId(99));
+    for id in 1..=9 {
+        node.connect(id, None, 0, 699);
+        node.announce(id);
+    }
+    node.full(10, 0);
+    let asked: usize = node.asked().iter().map(|(_, ids)| ids.len()).sum();
+    assert_eq!(asked, 160);
+    node.full(11, 0);
+    node.acts.clear();
+    // Nobody goes before the time is over, and the outbound peer is asked for nothing. The silent
+    // outbound one stays, because the stall rule can start then.
+    node.pass_busy(103);
+    assert_eq!((node.asked(), node.acts.len()), (vec![], 0));
+    node.pass_busy(1);
+    let gone = node.acts.drain(..).map(|act| match act {
+        Action::Disconnect(PeerId(id)) => id,
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(gone.collect::<Vec<_>>(), (1..=9).collect::<Vec<_>>());
+    (1..=9).for_each(|id| node.close(PeerId(id)));
+    let asked = node.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, 11);
+    assert_eq!(
+        heights(&chain, &asked[0].1),
+        (301..=316).collect::<Vec<_>>()
+    );
+}
+
+/// They keep their places while no outbound peer waits for one.
+#[test]
+fn silent_inbound_peers_stay_if_no_outbound_one_waits() {
+    // The outbound peer has none of the missing blocks.
+    let (mut node, _) = caught_up(300, 400, &[(99, FULL_PEER)]);
+    for id in 1..=10 {
+        node.connect(id, None, 0, 699);
+        node.announce(id);
+    }
+    node.acts.clear();
+    node.pass_busy(200);
+    assert_eq!((node.blocks.asked(), node.acts.len()), (160, 0));
 }
 
 /// Hostile peers must not notice a check for hidden blocks.

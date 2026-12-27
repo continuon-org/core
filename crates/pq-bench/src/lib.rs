@@ -39,13 +39,13 @@ mod tests {
         let seed = [0x42u8; 32];
         let kp = WotsKeypair::keygen(&seed, 16);
         let pk = kp.pk_bytes();
-        let msg = b"RFC-003 PQR genesis tx spend";
+        let msg = b"RFC-003 CTN genesis tx spend";
         let sig = kp.sign(msg);
         assert_eq!(sig.len(), 67 * 32);
         assert!(WotsKeypair::verify(&pk, msg, &sig, 16));
 
         // 1. Message tamper rejection
-        assert!(!WotsKeypair::verify(&pk, b"RFC-003 PQR genesis tx spenD", &sig, 16));
+        assert!(!WotsKeypair::verify(&pk, b"RFC-003 CTN genesis tx spenD", &sig, 16));
 
         // 2. Signature byte-flip rejection (message chain + checksum chain)
         let mut bad_sig = sig.clone();

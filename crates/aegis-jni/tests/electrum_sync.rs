@@ -17,6 +17,7 @@ use aegis_check::address::Network;
 use aegis_check::rules::{Chain, OutPoint, PerChain, TxOut};
 use aegis_check::psbt::{decode, DecodeResult};
 use aegis_check::state::{Method, Setting};
+use aegis_check::timer::Timer;
 use aegis_check::tx::{self, sha256d, Tx, TxIn};
 use aegis_jni::app::{parse_descriptor, App, Sink};
 use aegis_jni::codec::{chain_parse, hex, txid_display, txid_parse, unhex};
@@ -242,7 +243,7 @@ fn a_snapshot_is_bound_to_its_account_and_window() {
     assert!(App::open(None, None).unwrap().chain(&chain, now(&f)).is_err());
     // Every index up to the active window was looked at, or the data is stale.
     assert_eq!(a.chain(&chain, now(&f)).unwrap().chain.synced_at, now(&f));
-    for wider in [PerChain { external: 5, internal: 6 }, PerChain { external: 6, internal: 5 }] {
+    for wider in [PerChain { external: 5, internal: 21 }, PerChain { external: 6, internal: 5 }] {
         a.state.window = wider;
         assert_eq!(a.chain(&chain, now(&f)).unwrap().chain.synced_at, 0);
     }
@@ -733,9 +734,10 @@ fn mined(f: &Value, height: u32, txs: &[Tx]) -> (Fake, Vec<Header>) {
 
 /// §3.1: an honest sync, then a server that withholds the newest two days of
 /// blocks while the phone clock is set back to its tip, with Start over (no
-/// stored headers). Everything about that sync is right but its age.
+/// stored headers). Everything about that sync is right but its age. A payee
+/// gets the wrong date, and still waits a day on the phone's timer.
 #[test]
-fn withheld_blocks_and_a_clock_set_back_date_no_record() {
+fn withheld_blocks_and_a_clock_set_back_shorten_no_wait() {
     const PAYEE: &str = "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qzf4jry";
     let f = fixture();
     let t = now(&f);
@@ -762,18 +764,20 @@ fn withheld_blocks_and_a_clock_set_back_date_no_record() {
         a.add_payee(&mut Yes, "Bob", PAYEE, Method::Scanned, 86_400, now, c.chain.mtp, c.highest_used)
     };
 
-    // A phone that never synced before cannot tell.
-    let mut fresh = app(Network::Regtest);
-    let c = import(&mut fresh, &mut withholding(), back);
-    assert_eq!(add(&mut fresh, &c, back)["result"], "ok");
-    // One that did refuses, and works again with the honest server and clock.
     let mut a = app(Network::Regtest);
+    a.state.timer = Some(Timer::new(0));
     import(&mut a, &mut honest, t);
     let c = import(&mut a, &mut withholding(), back);
-    assert_eq!(add(&mut a, &c, back)["error"], "ClockBehind");
-    assert!(a.state.payees.is_empty());
+    assert_eq!(add(&mut a, &c, back)["result"], "ok");
+    let e = &a.state.payees[0];
+    assert!(e.addresses[0].added_at < t - 86_400, "dated more than a day ago");
     let c = import(&mut a, &mut mined(&f, 400, &[]).0, t);
-    assert_eq!(add(&mut a, &c, t)["result"], "ok");
+    let until = |a: &App| a.view(t, c.chain.mtp)["payees"][0]["addresses"][0]["cooling_until"].as_u64().unwrap();
+    assert_eq!(until(&a), t + 86_400);
+    a.tick(86_399);
+    assert_eq!(until(&a), t + 1);
+    a.tick(86_400);
+    assert!(until(&a) < t);
 }
 
 #[test]
@@ -839,8 +843,11 @@ fn an_old_wallet_gets_its_older_blocks_and_a_refused_server_its_reason() {
 #[test]
 fn the_plan_covers_a_window_that_is_waiting_to_widen() {
     let mut a = app(Network::Regtest);
+    // New change goes at most 5 ahead, and a sync looks 20 ahead for old coins.
     a.state.pending = vec![(1, Setting::Window(Chain::External, 40)), (2, Setting::Window(Chain::Internal, 3))];
-    assert_eq!(plan(&a).window, PerChain { external: 40, internal: 5 });
+    assert_eq!(plan(&a).window, PerChain { external: 40, internal: 20 });
+    a.state.pending.push((3, Setting::Window(Chain::Internal, 30)));
+    assert_eq!(plan(&a).window.internal, 30);
     assert!(App::open(None, None).unwrap().sync_plan().is_err());
 }
 

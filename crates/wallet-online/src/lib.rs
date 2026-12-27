@@ -1,7 +1,7 @@
-//! The commands of `pqr-wallet-online`: a wallet that asks a node on this computer
+//! The commands of `continuon-wallet-online`: a wallet that asks a node on this computer
 //! (`docs/wallet-format.md` §7).
 //!
-//! It is a program of its own so that the signer `pqr-wallet` contains no network code. Both use
+//! It is a program of its own so that the signer `continuon-wallet` contains no network code. Both use
 //! the same wallet file, and every payment goes through the same review and signer.
 #![forbid(unsafe_code)]
 
@@ -28,7 +28,7 @@ use wallet::tagged_sha3;
 use wallet::text::{atoms_from_text, coins_text, Address};
 
 pub const USAGE: &str = "\
-pqr-wallet-online: test wallet that uses a node on this computer. Pre-launch: no coin exists yet.
+continuon-wallet-online: test wallet that uses a node on this computer. Pre-launch: no coin exists yet.
 
   balance <wallet>
       Says what the wallet holds.
@@ -51,7 +51,7 @@ the number of unused addresses to search after the last used one (20 if absent, 
 The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
-pqr-wallet.
+continuon-wallet.
 ";
 
 const DEFAULT_PORT: u16 = 19332;

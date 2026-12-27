@@ -1759,7 +1759,7 @@ class TestGenesisBlock(_CliTestMixin, unittest.TestCase):
         vectors = (CRATES / "node/tests/fixtures/genesis_launch.txt").read_text(encoding="utf-8")
         self.assertEqual("\n".join(node_vectors.lines()) + "\n", vectors)
 
-        # The answer for real Bitcoin blocks and a real drand round. `pqr-devnet rehearse` starts
+        # The answer for real Bitcoin blocks and a real drand round. `continuon-devnet rehearse` starts
         # a node from this file. On a difference: check it, then write the new answer there.
         with tempfile.TemporaryDirectory() as tmp:
             fx = self._write_valid_fixture(Path(tmp))

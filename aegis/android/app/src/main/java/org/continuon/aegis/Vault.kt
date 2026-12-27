@@ -194,7 +194,8 @@ class Vault(context: Context) {
         }
     }
 
-    private fun syncFolder() {
+    /** Makes the names of the app's own files last through a power cut. */
+    internal fun syncFolder() {
         val dir = Os.open(file.baseFile.parent!!, OsConstants.O_RDONLY, 0)
         try {
             Os.fsync(dir)

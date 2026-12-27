@@ -47,6 +47,19 @@ fun savedSmoke(dir: File) {
         check((offered?.has("default") == true) == (i >= 2) && said.contains("No report to share") == (i < 2), "${set.name}: its report")
         File(evidence, name).delete()
 
+        // A refused result of the signer is kept too. The sets have one since the eighth.
+        val returned = File(set, "returned.json").takeIf { it.exists() }?.readText()
+        check((returned != null) == (i >= 7), "${set.name}: has a refused result of the signer")
+        if (returned != null) {
+            val kept = "1799996400-signed-return.sealed"
+            File(evidence, kept).writeBytes(vault.sealFile("aegis evidence v1", returned.toByteArray()))
+            val it = Ui()
+            it.refused(kept, checkNotNull(Aegis.record(kept)) { "${set.name}: the refused result opens" }) {}
+            val findings = JSONObject(returned).getJSONObject("summary").getJSONArray("findings")
+            check(findings.length() > 0 && findings.getString(0) in it.said && it.said.any { s -> s.startsWith("txid ") }, "${set.name}: and says why")
+            File(evidence, kept).delete()
+        }
+
         // The first version sealed its snapshot differently, and today's app asks for a new sync.
         if (i == 0) continue
         // The snapshot: one from before unconfirmed payments were recorded has no such field.

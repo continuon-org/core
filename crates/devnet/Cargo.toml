@@ -8,7 +8,7 @@ publish = false
 description = "Local test network for Testnet v0; for tests only (#86 slice N3)"
 
 [[bin]]
-name = "pqr-devnet"
+name = "continuon-devnet"
 path = "src/main.rs"
 
 [dependencies]

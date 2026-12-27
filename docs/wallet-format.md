@@ -2,7 +2,7 @@
 
 - **Status:** Draft for Testnet v0 ([#96](https://github.com/continuon-org/core/issues/96), [#162](https://github.com/continuon-org/core/issues/162), item T6 of the [testnet work list](./roadmap.md#testnet-work-list)). Pre-launch: no coin exists yet.
 - **Scope:** how a wallet makes keys from one seed, writes addresses and seeds as text, and passes a transaction to a signer. None of this is a consensus rule. Coins stay valid whatever wallet format their owner uses.
-- **Code:** [`crates/wallet`](../crates/wallet) (Rust, program `pqr-wallet`), [`crates/wallet-online`](../crates/wallet-online) (program `pqr-wallet-online`, section 7) and [`wallet_reference.py`](../crates/wallet/scripts/wallet_reference.py) (Python). The Python program shares no code with the others. It writes [test vectors](../crates/wallet/tests/fixtures/wallet_vectors.txt). CI checks that the file is what it writes, and that the Rust wallet gives the same keys, addresses, recovery texts and signed transaction.
+- **Code:** [`crates/wallet`](../crates/wallet) (Rust, program `continuon-wallet`), [`crates/wallet-online`](../crates/wallet-online) (program `continuon-wallet-online`, section 7) and [`wallet_reference.py`](../crates/wallet/scripts/wallet_reference.py) (Python). The Python program shares no code with the others. It writes [test vectors](../crates/wallet/tests/fixtures/wallet_vectors.txt). CI checks that the file is what it writes, and that the Rust wallet gives the same keys, addresses, recovery texts and signed transaction.
 
 Integers are little-endian. `‖` joins bytes. The transaction encoding, the domain tags and the signed message come from [wave 2](../rfcs/specs/wave2-tier1-consensus.md) §§2 to 4.
 
@@ -100,7 +100,7 @@ Making 80 keys took about 8 seconds on one core of our cloud test machine.
 
 If a wallet broke this rule, a full search still finds every coin that a signer called change. It tries the indexes 0 to 9,999 on the change branch for both schemes, which would take about half an hour at that speed. A wallet that has used them all needs a new seed.
 
-The search is in [`scan.rs`](../crates/wallet/src/scan.rs). It can go on from an earlier search ([section 8](#8-the-saved-scan)) and then finds the same as one from the first block, so using a wallet and restoring it are the same. `pqr-wallet address` prints any index it is asked for, for tests and for signers without a network connection.
+The search is in [`scan.rs`](../crates/wallet/src/scan.rs). It can go on from an earlier search ([section 8](#8-the-saved-scan)) and then finds the same as one from the first block, so using a wallet and restoring it are the same. `continuon-wallet address` prints any index it is asked for, for tests and for signers without a network connection.
 
 ## 6. Payments
 
@@ -113,13 +113,13 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 
 ## 7. A wallet with a node
 
-`pqr-wallet-online` uses a [node on the same computer](./node-rpc.md). It is a program of its own, so that the signer `pqr-wallet` contains no network code. Both read the same wallet file.
+`continuon-wallet-online` uses a [node on the same computer](./node-rpc.md). It is a program of its own, so that the signer `continuon-wallet` contains no network code. Both read the same wallet file.
 
 | Command | What it does |
 | --- | --- |
 | `balance` | Says how much can be spent in the next block, how much was mined less than 720 blocks ago, and how much comes from payments that wait for a block |
 | `receive` | Prints the first receive address that was never used. This keeps the rule of section 5 |
-| `send` | Shows the payment as `pqr-wallet sign` does, asks, signs, writes the transaction to a file and gives it to the node |
+| `send` | Shows the payment as `continuon-wallet sign` does, asks, signs, writes the transaction to a file and gives it to the node |
 | `send … --instead-of <file>` | The same, but the new payment spends all coins of the one in the file, so that they cannot both go through |
 | `submit` | Gives such a file to the node, or says in which block the payment already is, or that a block spent its coins in another payment. Refuses if another payment that waits spends the same coin, because the node could drop that one |
 

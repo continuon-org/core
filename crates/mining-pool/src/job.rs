@@ -18,7 +18,7 @@ use node_rpc::hex::Hex;
 use serde::{Deserialize, Serialize};
 
 /// The first bytes of every pool block's `miner_tag`. The log's ID and its head follow.
-pub const TAG_PREFIX: &[u8; 11] = b"pqr-pool/1 ";
+pub const TAG_PREFIX: &[u8; 11] = b"ctn-pool/1 ";
 
 pub fn miner_tag(mark: &Mark) -> Vec<u8> {
     [&TAG_PREFIX[..], &mark.log, &mark.head].concat()
