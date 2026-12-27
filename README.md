@@ -9,8 +9,6 @@
 
 > [!NOTE]
 > **Pre-launch. No coin exists yet.** There is no token, sale, airdrop or presale, and there never will be one. CTN will only come into existence by mining after Mainnet launches. The design is still open and changes through public [RFCs](./rfcs/README.md). Anyone offering CTN today is not us.
->
-> **New name.** This project was called Post-Quantum Reserve (PQR) until December 2026. Some program and file names still say `pqr`.
 
 **No one starts with any coins, including us.** Every CTN will be mined in public, at about 8 CTN a block to begin with and less as the years pass. At launch the rules are finished, with nobody able to change them. What people and AI agents can do with that money is just beginning: the [research horizon](./docs/roadmap.md#7-research-horizon-12-to-24-months) lists what we want to help invent.
 

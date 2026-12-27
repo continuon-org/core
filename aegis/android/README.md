@@ -195,7 +195,7 @@ gh attestation verify aegis-test.apk --repo continuon-org/core \
   --signer-workflow continuon-org/core/.github/workflows/aegis-release-gate.yml --source-ref refs/heads/main
 ```
 
-The command refuses an APK built before 26 December 2026, because GitHub recorded it under the old name, `post-quantum-reserve/core`. Use a newer build.
+The command refuses an APK built before 26 December 2026, because the repository had another name then. Use a newer build.
 
 If the reach check fails, read each line it prints. If the change is wanted, take the lines over (`python3 scripts/aegis_apk_surface.py APK --bless` with your own release build) and say why in the pull request.
 

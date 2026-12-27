@@ -1,6 +1,6 @@
 # Using the project's names
 
-The code is free to copy, change and sell under `MIT OR Apache-2.0`. The names are separate. This page covers **Continuon**, the coin's unit **CTN**, **Continuon Aegis** and the names used until December 2026, **Post-Quantum Reserve** and **PQR**, so that people can tell what they are running and who made it.
+The code is free to copy, change and sell under `MIT OR Apache-2.0`. The names are separate. This page covers **Continuon**, the coin's unit **CTN** and **Continuon Aegis**, so that people can tell what they are running and who made it.
 
 ## You can, without asking
 
@@ -22,6 +22,6 @@ Under [`CONSTITUTION.md`](../CONSTITUTION.md) §1.7, a network with changed rule
 
 ## Check what you download
 
-Our code and releases come from [continuon-org/core](https://github.com/continuon-org/core). Until 26 December 2026 that repository was `post-quantum-reserve/core`; old links redirect to it. Continuon Aegis is not connected to Aegis Authenticator or any other product with "Aegis" in its name. Other, unrelated tokens use the ticker CTN. None of them is ours.
+Our code and releases come from [continuon-org/core](https://github.com/continuon-org/core). Continuon Aegis is not connected to Aegis Authenticator or any other product with "Aegis" in its name. Other, unrelated tokens use the ticker CTN. None of them is ours.
 
 To report a fake app, site or coin, open an Issue. This page does not claim that any of the names is a registered trademark, and it does not limit the rights the code licences give you.
