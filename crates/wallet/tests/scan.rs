@@ -9,6 +9,8 @@ use core_types::codec::{
     Transaction, TxIn, TxOut, Wire, SIGNATURE_BYTES,
 };
 use core_types::Hash32;
+use shake::digest::{ExtendableOutput, Update, XofReader};
+use shake::Shake256;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use support::{list, regtest_wallet, spendable};
@@ -895,6 +897,19 @@ fn a_damaged_or_foreign_file_is_not_used() {
     let (_, history, _) = go_on(&chain, GAP, None, &[]);
     let good = history.to_bytes(&wallet);
     assert!(History::from_bytes(&wallet, &good) == Some(history));
+
+    // The first line and the last 32 bytes, as docs/wallet-format.md describes them.
+    assert!(good.starts_with(b"continuon-wallet-scan 1\n"));
+    let (content, end) = good.split_at(good.len() - 32);
+    let mut hasher = Shake256::default();
+    hasher.update(b"CTN-WALLET-SCAN-V1");
+    hasher.update(wallet.seed.as_bytes());
+    hasher.update(&[0x02]);
+    hasher.update(&wallet.genesis_id);
+    hasher.update(content);
+    let mut expected = [0; 32];
+    hasher.finalize_xof().read(&mut expected);
+    assert_eq!(end, expected);
 
     let refused = |wallet: &Wallet, bytes: &[u8]| History::from_bytes(wallet, bytes).is_none();
     let mut bytes = good.clone();

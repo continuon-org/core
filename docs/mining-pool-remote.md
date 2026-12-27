@@ -130,7 +130,7 @@ target/release/continuon-pool run /tmp/continuon-pool 19333 19332 0.0.0.0:19335 
 The last address gets the reward of all blocks before the pool's first share, for example the operator's own. A new pool does not open without one. It prints the pool's name and where it listens. On the miner's computer, with a node of its own on the same network:
 
 ```bash
-target/release/continuon-pool connect /tmp/pqr-far <name>@<host>:19335 19333 19332
+target/release/continuon-pool connect /tmp/continuon-far <name>@<host>:19335 19333 19332
 target/release/continuon-pool mine <address> 200
 target/release/continuon-pool audit
 ```

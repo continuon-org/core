@@ -27,7 +27,7 @@ The rules will be finished at launch. What people and AI agents can do on top of
 ### Where it stands today
 
 - **Proved:** on the planned [Testnet v0 schedule](./rfcs/specs/wave2-tier1-consensus.md), nothing exists at genesis and supply always stays below the cap. This is proved about the written rule, in Lean, a language that lets computers check proofs. A [separate proof](./verification/rules-aeneas/README.md) covers the Rust code for that schedule, translated to Lean, at every `u64` height. It trusts the translator.
-- **Tested, not proved:** most of the rest. The Rust code that checks blocks is not proved in full ([which parts are](./docs/rust-rule-coverage.md)). No node is ready for real use yet: [`pqr-node`](./docs/running-a-node.md) is for tests only.
+- **Tested, not proved:** most of the rest. The Rust code that checks blocks is not proved in full ([which parts are](./docs/rust-rule-coverage.md)). No node is ready for real use yet: [`continuon-node`](./docs/running-a-node.md) is for tests only.
 - **Still to do before launch:** a public test network, proofs that the block-checking code matches the rules, and the attack period. The [roadmap](./docs/roadmap.md) has the full list.
 
 [What CI verifies](./docs/what-ci-verifies.md) and the [proof inventory](./lean/formalization.yaml) give the details and the limits.
