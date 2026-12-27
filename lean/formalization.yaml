@@ -24,7 +24,7 @@ shared_libraries:
     path: lean/CoreLemmas
     sparse_checkout_paths:
       - lean/CoreLemmas
-    description: "Reusable pure-Lean arithmetic, list sum, and duplicate-freeness lemmas."
+    description: "Reusable pure-Lean list sum lemmas."
 
 packages:
   - name: monetary-invariants
@@ -49,7 +49,7 @@ packages:
       - lean/monetary-invariants/MonetaryInvariants/MerkleProofs.lean
     scopes:
       abstract_transition: "Assumes valid transitions or spend batches over Nat. No node enforcement claim."
-      non_vacuity: "A wrong candidate fails each other locked statement, so it rules something out."
+      non_vacuity: "For each locked statement outside emission, a wrong candidate that fails it, so it rules something out. One theorem shows that collision-resistant functions exist."
       emission_schedule: "Wave 2 section 5 schedule for Testnet v0, over Nat. Mainnet parameters stay open (#126). Rust agrees on the 21 anchors. verification/rules-aeneas proves the Lean translation of emission.rs equal to it for every u64 height (#541); that statement is G1-locked in RustSpec.lean."
       emission_non_vacuity: "Nearby claims shown false, so each locked emission statement rules something out."
       joint_spending: "Off-chain research only. Exact maximum debit for supplied fixed offers and spent IDs. No proof of authority, record completeness, wallet behavior or Rust equivalence."

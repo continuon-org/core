@@ -1,6 +1,7 @@
 """Run with Python 3.10+ and OpenSSL 3.5+. Uses only disposable fixtures."""
 
 import unittest
+from shutil import which
 from dataclasses import replace
 from pathlib import Path
 from subprocess import CalledProcessError, run
@@ -12,7 +13,8 @@ from wallet_latency import Coin, Payment, make_key, output, owner, receive, send
 from concurrent.futures import ThreadPoolExecutor
 
 # The two tests that sign for real need OpenSSL 3.5 or later, which CI has.
-SIGNS = "SLH-DSA-SHA2-128s" in run(["openssl", "list", "-signature-algorithms"], capture_output=True, text=True).stdout
+SIGNS = which("openssl") and "SLH-DSA-SHA2-128s" in run(["openssl", "list", "-signature-algorithms"],
+                                                       capture_output=True, text=True).stdout
 needs_slh_dsa = unittest.skipUnless(SIGNS, "this OpenSSL has no SLH-DSA")
 
 
