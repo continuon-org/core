@@ -858,8 +858,34 @@ fn warned(events: &[Event], about: &str) -> bool {
 /// While the miner works, the log is checked when the node and the pool are back. A fault ends the miner.
 #[test]
 fn a_check_of_the_log_waits_for_the_node_and_the_pool() {
+    let (state, miner) = checking("log-waits", Duration::from_secs(1));
+    std::thread::sleep(Duration::from_secs(2));
+    *state.lock().unwrap() = "pool away";
+    std::thread::sleep(Duration::from_secs(8));
+    assert!(!miner.thread.is_finished(), "{:?}", miner.events);
+
+    *state.lock().unwrap() = "faulty";
+    let (clean, events) = miner.end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+}
+
+/// The next check could be hours away.
+#[test]
+fn a_check_of_the_log_that_had_to_wait_is_made() {
+    let (state, miner) = checking("log-later", Duration::from_secs(9));
+    *state.lock().unwrap() = "faulty";
+    let start = Instant::now();
+    let (_, events) = miner.end();
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+    let took = start.elapsed();
+    assert!(took.as_secs() < 8, "that was the next check: {took:?}");
+}
+
+/// A miner whose node is away when it checks the log. The text decides what is wrong afterwards.
+fn checking(name: &str, log_check: Duration) -> (Arc<Mutex<&'static str>>, Running) {
     let state = Arc::new(Mutex::new("node away"));
-    let (real, pool, _) = odd_pool("log-waits", |_| None);
+    let (real, pool, _) = odd_pool(name, |_| None);
     let now = state.clone();
     let node = serve(Arc::new(Between {
         pool: real,
@@ -879,22 +905,14 @@ fn a_check_of_the_log_waits_for_the_node_and_the_pool() {
         },
     }));
     let settings = Settings {
-        log_check: Duration::from_secs(1),
+        log_check,
         ..settings(node)
     };
     let source = work(source::pool(odd, node, &address()));
     let miner = Running::start(source, Cpu::new(), settings);
-    let waits = "has to wait";
+    let waits = "has to wait: your node";
     miner.wait_for(|event| warned(std::slice::from_ref(event), waits));
-    std::thread::sleep(Duration::from_secs(2));
-    *state.lock().unwrap() = "pool away";
-    std::thread::sleep(Duration::from_secs(8));
-    assert!(!miner.thread.is_finished(), "{:?}", miner.events);
-
-    *state.lock().unwrap() = "faulty";
-    let (clean, events) = miner.end();
-    assert!(!clean);
-    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+    (state, miner)
 }
 
 /// A pool that sends the answers to `method` a byte at a time and never ends them, after the first few.
