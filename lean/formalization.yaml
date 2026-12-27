@@ -49,6 +49,7 @@ packages:
       - lean/monetary-invariants/MonetaryInvariants/MerkleProofs.lean
     scopes:
       abstract_transition: "Assumes valid transitions or spend batches over Nat. No node enforcement claim."
+      non_vacuity: "A wrong candidate fails each other locked statement, so it rules something out."
       emission_schedule: "Wave 2 section 5 schedule for Testnet v0, over Nat. Mainnet parameters stay open (#126). Rust agrees on the 21 anchors. verification/rules-aeneas proves the Lean translation of emission.rs equal to it for every u64 height (#541); that statement is G1-locked in RustSpec.lean."
       emission_non_vacuity: "Nearby claims shown false, so each locked emission statement rules something out."
       joint_spending: "Off-chain research only. Exact maximum debit for supplied fixed offers and spent IDs. No proof of authority, record completeness, wallet behavior or Rust equivalence."
@@ -266,6 +267,146 @@ packages:
         statement_def: MonetaryInvariants.MerkleBindingSoundnessStmt
         scope: abstract_merkle
         vector_samples: [merkle_vectors]
+        status: verified
+      - id: inequality_fails_conservation
+        symbol: MonetaryInvariants.inequality_fails_conservation
+        source: lean/monetary-invariants/MonetaryInvariants/MonetaryProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: late_check_fails_supply_cap
+        symbol: MonetaryInvariants.late_check_fails_supply_cap
+        source: lean/monetary-invariants/MonetaryInvariants/MonetaryProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: history_only_fails_no_double_spend
+        symbol: MonetaryInvariants.history_only_fails_no_double_spend
+        source: lean/monetary-invariants/MonetaryInvariants/MonetaryProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: batch_only_fails_no_double_spend
+        symbol: MonetaryInvariants.batch_only_fails_no_double_spend
+        source: lean/monetary-invariants/MonetaryInvariants/MonetaryProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: early_schedule_fails_genesis_zero
+        symbol: MonetaryInvariants.early_schedule_fails_genesis_zero
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: rounding_up_fails_strict_cap
+        symbol: MonetaryInvariants.rounding_up_fails_strict_cap
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: u64_product_fails_monotone
+        symbol: MonetaryInvariants.u64_product_fails_monotone
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: skipped_block_fails_telescopes
+        symbol: MonetaryInvariants.skipped_block_fails_telescopes
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: total_supply_fails_almost_antitone
+        symbol: MonetaryInvariants.total_supply_fails_almost_antitone
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: short_year_fails_dyadic
+        symbol: MonetaryInvariants.short_year_fails_dyadic
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: late_schedule_fails_u64_plateau
+        symbol: MonetaryInvariants.late_schedule_fails_u64_plateau
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: late_schedule_fails_final_plateau
+        symbol: MonetaryInvariants.late_schedule_fails_final_plateau
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: offset_schedule_fails_quotient_check
+        symbol: MonetaryInvariants.offset_schedule_fails_quotient_check
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: u64_cap_fails_intermediate_width
+        symbol: MonetaryInvariants.u64_cap_fails_intermediate_width
+        source: lean/monetary-invariants/MonetaryInvariants/EmissionProofs.lean
+        spec_locked: false
+        scope: emission_non_vacuity
+        vector_samples: []
+        status: verified
+      - id: no_fees_fails_maximum
+        symbol: JointSpend.no_fees_fails_maximum
+        source: lean/monetary-invariants/MonetaryInvariants/JointSpendProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: no_fees_fails_budget
+        symbol: JointSpend.no_fees_fails_budget
+        source: lean/monetary-invariants/MonetaryInvariants/JointSpendProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: no_fees_fails_retained
+        symbol: JointSpend.no_fees_fails_retained
+        source: lean/monetary-invariants/MonetaryInvariants/JointSpendProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: no_direction_fails_completeness
+        symbol: MonetaryInvariants.no_direction_fails_completeness
+        source: lean/monetary-invariants/MonetaryInvariants/MerkleProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: collision_resistant_exists
+        symbol: MonetaryInvariants.collision_resistant_exists
+        source: lean/monetary-invariants/MonetaryInvariants/MerkleProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: accept_all_fails_binding
+        symbol: MonetaryInvariants.accept_all_fails_binding
+        source: lean/monetary-invariants/MonetaryInvariants/MerkleProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
         status: verified
   - name: mersenne31
     path: lean/mersenne31
@@ -485,6 +626,12 @@ packages:
         scope: extraction
         vector_samples: []
         status: verified
+      - id: domain_merkle_sibling_length_stmt
+        symbol: DomainMerkle.sibling_length_stmt
+        statement_def: DomainMerkle.SiblingLengthStmt
+        scope: membership
+        vector_samples: []
+        status: verified
       - id: domain_merkle_pow2_depth_pred_lt
         symbol: DomainMerkle.pow2_depth_pred_lt
         source: lean/domain-merkle/DomainMerkle/DomainMerkleProofs.lean
@@ -563,6 +710,13 @@ packages:
         status: verified
       - id: domain_merkle_accept_all_fails_padding
         symbol: DomainMerkle.accept_all_fails_padding
+        source: lean/domain-merkle/DomainMerkle/DomainMerkleProofs.lean
+        spec_locked: false
+        scope: non_vacuity
+        vector_samples: []
+        status: verified
+      - id: domain_merkle_no_sibling_length_check_fails
+        symbol: DomainMerkle.no_sibling_length_check_fails
         source: lean/domain-merkle/DomainMerkle/DomainMerkleProofs.lean
         spec_locked: false
         scope: non_vacuity

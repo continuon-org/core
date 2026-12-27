@@ -45,7 +45,8 @@ class Answers(unittest.TestCase):
         self.assertEqual(answer["claim"], "supply-cap")
         self.assertEqual(answer["evidence"], ["proved for a Lean model", "tested in Rust on chosen inputs"])
         self.assertEqual(answer["statements"][0]["lean"],
-                         "def SupplyStrictCapStmt : Prop :=\n  ∀ h : Nat, scheduledSupplyAfter h < MAX_SUPPLY_CAP")
+                         "def SupplyStrictCapFor (supply : Nat → Nat) : Prop :=\n  ∀ h : Nat, supply h < MAX_SUPPLY_CAP\n\n"
+                         "def SupplyStrictCapStmt : Prop := SupplyStrictCapFor scheduledSupplyAfter")
         self.assertIn("21,000,000 × 10⁸", answer["rule"][1]["text"])
         self.assertIn("(cd lean/monetary-invariants && lake build && lake exe axioms)", answer["check"])
         self.assertTrue(any("Mainnet parameters stay open" in text for text in answer["limits"]))
@@ -263,8 +264,8 @@ class ChangedSources(unittest.TestCase):
 
     def test_lean_statement(self):
         spec = "lean/monetary-invariants/MonetaryInvariants/EmissionSpec.lean"
-        self.change(spec, "scheduledSupplyAfter h < MAX_SUPPLY_CAP", "scheduledSupplyAfter h ≤ MAX_SUPPLY_CAP")
-        self.assertIn("scheduledSupplyAfter h ≤ MAX_SUPPLY_CAP", self.check()["statements"][0]["lean"])
+        self.change(spec, "supply h < MAX_SUPPLY_CAP", "supply h ≤ MAX_SUPPLY_CAP")
+        self.assertIn("supply h ≤ MAX_SUPPLY_CAP", self.check()["statements"][0]["lean"])
         self.change(spec, "def SupplyStrictCapStmt", "def SupplyCapStmt")
         with self.assertRaisesRegex(cc.SourceError, "declared 0 times"):
             self.check()

@@ -26,8 +26,7 @@ theorem quotient_check : QuotientCheckStmt := by
 
 /-- `GenesisZeroStmt`. -/
 theorem genesis_zero : GenesisZeroStmt := by
-  unfold GenesisZeroStmt
-  decide
+  exact ⟨by decide, by decide⟩
 
 /-- `SupplyStrictCapStmt`. -/
 theorem supply_strict_cap : SupplyStrictCapStmt := by
@@ -55,6 +54,8 @@ theorem supply_telescopes : SupplyTelescopesStmt := by
   induction h with
   | zero => decide
   | succ k ih =>
+    change cumulativeBlockSupply k = scheduledSupplyAfter k at ih
+    change cumulativeBlockSupply (k + 1) = scheduledSupplyAfter (k + 1)
     simp only [cumulativeBlockSupply, subsidyAtHeight, ih]
     exact Nat.add_sub_cancel' (supply_monotone k (k + 1) (Nat.le_succ k))
 
@@ -226,5 +227,60 @@ theorem quotient_check_rejects_offset_schedule :
 /-- `u64` is too narrow for either intermediate at the largest height. -/
 theorem u64_intermediates_overflow :
     U64_MAX < MAX_SUPPLY_CAP * U64_MAX ∧ U64_MAX < U64_MAX + FRONTIER_PERIOD_BLOCKS := by decide
+
+/-! A wrong candidate fails each locked statement (required by `Axioms.lean`). -/
+
+/-- The whole schedule moved one block earlier. -/
+def earlySchedule : Schedule :=
+  ⟨fun h => scheduledSupplyAfter (h + 1), fun h => subsidyAtHeight (h + 1),
+    fun h => cumulativeBlockSupply (h + 1)⟩
+
+/-- The whole schedule moved one block later. -/
+def lateSchedule : Schedule :=
+  ⟨fun h => scheduledSupplyAfter (h - 1), fun h => subsidyAtHeight (h - 1),
+    fun h => cumulativeBlockSupply (h - 1)⟩
+
+theorem early_schedule_fails_genesis_zero : ¬ GenesisZeroFor earlySchedule :=
+  fun h => absurd h.1 (by decide)
+
+/-- Rounding up instead of down reaches the cap. -/
+theorem rounding_up_fails_strict_cap :
+    ¬ SupplyStrictCapFor (fun h => scheduledSupplyAfter h + 1) :=
+  fun hAll => absurd (hAll FINAL_POSITIVE_HEIGHT) (by decide)
+
+/-- `C · h` computed in `u64` wraps at height 8,785. -/
+theorem u64_product_fails_monotone :
+    ¬ SupplyMonotoneFor (fun h => MAX_SUPPLY_CAP * h % 2 ^ 64 / (h + FRONTIER_PERIOD_BLOCKS)) :=
+  fun hAll => absurd (hAll 8784 8785 (by decide)) (by decide)
+
+/-- A sum that skips block 1. -/
+theorem skipped_block_fails_telescopes :
+    ¬ SupplyTelescopesFor { schedule with
+      cumulative := fun h => cumulativeBlockSupply h - subsidyAtHeight 1 } :=
+  fun hAll => absurd (hAll 1) (by decide)
+
+/-- Paying the whole scheduled supply instead of its increase. -/
+theorem total_supply_fails_almost_antitone : ¬ SubsidyAlmostAntitoneFor scheduledSupplyAfter :=
+  fun hAll => absurd (hAll 1 2 (by decide) (by decide)) (by decide)
+
+/-- `K` from 365-day years instead of 365.25-day years. -/
+theorem short_year_fails_dyadic :
+    ¬ DyadicMilestonesFor (fun h => MAX_SUPPLY_CAP * h / (h + 2628000)) :=
+  fun hAll => absurd (hAll 1 (by decide) (by decide)) (by decide)
+
+theorem late_schedule_fails_u64_plateau : ¬ U64PlateauFor lateSchedule :=
+  fun h => absurd h.1 (by decide)
+
+theorem late_schedule_fails_final_plateau : ¬ FinalPlateauFor lateSchedule :=
+  fun h => absurd h.1 (by decide)
+
+/-- The offset schedule of `quotient_check_rejects_offset_schedule`. -/
+theorem offset_schedule_fails_quotient_check :
+    ¬ QuotientCheckFor (fun h => (MAX_SUPPLY_CAP * h + 128) / (h + FRONTIER_PERIOD_BLOCKS)) :=
+  fun hAll => absurd ((hAll 6253 _).2 rfl) (by decide)
+
+/-- A cap of `2^64` atoms would need more than 115 bits. -/
+theorem u64_cap_fails_intermediate_width : ¬ IntermediateWidthFor (2 ^ 64) :=
+  fun hAll => absurd (hAll U64_MAX (by decide)).1 (by decide)
 
 end MonetaryInvariants

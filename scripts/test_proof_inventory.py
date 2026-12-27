@@ -482,14 +482,25 @@ class ProofInventoryTests(unittest.TestCase):
 
             end = "\nend ConsensusRules\n"
             (pkg / "ConsensusRules/UnlistedSpec.lean").write_text(
-                "namespace ConsensusRules\ndef NewModuleStmt : Prop := 1 = 2\nend ConsensusRules\n",
+                "import Lean\nnamespace ConsensusRules\ndef NewModuleStmt : Prop := 1 = 2\n"
+                # `addDecl` records no source position (Opus review of #741).
+                "run_cmd Lean.Elab.Command.liftCoreM <| Lean.addDecl <| .defnDecl {\n"
+                "  name := `ConsensusRules.AddedStmt, levelParams := [], type := .sort .zero,\n"
+                "  value := Lean.mkConst ``True, hints := .abbrev, safety := .safe }\n"
+                "end ConsensusRules\n",
                 encoding="utf-8")
             edit("ConsensusRules.lean", ("import ConsensusRules.AsertSpec\n",
                                          "import ConsensusRules.AsertSpec\nimport ConsensusRules.UnlistedSpec\n"))
             edit("ConsensusRules/AsertSpec.lean",
                  (end, "\ndef UnlistedStmt : Prop := 1 = 2\ndef UnlistedClaim : Prop := 1 = 2\n"
                        "structure UnlistedStructure : Prop where\n  wrong : 1 = 2\n"
-                       "def unclaimed : Nat := 1\nopaque hidden : Nat\n"
+                       "def unclaimed : Nat := 1\nprivate def unseen : Nat := 1\ndef noReason : Nat := 1\n"
+                       # Names and types that look generated, and a claim hidden behind `id`.
+                       "def instUnseen : Nat := 1\ndef _unseen : Nat := 1\ninstance named : Inhabited Nat := ⟨1⟩\n"
+                       "def shown : Repr Nat := ⟨fun _ _ => .nil⟩\ndef Demo.repr : Nat := 1\n"
+                       "def UnfoldedClaim : id Prop := 1 = 2\ntheorem proved : 1 = 1 := rfl\n"
+                       "opaque instDemo.ctorIdx.secret : Nat := 1\n"
+                       "opaque hidden : Nat\nunsafe def raw : Nat := 1\n"
                        "partial def looping (n : Nat) : Nat := looping n\n"
                        "@[extern \"other\"] def foreign (n : Nat) : Nat := n\n"
                        "@[implemented_by unclaimed] def replaced : Nat := 2\n" + end))
@@ -500,7 +511,11 @@ class ProofInventoryTests(unittest.TestCase):
                                      "import ConsensusRules\n#print axioms ConsensusRules.weak\n"))
             edit("Axioms.lean", ("def lockedTriples : List (Name × Name × Name) := [\n",
                                  "def lockedTriples : List (Name × Name × Name) := [\n"
-                                 "  (`ConsensusRules.weak, `ConsensusRules.WeakStmt, `ConsensusRules.AsertSpec),\n"))
+                                 "  (`ConsensusRules.weak, `ConsensusRules.WeakStmt, `ConsensusRules.AsertSpec),\n"
+                                 "  (`ConsensusRules.added, `ConsensusRules.AddedStmt, `ConsensusRules.UnlistedSpec),\n"),
+                 ("def unclaimedDefinitions : List (Name × String) := [\n",
+                  "def unclaimedDefinitions : List (Name × String) := [\n"
+                  "  (`ConsensusRules.noReason, \" \"),\n  (`ConsensusRules.compress, \"stale\"),\n"))
             result = audit()
             self.assertNotEqual(result.returncode, 0, "accepted unlisted or unlocked statements")
             for message in (
@@ -508,8 +523,22 @@ class ProofInventoryTests(unittest.TestCase):
                 "UnlistedStmt: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
                 "UnlistedClaim: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
                 "UnlistedStructure: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
+                "UnlistedSpec: a spec module cannot import Lean",
+                "AddedStmt: no source position",
+                "shown: no locked statement mentions it",
+                "Demo.repr: no locked statement mentions it",
                 "unclaimed: no locked statement mentions it",
+                "unseen: no locked statement mentions it",
+                "instUnseen: no locked statement mentions it",
+                "_unseen: no locked statement mentions it",
+                "named: no locked statement mentions it",
+                "UnfoldedClaim: declared in ConsensusRules.AsertSpec but missing from lockedTriples",
+                "proved: a spec module states claims",
+                "instDemo.ctorIdx.secret: a spec module cannot use",
+                "noReason: listed in unclaimedDefinitions without a reason",
+                "compress: listed in unclaimedDefinitions without a reason, or a locked statement mentions it",
                 "hidden: a spec module cannot use",
+                "raw: a spec module cannot use",
                 "looping: a spec module cannot use",
                 "foreign: a spec module cannot use",
                 "replaced: a spec module cannot use",

@@ -30,7 +30,6 @@ PENDING_BOUND_PACKAGES: frozenset[str] = frozenset()
 # each with the reason. Every other one must.
 OWN_REFUTATION_CHECK = {
     "aegis-checker": "has an older copy that also lists the allowed definitions (#320)",
-    "monetary-invariants": "no refutation check yet (#294)",
 }
 
 
@@ -195,6 +194,10 @@ class G2StmtBindingTests(unittest.TestCase):
             with self.subTest(package=lakefile.parent.name):
                 self.assertIn("leanOptions := #[⟨`autoImplicit, false⟩]",
                               strip_lean_comments(lakefile.read_text(encoding="utf-8")))
+                for source in lakefile.parent.rglob("*.lean"):
+                    if ".lake" not in source.parts:
+                        self.assertNotIn("autoImplicit true",
+                                         " ".join(strip_lean_comments(source.read_text(encoding="utf-8")).split()), source)
 
     def test_weakened_proof_theorems_fail_g2_axioms(self) -> None:
         lake = shutil.which("lake")

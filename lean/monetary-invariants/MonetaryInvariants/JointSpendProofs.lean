@@ -83,4 +83,28 @@ theorem overlapping_inputs :
     maximum [] [⟨1, [2], 39, 1⟩, ⟨1, [], 24, 1⟩, ⟨2, [], 24, 1⟩] = 50 ∧
     maximum [] [⟨1, [1], 49, 1⟩] = 0 := by decide
 
+/-! ## Refutations (L-261216-qzii) -/
+
+/-- The maximum computed without the fees. -/
+def maximumWithoutFees (spent : List Nat) (menu : List Offer) : Nat :=
+  maximum spent (menu.map fun o => { o with fee := 0 })
+
+/-- One offer that costs only its fee. -/
+def feeOnly : Offer := ⟨0, [], 0, 1⟩
+
+private theorem fee_only_feasible : Feasible [] [feeOnly] [feeOnly] :=
+  ⟨List.Sublist.refl _, by decide⟩
+
+theorem no_fees_fails_maximum : ¬ MaximumFor maximumWithoutFees := by
+  intro h
+  exact absurd ((h [] [feeOnly] (by decide)).1 _ fee_only_feasible) (by decide)
+
+theorem no_fees_fails_budget : ¬ BudgetFor maximumWithoutFees := by
+  intro h
+  exact absurd ((h 0 0 [] [] [feeOnly] (by decide)).1 (by decide) _ fee_only_feasible) (by decide)
+
+theorem no_fees_fails_retained : ¬ RetainedFor maximumWithoutFees := by
+  intro h
+  exact absurd ((h 0 0 [] [feeOnly] (by decide) (by decide)).1 _ fee_only_feasible) (by decide)
+
 end JointSpend
