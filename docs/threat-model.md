@@ -21,6 +21,7 @@
 | `crates/node-rpc` | Interface for programs on the same computer | Covered: §4 (P3, P4, P9) |
 | `crates/wallet`, `crates/wallet-online` | Offline signer, and a wallet that asks a node and signs too | Covered: §4 (P3, P4, P5, P7, P9, P10) |
 | `crates/mining-pool` | Pool, its log and audit, local and remote miners | Covered: §4 (P2, P3, P6, P11) |
+| `crates/mine` | One command that starts a node and a miner within the owner's limits | Covered: §4 (P3, P7, P12) |
 | `crates/aegis-check`, `crates/aegis-chain`, `crates/aegis-qr`, `crates/aegis-report`, `crates/aegis-trezor`, `crates/aegis-jni`, `crates/aegis-cli`, `aegis/android` | The Aegis app and command line | Covered: the Aegis model linked at the top |
 | `tools/claim-check` | Tells people and AI agents what backs a claim. A changed copy can give false answers | Covered: §4 (A6, P7) |
 | `tools/packages` | Builds the packages for crates.io and PyPI. A changed one reaches everyone who installs it | Covered: §4 (P7) |
@@ -108,6 +109,7 @@ Everything in a fork's pull request is hostile: code, text, branch name, depende
 | **P9** | **A payer who takes a payment back,** by replacing it while it waits or by a reorganization | No program calls a payment final before it is in a block | Every waiting payment can be replaced ([`mempool.md`](./mempool.md) §4). A shop has to decide how many blocks to wait for. The node shows the work above a payment and gives no advice |
 | **P10** | **Someone who links payments to a person** or an internet address | Peers hear of a payment after random delays, and the order of announcements does not show who made it (OPEN-9) | All payments are public on the chain. How well the delays hide the payer from someone connected to many nodes is not measured. An observer of the plain connection (P2) sees which node sends what, and Tor is undecided (OPEN-10) |
 | **P11** | **A stranger who connects to a pool,** to push out its miners or use up the computer | Connections, time, message sizes and traffic have limits. A miner with a counted share in the last hour keeps its place ([`mining-pool-remote.md`](./mining-pool-remote.md) §§3, 4) | A large flood can fill the line or keep new miners out, and after a restart all are new (§5 there). A little work from eight networks (IPv4 /24 or IPv6 /48) can hold all places. Untried over the internet |
+| **P12** | **An AI agent or a program that mines on a computer without its owner's consent,** or beyond the limits | `continuon-mine` starts no miner before the owner has said yes in a terminal. It refuses in CI and in AI providers' sandboxes, and keeps the hours over a restart. An agent cannot choose who gets the coins ([page for agents](../crates/mine/SKILL.md)) | The permission is a file, so a program of the same user can forge it or start a miner directly. The signs of an agent, a cloud or a sandbox can be hidden. The limit in watts rests on the owner's own number |
 
 ### Named threat: one farm gets the first chips (exclusive first-batch chip capture)
 

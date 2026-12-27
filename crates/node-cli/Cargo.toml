@@ -22,4 +22,5 @@ serde_json = { version = "=1.0.157", features = ["raw_value"] }
 signal-hook = { version = "=0.4.6", default-features = false }
 
 [dev-dependencies]
+mine = { path = "../mine" }
 wallet = { path = "../wallet" }
