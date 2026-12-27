@@ -17,7 +17,7 @@ Today one key controls a coin. Losing or leaking that key loses the coin, and tw
 
 This RFC specifies two coin types:
 
-- **`0x01` shared custody.** Up to 8 keys and up to 16 branches. Each branch reads "any `k` of these keys, after this wait".
+- **`0x01` shared custody.** Up to 8 keys and up to 40 branches. Each branch reads "any `k` of these keys, after this wait".
 - **`0x03` swap.** The claim key spends it with a secret, the refund key spends it from a fixed height, or both keys spend it together at any time.
 
 Every condition is written out in the data that the address commits to. There is no script, no hidden branch and no condition on where the money goes.
@@ -34,7 +34,8 @@ One signature for several coins of the same key (`#63`) is not part of this RFC.
 | `0x03` stays for the testnet, where three uses are tried: swaps, payments for data (`#155`) and routed payments together with `0x01`. Before the rule freeze the maintainer decides whether it becomes permanent | Decided, 2026-12-26 |
 | Keys written out as `scheme_id ‖ pk` | Decided, 2026-12-24 |
 | The swap's hash lock is SHA-256 of a secret of exactly 32 bytes, with no other choice. Tag `0x31` is never assigned | Proposed, from the [inputs for this RFC](https://github.com/continuon-org/core/issues/105#issuecomment-7994315359). The decision on `#105` names a hash lock, but not the hash or the length |
-| Branches as "any `k` of these keys, after this wait", at most 16 of them, over at most 8 keys. Signing devices, not nodes, refuse useless branches | Decided, 2026-12-24 |
+| Branches as "any `k` of these keys, after this wait", at most 40 of them, over at most 8 keys. Signing devices, not nodes, refuse useless branches | Decided, 2026-12-24. The limit was 16 until 2026-12-27 |
+| Signing devices show a two-group rule as one sentence and refuse a policy that is too long to read (§6.1) | Decided, 2026-12-27. The limit of 16 sentences is proposed |
 | A joint path in the swap, with the claim key different from the refund key | Decided, 2026-12-24. It may be dropped if it delays this RFC. It does not |
 | Payout list `0x04`: specify now, try on the testnet, decide later | Decided, 2026-12-24 |
 | Wallets refuse swaps with a short refund time | [Decided](https://github.com/continuon-org/core/issues/105#issuecomment-7999432108), 2026-12-23. The shortest time, which that decision asked this RFC to settle, moved to [#715](https://github.com/continuon-org/core/issues/715). Whether the fast swap of §6.2 gets an exception is open |
@@ -84,7 +85,7 @@ Integers are little-endian. `key = scheme_id(1) ‖ pk(32)` is 33 bytes, and `sc
 | `salt` | 32 | Any value (§4.4) |
 | `key_count` = `n` | 1 | `1..=8` |
 | `keys` | `33 × n` | Strictly increasing, so no key repeats |
-| `branch_count` = `m` | 1 | `1..=16` |
+| `branch_count` = `m` | 1 | `1..=40` |
 | `branches` | `6 × m` | Each is `key_mask(1) ‖ threshold(1) ‖ wait_blocks(4)` |
 
 For each branch:
@@ -110,7 +111,7 @@ Checks 2, 3 and 4 and the rules for `params` need only the witness, so they belo
 
 The message does not name the other signers. A signer approves the payment and the branch, not the group. If three people sign a "2 of 3" payment, any two of the signatures are enough. Whoever relays a transaction can thus replace the witness by another valid one, but `txid` does not cover the witness and does not change.
 
-**What 16 branches can express.** "Any 4 of 8 now, or any 3 of 8 after a year" takes 2 branches. "Any 2 of these 3 and any 2 of those 3" takes 9. The same rule with groups of 4 takes 36, so it is **not** possible.
+**What 40 branches can express.** "Any 4 of 8 now, or any 3 of 8 after a year" takes 2 branches. A *two-group rule*, "any `a` of these keys and any `b` of those", takes one branch for every choice of `a` keys from the first group and `b` from the second, and no shorter list says the same. "Any 3 of 5 owners and any 2 of 3 checkers" takes 30. With at most 8 keys there are 110 such rules, counted by group sizes and thresholds. 20 of them need more than 16 branches, and none needs more than 40. Only "any 3 of 6 and any 1 of 2" needs all 40, so it leaves no room for a recovery branch. Every other one leaves at least 4.
 
 ### 4.3 `0x03` swap
 
@@ -180,7 +181,7 @@ Computed by [`scripts/coin_types.py`](../../scripts/coin_types.py) for one input
 | `0x03`, joint | 15,820 | 16,388 |
 
 - A custody witness is `37 + 33n + 6m + 7,856 × threshold` bytes.
-- The largest `0x01` hash input is 396 bytes, or three Keccak permutations. One signature check takes about 3,850.
+- The largest `0x01` hash input is 540 bytes, or 4 Keccak permutations. One signature check takes about 3,850.
 - **`extra_sig_weight` must be charged once per signature**, not once per input.
 - With `extra_sig_weight = 0`, a block can hold at most 265 signature checks, one more than today's 264. The extra one comes from inputs with several signatures, which share the 40-byte input. The `#65` benchmark should use 265.
 
@@ -199,6 +200,10 @@ The digests are computed. The keys are filler bytes, not real public keys.
 
 `locking_digest = b179a1a17323569f637a46c626b9dd2284dcee416df045d279b8fc1e4f6830a1`
 
+**C-2**, custody with the longest list. The same salt. Keys in order: `01 ‖ [b; 32]` for `b` from `0xa1` to `0xa6`, `02 ‖ [0xb1; 32]`, `02 ‖ [0xb2; 32]`. The 40 branches of "any 3 of the first 6 and any 1 of the last 2", all with threshold 4 and no wait, in increasing order of their mask. The first is `47 04 00000000`, the last `b8 04 00000000`.
+
+`locking_digest = 05a71c23d05ec627acb1ef8b6b50542faa95c11cb5c0dcaed342be38ffba6c46`
+
 **X-1**, swap. `secret = [0x07; 32]`, `claim_key = 01 ‖ [0xc1; 32]`, `refund_key = 02 ‖ [0xd1; 32]`, `refund_height = 100,000`.
 
 - `hash_lock = 4bb06f8e4e3a7715d201d573d0aa423762e55dabd61a2c02278fa56cc6d294e0`
@@ -212,7 +217,7 @@ The digests are computed. The keys are filler bytes, not real public keys.
 **Required cases that must be rejected**, unless marked valid:
 
 - *Custody keys:* 0 or 9 keys; keys out of order; a repeated key; an unknown `scheme_id`; a key that no branch names (valid).
-- *Custody branches:* 0 or 17 branches; an empty mask; a bit past the last key; threshold 0; a threshold above the number of keys in the mask; branches out of order; the same mask and threshold twice.
+- *Custody branches:* 0 or 41 branches; an empty mask; a bit past the last key; threshold 0; a threshold above the number of keys in the mask; branches out of order; the same mask and threshold twice.
 - *Custody witness:* a branch number that does not exist; a signer outside the branch; one signer too few or too many; one signature too few or too many; signatures in the wrong order; a spend on the last branch (valid).
 - *Waits:* one block early (reject) and exactly on time (valid); a wait of 65,536 blocks, which catches a 16-bit field; a branch with more keys and a shorter wait (valid).
 - *Messages:* a signature moved to another branch, input, coin or type; a message carrying another signer's `scheme_id`.
@@ -244,7 +249,11 @@ The digests are computed. The keys are filler bytes, not real public keys.
 
 1. **Validate before receiving.** Check every rule of §4.2 before showing an address. Warn about a key that no branch names: it is valid, but it can never sign. Warn too about a wait of more than ten years (2,629,800 blocks). A mistake there can lock a coin forever, and nodes accept it.
 2. **Refuse useless branches.** A branch is useless if every group of keys that can use it can also use some other branch with an equal or shorter wait. With 8 keys there are 255 groups, so a device can check them all. Comparing branches in pairs is not enough: "2 of A, B, C" is useless next to the branches A+B, A+C and B+C, though no single one of them covers it.
-3. **Show every branch in words**, with its keys, families and wait, and name the weakest one. A device marks its own keys and warns if fewer devices than signatures can use a branch, because one of them holds several of its keys.
+3. **Show every branch in words**, with its keys, families and wait, and name the weakest one. A device marks its own keys and warns if fewer devices than signatures can use a branch, because one of them holds several of its keys. Up to 40 branches cannot be read one by one, so a device follows these rules:
+   - It shows all the branches of a two-group rule (§4.2) with one wait as **one sentence**, such as "any 3 of these 5 keys and any 2 of those 3, at once". Any other branch is a sentence of its own.
+   - Before it shows anything, it rebuilds the branches from its sentences, puts them in order and compares them **byte for byte** with those of the policy. It refuses the policy if one byte differs. So it does not matter who found the sentences, and one changed branch cannot hide behind a sentence that is almost right.
+   - It refuses a policy that takes more than 16 sentences, even if the policy is valid for nodes.
+   - The warning about one device with several keys looks at every branch behind a sentence.
 4. **Compare the policy once, in full.** The screens of all devices show the same 256-bit code, as 64 hexadecimal digits. A shorter code is weaker: whoever passes the keys between devices can search for two policies with the same code, and 64 bits fall to about 2³² tries. The code covers the salt secret, the network, the keys and the branches (`params` after the salt). Without the network, devices set to different networks would show the same code but different addresses:
 
    ```text
@@ -343,6 +352,7 @@ The digest of the empty list is `eed2545078b627e612d6f58033d7433229902a799af2ca5
 | A branch that needs nobody | Empty masks and threshold 0 are invalid | — |
 | Moving a signature to another path, coin or type | The message covers the path number and every coin's conditions | — |
 | A computer that swaps a cosigner's key | Devices compare the policy once, in full, and store it | Setup is the critical moment |
+| A changed branch in a long list | Devices rebuild the list from the sentences they show and compare every byte (§6.1) | A user who does not read the sentences |
 | A computer that withholds a salt | The device derives every salt itself (§6.1) | A device that skips this rule |
 | Removing a swap's funding with majority hashrate | A deep funding (§6.2) | The fast swap has none of the defences in this row and the next two. Only caps limit the loss: the maker's on all the coins it has at risk, and the wallet's on a single swap. For the slow swap, an attacker stronger than the one in [#715](https://github.com/continuon-org/core/issues/715#issuecomment-8087693405) |
 | Blocking a swap claim with majority hashrate | A long refund time (§6.2) | The same |
@@ -367,7 +377,7 @@ The loss is limited to coins that are locked in a swap at that time. Supply rule
 
 ### 8.3 What this design gives up
 
-- Policies that need more than 8 keys or 16 branches.
+- Policies that need more than 8 keys or 40 branches. Three groups, such as "any 2 of 3, any 2 of 3 and 1 of 2", fit only if their list does, and a device shows them as several sentences.
 - Privacy of unused branches once a coin is spent.
 - Small transactions: each signature is 7,856 bytes, so a "3 of 5" spend weighs almost three times a single-key one.
 - Recovery from a mistake: a wrong policy or a lost salt secret cannot be repaired.

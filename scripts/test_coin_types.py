@@ -3,6 +3,7 @@
 
 import hashlib
 import itertools
+import math
 import random
 import unittest
 from pathlib import Path
@@ -104,6 +105,17 @@ class Figures(unittest.TestCase):
         self.assertGreater(24 * full + last + 83, room)
         self.assertEqual(ct.max_open_inputs_per_block(), 24 * 1_024 + 679)
 
+    def test_longest_policy_from_bytes_written_out(self):
+        keys = "".join(f"01{b:02x}" + f"{b:02x}" * 31 for b in range(0xA1, 0xA7))
+        keys += "02" + "b1" * 32 + "02" + "b2" * 32
+        # Six low bits with three set, and one of the two high bits.
+        masks = [m for m in range(256) if f"{m & 63:b}".count("1") == 3 and m >> 6 in (1, 2)]
+        self.assertEqual((len(masks), masks[0], masks[-1]), (40, 0x47, 0xB8))
+        branches = "".join(f"{m:02x}0400000000" for m in masks)
+        preimage = bytes.fromhex("3001" + "5a" * 32 + "08" + keys + "28" + branches)
+        self.assertEqual(len(preimage), 540)
+        self.assertEqual(ct.EX_LONGEST.digest(), hashlib.sha3_256(preimage).digest())
+
     def test_wallet_derivations_from_bytes_written_out(self):
         def h(text, hexa):
             return hashlib.shake_256(text + bytes.fromhex(hexa)).digest(32)
@@ -123,6 +135,8 @@ class Figures(unittest.TestCase):
             lambda: ct.wallet_salt(b"\x42" * 31, 1, 0, 7),
             lambda: ct.wallet_salt(b"\x42" * 32, 1, 2, 7),
             lambda: ct.wallet_salt(b"\x42" * 32, 1, 0, 10_000),
+            lambda: ct.wallet_salt(b"\x42" * 32, 3, 0, 7),
+            lambda: ct.policy_code(b"\x42" * 32, 3, ct.EX_CUSTODY),
             lambda: ct.policy_code(b"\x42" * 33, 1, ct.EX_CUSTODY),
         ):
             with self.assertRaises(ct.Invalid):
@@ -139,12 +153,12 @@ class CustodyRules(unittest.TestCase):
         custody((0b111, 1, 9), (0b111, 2, 0)).check()  # one mask, two thresholds
         keys = tuple(ct.key(1, i) for i in range(1, 10))
         custody((255, 8, 0), keys=keys[:8]).check()
-        sixteen = [(m, 1, 0) for m in range(1, 17)]
-        custody(*sixteen, keys=keys[:5]).check()
+        forty = [(m, 1, 0) for m in range(1, 41)]
+        custody(*forty, keys=keys[:6]).check()
         for bad in (
             custody((1, 1, 0), keys=()),
             custody((1, 1, 0), keys=keys),
-            custody(*sixteen, (17, 1, 0), keys=keys[:5]),
+            custody(*forty, (41, 1, 0), keys=keys[:6]),
             custody((1, 1, 0), keys=(B, A)),
             custody((1, 1, 0), keys=(A, A)),
             custody((1, 1, 0), keys=(b"\x03" + A[1:],)),
@@ -240,6 +254,67 @@ class CustodyRules(unittest.TestCase):
             self.assertNotIn(1, useless(3, pair, pairs[3]))
         self.assertEqual(ct.useless_branches(ct.EX_CUSTODY.branches, 4), [])
 
+    def test_every_two_group_rule_fits_and_is_one_sentence(self):
+        """Counts and meaning come from the rule itself, not from the model's expansion."""
+        sizes = {}
+        for x, y in itertools.product(range(1, 8), repeat=2):
+            for a, b in itertools.product(range(1, x + 1), range(1, y + 1)):
+                if x + y <= 8 and (x, a) <= (y, b):
+                    sizes[x, a, y, b] = math.comb(x, a) * math.comb(y, b)
+        self.assertEqual(len(sizes), 110)
+        self.assertEqual(sum(v > 16 for v in sizes.values()), 20)
+        self.assertEqual([k for k, v in sizes.items() if v >= 40], [(2, 1, 6, 3)])
+        self.assertEqual(max(sizes.values()), ct.MAX_BRANCHES)
+
+        for (x, a, y, b), count in sizes.items():
+            keys = tuple(ct.key(1, i) for i in range(x + y))
+            first, second = range(x), range(x, x + y)
+            masks = sorted(
+                sum(1 << i for i in g)
+                for g in itertools.chain.from_iterable(
+                    itertools.combinations(range(x + y), size) for size in range(x + y + 1)
+                )
+                if len(set(g) & set(first)) == a and len(set(g) & set(second)) == b
+            )
+            self.assertEqual(len(masks), count)
+            policy = custody(*((m, a + b, 7) for m in masks), keys=keys)
+            shown = ct.sentences(policy)
+            self.assertEqual(len(shown), 1)
+            if count == 1:
+                self.assertEqual(shown[0], (masks[0], a + b, 0, 0, 7))
+                continue
+            groups = {(shown[0].mask, shown[0].threshold), (shown[0].mask2, shown[0].threshold2)}
+            low = (1 << x) - 1
+            self.assertEqual(shown[0].wait, 7)
+            self.assertEqual(groups, {(low, a), ((1 << x + y) - 1 - low, b)})
+
+    def test_sentences_say_exactly_what_the_branches_say(self):
+        longest = ct.EX_LONGEST
+        self.assertEqual(ct.sentences(longest), [ct.EX_TWO_GROUPS])
+        self.assertEqual(ct.useless_branches(longest.branches, 8), [])
+
+        # One branch with another wait, or one missing: not one sentence any more.
+        odd = longest.branches[:7] + (longest.branches[7]._replace(wait=1),) + longest.branches[8:]
+        for branches in (odd, longest.branches[1:]):
+            changed = longest._replace(branches=branches)
+            self.assertGreater(len(ct.sentences(changed)), 1)
+            with self.assertRaises(ct.Invalid):
+                ct.check_sentences(changed, [ct.EX_TWO_GROUPS])
+
+        # 3 of 5 and 2 of 3, or any 2 of the 8 keys after a year: two sentences.
+        rule = ct.Sentence(0b0001_1111, 3, 0b1110_0000, 2, 0)
+        later = ct.Branch(255, 2, 262_980)
+        both = longest._replace(branches=tuple(sorted([*rule.branches(), later])))
+        self.assertEqual(len(both.branches), 31)
+        self.assertEqual(ct.sentences(both), [rule, (255, 2, 0, 0, 262_980)])
+
+    def test_devices_refuse_what_is_too_long_to_read(self):
+        keys = tuple(ct.key(1, i) for i in range(6))
+        rows = [(m, 1, m) for m in range(1, 41)]  # valid for nodes, no two waits alike
+        self.assertEqual(len(ct.sentences(custody(*rows[:16], keys=keys))), 16)
+        for count in (17, 40):
+            with self.assertRaises(ct.Invalid):
+                ct.sentences(custody(*rows[:count], keys=keys))
 
     def test_three_devices_and_two_families(self):
         """The example policy of section 5 of the RFC."""
@@ -422,6 +497,7 @@ class PayoutRules(unittest.TestCase):
         self.assertEqual(run(2, 200_000, inputs=3), [p.sweep_key])
         empty = p._replace(outputs=ct.outputs_digest([])).digest()
         self.assertEqual(run(1, lock=empty, inputs=5), [])
+        self.assertEqual(run(1, lock=empty, inputs=1024, outputs=(out,) * 1024), [])
         two = [out, out[:-1] + b"\xcd"]
         pair = p._replace(outputs=ct.outputs_digest(two)).digest()
         self.assertEqual(run(0, outputs=two, lock=pair), [])
@@ -439,6 +515,7 @@ class PayoutRules(unittest.TestCase):
             lambda: run(2, 199_999),
             lambda: run(3),
             lambda: run(0, outputs=(), lock=empty),
+            lambda: run(1, outputs=(out,) * 1025, lock=empty),
             lambda: run(1, outputs=(), lock=empty),
         ):
             with self.assertRaises(ct.Invalid):
