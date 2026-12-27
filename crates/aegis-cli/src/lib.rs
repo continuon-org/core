@@ -588,7 +588,7 @@ fn run_check(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput, C
                             txid: Some(psbt.txid),
                             raw_bytes: &psbt_bytes,
                             findings: &summary.findings,
-                            tampering: has_presign_tampering(&eff_ctx, &psbt, &summary.findings),
+                            tampering: has_presign_tampering(&summary.findings),
                             malformed_reason: None,
                         },
                     ));
@@ -601,7 +601,7 @@ fn run_check(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput, C
                 render_summary_human(&summary)
             };
             if !as_json {
-                text.push_str(&refusal_note(&eff_ctx, &psbt, &summary.findings));
+                text.push_str(&refusal_note(&summary.findings));
             }
             Ok(RunOutput {
                 exit_code,
@@ -844,7 +844,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                         txid: Some(psbt.txid),
                         raw_bytes: &psbt_bytes,
                         findings: &preview_fs,
-                        tampering: has_presign_tampering(&preview_ctx, &psbt, &preview_fs),
+                        tampering: has_presign_tampering(&preview_fs),
                         malformed_reason: None,
                     },
                 ));
@@ -857,7 +857,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
             decision_name(d),
             reasons.join(", ")
         );
-        msg.push_str(&refusal_note(&preview_ctx, &psbt, &preview_fs));
+        msg.push_str(&refusal_note(&preview_fs));
         msg.push_str(&ev_warn);
         return Ok(RunOutput {
             exit_code: decision_exit_code(d),
@@ -935,7 +935,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                             txid: Some(psbt.txid),
                             raw_bytes: &psbt_bytes,
                             findings: &fs,
-                            tampering: has_presign_tampering(&preview_ctx, &psbt, &fs),
+                            tampering: has_presign_tampering(&fs),
                             malformed_reason: None,
                         },
                     ));
@@ -948,7 +948,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                 decision_name(d),
                 reasons.join(", ")
             );
-            msg.push_str(&refusal_note(&preview_ctx, &psbt, &fs));
+            msg.push_str(&refusal_note(&fs));
             msg.push_str(&ev_warn);
             Ok(RunOutput {
                 exit_code: decision_exit_code(d),
@@ -1130,7 +1130,7 @@ fn run_release(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
             decision_name(d),
             reasons.join(", ")
         );
-        msg.push_str(&refusal_note(&preview_ctx, &psbt, &fs));
+        msg.push_str(&refusal_note(&fs));
         return Ok(RunOutput {
             exit_code: decision_exit_code(d),
             stdout: Vec::new(),
@@ -1193,7 +1193,7 @@ fn run_release(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                 decision_name(d),
                 reasons.join(", ")
             );
-            msg.push_str(&refusal_note(&preview_ctx, &psbt, &fs));
+            msg.push_str(&refusal_note(&fs));
             Ok(RunOutput {
                 exit_code: decision_exit_code(d),
                 stdout: Vec::new(),

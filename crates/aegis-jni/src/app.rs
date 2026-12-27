@@ -32,7 +32,7 @@ use aegis_qr::payee::{read_payee, read_request};
 use aegis_qr::ur::UrEncoder;
 use aegis_qr::MAX_MESSAGE_LEN;
 use aegis_check::rules::{
-    input_funding, is_shared_change, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Psbt, Rules, ScriptKind, Txid, DAY,
+    input_funding, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Psbt, Rules, ScriptKind, Txid, DAY,
 };
 use aegis_check::signed::{check_signed_with_history, unsigned_tx, Approved, SignedFinding, SignedNonce};
 use aegis_check::state::{
@@ -329,33 +329,6 @@ fn decoded(bytes: &[u8]) -> Result<Psbt, Value> {
             "findings": [format!("PSBT version {v} is not supported.")],
         })),
     }
-}
-
-/// Replace the findings that only say that another payment approved here used
-/// this one's change address (§5.3): that is no sign of a bad computer. The
-/// rest is shown as it would be with that change still the owner's.
-fn explain_shared_change(mut v: Value, ctx: &aegis_check::rules::Context, p: &Psbt, fs: &[Finding], n: Network) -> Value {
-    if !fs.iter().any(|f| is_shared_change(ctx, p, f)) {
-        return v;
-    }
-    let taken = |s: &Bytes| is_shared_change(ctx, p, &Finding::UnknownOutput(s.clone()));
-    let mut unused = ctx.clone();
-    unused.chain.used.retain(|s| !taken(s));
-    let own = summarize(&unused, p, n);
-    v["shared_change"] = json!(true);
-    v["tampering"] = json!(fs.iter().any(|f| f.is_tampering() && !is_shared_change(ctx, p, f)));
-    v["findings"] = core::iter::once(describe::CHANGE_USED_BY_ANOTHER.to_string())
-        .chain(own.findings.iter().map(|f| describe::finding(f, n)))
-        .collect();
-    if let Some(outs) = v["outputs"].as_array_mut() {
-        for (o, x) in outs.iter_mut().zip(&p.outputs) {
-            if taken(&x.txout.script) {
-                o["role"] = json!("used_change");
-            }
-        }
-        v["debit"] = json!(own.debit);
-    }
-    v
 }
 
 fn summary_json(s: &Summary, relay_error: Option<String>) -> Value {
@@ -933,7 +906,7 @@ impl App {
             Err(v) => return v,
         };
         let left = |ctx: &aegis_check::rules::Context, s: &Summary| {
-            let mut v = explain_shared_change(summary_json(s, None), ctx, &p, &s.findings, s.network);
+            let mut v = summary_json(s, None);
             v["left_behind"] = self.left_behind(chain, ctx, &p);
             v["conflicts"] = json!(self.conflicts(&p));
             v
@@ -1598,10 +1571,6 @@ impl App {
             },
             Err(e) => {
                 let mut v = match &e {
-                    StateError::NotApprovable(_, fs) => {
-                        let fs = fs.clone();
-                        explain_shared_change(state_err(e, n), &ctx, &p, &fs, n)
-                    }
                     StateError::TooEarly { release_at } => state_err(StateError::TooEarly { release_at: shown(*release_at) }, n),
                     _ => state_err(e, n),
                 };

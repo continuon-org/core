@@ -268,6 +268,18 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
         must(4, pay(ALICE, 40_000, Account.at(1, last))?.optString("result") == "show") { "change to 1/$last is refused" }
     }),
 
+    /** #696: a payment to the change address during the wait refused the release, and a payment shown to the signer could not be shown again. */
+    CHANGE_PAID(4, null, {
+        payee()
+        limit("payment_cap", 50_000)
+        val id = pay(ALICE, 60_000)!!.getString("txid")
+        val change = model.payments.getValue(id).tx.outs.single { Account.find(it.hex) != null }.script
+        w.pay(change, 20_000)
+        w.pass(26 * HOUR)
+        sync()
+        for (r in listOf(release(id), show(id))) must(4, r?.optString("result") == "show") { "a payment is refused after somebody paid to its change address: $r" }
+    }),
+
     /**
      * Found by the review of #785. A sync looks for change 20 ahead, further than
      * new change may go. One small payment there counts as the last used address,

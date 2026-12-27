@@ -544,7 +544,9 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         }
         must(1, wrong == null) { "the summary accepts $wrong" }
         reads(s, t)
-        shape(t)
+        // Its change address was unused when it was confirmed first.
+        val kept = model.payments[t.txid]?.at in listOf(At.HELD, At.RELEASED)
+        shape(t, kept)
         if (!fresh(Aegis.DATED, true)) return null
         val old = model.payments[t.txid]
         val over = over(model.copy(payments = model.payments - t.txid), t)
@@ -556,7 +558,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         ever += t.txid
         val r = ask("confirm", after, { Aegis.confirm(psbt, intended, decision) }) { it.optString("result") in listOf("show", "held") }
         if (fresh && r.optString("result") == "held") waitShown(r.get("release_at"), t, over)
-        if (r.optString("result") == "show") handed(t.txid, unhex(r.getString("relay_psbt")))
+        if (r.optString("result") == "show") handed(t.txid, unhex(r.getString("relay_psbt")), kept)
         return r
     }
 
@@ -586,8 +588,8 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         if (paid(t).isNotEmpty()) must(6, s.getLong("debit") == debit(t)) { "${debit(t)} sats leave the wallet, shown as ${s.get("debit")}" }
     }
 
-    /** Promises 3 and 4: fee, change and time locks of [t], which no wait excuses. */
-    private fun shape(t: Tx) {
+    /** Promises 3 and 4: fee, change and time locks of [t], which no wait excuses. A payment [kept] since it was confirmed keeps its change address too. */
+    private fun shape(t: Tx, kept: Boolean) {
         fun rule(k: String) = model.rules.getValue(k).loosest
         for ((i, x) in t.ins.withIndex()) {
             must(4, x.sequence >= 0x80000000L || (x.sequence and 0x00400000L == 0L && (x.sequence and 0xffff) <= w.confirmations(x.coin.txid))) { "input $i waits on a time lock" }
@@ -597,12 +599,12 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         for (o in t.outs.mapNotNull { Account.find(it.hex) }) {
             must(4, o.chain == 1 || paid(t).isEmpty()) { "change goes to a receive address" }
             must(4, o.index <= w.highest(o.chain) + rule(if (o.chain == 1) "window internal" else "window external")) { "change goes to ${o.chain}/${o.index}, too far for other wallets" }
-            must(4, !truthful || o.hex !in used) { "change goes to ${o.chain}/${o.index}, which was already used" }
+            must(4, kept || !truthful || o.hex !in used) { "change goes to ${o.chain}/${o.index}, which was already used" }
         }
     }
 
     /** Promises 1 to 5 and 8, for the PSBT [relay] that the phone just gave the signer. */
-    private fun handed(txid: String, relay: ByteArray) {
+    private fun handed(txid: String, relay: ByteArray, kept: Boolean = true) {
         saw("shown to the signer")
         val p = model.payments[txid] ?: throw Broken(7, "a payment the owner never confirmed goes to the signer")
         val given = Psbt.parse(relay)
@@ -623,7 +625,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
             val own = Account.find(o.hex)
             must(5, fields(given.maps[1 + t.ins.size + i]) == (if (own == null) emptyMap() else mapOf("02" + hex(own.pub) to hex(Psbt.origin(own))))) { "the signer reads output $i, to ${own?.let { "own address ${it.chain}/${it.index}" } ?: "a payee"}, as ${given.maps[1 + t.ins.size + i].keys}" }
         }
-        shape(t)
+        shape(t, kept)
         for ((k, _) in over(model.copy(payments = model.payments - txid), t)) {
             must(3, p.over[k].let { it != null && limit(k).loosest >= it }) { "a payment over the limit $k is shown, and its wait did not cover that limit (${p.over})" }
         }

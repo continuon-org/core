@@ -775,13 +775,10 @@ class MainActivity : Activity() {
         val reasons = r.optJSONArray("findings")?.join(" ") ?: errorText(r)
         if (r.optBoolean("built") && r.optBoolean("tampering")) {
             // §3.5: no computer took part. It may have reached the network already.
-            dialog("Payment refused", "Something changed since this phone built the payment, such as a payee you removed or a new address of yours that your wallet used since. If your signer already signed it, check whether it reached the network before you pay again.\n$reasons")
+            dialog("Payment refused", "Something changed since this phone built the payment, such as a payee you removed or a limit you changed. If your signer already signed it, check whether it reached the network before you pay again.\n$reasons")
         } else if (r.optBoolean("tampering")) {
             saveEvidence(proposal ?: unhex(r.getString("proposal")), r, "tampering")
             dialog("Payment refused", "$TAMPERING\n$reasons\nA record is under \"Refused payments\" on the home screen.")
-        } else if (r.optBoolean("shared_change")) {
-            // §5.3: another approved payment used the change address. Too long for a toast.
-            dialog("Payment refused", reasons)
         } else {
             toast("${r.optString("decision")}: $reasons")
         }

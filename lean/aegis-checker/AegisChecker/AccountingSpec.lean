@@ -240,7 +240,7 @@ namespace State
 def init (r : Rules) : State :=
   { payees := []
     rules := r
-    window := { external := 20, internal := 20 }
+    window := { external := 20, internal := 10 }
     pending := []
     approvals := []
     spent := [] }
@@ -298,6 +298,13 @@ def applyEvent (st : State) (txid : Txid) (ev : Event) : State × Bool :=
   let spent' := if tomb && !st.spent.contains txid then st.spent ++ [txid] else st.spent
   ({ st with approvals := approvals', spent := spent' }, applied)
 
+/-- Whether `sc` was unused when `p` was confirmed, and `p` is not in a block yet:
+an approval that waits or was shown has reserved it. A payment to it since then,
+or a server that says so, does not take back the approval (§5.3). -/
+def unusedAtConfirm (st : State) (p : Psbt) (sc : Bytes) : Bool :=
+  st.approvals.any (fun a => a.txid == p.txid && a.status.counted && !a.status.settled &&
+    a.reserved.contains sc)
+
 /-- Build the `RulesSpec.Context` for `p` from settled state and `ext`. -/
 def context (st : State) (ext : External) (p : Psbt) : Context :=
   let s := st.settled ext.clocks
@@ -305,7 +312,10 @@ def context (st : State) (ext : External) (p : Psbt) : Context :=
   let reserved : List (Bytes × Bytes) :=
     (s.approvals.filter (fun a => a.status.counted)).flatMap
       (fun a => a.reserved.map (fun sc => (sc, a.txid)))
-  let chain : ChainState := { ext.chain with reserved := reserved }
+  let chain : ChainState :=
+    { ext.chain with
+      reserved := reserved
+      used := ext.chain.used.filter (fun sc => !s.unusedAtConfirm p sc) }
   { now := ext.now
     account := account
     payees := s.payees.map (fun e => e.forTx p)
@@ -1003,7 +1013,8 @@ def exceeds : CapKind → Finding → Prop
 
 /-- What the rules see for `p`: the settled rules, windows and payees, every
 approval in the rolling totals unless it is voided or cancelled, and its reserved
-scripts. A
+scripts. The scripts in chain history count as used, except those that `p` itself
+reserved at Confirm, while it waits or was shown and is not in a block. A
 payee keeps its caps, and its cooling-off runs from the newest address `p` pays,
 or from its first address when `p` pays none. A stored approval that was not cancelled brings its own
 instruction, and its hold record until it is settled on chain. -/
@@ -1013,7 +1024,10 @@ def ContextFaithful (context : State → External → Psbt → Context) : Prop :
     let now := st.settled ext.clocks
     c.now = ext.now ∧ c.rules = now.rules ∧
     c.account = { ext.account with window := now.window.get } ∧
-    c.chain = { ext.chain with reserved := c.chain.reserved } ∧
+    c.chain = { ext.chain with reserved := c.chain.reserved, used := c.chain.used } ∧
+    (∀ sc, sc ∈ c.chain.used ↔ sc ∈ ext.chain.used ∧
+      ¬ ∃ a ∈ st.approvals, a.txid = p.txid ∧ (a.status = .held ∨ a.status = .released) ∧
+        sc ∈ a.reserved) ∧
     (∀ sc t, (sc, t) ∈ c.chain.reserved ↔
       ∃ a ∈ st.approvals, a.txid = t ∧ a.status ≠ .voided ∧ a.status ≠ .cancelled ∧
         sc ∈ a.reserved) ∧

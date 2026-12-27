@@ -949,6 +949,12 @@ impl State {
                 .reserved
                 .extend(a.reserved.iter().map(|s| (s.clone(), a.txid)));
         }
+        // Unused at Confirm: a payment to it since then does not take back an
+        // approval that waits or was shown and is not in a block (§5.3).
+        let own = |a: &&ApprovalRecord| a.txid == p.txid && a.status.live();
+        if let Some(a) = st.approvals.iter().find(own) {
+            chain.used.retain(|s| !a.reserved.contains(s));
+        }
         Context {
             now: ext.now,
             account,

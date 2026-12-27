@@ -908,10 +908,10 @@ fn release_refused_with_tampering_findings_shows_the_tampering_alert() {
 }
 
 #[test]
-fn a_change_address_used_by_another_approved_payment_raises_no_alert() {
+fn a_waiting_payment_keeps_its_change_address() {
     // p01_00 and p01_21 return change to 1/0 (§5.3). Once a payment to it is on
-    // chain, p01_00 is refused at release and by check. That is no
-    // tampering when p01_21 was approved too, and stays an alert when not.
+    // chain, p01_00 is still released if it was approved before, whether p01_21
+    // was approved too or not. p01_21 is refused if it was not approved.
     let fixtures: Value = serde_json::from_str(&data_file("p01_fixtures.json")).expect("fixtures");
     for both in [true, false] {
         let tmp = TempDir::new("shared_change");
@@ -953,15 +953,10 @@ fn a_change_address_used_by_another_approved_payment_raises_no_alert() {
         assert!(text.contains("TAMPERING ALERT:"), "{text}");
         let doc: Value = serde_json::from_str(&fs::read_to_string(&ev).expect("evidence")).expect("json");
         assert_eq!(doc["tampering_detected"], json!(true));
-        for (cmd, more) in [("release", &[][..]), ("check", &evidence[..])] {
-            let (code, text) = run(cmd, &ctx1, &a, more);
-            assert_eq!(code, 4, "{cmd}: {text}");
-            assert_eq!(text.contains("TAMPERING ALERT:"), !both, "{cmd}: {text}");
-            assert_eq!(text.contains("NOTE: Another approved payment"), both, "{cmd}: {text}");
-            if !more.is_empty() {
-                let doc: Value = serde_json::from_str(&fs::read_to_string(&ev).expect("evidence")).expect("json");
-                assert_eq!(doc["tampering_detected"], json!(!both), "{cmd}");
-            }
+        for (cmd, psbt, ok) in [("check", &b, both), ("release", &a, true), ("check", &a, true)] {
+            let (code, text) = run(cmd, &ctx1, psbt, &[]);
+            assert_eq!(text.contains("TAMPERING ALERT:"), !ok, "{cmd}: {text}");
+            assert_eq!(code == 4, !ok, "{cmd}: {text}");
         }
         // Voided by a fee bump with six confirmations, it has no reservation
         // left. Like the app, check says that it is settled, also when it was
