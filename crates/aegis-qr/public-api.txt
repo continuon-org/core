@@ -438,6 +438,34 @@ pub const aegis_qr::fountain::MAX_SEQ_LEN: usize
 pub fn aegis_qr::fountain::find_nominal_fragment_length(usize, usize, usize) -> usize
 pub fn aegis_qr::fountain::partition_message(&[u8], usize) -> alloc::vec::Vec<alloc::vec::Vec<u8>>
 pub fn aegis_qr::fountain::shuffled(&[usize], &mut aegis_qr::xoshiro::Xoshiro256, usize) -> alloc::vec::Vec<usize>
+pub mod aegis_qr::payee
+pub enum aegis_qr::payee::RequestError
+pub aegis_qr::payee::RequestError::Address(aegis_check::payee::AddressError)
+pub aegis_qr::payee::RequestError::Link(aegis_qr::bip21::Bip21Error)
+pub aegis_qr::payee::RequestError::OtherLink
+pub aegis_qr::payee::RequestError::TypedLink
+impl core::clone::Clone for aegis_qr::payee::RequestError
+pub fn aegis_qr::payee::RequestError::clone(&self) -> Self
+impl core::cmp::Eq for aegis_qr::payee::RequestError
+impl core::cmp::PartialEq for aegis_qr::payee::RequestError
+pub fn aegis_qr::payee::RequestError::eq(&self, &Self) -> bool
+impl core::fmt::Debug for aegis_qr::payee::RequestError
+pub fn aegis_qr::payee::RequestError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for aegis_qr::payee::RequestError
+impl core::marker::StructuralPartialEq for aegis_qr::payee::RequestError
+pub struct aegis_qr::payee::Request
+pub aegis_qr::payee::Request::sats: core::option::Option<u64>
+pub aegis_qr::payee::Request::to: aegis_check::payee::Destination
+impl core::clone::Clone for aegis_qr::payee::Request
+pub fn aegis_qr::payee::Request::clone(&self) -> Self
+impl core::cmp::Eq for aegis_qr::payee::Request
+impl core::cmp::PartialEq for aegis_qr::payee::Request
+pub fn aegis_qr::payee::Request::eq(&self, &Self) -> bool
+impl core::fmt::Debug for aegis_qr::payee::Request
+pub fn aegis_qr::payee::Request::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for aegis_qr::payee::Request
+pub fn aegis_qr::payee::read_payee(aegis_check::address::Network, &str, aegis_check::state::Method) -> core::result::Result<aegis_check::payee::Destination, aegis_qr::payee::RequestError>
+pub fn aegis_qr::payee::read_request(aegis_check::address::Network, &str) -> core::result::Result<aegis_qr::payee::Request, aegis_qr::payee::RequestError>
 pub mod aegis_qr::text
 pub enum aegis_qr::text::TextError
 pub aegis_qr::text::TextError::Character

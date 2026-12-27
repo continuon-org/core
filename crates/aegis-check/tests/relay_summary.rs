@@ -574,7 +574,7 @@ fn lean_vectors_rebuild_only_on_match() {
     // The counts the crate README states: 48 of the 49 MATCH vectors rebuild,
     // one has chain-source-only P2WPKH funding, and the 135 others are refused
     // (2 of them because their bytes do not decode).
-    assert_eq!((rebuilt, missing, refused, undecodable), (48, 1, 133, 2));
+    assert_eq!((rebuilt, missing, refused, undecodable), (48, 1, 135, 2));
 }
 
 // ------------------------------------------------------------ Summary
@@ -987,5 +987,5 @@ fn release_time_is_when_lean_wait_vectors_release() {
         n += 1;
     }
     // The count the crate README states.
-    assert_eq!(n, 35);
+    assert_eq!(n, 37);
 }
