@@ -236,8 +236,7 @@ pub(crate) fn load_context_with_overrides_and_chain(
     Ok((loaded, chain_res))
 }
 
-/// [`state::State::already_on_chain`] by the snapshot in use, which may be a
-/// cached one that recorded no spends in the state.
+/// [`state::State::already_on_chain`] by the snapshot in use.
 fn on_chain(st: &state::State, chain: &ChainOverlayResult, id: &Txid, typed: Option<&Intended>) -> Option<&'static str> {
     st.already_on_chain(&chain.snapshot.as_ref()?.spends(), id, typed)
 }
@@ -283,17 +282,7 @@ fn effective_context_for_psbt_with_spends(
     };
     let store = JsonStateStore::new(sp, loaded.network);
     let mut st = store.load_or_seed(&loaded.ctx)?;
-    if let Some(ss) = &chain.synced_spends {
-        st.observe_spends(
-            &mut NoopStore,
-            &ss.spends,
-            aegis_check::time::Clocks::new(loaded.ctx.now, ss.mtp),
-        )
-        .map_err(|e| match e {
-            state::Error::Store(ce) => ce,
-            other => CliError::Config(format!("observe_spends error: {other:?}")),
-        })?;
-    }
+    chain.observe(&mut st, &mut NoopStore, loaded.ctx.now)?;
     if let Some(rbf) = allow_rbf_override {
         st.rules.allow_rbf = rbf;
     }
@@ -307,8 +296,6 @@ fn effective_context_for_psbt_with_spends(
         Some(why) if approval.is_some_and(|a| a.status.live() || a.status == state::Status::OnChain) => {
             Some(("already_on_chain", why))
         }
-        // A payment never shown keeps the alert for another instruction.
-        _ if differs && approval.is_some_and(|a| a.status == state::Status::OnChain) => None,
         _ if st.spent.contains(&psbt.txid) || approval.is_some_and(|a| a.status.settled()) => {
             Some(("already_settled", "This payment is already settled or invalidated on chain. It cannot be confirmed again."))
         }
@@ -818,17 +805,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
     let mut store = JsonStateStore::new(st_file, loaded.network);
     let _state_lock = store.lock()?;
     let mut st = store.load_or_seed(&loaded.ctx)?;
-    if let Some(ss) = &chain_res.synced_spends {
-        st.observe_spends(
-            &mut store,
-            &ss.spends,
-            aegis_check::time::Clocks::new(loaded.ctx.now, ss.mtp),
-        )
-        .map_err(|e| match e {
-            state::Error::Store(ce) => ce,
-            other => CliError::Config(format!("observe_spends error: {other:?}")),
-        })?;
-    }
+    chain_res.observe(&mut st, &mut store, loaded.ctx.now)?;
 
     let ext = stateful_external(&loaded, &st)?;
     if let Some(refusal) = refuse_on_chain(&st, &chain_res, &psbt.txid, ext.intended.as_ref()) {
@@ -1103,17 +1080,7 @@ fn run_release(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
     let mut store = JsonStateStore::new(st_file, loaded.network);
     let _state_lock = store.lock()?;
     let mut st = store.load_existing()?;
-    if let Some(ss) = &chain_res.synced_spends {
-        st.observe_spends(
-            &mut store,
-            &ss.spends,
-            aegis_check::time::Clocks::new(loaded.ctx.now, ss.mtp),
-        )
-        .map_err(|e| match e {
-            state::Error::Store(ce) => ce,
-            other => CliError::Config(format!("observe_spends error: {other:?}")),
-        })?;
-    }
+    chain_res.observe(&mut st, &mut store, loaded.ctx.now)?;
 
     let ext = stateful_external(&loaded, &st)?;
     if let Some(refusal) = refuse_on_chain(&st, &chain_res, &psbt.txid, ext.intended.as_ref()) {
@@ -1488,19 +1455,11 @@ fn run_check_signed(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOu
     let (loaded, chain_res) =
         load_context_with_overrides_and_chain(ctx_file, &overrides, state_path)?;
 
-    if let (Some(sp), Some(ss)) = (state_path, &chain_res.synced_spends) {
+    if let (Some(sp), Some(_)) = (state_path, &chain_res.snapshot) {
         let mut store = JsonStateStore::new(sp, loaded.network);
         let _state_lock = store.lock()?;
         let mut st = store.load_existing()?;
-        st.observe_spends(
-            &mut store,
-            &ss.spends,
-            aegis_check::time::Clocks::new(loaded.ctx.now, ss.mtp),
-        )
-        .map_err(|e| match e {
-            state::Error::Store(ce) => ce,
-            other => CliError::Config(format!("observe_spends error: {other:?}")),
-        })?;
+        chain_res.observe(&mut st, &mut store, loaded.ctx.now)?;
     }
 
     if approved_file == "-" && signed_file == "-" {
@@ -1671,7 +1630,7 @@ fn run_check_signed(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOu
                 // than submitting after a failed live sync. Note: an echoed
                 // txid confirms server submission receipt only, not network
                 // propagation or mining (confirmed later via sync-chain).
-                let bcast_outcome = if chain_res.synced_spends.is_none() {
+                let bcast_outcome = if !chain_res.live {
                     Err(
                         "live electrum sync failed; refusing to broadcast after offline fallback"
                             .to_string(),

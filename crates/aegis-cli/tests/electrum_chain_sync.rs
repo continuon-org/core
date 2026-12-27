@@ -1380,6 +1380,46 @@ fn a_held_payment_that_is_on_chain_raises_no_alert_live_or_from_the_cache() {
     assert_eq!((code, text.contains("TAMPERING")), (4, true), "{text}");
 }
 
+/// A cancelled payment that the cache alone shows in a block counts again, for
+/// every command, as after a live sync.
+#[test]
+fn a_cancelled_payment_that_is_on_chain_counts_from_the_cache_too() {
+    let mut fx = load_one_fixture();
+    fx.ctx_no_chain["rules"]["payment_cap"] = json!(1);
+    let srv = LoopbackServer::start(seed_chain_with_funding(&fx));
+    let tmp = TempDir::new("mined_after_cancel");
+    let ctx = tmp.write("ctx.json", fx.ctx_no_chain.to_string().as_bytes());
+    let psbt = tmp.write("p.b64", base64_encode(&fx.psbt_witness_utxo_only).as_bytes());
+    let (state, cache) = (tmp.path.join("state.json"), tmp.path.join("chain.bin"));
+    let run = |cmd: &str, more: &[&str]| {
+        let mut args = Vec::from([cmd]);
+        for (flag, path) in [("--context", &ctx), ("--psbt", &psbt), ("--state", &state), ("--chain-cache", &cache)] {
+            args.extend([flag, path.to_str().expect("path")]);
+        }
+        args.extend(more);
+        let (code, out, err) = run_bin(&args, None);
+        (code, String::from_utf8_lossy(&out).into_owned() + &err)
+    };
+    let status = || JsonStateStore::new(&state, Network::Regtest).load_existing().expect("state").approvals[0].status;
+    let live = ["--electrum", srv.addr.as_str()];
+    assert_eq!(run("confirm", &live).0, 2);
+    let mut store = JsonStateStore::new(&state, Network::Regtest);
+    let mut st = store.load_existing().expect("state");
+    st.cancel(&mut store, &fx.unsigned_tx.txid()).expect("cancel");
+    srv.mine_block(fx.now as u32, Vec::from([fx.unsigned_tx.serialize_no_witness()]));
+    // The check writes the cache, not the state.
+    assert_eq!(run("check", &live).0, 3);
+    assert_eq!(status(), Status::Cancelled);
+    let cancelled = fs::read(&state).expect("state");
+    for cmd in ["check", "confirm", "release"] {
+        fs::write(&state, &cancelled).expect("state");
+        let (code, text) = run(cmd, &[]);
+        assert_eq!((code, text.contains("signed another way"), text.contains("TAMPERING")), (3, true, false), "{cmd}: {text}");
+        assert_eq!(status(), if cmd == "check" { Status::Cancelled } else { Status::OnChain }, "{cmd}");
+    }
+    assert!(status().counted());
+}
+
 #[test]
 fn settled_vs_pending_window_coverage_and_post_sync_owner_payee_guard() {
     let fx = load_one_fixture();

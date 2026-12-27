@@ -362,23 +362,11 @@ fn reconcile_spends_if_any(
     loaded: &LoadedContext,
     chain_res: &ChainOverlayResult,
 ) -> Result<(), CliError> {
-    let Some(ss) = &chain_res.synced_spends else {
-        return Ok(());
-    };
-    let clocks = Clocks::new(loaded.ctx.now, ss.mtp);
-    let res = if existed {
-        st.observe_spends(store, &ss.spends, clocks)
+    if existed {
+        chain_res.observe(st, store, loaded.ctx.now)
     } else {
-        st.observe_spends(&mut NoopStore, &ss.spends, clocks)
-            .map_err(|e| match e {
-                state::Error::Store(ce) => state::Error::Store(ce),
-                _ => state::Error::NotHeld,
-            })
-    };
-    res.map_err(|e| match e {
-        state::Error::Store(ce) => ce,
-        other => CliError::Config(format!("observe_spends error: {other:?}")),
-    })
+        chain_res.observe(st, &mut NoopStore, loaded.ctx.now)
+    }
 }
 
 pub(crate) fn run_add_payee(args: &[String]) -> Result<RunOutput, CliError> {

@@ -11,7 +11,7 @@ use aegis_chain::tcp;
 use aegis_chain::wallet::{ChainSource, Config, Snapshot};
 use aegis_chain::{hash_to_display_hex, Checkpoint};
 use aegis_check::bip32::Enrollment;
-use aegis_check::rules::{Chain, ChainState, OutPoint, PerChain, Txid};
+use aegis_check::rules::{Chain, ChainState, PerChain, Txid};
 use aegis_check::state::{self, Setting, MAX_WINDOW};
 use aegis_check::time::Clocks;
 use serde_json::json;
@@ -50,14 +50,6 @@ impl ChainSyncOpts {
     }
 }
 
-/// Verified owner spends and tip MTP from a fresh live `--electrum` sync,
-/// ready for `State::observe_spends`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SyncedSpends {
-    pub spends: Vec<(OutPoint, Txid, u64)>,
-    pub mtp: u64,
-}
-
 /// Outcome of overlaying [`ChainSyncOpts`] onto a [`LoadedContext`].
 #[derive(Clone, Debug, Default)]
 pub struct ChainOverlayResult {
@@ -67,15 +59,35 @@ pub struct ChainOverlayResult {
     /// (`snapshot.synced_at == 0` or scan window narrower than active settled
     /// window), so non-`REJECT` decisions must `HOLD` even if `now <= 86_400`.
     pub unsynced: bool,
-    /// Verified `(spends, tip_mtp)` from a fresh live `--electrum` sync, ready
-    /// for `State::observe_spends`.
-    pub synced_spends: Option<SyncedSpends>,
+    /// True after a live `--electrum` sync, false for a cached or offline state.
+    pub live: bool,
     /// Non-fatal `stderr` warning when live `--electrum` failed and fell back
     /// to cached or unsynced offline state (§5.5, §5.6).
     pub warning: String,
     /// The snapshot in use, for comparing signature nonces with the account's
     /// earlier transactions (§5.4 step 6). `None` without a chain source.
     pub snapshot: Option<Snapshot>,
+}
+
+impl ChainOverlayResult {
+    /// Record in `st` the spends that the chain source proves, live or cached,
+    /// before anything is decided on it: a payment in a block counts in the
+    /// limits whichever way the chain was read. Does nothing without one.
+    pub fn observe<S: state::Store<Error = CliError>>(
+        &self,
+        st: &mut state::State,
+        store: &mut S,
+        now: u64,
+    ) -> Result<(), CliError> {
+        let Some(snap) = &self.snapshot else {
+            return Ok(());
+        };
+        st.observe_spends(store, &snap.spends(), Clocks::new(now, snap.mtp))
+            .map_err(|e| match e {
+                state::Error::Store(ce) => ce,
+                other => CliError::Config(format!("observe_spends error: {other:?}")),
+            })
+    }
 }
 
 /// Parse `--checkpoint <height>:<block_hash_display_hex>`.
@@ -491,7 +503,7 @@ pub fn apply_chain_options(
         return Ok(ChainOverlayResult {
             used_chain_source: true,
             unsynced: loaded.ctx.chain.synced_at == 0,
-            synced_spends: None,
+            live: false,
             warning: String::new(),
             snapshot: Some(snap.clone()),
         });
@@ -523,14 +535,12 @@ pub fn apply_chain_options(
             }
             drop(cache_lock);
             let snap = cs.snapshot();
-            let spends = snap.spends();
-            let mtp = snap.mtp;
-            let required_window = resolve_required_window(loaded, existing_state.as_ref(), mtp)?;
+            let required_window = resolve_required_window(loaded, existing_state.as_ref(), snap.mtp)?;
             overlay_snapshot(loaded, &enrollment, snap, required_window)?;
             Ok(ChainOverlayResult {
                 used_chain_source: true,
                 unsynced: loaded.ctx.chain.synced_at == 0,
-                synced_spends: Some(SyncedSpends { spends, mtp }),
+                live: true,
                 warning: String::new(),
                 snapshot: Some(snap.clone()),
             })
@@ -566,7 +576,7 @@ pub fn apply_chain_options(
                 Ok(ChainOverlayResult {
                     used_chain_source: true,
                     unsynced,
-                    synced_spends: None,
+                    live: false,
                     warning,
                     snapshot: Some(snap.clone()),
                 })
@@ -588,7 +598,7 @@ pub fn apply_chain_options(
                 Ok(ChainOverlayResult {
                     used_chain_source: true,
                     unsynced: true,
-                    synced_spends: None,
+                    live: false,
                     warning: format!(
                         "warning: electrum sync failed ({err:?}); no cached chain snapshot available\n"
                     ),
