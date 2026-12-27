@@ -23,7 +23,7 @@ use core_types::Hash32;
 use std::fmt;
 
 /// The start of the `miner_tag` of a launched network (§6.1 step 2).
-pub const LAUNCH_TAG_PREFIX: &[u8; 15] = b"PQR-MAINNET-V1:";
+pub const LAUNCH_TAG_PREFIX: &[u8; 4] = b"CTN1";
 
 /// The two public random values that nobody could know before the launch (§6.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

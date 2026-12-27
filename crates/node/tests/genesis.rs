@@ -72,7 +72,7 @@ fn published_networks() {
             drand_randomness: std::array::from_fn(|i| 0xa0 + i as u8),
         }),
         expected_genesis_id: hash(
-            "93db1391ff63342dc7c33da01df3e90c1eef2e74300713542fa6b9cd075f0200",
+            "8ff82e6db092e8aa88d6f8010bceb06cd1a51ac06c4aa1fe6e85db6bf1f47f9d",
         ),
         ..g0()
     };

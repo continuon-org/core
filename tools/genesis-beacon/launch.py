@@ -46,8 +46,8 @@ MAX_CONSENSUS_TIMESTAMP = 1 << 40  # §§3.1-3.2: height-0 header timestamp <= 2
 MAX_UINT64 = (1 << 64) - 1
 MAX_BTC_HEIGHT = (1 << 32) - 1  # 32-bit Bitcoin block height bound
 
-MINER_TAG_PREFIX = b"PQR-MAINNET-V1:"  # §6.1 Step 2: 15-byte ASCII prefix
-MINER_TAG_LEN = 79  # §6.1 Step 2: 15 + 32 + 32 = 79 bytes
+MINER_TAG_PREFIX = b"CTN1"  # §6.1 Step 2: 4-byte ASCII prefix
+MINER_TAG_LEN = 68  # §6.1 Step 2: 4 + 32 + 32 = 68 bytes
 
 MAX_TARGET = 1 << 252  # §3.3: the easiest target that `canonicalNBits` allows
 
@@ -627,14 +627,14 @@ def verify_drand_file(drand_path: str, expected_r_launch: int) -> dict[str, int 
 
 
 def build_miner_tag_hex(btc_hash_be_hex: str, drand_randomness_hex: str) -> str:
-    """Build the 79-byte `Coinbase.miner_tag` hex (`wave2` §6.1 Steps 2-4)."""
+    """Build the 68-byte `Coinbase.miner_tag` hex (`wave2` §6.1 Steps 2-4)."""
     btc_bytes = bytes.fromhex(btc_hash_be_hex)
     drand_bytes = bytes.fromhex(drand_randomness_hex)
     if len(btc_bytes) != 32 or len(drand_bytes) != 32:
         raise LaunchError("internal error: beacon digests must be 32 bytes each")
     tag = MINER_TAG_PREFIX + btc_bytes + drand_bytes
     if len(tag) != MINER_TAG_LEN:
-        raise LaunchError("internal error: miner_tag length is not 79 bytes")
+        raise LaunchError("internal error: miner_tag length is not 68 bytes")
     return tag.hex()
 
 

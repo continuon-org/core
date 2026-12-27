@@ -87,10 +87,10 @@ class TestSpecWireAndWeightFormulas(unittest.TestCase):
         self.assertEqual(cb_g0, (12, 12))
         self.assertEqual(nc.block_wire_and_weight([cb_g0]), (157, 157))
 
-        # wave2 §6.1 step 2 & §8 G-2: 79 B miner_tag -> 12 + 79 = 91 B tx; 145 + 91 = 236 B block.
-        cb_g2 = nc.coinbase_wire_and_weight(0, 79)
-        self.assertEqual(cb_g2, (91, 91))
-        self.assertEqual(nc.block_wire_and_weight([cb_g2]), (236, 236))
+        # wave2 §6.1 step 2 & §8 G-2: 68 B miner_tag -> 12 + 68 = 80 B tx; 145 + 80 = 225 B block.
+        cb_g2 = nc.coinbase_wire_and_weight(0, 68)
+        self.assertEqual(cb_g2, (80, 80))
+        self.assertEqual(nc.block_wire_and_weight([cb_g2]), (225, 225))
 
     def test_section_4_5_vectors_w1_w2_w3_and_max_264_inputs(self) -> None:
         # wave2 §4.5 W-1: 1-output empty-tag coinbase (1+8+1+1+41+1 = 53 B, 53+471 = 524 wt)

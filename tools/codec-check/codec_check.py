@@ -2151,7 +2151,7 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         f"G-1 ({g1_block_id.hex()[:16]}...) != expected G-0 ({g0_block_id.hex()[:16]}...)",
     )
 
-    g2_tag = b"PQR-MAINNET-V1:" + bytes(range(0x00, 0x20)) + bytes(range(0xA0, 0xC0))
+    g2_tag = b"CTN1" + bytes(range(0x00, 0x20)) + bytes(range(0xA0, 0xC0))
     g2 = _build_genesis_block(g2_tag)
     g2_txid = compute_txid(g2.txs[0].base)
     g2_wtxid = compute_wtxid(g2.txs[0])
@@ -2161,7 +2161,7 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         lines,
         failures,
         "spec.s8.G-2.miner_tag_len",
-        len(g2_tag) == 79,
+        len(g2_tag) == 68,
         f"{len(g2_tag)} B",
     )
     _record_result(
@@ -2169,7 +2169,7 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         failures,
         "spec.s8.G-2.txid",
         g2_txid.hex()
-        == "886d01e6051c83db1d26a95d126a72d7b315b862aaefb725991aa5bcf83a91c4",
+        == "17fb6c64fe5b0e54d71bed4cb8b8e3e51cf872e2234c90ffad358191b2a795ea",
         g2_txid.hex(),
     )
     _record_result(
@@ -2177,7 +2177,7 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         failures,
         "spec.s8.G-2.wtxid",
         g2_wtxid.hex()
-        == "e1a09d5adc9f3b8623b137550a583e19edc6b28a0fc949abd4549d12e74c0dd6",
+        == "bb8a77d17c046040d38184bf33f7d8ed846006ee94fc6e67460215c7671a8df2",
         g2_wtxid.hex(),
     )
     _record_result(
@@ -2185,7 +2185,7 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         failures,
         "spec.s8.G-2.tx_merkle_root",
         g2.header.tx_merkle_root.hex()
-        == "0eafd6a945c3ca107586df861ffd3423d6963e27a39af26cd70f00c3409e7449",
+        == "e11bae927f925f21aaa7a0a66102567c409fd0bc8ae0049feecfbd57f8c98f21",
         g2.header.tx_merkle_root.hex(),
     )
     _record_result(
@@ -2193,7 +2193,7 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         failures,
         "spec.s8.G-2.witness_commitment_root",
         g2.header.witness_commitment_root.hex()
-        == "1ecbd7b226f61316060f9cf2748f441ee76fc325970fba3c763743e366b9bf64",
+        == "55701e7338d23c99df3ef391c6641c230f5658b85e1e6b42010a968a1bb0b40a",
         g2.header.witness_commitment_root.hex(),
     )
     _record_result(
@@ -2201,14 +2201,14 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         failures,
         "spec.s8.G-2.block_id",
         g2_block_id.hex()
-        == "93db1391ff63342dc7c33da01df3e90c1eef2e74300713542fa6b9cd075f0200",
+        == "8ff82e6db092e8aa88d6f8010bceb06cd1a51ac06c4aa1fe6e85db6bf1f47f9d",
         g2_block_id.hex(),
     )
 
     btc_asc = bytes(range(0x00, 0x20))
     btc_rev = bytes(reversed(btc_asc))
-    g_asc = _build_genesis_block(b"PQR-MAINNET-V1:" + btc_asc + b"\x00" * 32)
-    g_rev = _build_genesis_block(b"PQR-MAINNET-V1:" + btc_rev + b"\x00" * 32)
+    g_asc = _build_genesis_block(b"CTN1" + btc_asc + b"\x00" * 32)
+    g_rev = _build_genesis_block(b"CTN1" + btc_rev + b"\x00" * 32)
     id_asc = compute_block_id(g_asc.header).hex()
     id_rev = compute_block_id(g_rev.header).hex()
 
@@ -2216,14 +2216,14 @@ def verify_spec_computed_values() -> tuple[list[str], list[str]]:
         lines,
         failures,
         "spec.s8.byte_order_ascending_prefix",
-        id_asc.startswith("7c3c2c6b"),
+        id_asc.startswith("03cf930c"),
         id_asc,
     )
     _record_result(
         lines,
         failures,
         "spec.s8.byte_order_reversed_prefix",
-        id_rev.startswith("45689bad"),
+        id_rev.startswith("54ad0026"),
         id_rev,
     )
 
