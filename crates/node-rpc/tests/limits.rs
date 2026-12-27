@@ -399,7 +399,9 @@ fn a_caller_does_not_wait_for_ever_for_a_slow_answer() {
     let slow = listener.local_addr().unwrap();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        while stream.write_all(b" ").is_ok() {
+        // Ends after 10 seconds, so that a caller without a limit fails here and does not hang.
+        for _ in 0..500 {
+            let _ = stream.write_all(b" ");
             std::thread::sleep(Duration::from_millis(20));
         }
     });

@@ -118,6 +118,8 @@ fn place(name: &str) -> PathBuf {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("gpu-miner-{}", std::process::id()));
     ONCE.call_once(|| {
+        // An earlier process with the same number can have left its files.
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir(&root).unwrap();
         std::env::set_current_dir(&root).unwrap();
     });
@@ -242,7 +244,8 @@ fn it_mines_blocks_alone() {
     };
     let (clean, events) = Running::start(source, Cpu::new(), settings).end();
     assert!(clean, "{events:?}");
-    assert_eq!(height(node), 5);
+    // It can find one more before it reads the node's answer.
+    assert!(height(node) >= 5);
     // The coinbase pays the address, and no two blocks have the same nonce.
     for height in 1..=5 {
         let block = block(node, height);
@@ -676,7 +679,7 @@ fn a_pool_that_refuses_two_shares_for_no_reason_is_found_out() {
                 break work;
             }
         };
-        source.works_on(&work, Duration::ZERO).unwrap();
+        source.works_on(&work, Some(Duration::ZERO)).unwrap();
         let goal = work.goal(&nonces, 0.0).unwrap();
         // No blocks: the miner's node would then have another tip.
         let shares = (0..MOST_HASHES).filter(|at| {
@@ -809,6 +812,41 @@ fn the_pool_is_not_blamed_for_the_own_node() {
     let (clean, events) = miner.end();
     assert!(clean, "{events:?}");
     assert!(warned(&events, "was not checked at the end"), "{events:?}");
+}
+
+/// The owner pauses while the own node still hangs, and a job comes during the pause.
+#[test]
+fn a_pause_does_not_hide_that_the_own_node_was_away() {
+    let (node, pool, _) = odd_pool("hang-pause", |_| None);
+    let hangs = Arc::new(AtomicBool::new(false));
+    let flag = hangs.clone();
+    let change = move |method: &str| {
+        while method == "getchaininfo" && flag.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        None
+    };
+    let odd = serve(Arc::new(Between { pool: node, change }));
+    let source = work(source::pool(serve(pool), odd, &address()));
+    let miner = Running::start(source, Cpu::new(), settings(odd));
+    let accepted = |event: &Event| matches!(event, Event::Share { accepted: true, .. });
+    miner.wait_for(accepted);
+    hangs.store(true, Ordering::SeqCst);
+    // More than five seconds and half of the time.
+    std::thread::sleep(Duration::from_secs(16));
+    miner.shared.control(Control::Pause);
+    hangs.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(2));
+    let before = miner.events.lock().unwrap().len();
+    miner.shared.control(Control::Resume);
+    let start = Instant::now();
+    while !miner.events.lock().unwrap()[before..].iter().any(accepted) {
+        assert!(start.elapsed().as_secs() < 30, "{:?}", miner.events);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
 }
 
 fn warned(events: &[Event], about: &str) -> bool {

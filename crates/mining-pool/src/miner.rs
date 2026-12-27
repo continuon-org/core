@@ -414,7 +414,9 @@ impl Miner {
         // All of it, also the answers.
         self.answers = answers;
         let now = Instant::now();
-        self.idle += now.duration_since(from);
+        // What the miner's own node took is not the pool's fault, also if the job is then too old.
+        let nodes = self.own.saturating_sub(own);
+        self.idle += now.duration_since(from).saturating_sub(nodes);
         self.without = Some(now);
         if matches!(job, Err(Problem::Wrong(_))) {
             return job;

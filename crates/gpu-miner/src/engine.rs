@@ -261,15 +261,18 @@ impl State {
         }
     }
 
-    /// The time without work that this did not give before. Zero while there is some, and while nobody
-    /// wants any.
-    fn count_without_work(&mut self) -> Duration {
-        if self.work.is_some() || self.paused {
-            return Duration::ZERO;
+    /// The time without work that this did not give before. Zero while there is some. `None` in a pause:
+    /// what came before it is counted with the next job.
+    fn count_without_work(&mut self) -> Option<Duration> {
+        if self.paused {
+            return None;
+        }
+        if self.work.is_some() {
+            return Some(Duration::ZERO);
         }
         let from = self.without.max(self.counted);
         self.counted = Instant::now();
-        self.counted.saturating_duration_since(from)
+        Some(self.counted.saturating_duration_since(from))
     }
 
     fn has(&self, work: &Arc<Work>) -> bool {
@@ -961,18 +964,25 @@ mod tests {
                 .checked_sub(Duration::from_secs(seconds))
                 .unwrap()
         };
+        let count = |state: &mut State| state.count_without_work().map(|time| time.as_secs());
         let mut state = shared.lock();
         (state.without, state.counted) = (ago(30), ago(100));
-        assert_eq!(state.count_without_work().as_secs(), 30);
-        assert_eq!(state.count_without_work().as_secs(), 0);
+        assert_eq!(count(&mut state), Some(30));
+        assert_eq!(count(&mut state), Some(0));
 
         // 30 seconds, of which the last 20 are a pause.
         (state.without, state.counted) = (ago(30), ago(100));
         (state.paused, state.paused_at) = (true, ago(20));
-        assert_eq!(state.count_without_work().as_secs(), 0);
+        assert_eq!(count(&mut state), None);
         state.resume();
-        assert_eq!(state.count_without_work().as_secs(), 10);
+        assert_eq!(count(&mut state), Some(10));
         assert_eq!(state.pauses.as_secs(), 20);
+
+        // The same, but the first five seconds were counted before.
+        (state.without, state.counted) = (ago(30), ago(25));
+        (state.paused, state.paused_at) = (true, ago(20));
+        state.resume();
+        assert_eq!(count(&mut state), Some(5));
     }
 
     #[test]

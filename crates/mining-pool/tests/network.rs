@@ -2554,6 +2554,116 @@ fn a_too_large_block_before_a_job_is_refused() {
     assert!(split.tied(), "the node has not changed");
 }
 
+/// A miner's node that has trouble with `method`, which carries a block that the pool chose.
+struct Troubled {
+    node: SocketAddr,
+    method: &'static str,
+    time: Duration,
+    fails: bool,
+    /// Whether it answers nothing else afterwards either.
+    dies: bool,
+    dead: AtomicBool,
+}
+
+impl Troubled {
+    fn of(node: SocketAddr, method: &'static str) -> Troubled {
+        Troubled {
+            node,
+            method,
+            time: Duration::ZERO,
+            fails: false,
+            dies: false,
+            dead: AtomicBool::new(false),
+        }
+    }
+}
+
+impl Service for Troubled {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        let now = method == self.method;
+        if now {
+            std::thread::sleep(self.time);
+            self.dead.fetch_or(self.dies, Ordering::SeqCst);
+        }
+        if now && self.fails || self.dead.load(Ordering::SeqCst) {
+            return Err(RpcError::new(RpcError::INTERNAL, "trouble"));
+        }
+        let answer: Value = call(self.node, method, params.read::<Value>()?).unwrap();
+        result(&answer)
+    }
+}
+
+/// The pool chose the block, so it is the node's fault only if the node does not answer at all.
+#[test]
+fn a_block_that_the_node_cannot_check_is_the_pools_fault() {
+    for dies in [false, true] {
+        let net = network(&format!("trouble-{dies}"));
+        net.pool.refresh().unwrap();
+        let mut miner = net.miner([1; 32], 3);
+        miner.node = Some(serve(Arc::new(Troubled {
+            fails: true,
+            dies,
+            ..Troubled::of(net.node, "checktemplate")
+        })));
+        let problem = miner.try_job().err().unwrap();
+        let of_node = matches!(problem, Problem::NodeAway(_));
+        assert!(
+            of_node == dies && !matches!(problem, Problem::Wrong(_)),
+            "{problem:?}"
+        );
+    }
+
+    // The same with the block before a job.
+    let split = Split::new("trouble-tie");
+    mine_and_send(split.net.node);
+    mine_and_send(split.other);
+    assert!(split.tied());
+    split.net.pool.refresh().unwrap();
+    let mut miner = split.miner(split.net.at);
+    miner.node = Some(serve(Arc::new(Troubled {
+        fails: true,
+        ..Troubled::of(split.other, "submitblock")
+    })));
+    let problem = miner.try_job().err().unwrap();
+    assert!(matches!(problem, Problem::Away(_)), "{problem:?}");
+}
+
+/// A pool could otherwise choose blocks that take long to check, and leave the card idle meanwhile.
+#[test]
+fn the_check_of_a_block_counts_as_the_pools_time() {
+    let net = network("long-check");
+    net.pool.refresh().unwrap();
+    let mut miner = net.miner([1; 32], 3);
+    let time = Duration::from_millis(2500);
+    miner.node = Some(serve(Arc::new(Troubled {
+        time,
+        ..Troubled::of(net.node, "checktemplate")
+    })));
+    let start = std::time::Instant::now();
+    assert!(miner.try_job().unwrap().is_some());
+    miner.had_no_work(start.elapsed()).unwrap();
+    assert!(miner.waited() > time.mul_f32(0.9), "{:?}", miner.waited());
+}
+
+/// The pool's job is out of date, but the time went into the answer of the miner's own node.
+#[test]
+fn a_slow_node_does_not_count_without_a_job() {
+    let net = network("slow-node");
+    net.pool.refresh().unwrap();
+    mine_and_send(net.node);
+    let mut miner = net.miner([1; 32], 3);
+    miner.node = Some(serve(Arc::new(Troubled {
+        time: Duration::from_secs(1),
+        ..Troubled::of(net.node, "getchaininfo")
+    })));
+    assert!(miner.try_job().unwrap().is_none());
+    assert!(
+        miner.waited() < Duration::from_millis(500),
+        "{:?}",
+        miner.waited()
+    );
+}
+
 /// The miner can have a newer job when the answer to a share comes, and it can send a share again.
 #[test]
 fn a_refusal_is_compared_with_the_shares_own_job() {

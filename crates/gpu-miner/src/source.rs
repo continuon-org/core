@@ -155,11 +155,12 @@ impl Source {
         }
     }
 
-    /// To call before the search for a pool's job, with the time that the card had no work before it.
-    pub fn works_on(&mut self, work: &Work, without: Duration) -> Result<(), Problem> {
+    /// To call before the search for a pool's job, with the time that the card had no work before it. That
+    /// is `None` if the miner is paused, because then the time is not known yet.
+    pub fn works_on(&mut self, work: &Work, without: Option<Duration>) -> Result<(), Problem> {
         if let (Source::Pool { miner, .. }, Some(job)) = (self, &work.pool) {
             miner.works_on(job);
-            return miner.had_no_work(without);
+            return without.map_or(Ok(()), |time| miner.had_no_work(time));
         }
         Ok(())
     }
