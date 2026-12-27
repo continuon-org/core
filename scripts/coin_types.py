@@ -296,6 +296,7 @@ class PayoutWitness(NamedTuple):
     ) -> list[bytes]:
         """Keys that must have signed. Only an unfold is limited to one input."""
         self.check()
+        need(1 <= len(tx_outputs) <= 1024, "number of outputs")
         committed = self.swept_outputs
         if self.path == UNFOLD:
             need(inputs == 1 and min_spend_height == 0 and min_age == 0, "unfold shape")
@@ -382,13 +383,13 @@ def spendables_with_open_inputs() -> int:
 def wallet_salt(salt_secret: bytes, network: int, branch: int, index: int) -> bytes:
     """The salt that every device derives itself (RFC §4.4)."""
     path = bytes([network, branch]) + index.to_bytes(4, "little")
-    return hashlib.shake_256(b"PQR-WALLET-SALT-V1" + salt_secret + path).digest(32)
+    return hashlib.shake_256(b"CTN-WALLET-SALT-V1" + salt_secret + path).digest(32)
 
 
 def policy_code(salt_secret: bytes, network: int, policy: Custody) -> bytes:
     """What the screens of all devices must show alike (RFC §6.1)."""
     rest = policy.params()[32:]  # keys and branches, without the salt
-    return hashlib.shake_256(b"PQR-WALLET-POLICY-V1" + salt_secret + bytes([network]) + rest).digest(32)
+    return hashlib.shake_256(b"CTN-WALLET-POLICY-V1" + salt_secret + bytes([network]) + rest).digest(32)
 
 
 # --- worked examples of the RFC ----------------------------------------------
