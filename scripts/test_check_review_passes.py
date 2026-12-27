@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -191,18 +192,35 @@ class RequiredFamilyTests(unittest.TestCase):
         "muse": "via OpenRouter (meta/muse-ember-1.1), session gen-4e5f6a7b",
         "human": "(human)",
         "human2": "(human)",
+        "maintainer": "via Gemini app (Gemini 4 Carbon), session gemini-app-4e5f6a7b",
         "gemma": "via OpenRouter (google/gemma-3-27b-it), session gen-8c9d0e1f",
         "gpt-oss": "via Antigravity (GPT-OSS 120B), session agy-8c9d0e1f",
         "gpt-neox": "via OpenRouter (EleutherAI/gpt-neox-20b), session gen-2a3b4c5d",
+        "maintainer-deepseek": "via OpenRouter (deepseek/deepseek-v4.1-flash), session gen-9a8b7c6d",
+        "maintainer-gemma": "via Antigravity (Gemma 3 27B), session agy-9a8b7c6d",
+        "maintainer-gpt-oss": "via Antigravity (GPT-OSS 120B), session agy-5e4f3a2b",
+        "gpt4all": "via OpenRouter (GPT4All Falcon), session gen-6b7c8d9e",
         "glm": "via Codex CLI (GLM-5 in Codex CLI), session codex-8c9d0e1f",
+        "falcon": "via Codex CLI (Falcon 3 in Codex CLI), session codex-6b7c8d9e",
+        "codex-cli-glm": "via Codex CLI (Codex CLI running GLM-5), session codex-3b4c5d6e",
+        "gemini-api-gemma": "via Gemini API (Gemini API: Gemma 3 27B), session gem-3b4c5d6e",
+        "gpt-2-7b": "via OpenRouter (GPT-2.7B), session gen-3b4c5d6e",
+        "codex-in-gemini-session": "via Codex CLI (GPT-6), session gemini-app-0a1b2c3d",
+        "gemini-operator": "(human)",
     }
+    # Reviewers that post from another one's account.
+    ACCOUNTS = {"gemini-operator": "gemini"}
 
     def count(self, assisted_by, reviewers, files=("AGENTS.md",), codex_app=False, sha=HEAD_SHA, verdict="APPROVE"):
-        """sha and verdict are those of the last reviewer."""
+        """sha and verdict (or its whole line) are those of the last reviewer."""
+        last_line = verdict if "Verdict" in verdict or not verdict else f"Verdict: {verdict}"
         models = self.MODELS
+        account = {name: "r-" + self.ACCOUNTS.get(name, name) for name in reviewers}
 
         class Reviewed(_FakeGitHub):
             def request(self, method, path, body=None):
+                if "/collaborators/r-maintainer" in path:
+                    return {"role_name": "maintain"}
                 data = super().request(method, path, body)
                 if "head" in data:
                     data["body"] = "Learning: none | Fixture.\n" + assisted_by
@@ -213,11 +231,11 @@ class RequiredFamilyTests(unittest.TestCase):
                     return [{"author": {"login": "alice"}, "committer": {"login": "alice"},
                              "commit": {"message": "chore: test"}}]
                 if path.endswith("/issues/1/comments"):
-                    out = [{"user": {"login": f"r-{name}"}, "html_url": "https://example.org/" + name,
+                    out = [{"user": {"login": account[name]}, "html_url": "https://example.org/" + name,
                             "created_at": "2026-12-25T00:00:00Z",
-                            "body": (f"Reviewer: @r-{name} {models[name]} — non-author\n"
+                            "body": (f"Reviewer: @{account[name]} {models[name]} — non-author\n"
                                      f"Commit Reviewed: {sha if name == reviewers[-1] else HEAD_SHA}\n"
-                                     f"Verdict: {verdict if name == reviewers[-1] else 'APPROVE'}")}
+                                     f"{last_line if name == reviewers[-1] else 'Verdict: APPROVE'}")}
                            for name in reviewers]
                     if codex_app:
                         state = ('{"code_review":{"commit_sha":"%s","status":"completed",'
@@ -265,7 +283,8 @@ class RequiredFamilyTests(unittest.TestCase):
         self.assertEqual((blocked["state"], blocked["description"]), ("failure", "1 pass(es) on head request changes"))
 
     def test_other_models_of_the_two_families_do_not_replace_it(self) -> None:
-        for name in ("gemma", "gpt-oss", "gpt-neox", "glm"):
+        for name in ("gemma", "gpt-oss", "gpt-neox", "gpt4all", "glm", "falcon", "codex-cli-glm",
+                     "gemini-api-gemma", "gpt-2-7b"):
             with self.subTest(name=name):
                 result = self.count(self.CLAUDE, ("deepseek", name))
                 self.assertEqual(len(result["counted"]), 2)
@@ -277,9 +296,155 @@ class RequiredFamilyTests(unittest.TestCase):
     def test_names_that_codex_and_gemini_passes_use(self) -> None:
         for name in ("GPT-6", "GPT-6.2 Sol", "gpt-6-codex", "openai/gpt-6", "GPT, version not shown", "ChatGPT 6 Pro",
                      "Codex", "Codex GitHub App", "Gemini 4 Carbon", "Gemini, version not shown",
-                     "google/gemini-3.1-pro-preview", "Google Gemini 3 Pro"):
+                     "google/gemini-3.1-pro-preview", "Google Gemini 3 Pro", "`gpt-6.2-sol`, `high` reasoning effort",
+                     "**Gemini 3 Pro**", "OpenAI: GPT-6", "GPT\u20116", "GPT-4o",
+                     "_Gemini 3 Pro_", "__GPT-6__", "`GPT`, version not shown",
+                     "gpt-4o-mini", "models/gemini-2.5-pro", "vertex_ai/gemini-3.1-pro", "openrouter/openai/gpt-6"):
             with self.subTest(name=name):
-                self.assertTrue(check_review_passes.REQUIRED_MODEL.match(name))
+                self.MODELS = {**self.MODELS, "named": f"via Some CLI ({name}), session some-0a1b2c3d"}
+                result = self.count(self.CLAUDE, ("deepseek", "named"))
+                self.assertEqual(result["state"], "success", result["description"])
+
+    def test_a_family_that_wrote_the_change_cannot_hide_behind_marks(self) -> None:
+        """GPT on #684: "_Gemini 3 Pro_ in Codex CLI" was filed as OpenAI, yet met the rule as Gemini."""
+        for name in ("_Gemini 3 Pro_ in Codex CLI", "__Gemini 3 Pro__ in Codex CLI", "*Gemini 3 Pro* in Codex CLI",
+                     "Gemini_3_Pro in Codex CLI", "Gem\u0131ni 3 Pro in Codex CLI"):  # (?i) lets a dotless i match
+            with self.subTest(name=name):
+                self.MODELS = {**self.MODELS, "mixed": f"via Codex CLI ({name}), session review-8c9d0e1f"}
+                self.assertEqual(self.count(self.GEMINI, ("deepseek", "mixed"))["state"], "failure")
+        # The same marks in a disclosure do not hide who helped write the change.
+        self.assertEqual(self.count("Assisted-by: Codex CLI (_Gemini 3 Pro_)", ("deepseek", "gemini"))["state"], "failure")
+
+    def named(self, model, session="review-8c9d0e1f"):
+        self.MODELS = {**self.MODELS, "named": f"via Some CLI ({model}), session {session}"}
+        return "named"
+
+    def test_a_version_glued_to_the_name_does_not_hide_the_family(self) -> None:
+        """Opus on #684: "Gemini3 Pro" named no family."""
+        for author, name in ((self.GEMINI, "Codex, Gemini3 Pro"), (self.GEMINI, "Gemini3 Pro"),
+                             (self.GEMINI, "Codex, GeminiPro 3"), (self.GPT, "Gemini, ChatGPT6"),
+                             (self.GPT, "Gemini, Codex6"), (self.GPT, "Gemini, o3pro")):
+            with self.subTest(name=name):
+                self.assertEqual(self.count(author, ("deepseek", self.named(name)))["state"], "failure")
+        for name in ("Gemini3 Pro", "GeminiPro 3", "GPT6", "Codex6", "ChatGPT6"):
+            with self.subTest(name=name):
+                self.assertEqual(self.count(self.CLAUDE, ("deepseek", self.named(name)))["state"], "success")
+        for line, family in (("Antigravity (Gemini3.1 Pro)", "google"), ("Codex (GPT6)", "openai"),
+                             ("Claude5", "anthropic"), ("Qwen4", "alibaba"), ("Grok5", "xai"), ("Kimi3", "moonshot"),
+                             ("DeepSeek5", "deepseek"), ("Llama4", "meta"), ("Mistral4", "mistral")):
+            with self.subTest(line=line):
+                self.assertEqual(check_review_passes.families_in(line), {family})
+        both = self.CLAUDE + ", Antigravity (Gemini3.1 Pro)"
+        self.assertEqual(self.count(both, ("deepseek", "gemini"))["state"], "failure")
+
+    def test_a_harness_in_the_model_field_does_not_meet_the_rule(self) -> None:
+        for name in ("Codex CLI running Falcon 3", "Gemini CLI: Phi-4", "Codex CLI: Hunyuan 3", "Gemini API, Phi-4",
+                     "Codex app, Phi-4", "Codex SDK, Phi-4", "Codex plugin, Phi-4", "Codex harness, Phi-4",
+                     "Codex running Phi-4", "Codex GitHub App running Phi-4",
+                     # These name no harness.
+                     "Codex: GPT-OSS 120B", "Codex: GPT\u2011OSS 120B", "Codex: GLM-5", "Codex: MiniMax M3", "CodexGLM"):
+            with self.subTest(name=name):
+                result = self.count(self.CLAUDE, ("deepseek", self.named(name)))
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+
+    def test_an_objection_blocks_however_its_verdict_is_written(self) -> None:
+        """Opus on #684: "**Verdict:** REQUEST CHANGES" was left out, and the count turned green."""
+        for line in ("**Verdict:** REQUEST CHANGES", "**Verdict: REQUEST CHANGES (blocking)**", "## Verdict: REQUEST CHANGES",
+                     "- Verdict: REQUEST CHANGES", "+ Verdict: REQUEST CHANGES", "1. Verdict: REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES | COMMENT", "Verdict: REQUEST CHANGES (blocking) | Comments: 3 open",
+                     "`Verdict: REQUEST CHANGES`",
+                     "__Verdict__: request changes", "Verdict: `REQUEST CHANGES`", "Verdict: _REQUEST CHANGES_"):
+            with self.subTest(line=line):
+                result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", "1 pass(es) on head request changes"))
+        for line in ("Verdict: CHANGES REQUESTED", "Verdict: REQUEST_CHANGES", "Verdict : REQUEST CHANGES", "",
+                     "> Verdict: REQUEST CHANGES", "- Verdict: APPROVE (last round)\nVerdict: REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES\n`Verdict: APPROVE`",
+                     "Verdict: APPROVE | COMMENT | REQUEST CHANGES", "Verdict: `APPROVE` | `COMMENT` | `REQUEST CHANGES`",
+                     "Verdict: APPROVE / COMMENT / REQUEST CHANGES", "Verdict: COMMENT | REQUEST CHANGES",
+                     "Verdict: REQUEST CHANGES (blocking) | Comments: 3 open\n\n- Verdict: APPROVE (last round)",
+                     "Verdict: APPROVE (non-blocking) | COMMENT (minor) | REQUEST CHANGES (blocking)"):
+            with self.subTest(line=line):
+                result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict=line)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", "1 pass(es) on head request changes or have no readable Verdict line (1)"))
+                self.assertEqual([p["handle"] for p in result["not_counted"]], ["r-muse"])
+                self.assertEqual(len(result["counted"]), 2)
+        # A quoted approval is not the reviewer's own verdict (Opus on #684), nor is a quoted objection.
+        result = self.count(self.CLAUDE, ("deepseek", "gemini", "muse"),
+                            verdict="> Verdict: APPROVE\n\nVerdict: REQUEST CHANGES")
+        self.assertEqual(result["description"], "1 pass(es) on head request changes")
+        for line in ("> Verdict: REQUEST CHANGES\n\nVerdict: APPROVE", "Verdict: APPROVE\n**Verdict:** approve",
+                     "Verdict: APPROVE | Comments: none", "**Verdict:** APPROVE", "**Verdict: COMMENT (minor)**"):
+            with self.subTest(line=line):
+                self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini"), verdict=line)["state"], "success")
+        # On an older head it no longer blocks.
+        self.assertEqual(self.count(self.CLAUDE, ("deepseek", "gemini", "muse"), verdict="", sha="b" * 40)["state"],
+                         "success")
+
+    def test_marks_and_case_do_not_make_another_session(self) -> None:
+        for session in ("`gemini-app-0a1b2c3d`", "**gemini-app-0a1b2c3d**", "GEMINI-APP-0A1B2C3D", "gemini-app-0a1b2c3d,"):
+            with self.subTest(session=session):
+                self.named("DeepSeek V4.1", session)
+                self.assertEqual(self.count(self.CLAUDE, ("gemini", "named"))["description"],
+                                 f"1/2 independent passes on head {HEAD_SHA[:7]}")
+                authoring = self.CLAUDE + "\nWritten in session Gemini-App-0a1b2c3d."
+                self.assertEqual(self.count(authoring, ("codex", "named"))["description"],
+                                 f"1/2 independent passes on head {HEAD_SHA[:7]}")
+
+    def test_a_maintainers_open_model_pass_does_not_hide_the_required_one(self) -> None:
+        """Gemini and DeepSeek on #678: a choice of passes that meets every rule must be found."""
+        gate = ("scripts/public_api.py",)
+        for reviewers, codex_app in ((("maintainer-deepseek", "maintainer-gemma", "gemini"), False),
+                                     (("maintainer-deepseek", "maintainer-gpt-oss"), True),
+                                     # One of the last two must stand for its family, a maintainer's pass for the other.
+                                     (("maintainer-gpt-oss", "maintainer-gemma", "gemini", "codex"), False)):
+            with self.subTest(reviewers=reviewers):
+                result = self.count(self.CLAUDE, reviewers, files=gate, codex_app=codex_app)
+                self.assertEqual(result["state"], "success", result["description"])
+        # No valid choice: the maintainer's only pass and the only Gemini pass are of one family.
+        result = self.count(self.CLAUDE, ("maintainer-gemma", "gemini", "deepseek"), files=gate)
+        self.assertEqual((result["state"], result["description"]),
+                         ("failure", f"No counted Codex or Gemini pass on head {HEAD_SHA[:7]}"))
+
+    def test_a_commit_subject_does_not_continue_the_trailer_before_it(self) -> None:
+        class TwoCommits(_FakeGitHub):
+            def pages(self, path):
+                if path.endswith("/commits"):
+                    return [{"commit": {"message": m}} for m in ("fix: a\n\nAssisted-by: Claude Opus 5.6", "Read Mistral names")]
+                return super().pages(path)
+
+        result = check_review_passes.evaluate(TwoCommits(["AGENTS.md"]), "org/repo", 1)
+        self.assertEqual(result["authoring_families"], ["anthropic", "google"])  # google: the PR body
+
+    def test_the_maintainers_pass_stands_for_its_family(self) -> None:
+        """On a gate file, the maintainer's Gemini pass counts, whichever of two came first."""
+        for reviewers in (("gemini", "maintainer", "deepseek"), ("maintainer", "gemini", "deepseek")):
+            with self.subTest(reviewers=reviewers):
+                result = self.count(self.CLAUDE, reviewers, files=("scripts/public_api.py",))
+                self.assertEqual(result["state"], "success", result["description"])
+
+    def test_one_session_or_one_account_is_one_pass(self) -> None:
+        for reviewers in (("gemini", "codex-in-gemini-session"), ("gemini", "gemini-operator")):
+            with self.subTest(reviewers=reviewers):
+                result = self.count(self.CLAUDE, reviewers)
+                self.assertEqual((result["state"], result["description"]),
+                                 ("failure", f"1/2 independent passes on head {HEAD_SHA[:7]}"))
+
+    def test_the_same_session_note_is_put_only_on_a_pass_left_out(self) -> None:
+        """Gemini on #684: a choice that was tried and dropped must leave no note on a counted pass."""
+        self.MODELS = {**self.MODELS,
+                       "maintainer-shared": "via OpenRouter (deepseek/deepseek-v4.1-flash), session shared-0a1b2c3d",
+                       "gemini-shared": "via Gemini app (Gemini 4 Carbon), session shared-0a1b2c3d",
+                       "maintainer-muse": "via OpenRouter (meta/muse-ember-1.1), session gen-5d6e7f8a"}
+        result = self.count(self.CLAUDE, ("maintainer-shared", "gemini-shared", "maintainer-muse"),
+                            files=("scripts/public_api.py",))
+        self.assertEqual(result["state"], "success", result["description"])
+        self.assertEqual([p["problems"] for p in result["counted"]], [[], []])
+        self.assertEqual([(p["handle"], p["problems"]) for p in result["not_counted"]],
+                         [("r-maintainer-shared", ["same session as another counted pass"])])
 
     def test_no_exemption_when_both_families_helped_write_it(self) -> None:
         result = self.count(self.GEMINI + "\n" + self.GPT, ("deepseek", "muse", "gemini", "codex"))
@@ -755,6 +920,53 @@ class DisclosureTests(unittest.TestCase):
             for prefix in ("Assisted-by: ", "- **Assisted-by (Required AI Disclosure):** "):
                 with self.subTest(line=prefix + credit):
                     self.assertEqual(check_review_passes.scan_disclosures(prefix + credit), ({family}, []))
+
+    def test_other_hyphens_and_a_list_below_the_label_are_read(self) -> None:
+        """Opus on #684: the change counted as written by nobody, or by the first of the list only."""
+        scan = check_review_passes.scan_disclosures
+        both = {"anthropic", "google"}
+        for label in ("Assisted\u2011by", "Assisted\u2010by", "Assisted by", "Assisted_by", "Co\u2011Authored\u2011By"):
+            with self.subTest(label=label):
+                self.assertEqual(scan(f"{label}: Gemini 4 Carbon"), ({"google"}, []))
+        self.assertTrue(self.ambiguous("Assisted\u2011by: Antigravity"))
+        claude, gemini = "Claude Code (Claude Opus 5.6)", "Gemini app (Gemini 4 Carbon)"
+        for text in (f"Assisted-by:\n- {claude}\n- {gemini}", f"Assisted-by:\r\n\r\n1. {claude}\r\n2. {gemini}",
+                     f"- **Assisted-by (Required AI Disclosure):**\n  - {claude}\n\n  - {gemini}\n- **Tier:** T1"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), (both, []))
+        self.assertEqual(scan(f"Assisted-by:\n- {claude}\n- Antigravity"), ({"anthropic"}, ["Antigravity"]))
+        # Below a label that has a value, level with a label in a list, or after a line of text (DeepSeek, Opus on #684).
+        for text in (f"- **Assisted-by:** {claude}\n  - {gemini}", f"Assisted-by: {claude}\n  - {gemini}",
+                     f"- **Assisted-by:**\n- {claude}\n- {gemini}", f"Assisted-by: {claude};\n  {gemini}",
+                     f"Assisted-by:\r\n- {claude}\r\nand for the tests\r\n- {gemini}",
+                     f"Assisted-by: {claude}\n- {gemini}: the tests", f"Assisted-by: {claude}\n{gemini} https://example.org",
+                     f"- **Assisted-by:** {claude}\n  - Tests: {gemini}\n- **Tier:** T1"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), (both, []))
+        self.assertEqual(scan(f"Assisted-by: {claude}\n- Codex"), ({"anthropic", "openai"}, []))
+        # A line below may name no model without making a clear disclosure unclear.
+        self.assertEqual(scan(f"Assisted-by: {claude}\n- all tests by hand"), ({"anthropic"}, []))
+        # What follows a disclosure is not part of it: the next field of the PR template, a heading or a new paragraph.
+        for text in (f"- **Assisted-by:**\n\nAssisted-by: {claude}\n\n- **Payout:** `N/A`, not Gemini",
+                     f"Assisted-by: {claude}\n\n- Gemini found this", f"Assisted-by: {claude}\r\n\r\nNot Gemini", f"Assisted-by: {claude}\n## Gemini's findings",
+                     f"Assisted-by: {claude}\nReviewed-by: Gemini", f"The `Assisted-by: {claude}` line\nis not Gemini's", f"Assisted-by:\n- {claude}\n\nGemini found this",
+                     f"- **Assisted-by:**\n  - {claude}\n- **Reviewed by:** Gemini",
+                     "- **Assisted-by:**\n- **Issue:** Claude\n- **Reviewed by:** Gemini"):
+            with self.subTest(text=text):
+                self.assertEqual(scan(text), ({"anthropic"}, []))
+
+    def test_no_comment_or_description_keeps_the_counter_busy(self) -> None:
+        """65,000 line feeds after "Verdict:" took a minute (Opus on #684)."""
+        header = "Reviewer: @bob via T (GPT-6), session codex-0a1b2c3d — non-author\n"
+        start = time.process_time()
+        for body in (header + "Verdict:" + "\n" * 65000 + "x", "Reviewer: @bob via" + " a (" * 16000,
+                     "Reviewer: @bob via" + " " * 65000 + "x",
+                     "Reviewer: @bob via T (GPT-6), session a" + "." * 65000 + "b — non-author"):
+            check_review_passes.parse_pass(body, "u", "bob", "t")
+        for body in ("\n" * 65000 + "x", "Assisted-by:\n- a\n" * 4000, "Assisted-by: a" + "\n  - a" * 13000):
+            check_review_passes.scan_disclosures(body)
+            check_review_passes.CO_AUTHOR.findall(body)
+        self.assertLess(time.process_time() - start, 5)
 
     def test_antigravity_with_an_unrecognized_model_blocks(self) -> None:
         self.assertTrue(self.ambiguous("Assisted-by: Antigravity (Carbon)"))
