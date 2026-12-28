@@ -239,9 +239,9 @@ The deadline alone is too weak: a peer that holds 16 blocks may take 1,054 s `[c
 2. gives the peer that held it only one block at a time, until it has delivered everything it owes;
 3. disconnects that peer if it delivers no requested block within the stall time.
 
-The same steps apply when nothing is left to request but blocks are still missing, which is the end of every sync.
+The same steps apply when nothing is left to request but blocks are still missing, which is the end of every sync. They also apply when a peer owes nothing and only other peers have what is left to request. An inbound peer counts here only if no outbound one has any missing block, because an inbound one has nothing to do in a healthy sync. Without this, a silent peer could hold the first missing block for as long as it shows more blocks than every honest peer, until C13 ends its connection after 1,054 s. To stay ahead that long, it has to keep back blocks that it mined.
 
-The stall time starts at 2 s, doubles with each such disconnect up to 64 s, and falls by 15% with each connected block, down to 2 s. It is never less than twice the block time, and never less than 20 s when nothing is left to request. Slow but honest peers therefore get more time when the whole connection is slow. A block that has arrived from any peer no longer counts in G6. The rule does not start when only G6 is full, because that is normal in a healthy sync.
+The stall time starts at 2 s, doubles with each such disconnect up to 64 s, and falls by 15% with each connected block, down to 2 s. It is never less than twice the block time, and never less than 20 s when nothing is left to request. If the rule started only because a peer has nothing to do, it is 94 s, the C3 deadline for a full block, so that a slow honest peer does not have to go because another one shows few blocks. Slow but honest peers therefore get more time when the whole connection is slow. A block that has arrived from any peer no longer counts in G6. The rule does not start when only G6 is full, because that is normal in a healthy sync.
 
 In a model with ten peers that upload 20 Mbit/s each and a 100 Mbit/s link `[estimate]`:
 
@@ -344,8 +344,8 @@ The receiver checks in this order, so that the expensive step comes last: size, 
 | Result | Action |
 | --- | --- |
 | Does not decode, or a signature is invalid | Disconnect |
-| Input unknown, valid only in one of the two blocks after the next, or too much connected to it for now | Keep in the orphan pool within its limits |
-| Input already spent, a wrong key, below the fee floor, valid only later than that, or over a policy limit | Drop. A wrong key costs the node one hash, and the sender the bytes (C21) |
+| Input unknown or spent by a block, which a node cannot tell apart, valid only in one of the two blocks after the next, or too much connected to it for now | Keep in the orphan pool within its limits |
+| A wrong key, below the fee floor, valid only later than that, or over a policy limit | Drop. A wrong key costs the node one hash, and the sender the bytes (C21) |
 | A verification budget is used up | Keep it waiting (G15), and request nothing more from this peer until it is checked. A budget is used up when nothing is left in it, so one transaction can take it below zero |
 
 Two transactions can share a `txid` and differ in their signatures. The mempool holds one per `txid`, so a node must not treat a second `wtxid` as proof of misbehaviour.
