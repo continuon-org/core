@@ -152,7 +152,7 @@ private fun signing() {
     val then = synced(fx, 1_000).put("mtp", added).put("synced_at", added).toString()
     fun ok(r: String, what: String, want: String = "ok") = check(JSONObject(r).getString("result") == want, "$what: $r".take(200))
     ok(Native.appEnroll(h, Mem(true), fx.getString("descriptor"), "regtest", now - 40 * 86_400), "enroll")
-    ok(Native.appAddPayee(h, Mem(true), "Alice", fx.getString("payee"), "scanned", 86_400, added, then), "payee")
+    ok(Native.appAddPayee(h, Mem(true), "Alice", fx.getString("payee"), "scanned", "24", added, then), "payee")
     check(Native.appTick(h, 1_000 + 10 * 86_400), "and by the phone's running time")
 
     fun start(device: SoftTrezor): Pair<TrezorRun, SoftTrezor> =

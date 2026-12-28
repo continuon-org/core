@@ -80,11 +80,12 @@ class Ui(private val ctx: Context) {
         val AMBER = Color.rgb(0x9a, 0x5b, 0x00)
         val GREEN = Color.rgb(0x1b, 0x6e, 0x20)
 
-        fun time(unix: Long): String =
-            SimpleDateFormat("EEE d MMM HH:mm", Locale.getDefault()).format(Date(unix * 1000))
+        fun time(unix: Long): String = if (!isDate(unix)) NO_DATE else dayText(unix, Aegis.now())
+
+        private const val NO_DATE = "a time too far ahead to show"
 
         /** With the year and the zone, for a time that may be far off. */
-        fun date(unix: Long): String =
+        fun date(unix: Long): String = if (!isDate(unix)) NO_DATE else
             SimpleDateFormat("d MMMM yyyy, HH:mm z", Locale.getDefault()).format(Date(unix * 1000))
 
         fun decisionColor(d: String) = when (d) {
@@ -95,7 +96,7 @@ class Ui(private val ctx: Context) {
 
         fun sats(v: Long): String = satsText(v)
 
-        /** An amount from Rust as decimal digits: a server's made-up ones can be past a Long. */
-        fun sats(v: String): String = v.toLongOrNull()?.let { sats(it) } ?: "$v sats"
+        /** An amount as Rust wrote it, see [satsText]. */
+        fun sats(v: String): String = satsText(v)
     }
 }

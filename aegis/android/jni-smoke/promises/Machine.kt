@@ -352,7 +352,9 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         val own = r.nextInt(8) == 0
         val name = nameOf[n].takeIf { Break.F16 in open } ?: listOf("Alice", "Bob", "Carol", "Dave").random(r)
         val script = if (own) Account.at(r.nextInt(2), r.nextInt(Account.REACH)).script else scriptOf(n)
-        if (!fresh(Aegis.Need.CHECK, true)) return
+        // The form opens without a sync; Save needs one.
+        fresh(Aegis.Need.CHECK, false)
+        if (!fresh(Aegis.Need.DATE, true)) return
         val hours = model.payees[name]?.let { -it.cooling.value / HOUR } ?: listOf(24L, 24L, 30L, 72L).random(r)
         add(name, Address.of(script), script, hours, own)
         if (!own && model.payees[name]?.since?.containsKey(hex(script)) == true) nameOf[n] = name
@@ -362,7 +364,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         val h = hex(script)
         val old = model.payees[name]
         val next = Payee(old?.cooling ?: Rule(-hours * HOUR), old?.caps ?: Model.PAYEE.associateWith { Rule(Long.MAX_VALUE) }, (old?.since ?: emptyMap()) + (h to Clock.real))
-        val r = ask("add payee", model.copy(payees = model.payees + (name to next)), { unlocked { Aegis.addPayee(it, name, typed, "typed", hours * HOUR) } })
+        val r = ask("add payee", model.copy(payees = model.payees + (name to next)), { unlocked { Aegis.addPayee(it, name, typed, "typed", hours.toString()) } })
         if (r.optString("result") == "ok") must(1, !own) { "the owner's own address was saved as the payee $name" }
         return r
     }

@@ -66,7 +66,7 @@ object Native {
     @JvmStatic external fun appObserve(h: Long, sink: Sink, chain: String, now: Long): String
     /** `address` of the answer is what [appAddPayee] takes, and nothing else. */
     @JvmStatic external fun appReadPayee(h: Long, text: String, method: String): String
-    @JvmStatic external fun appAddPayee(h: Long, sink: Sink, name: String, address: String, method: String, coolingOff: Long, now: Long, chain: String): String
+    @JvmStatic external fun appAddPayee(h: Long, sink: Sink, name: String, address: String, method: String, hours: String, now: Long, chain: String): String
     @JvmStatic external fun appRemovePayee(h: Long, sink: Sink, name: String, now: Long): String
     @JvmStatic external fun appSetRule(h: Long, sink: Sink, setting: String, now: Long, chain: String): String
     @JvmStatic external fun appLoosens(h: Long, setting: String, now: Long, chain: String): Boolean

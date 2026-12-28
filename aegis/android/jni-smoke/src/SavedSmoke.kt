@@ -70,6 +70,12 @@ fun savedSmoke(dir: File) {
             override fun getFilesDir(): File = store
         }, vault)
         check(c.get() == chain && JSONObject(c.head()!!).getInt("tip") == 200, "${set.name}: the chain snapshot opens")
+        // The first file opened is the one that counts until the app stores another.
+        val first = File(store, "chain.sealed").readBytes()
+        File(store, "chain.sealed").writeBytes(vault.sealFile("aegis chain v2", chain.toByteArray()))
+        check(c.get() == null && c.unreadable, "${set.name}: another file put in its place does not open")
+        File(store, "chain.sealed").writeBytes(first)
+        check(c.get() == chain, "${set.name}: the first one still does")
         // Before #717 it did not hold how long the phone had been on, so it may be over a day old.
         val app = Native.appOpen(File(set, "config.json").readBytes(), File(set, "ledger.json").readBytes(), Aegis.uptime(), Aegis.boot())
         val age = JSONObject(Native.appChainStatus(app, c.head()!!, 1_800_000_000, Aegis.uptime()))

@@ -86,8 +86,8 @@ object Aegis {
         ledger { h, s -> Native.appConfirm(h, s, psbt, chain.get() ?: "", now(), intended, shown) }
 
     @Synchronized
-    fun addPayee(authed: Signature, name: String, address: String, method: String, coolingOff: Long): JSONObject =
-        config(authed) { h, s -> Native.appAddPayee(h, s, name, address, method, coolingOff, now(), chain.get() ?: "") }
+    fun addPayee(authed: Signature, name: String, address: String, method: String, hours: String): JSONObject =
+        config(authed) { h, s -> Native.appAddPayee(h, s, name, address, method, hours, now(), chain.get() ?: "") }
 
     /** Whether [setting] would loosen a rule: then it needs [Need.DATE]. A
      * tightening never waits for a sync. */
@@ -422,9 +422,9 @@ class ChainStore(context: Context, private val vault: Vault) {
     var reimported: String? = null
         private set
 
-    // The digest of the file as this process last stored it, empty after
-    // [forget]: another sealed file put in its place does not open. Null until
-    // then, so after a start of the app the file counts by its own age.
+    // The digest of the file as this process last stored it or first opened it,
+    // empty after [forget]: another sealed file put in its place does not open.
+    // Null until then, so the file found at a start of the app counts by its own age.
     private var stored: ByteArray? = null
 
     /** Drop the snapshot: every check holds until the next sync. False if the file is still there. */
@@ -452,8 +452,12 @@ class ChainStore(context: Context, private val vault: Vault) {
         if (!file.exists()) return null
         return try {
             val sealed = AtomicFile(file).readFully()
-            check(stored?.contentEquals(digest(sealed)) != false) { "not the file last stored" }
-            String(vault.openFile(WHAT, sealed), Charsets.UTF_8).also { unreadable = false }
+            val now = digest(sealed)
+            check(stored?.contentEquals(now) != false) { "not the file last stored" }
+            String(vault.openFile(WHAT, sealed), Charsets.UTF_8).also {
+                stored = now
+                unreadable = false
+            }
         } catch (e: Exception) {
             unreadable = true
             null

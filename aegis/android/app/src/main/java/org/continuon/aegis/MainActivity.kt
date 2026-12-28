@@ -842,7 +842,7 @@ class MainActivity : Activity() {
         val approval = (0 until list.length()).map { list.getJSONObject(it) }.find { it.getString("txid") == txid }
         ui.brief(approval?.optJSONArray("brief"))
         // A transfer to yourself records no debit.
-        approval?.getLong("debit")?.takeIf { it > 0 }?.let { ui.text("Total leaving the wallet, with the fee: ${Ui.sats(it)}") }
+        approval?.getString("debit")?.takeIf { it != "0" }?.let { ui.text("Total leaving the wallet, with the fee: ${Ui.sats(it)}") }
         val img = ImageView(this)
         ui.add(img, ui.dp(360))
         val d = QrDisplay(img)
@@ -910,7 +910,7 @@ class MainActivity : Activity() {
             gap()
             brief(p.optJSONArray("brief"))
             // A transfer to yourself records no debit, though its fee leaves the wallet.
-            val debit = p.getLong("debit").takeIf { it > 0 }?.let { "Debit ${Ui.sats(it)} · " } ?: ""
+            val debit = p.getString("debit").takeIf { it != "0" }?.let { "Debit ${Ui.sats(it)} · " } ?: ""
             text("${debit}confirmed ${Ui.time(p.getLong("confirmed_at"))}", size = 13f)
             if (p.getString("status") == "held") {
                 val release = p.getLong("release_at")
@@ -1068,11 +1068,10 @@ class MainActivity : Activity() {
         } else null
         button("Save (needs unlock)") {
             if (confirm != null && !confirm.isChecked) return@button toast("Confirm the address with the payee first.")
-            val h = (hours.text.toString().toLongOrNull() ?: 0L).coerceAtLeast(24L)
             val n = name.text.toString()
             // Comparing the address with the payee can take longer than an hour.
             synced(Aegis.Need.DATE, true) {
-                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
+                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, hours.text.toString()) }) { r ->
                     if (r.optString("result") == "ok") {
                         Reminders.scheduleAll(this)
                         reset { payees() }
@@ -1095,7 +1094,7 @@ class MainActivity : Activity() {
         text("Tightening applies at once. Loosening needs a chain sync from the last hour and takes effect after 24 hours. $PHONE_OFF", size = 13f)
         for ((k, label) in CAPS) {
             text(label, bold = true)
-            val e = edit(label, r.getLong(k).toString(), number = true)
+            val e = edit(label, r.getString(k), number = true)
             button("Save $label (needs unlock)") {
                 val value = e.text.toString().toLongOrNull() ?: return@button toast("Enter a number.")
                 setRule(JSONObject().put("kind", k).put("value", value))
@@ -1124,9 +1123,9 @@ class MainActivity : Activity() {
     private fun saveRule(setting: JSONObject, back: MainActivity.() -> Unit) {
         unlocked("Change a rule", { a -> Aegis.setRule(a, setting) }) { r ->
             if (r.optString("result") == "ok") {
-                val at = r.getLong("effective_at")
-                if (at > Aegis.now()) Reminders.scheduleAll(this)
-                toast(if (at > Aegis.now()) "Takes effect ${Ui.time(at)} at the earliest." else "Applied.")
+                val waits = r.getBoolean("waits")
+                if (waits) Reminders.scheduleAll(this)
+                toast(if (waits) "Takes effect ${Ui.time(r.getLong("effective_at"))} at the earliest." else "Applied.")
                 show { back() }
             } else {
                 toast(errorText(r))

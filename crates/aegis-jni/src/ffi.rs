@@ -17,7 +17,7 @@ use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
-use crate::app::{parse_setting, App, Sink};
+use crate::app::{parse_setting, read_hours, App, Sink};
 use crate::sync::{broadcast, sync, Link, Plan, Settings};
 use crate::trezor::Trezor;
 use aegis_check::address::Network;
@@ -69,7 +69,18 @@ macro_rules! take {
 }
 
 fn out(env: &mut JNIEnv, v: &Value) -> jstring {
-    out_text(env, &v.to_string())
+    out_text(env, &for_java(v.clone()).to_string())
+}
+
+/// Java's largest number is `i64::MAX`, and Android's JSON reader makes a larger
+/// one smaller without a word (#686, F-11). So those go as text, which it keeps.
+fn for_java(v: Value) -> Value {
+    match v {
+        Value::Number(n) if n.as_u64().is_some_and(|n| i64::try_from(n).is_err()) => Value::String(n.to_string()),
+        Value::Array(a) => Value::Array(a.into_iter().map(for_java).collect()),
+        Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, for_java(v))).collect()),
+        v => v,
+    }
 }
 
 fn out_text(env: &mut JNIEnv, s: &str) -> jstring {
@@ -86,9 +97,11 @@ fn hold(e: impl std::fmt::Display) -> Value {
     json!({"decision": "HOLD", "findings": [e.to_string()]})
 }
 
-/// The phone clock. A negative one was never set; nothing may be decided by it.
+/// The phone clock. One on the first day of 1970 or before was never set;
+/// nothing may be decided by it. The checker would also call a snapshot that was
+/// never synced (`synced_at` 0) new on that day.
 fn clock(now: JavaTime) -> Result<u64, &'static str> {
-    now.seconds().ok_or("The phone clock is not set.")
+    now.seconds().filter(|s| *s > 86_400).ok_or("The phone clock is not set.")
 }
 
 const PANIC: &str = r#"{"result":"error","error":"internal error"}"#;
@@ -581,12 +594,13 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appAddPayee<'l>(
     name: JString<'l>,
     address: JString<'l>,
     method: JString<'l>,
-    cooling_off: JavaTime,
+    hours: JString<'l>,
     now: JavaTime,
     chain: JString<'l>,
 ) -> jstring {
     let now = take!(env, clock(now));
-    let cooling_off = take!(env, cooling_off.seconds().ok_or("The cooling-off time is not valid."));
+    let hours = take!(env, jstr(&mut env, &hours));
+    let cooling_off = take!(env, read_hours(&hours, now));
     let raw = take!(env, jstr(&mut env, &chain));
     let n = take!(env, jstr(&mut env, &name));
     let ad = take!(env, jstr(&mut env, &address));
@@ -666,7 +680,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appLoosens<'l>(
         return 0;
     }
     // Without a set clock, ask for a sync. `appSetRule` then says what is wrong.
-    let Some(now) = now.seconds() else { return 1 };
+    let Ok(now) = clock(now) else { return 1 };
     guard(0, || {
         // SAFETY: `h` is a live handle from `appOpen`; the Mutex serializes access.
         let m = unsafe { &*(h as *const Mutex<App>) };
@@ -1122,4 +1136,18 @@ pub extern "system" fn Java_org_continuon_aegis_Native_selfTest<'l>(
 ) -> jstring {
     let ok = codec::unhex("70736274ff").ok() == Some(b"psbt\xff".to_vec());
     out(&mut env, &json!({"ok": ok, "version": env!("CARGO_PKG_VERSION")}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_too_large_for_java_goes_as_text() {
+        let v = json!({"sats": [u64::MAX, 9_223_372_036_854_775_808u64, i64::MAX, 0, -1, null], "x": {"y": u64::MAX}});
+        assert_eq!(
+            for_java(v).to_string(),
+            r#"{"sats":["18446744073709551615","9223372036854775808",9223372036854775807,0,-1,null],"x":{"y":"18446744073709551615"}}"#
+        );
+    }
 }
