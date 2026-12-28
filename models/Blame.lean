@@ -8,8 +8,8 @@ public import Veil
 
 One thread asks the pool for a job, asks the miner's own node about it, and hands it to the card. Time is counted
 in ticks. The own node may be slow, away, or have another tip at any time, and the owner may pause and go on at any
-time. The program's clock stands still in a pause, while the own node is away and while it does not have a solved
-block yet. A call to the own node does not count against the pool either.
+time. The program's clock stands still in a pause, while the own node is away, and while the card has no work and
+the own node has not answered for a solved block. A call to the own node does not count against the pool either.
 
 Claims
 - An honest pool is never blamed, for time or for a late share.
@@ -49,11 +49,14 @@ immutable individual awayIsPools : Bool    -- so does the time in which the own 
 immutable individual solvedIsPools : Bool  -- and the time until the own node has a solved block
 immutable individual pauseCounts : Bool    -- and a pause during a call
 immutable individual lateIsPools : Bool    -- a share that waited for the own node counts as late
+immutable individual solvedLasts : Bool    -- `sending` goes on when the card gets work
 
 individual at_ : phase
 individual work : Bool
 individual paused : Bool
 individual solved : Bool       -- the card has solved this block, and the own node does not have it yet
+individual sending : Bool      -- `Clock::solved`: the own node has not answered for the block, and the card has no work
+individual due : Bool          -- the truth: the card waits for the own node to take the block
 individual away : Bool         -- what the program thinks
 individual gone : Bool         -- the truth
 individual checked : Bool      -- the own node has used its tick for the check of an honest pool's block
@@ -86,6 +89,8 @@ after_init {
   work := false
   paused := false
   solved := false
+  sending := false
+  due := false
   away := false
   gone := false
   checked := false
@@ -114,7 +119,7 @@ after_init {
 
 ghost relation honest := hostilePools = 0
 ghost relation open_ := ¬ fault ∧ ¬ lateFault
-ghost relation frozen := (paused ∧ ¬ (pauseCounts ∧ at_ ≠ rest)) ∨ (solved ∧ ¬ solvedIsPools) ∨ (away ∧ ¬ awayIsPools)
+ghost relation frozen := (paused ∧ ¬ (pauseCounts ∧ at_ ≠ rest)) ∨ (sending ∧ ¬ solvedIsPools) ∨ (away ∧ ¬ awayIsPools)
 ghost relation pools := ¬ frozen ∧ (at_ ≠ own_node ∨ nodeIsPools)
 
 action ask {
@@ -135,11 +140,11 @@ action pool_answers {
 -- Time passes only while somebody is waited for, in a pause, and in one break before each question.
 action tick {
   require open_ ∧ clock < ticks
-  require at_ = rest → paused ∨ (¬ rested ∧ ¬ share ∧ (work ∨ away ∨ solved ∨ (¬ honest ∧ since)))
+  require at_ = rest → paused ∨ (¬ rested ∧ ¬ share ∧ (work ∨ away ∨ sending ∨ (¬ honest ∧ since)))
   require at_ = pool → (if honest then paused ∨ ¬ checked else noEnd ∨ answer < longest)
   let on := if frozen then 0 else 1
   let onP := if pools then 1 else 0
-  bad := bad + (if (at_ = pool ∨ (at_ = rest ∧ ¬ honest ∧ since)) ∧ ¬ work ∧ ¬ paused ∧ ¬ solved ∧ ¬ gone then 1 else 0)
+  bad := bad + (if (at_ = pool ∨ (at_ = rest ∧ ¬ honest ∧ since)) ∧ ¬ work ∧ ¬ paused ∧ ¬ due ∧ ¬ gone then 1 else 0)
   own := own + (if ownBanked ∧ at_ = own_node then on else 0)
   shareFor := shareFor + (if share then (if lateIsPools then 1 else onP) else 0)
   idleFor := idleFor + (if work then 0 else onP)
@@ -172,7 +177,10 @@ action good_job {
     idleFor := 0
     rested := false
     fault := decide (2 * now_ > 2 * patience + run_)
-    work := work || (!solved && !decide (2 * now_ > 2 * patience + run_))
+    let gets := !work && !solved && !decide (2 * now_ > 2 * patience + run_)
+    work := work || gets
+    due := due && !gets
+    sending := sending && (!gets || solvedLasts)
 }
 
 -- `try_job` without one: the pool is away, or its job is not on the tip
@@ -230,6 +238,15 @@ action solve {
   work := false
   idleFor := 0
   solved := true
+  sending := true
+  due := true
+}
+
+-- The own node can have the block, and a new tip, for some time before it answers for the block.
+action block_answered {
+  require open_ ∧ sending ∧ ¬ solved
+  sending := false
+  due := false
 }
 
 -- In a tie of two blocks, a pool can move the own node from one to the other.
@@ -272,6 +289,6 @@ safety [idle_is_noticed] open_ → 2 * bad ≤ 2 * patience + run_ + 2 * slow * 
 
 #gen_spec
 -- An honest pool, then a dishonest one.
-#model_check interpreted { } { hostilePools := 0, ticks := 6, tips := 1, pauses := 1, fails := 9, patience := 1, slow := 1, longest := 2, noWaits := false, noEnd := false, poolBlamesNode := false, ownBanked := false, nodeIsPools := false, awayIsPools := false, solvedIsPools := false, pauseCounts := false, lateIsPools := false }
-#model_check interpreted { } { hostilePools := 1, ticks := 7, tips := 0, pauses := 1, fails := 1, patience := 0, slow := 1, longest := 2, noWaits := false, noEnd := false, poolBlamesNode := false, ownBanked := false, nodeIsPools := false, awayIsPools := false, solvedIsPools := false, pauseCounts := false, lateIsPools := false }
+#model_check interpreted { } { hostilePools := 0, ticks := 6, tips := 1, pauses := 1, fails := 9, patience := 1, slow := 1, longest := 2, noWaits := false, noEnd := false, poolBlamesNode := false, ownBanked := false, nodeIsPools := false, awayIsPools := false, solvedIsPools := false, pauseCounts := false, lateIsPools := false, solvedLasts := false }
+#model_check interpreted { } { hostilePools := 1, ticks := 7, tips := 1, pauses := 1, fails := 1, patience := 0, slow := 1, longest := 2, noWaits := false, noEnd := false, poolBlamesNode := false, ownBanked := false, nodeIsPools := false, awayIsPools := false, solvedIsPools := false, pauseCounts := false, lateIsPools := false, solvedLasts := false }
 end Blame

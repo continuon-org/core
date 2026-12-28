@@ -63,7 +63,7 @@
     },
     "Blame.lean": {
       "sections": {
-        "docs/gpu-miner.md ## 2. What it does": "46d6205011c3f3df0a2a509b748f44ec59ce64c99d8d5d77b8c702fc33c309ad"
+        "docs/gpu-miner.md ## 2. What it does": "27259874f15748ba1c4de632837183a2da3b7e1aa549a48425773b1b02c1f4cd"
       },
       "claims": [
         "honest_not_blamed",
@@ -79,7 +79,8 @@
         "awayIsPools": "honest_not_blamed",
         "solvedIsPools": "honest_not_blamed",
         "pauseCounts": "honest_not_blamed",
-        "lateIsPools": "honest_shares_not_blamed"
+        "lateIsPools": "honest_shares_not_blamed",
+        "solvedLasts": "idle_is_noticed"
       }
     }
   }
