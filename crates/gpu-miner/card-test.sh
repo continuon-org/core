@@ -4,6 +4,8 @@
 # worthless. docs/gpu-miner.md, section 1 explains it.
 #
 #   bash card-test.sh [commit]         on a computer that you own, or have rented where mining is allowed
+#   bash card-test.sh --hours 8 [commit]   the same, and then it mines for 8 hours in a pool on a test
+#                                      network with a real difficulty. It asks you once for your yes
 #   bash card-test.sh --try [commit]   without a card: tests on the processor and skips the measurement
 #
 # It needs Linux and the root user, as in a rented container. It asks for no key and no password,
@@ -12,6 +14,12 @@ set -uo pipefail
 
 TRY=
 [ "${1:-}" = --try ] && { TRY=1; shift; }
+HOURS=
+if [ "${1:-}" = --hours ]; then
+  HOURS=${2:-}
+  [[ "$HOURS" =~ ^([1-9]|1[0-9]|2[0-3])$ ]] && [ -z "$TRY" ] || { echo "--hours needs a number from 1 to 23, and a card"; exit 1; }
+  shift 2
+fi
 COMMIT=${1:-main}
 REPO=${CONTINUON_REPO:-https://github.com/continuon-org/core}
 RUST=1.100.1
@@ -24,7 +32,7 @@ PIDS=()
 
 mkdir -p "$WORK" && cd "$WORK" || exit 1
 # Old data of the test network would make the second run a different test.
-rm -rf net pool wallet.txt pool-seen-*.json watts.csv
+rm -rf net pool wallet.txt pool-seen-*.json watts.csv long
 : > "$LOG"
 : > "$RESULT"
 
@@ -33,6 +41,7 @@ say() { echo "$*" | tee -a "$RESULT"; }
 finish() {
   local code=$?
   trap - EXIT
+  [ ! -s long/mined.jsonl ] || say "$(python3 -I - long/mined.jsonl long/watts.csv <<< "$SUMMARY" 2>&1)"
   for pid in ${PIDS[@]+"${PIDS[@]}"}; do kill "$pid" 2>/dev/null; done
   echo
   echo "===== COPY FROM HERE ====="
@@ -66,7 +75,7 @@ listens() {
 
 install() {
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update && apt-get install -y build-essential ca-certificates curl git ocl-icd-libopencl1 ${TRY:+pocl-opencl-icd}
+  apt-get update && apt-get install -y build-essential ca-certificates curl git ocl-icd-libopencl1 ${TRY:+pocl-opencl-icd} ${HOURS:+python3}
 }
 
 # A container often gets the driver's library without the file that names it.
@@ -88,10 +97,93 @@ code() {
 }
 
 build() {
-  (cd core && cargo "+$RUST" build --release --locked -p pow-gpu -p devnet -p wallet -p mining-pool -p gpu-miner)
+  (cd core && cargo "+$RUST" build --release --locked -p pow-gpu -p devnet -p wallet -p mining-pool -p gpu-miner ${HOURS:+-p node-cli -p mine})
 }
 
-echo "This takes about 15 to 25 minutes. Leave this window open: closing it ends the test."
+# What the long test has measured, also if it ends early.
+SUMMARY=$(cat << 'PYTHON'
+import json, statistics, sys
+
+events = []
+for line in open(sys.argv[1]):
+    try:
+        events.append(json.loads(line))
+    except ValueError:
+        pass  # A last line that was cut off.
+status = [e for e in events if e.get("event") == "status"]
+points = [(e["unix_time"], e["hashes"]) for e in status if isinstance(e.get("hashes"), int)]
+hours, speeds = [], []
+for time, hashes in points:
+    if not hours or time - hours[-1][0] >= 3600:
+        hours.append((time, hashes))
+for (t0, h0), (t1, h1) in zip(hours, hours[1:]):
+    speeds.append((h1 - h0) / (t1 - t0) / 1e9)
+if len(points) > 1 and points[-1][0] > points[0][0]:
+    time = points[-1][0] - points[0][0]
+    hashes = points[-1][1] - points[0][1]
+    print(f"long test: {hashes / time / 1e9:.3f} GH/s on average over {time / 3600:.2f} hours")
+if speeds:
+    print("each hour: " + ", ".join(f"{speed:.3f}" for speed in speeds) + " GH/s")
+if status:
+    print(f"blocks {status[-1]['blocks']}, accepted shares {status[-1]['shares']}")
+refused = [e.get("reason") for e in events if e.get("event") == "share" and not e.get("accepted")]
+print(f"refused shares {len(refused)}: {sorted(set(map(str, refused)))}")
+for event in events:
+    if event.get("event") in ("warning", "error"):
+        print(json.dumps(event)[:500])
+if status:
+    print(f"last state: {status[-1]['state']} ({status[-1]['reason']})")
+watts, heat = [], []
+for line in open(sys.argv[2]):
+    try:
+        w, t = (float(x) for x in line.split(","))
+    except ValueError:
+        continue
+    watts.append(w)
+    heat.append(t)
+if watts:
+    print(f"median {statistics.median(watts):.0f} W, highest {max(heat):.0f} degrees C")
+PYTHON
+)
+
+# The owner's yes comes early, so that nobody has to wait for it. The difficulty follows the card's speed.
+ask_owner() {
+  mkdir long
+  # The permission is for one computer, and a container often has no name of its own.
+  grep -qs '.\{32\}' /etc/machine-id || tr -d - < /proc/sys/kernel/random/uuid > /etc/machine-id || return 1
+  python3 -I core/tools/genesis-beacon/testnet.py --name testnet-rehearsal-card --hashrate 3000000000 --safety 1 \
+    --opens "$(date -u -d '+10 minutes' +%Y-%m-%dT%H:%M:%SZ)" > long/network.json || return 1
+  local watts
+  watts=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -n 1 | cut -d. -f1)
+  echo "To mine for $HOURS hours, the miner needs your yes. The coins have no value."
+  "$bin/continuon-mine" allow --dir "$WORK/long/mine" --network long/network.json --card-watts "$watts" --hours 24
+}
+
+# Mines like a miner on the testnet: a node, a pool and the one command.
+mine_long() {
+  "$bin/continuon-node" run "$WORK/long/node" --network long/network.json --rpc-port 19342 >> "$LOG" 2>&1 &
+  PIDS+=($!)
+  step "Start a node for the long test" listens 19342
+  "$bin/continuon-pool" run "$WORK/long/pool" 19343 19342 >> "$LOG" 2>&1 &
+  PIDS+=($!)
+  step "Start a pool for the long test" listens 19343
+  nvidia-smi --query-gpu=power.draw,temperature.gpu --format=csv,noheader,nounits -l 10 > long/watts.csv 2>> "$LOG" &
+  PIDS+=($!)
+  "$bin/continuon-mine" start --dir "$WORK/long/mine" --pool 19343 --node-port 19342 > long/mined.jsonl 2>> "$LOG" &
+  local miner=$!
+  PIDS+=("$miner")
+  local end=$((SECONDS + HOURS * ${SECONDS_IN_AN_HOUR:-3600}))
+  echo "It mines until $(date -u -d "+$HOURS hours" +%H:%M) UTC. Do not end the rental before that."
+  while [ "$SECONDS" -lt "$end" ]; do
+    sleep 5
+    kill -0 "$miner" 2>/dev/null || { say "FAILED: the miner ended early"; exit 1; }
+  done
+  # It checks the pool's log at the end.
+  step "Stop the miner" "$bin/continuon-mine" stop --dir "$WORK/long/mine"
+  wait "$miner" || { say "FAILED: the miner ended with an error"; exit 1; }
+}
+
+echo "This takes about 15 to 25 minutes${HOURS:+, and then $HOURS hours}. Leave this window open: closing it ends the test."
 say "card-test, $(date -u +%Y-%m-%dT%H:%MZ)${TRY:+, WITHOUT A CARD}"
 if [ -z "$TRY" ]; then
   command -v nvidia-smi > /dev/null || { say "FAILED: this computer shows no NVIDIA card (no nvidia-smi)"; exit 1; }
@@ -108,6 +200,8 @@ step "Get the code" code
 say "commit: $(git -C core rev-parse HEAD)"
 step "Build (the longest step)" build
 bin=$WORK/core/target/release
+
+[ -z "$HOURS" ] || ask_owner || { say "FAILED: no permission to mine"; exit 1; }
 
 say "$("$bin/pow-gpu" list 2>&1)"
 step "Compare the card with the processor" "$bin/pow-gpu" check
@@ -150,4 +244,8 @@ step "Start a pool" listens 19333
 step "Mine 100 shares in the pool, and check its log" mine --pool 19333 --count 100
 step "Count the shares" enough '^Share accepted'
 say "PASSED: mined 100 shares in a pool, and its log is right"
+if [ -n "$HOURS" ]; then
+  mine_long
+  say "PASSED: mined for $HOURS hours on end"
+fi
 say "ALL PASSED"
