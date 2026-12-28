@@ -194,9 +194,12 @@ fn backup(args: &mut Args, output: &mut dyn Write) -> Result<()> {
     let [path] = args.files(["the wallet file"])?;
     let wallet = read_wallet(&path)?;
     let text = seed_to_text(wallet.network, &wallet.seed).ok_or("the seed cannot be written")?;
-    // Not `format!`, which would leave a copy of the seed in freed memory.
-    print(output, &text)?;
-    print(output, "\n")
+    // One line in one piece. `format!` would leave a copy of the seed in freed memory, and so would
+    // the buffer of the output, which keeps text without a line end.
+    let mut line = Zeroizing::new(String::with_capacity(text.len() + 1));
+    line.push_str(&text);
+    line.push('\n');
+    print(output, &line)
 }
 
 fn address(args: &mut Args, output: &mut dyn Write) -> Result<()> {

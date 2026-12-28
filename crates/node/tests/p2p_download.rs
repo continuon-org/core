@@ -15,7 +15,7 @@ use node::p2p::network::Verdict;
 use node::p2p::peers::{Outbound, PeerId};
 use node::p2p::storage::Body;
 use node::p2p::sync::HeaderSync;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -107,6 +107,13 @@ impl Node {
         self.connect(id, Some(Outbound::Full), chain, count);
     }
 
+    /// A peer that has the first `count` blocks connects, and shows them although the node may have
+    /// their headers already.
+    fn join(&mut self, id: u64, kind: Option<Outbound>, count: usize) {
+        self.connect(id, kind, 0, count - 1);
+        self.announce(id);
+    }
+
     fn send(&mut self, out: Vec<(PeerId, Message)>) {
         let mut out = VecDeque::from(out);
         while let Some((peer, message)) = out.pop_front() {
@@ -140,7 +147,7 @@ impl Node {
     fn headers(&mut self, peer: PeerId, message: Headers, now: Now) -> Vec<(PeerId, Message)> {
         let last = message.headers.last().map(|h| block_id(&quick, h));
         let (verdict, out) = self.headers.headers(peer, message, now);
-        assert!(matches!(verdict, Verdict::Keep));
+        assert!(!matches!(verdict, Verdict::Disconnect));
         last.inspect(|id| self.blocks.shown(&self.headers, peer, id));
         out
     }
@@ -524,6 +531,92 @@ fn a_silent_peer_with_the_longest_chain_does_not_stop_a_sync() {
             node.pass_busy(1);
             assert!(node.now - start < secs(120), "height {}", node.height());
         }
+    }
+}
+
+/// The stall rule starts as soon as a peer owes nothing and only others have what is left, not before.
+#[test]
+fn an_idle_peer_gets_the_first_missing_block() {
+    for kind in [Some(Outbound::Full), None] {
+        let chain = chain(40);
+        let mut node = Node::new(vec![chain.clone()]);
+        if kind.is_none() {
+            // The first sync needs an outbound peer to learn the headers. It leaves again.
+            node.full(9, 0);
+        }
+        node.join(1, kind, 40);
+        node.join(2, kind, 20);
+        if kind.is_none() {
+            node.asked.clear();
+            node.close(PeerId(9));
+        }
+        let mut held = BTreeMap::from([(1, BTreeSet::new()), (2, BTreeSet::new())]);
+        let mut done = 0;
+        loop {
+            for (id, ids) in node.asked() {
+                for h in heights(&chain, &ids) {
+                    let is_new = !held.values().any(|of| of.contains(&h));
+                    assert!(is_new, "{kind:?}: block {h} again, after {done}");
+                    held.get_mut(&id).unwrap().insert(h);
+                }
+            }
+            // Peer 1 keeps silent.
+            if held[&2].len() == 1 {
+                break;
+            }
+            let h = held.get_mut(&2).unwrap().pop_first().unwrap();
+            node.deliver(PeerId(2), chain.ids[h]);
+            done += 1;
+        }
+        assert!(done > 0);
+        let (last, first) = (held[&2].first().unwrap(), held[&1].first().unwrap());
+        node.deliver(PeerId(2), chain.ids[*last]);
+        assert_eq!(node.asked(), [(2, vec![chain.ids[*first]])], "{kind:?}");
+    }
+}
+
+/// The weakest honest peer next to one that shows few blocks, delivers none and has nothing to do: the
+/// slow one stays, although it needs a minute for each block. It also keeps its blocks for itself if
+/// the third one is inbound, because an inbound peer is idle in every healthy sync.
+#[test]
+fn an_idle_peer_does_not_cost_a_slow_one_its_place() {
+    for third in [Some(Outbound::Full), None] {
+        let chain = chain(900);
+        let mut node = Node::new(vec![chain.clone()]);
+        node.full(1, 0);
+        node.full(2, 0);
+        let (mut slow, mut fast) = (VecDeque::new(), VecDeque::new());
+        let mut times_asked = BTreeMap::new();
+        for second in 1..=300 {
+            if second == 10 {
+                // The speed is known now, so the limits are no longer the long ones of the start.
+                node.join(3, third, 10);
+            }
+            for (id, ids) in node.asked() {
+                for block in ids {
+                    *times_asked.entry(block).or_insert(0) += 1;
+                    match id {
+                        1 => slow.push_back(block),
+                        2 => fast.push_back(block),
+                        _ => assert!(third.is_some(), "an inbound peer is asked for nothing"),
+                    }
+                }
+            }
+            if second % 60 == 0 {
+                node.deliver(PeerId(1), slow.pop_front().unwrap());
+            }
+            if second % 2 == 0 {
+                fast.pop_front()
+                    .into_iter()
+                    .for_each(|id| node.deliver(PeerId(2), id));
+            }
+            node.pass_busy(1);
+            assert!(
+                !node.acts.contains(&Action::Disconnect(PeerId(1))),
+                "{third:?}, {second} s"
+            );
+        }
+        assert!(third.is_some() || times_asked.values().all(|times| *times == 1));
     }
 }
 

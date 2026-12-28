@@ -1044,22 +1044,33 @@ impl BlockSync {
             self.drop_silent(|p| !p.outbound, now);
         }
         // The stall rule starts when the end of the window or of the chain prevents the next request.
-        let is_full = first_in(&open, &(0..of_all)).is_none();
+        if first_in(&open, &(0..of_all)).is_none() {
+            let at_end = !path.missing.more || of_all < ids.len();
+            self.press(
+                path,
+                if at_end { STALL_AT_END } else { STALL_LEAST },
+                requests,
+                now,
+            );
+            return;
+        }
         // Or when a peer has nothing to do, because only others have what is left. Otherwise a silent
-        // peer could hold the first block as long as it shows one block more than all others.
+        // peer could hold the first block as long as it shows more blocks than all others. An inbound
+        // peer is idle in every healthy sync, so it counts only if no outbound one has any block. This
+        // is no sign that somebody is slow, so nobody has to go before the time for one block is over.
         let is_idle = |(s, count): &(Supplier, usize)| {
-            let owes = self.peers.get(&s.id).is_some_and(|p| !p.owes.is_empty());
-            !owes && self.has_room(s.id) && *count > 0 && first_in(&open, &(0..*count)).is_none()
+            (s.outbound || of_outbound == 0)
+                && !self.is_busy(s.id)
+                && first_in(&open, &(0..*count)).is_none()
         };
-        if is_full || (asked < MAX_ASKED && path.can.iter().any(is_idle)) {
-            let at_end = !is_full || !path.missing.more || of_all < ids.len();
-            self.press(path, at_end, requests, now);
+        if path.can.iter().any(is_idle) {
+            self.press(path, deadline(MAX_BLOCK_BYTES as u64), requests, now);
         }
     }
 
     /// The first missing block holds up the sync: asks a second peer for it, and gives the first one
-    /// a deadline.
-    fn press(&mut self, path: &Path, at_end: bool, requests: &mut Requests, now: Now) {
+    /// a deadline, of `least` or more.
+    fn press(&mut self, path: &Path, least: Duration, requests: &mut Requests, now: Now) {
         let Some(id) = path.missing.ids.first() else {
             return;
         };
@@ -1075,7 +1086,6 @@ impl BlockSync {
             let time = match self.speed.block_time(busy) {
                 None => deadline(MAX_BLOCK_BYTES as u64),
                 Some(block) => {
-                    let least = if at_end { STALL_AT_END } else { STALL_LEAST };
                     let time = self.stall_time.max(least).max(2 * block);
                     time.min(deadline(MAX_BLOCK_BYTES as u64))
                 }
