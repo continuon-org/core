@@ -20,17 +20,17 @@ Choose by what the flaw affects. If you are unsure, report privately.
 | --- | --- |
 | Code or specifications that nobody uses with real money yet: the pre-launch Layer 1, simulations, drafts, and Aegis builds not released for real funds | **Publicly.** Open an Issue or PR with your reproducer, tag it for Tier `T4`, and disclose any AI tools used (`Assisted-by:`). |
 | Released software that people use with real money: any Aegis release for real funds and, after launch, the Continuon node and wallets | **Privately.** Use [Report a vulnerability](https://github.com/continuon-org/core/security/advisories/new). |
-| The computer of someone who runs any of our programs, test software included: a flaw that could harm it or reach files on it | **Privately**, by the same link, even if the first row fits too. We do not ask for it to be made public before a fix has shipped. |
+| The computer or phone of someone who runs any of our programs, test software included: a flaw that could harm it or reach files on it | **Privately**, by the same link, even if the first row fits too. |
 | An upstream dependency, a signing device or another project | **Privately**, by the same link, so we can coordinate with its maintainers. |
 | A leaked key, password or someone's personal data | **Privately**, by the same link. |
 
-No Continuon coin (CTN) exists yet, and no Aegis version has been released for real funds. The private route for Aegis applies from its first such release.
+No Continuon coin (CTN) exists yet, and no Aegis version has been released for real funds. The second row applies to Aegis from its first such release. The third row already applies to every Aegis build.
 
 Do not attach an Aegis payment report or payment file to a public Issue. It can show your addresses and amounts.
 
 ## What happens to a private report
 
-1. **We read every private report**, even without a finished reproducer. Credit still needs a runnable one, as above. If a report turns out to concern only unreleased code, we ask for it to be made public under the rules above.
+1. **We read every private report**, even without a finished reproducer. Credit still needs a runnable one, as above. If a report turns out to concern only unreleased code, we ask for it to be made public under the rules above, unless the flaw could harm someone's computer or phone or reach files on it.
 2. **We acknowledge it within 7 days.**
 3. **We prepare the fix privately.** It gets the same tests and review passes as any other change. Maintainers keep the details out of public Issues, PRs, commit messages and CI logs until release.
 4. **We publish the details when the fix ships.** The notice says which versions are affected and what users should do. The regression test and the review passes are published with it. If the fix has not shipped 90 days after the report, we publish a warning that says which software is affected and what users should do, without the details that would help an attacker. We update it every 30 days until the fix ships. Two kinds of flaw keep a last date: if no software release can fix the flaw, for example because it lies in the frozen Layer 1 rules, or if the flaw speeds up mining, we publish the details within 90 days of the report. A mining speed-up that no software release can fix follows the shorter limit in the [mining fairness pledge](./docs/mining-fairness.md).
