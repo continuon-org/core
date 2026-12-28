@@ -2,7 +2,7 @@
   "schema_version": "3.3.0",
   "project": {
     "name": "Continuon",
-    "purpose": "Pre-launch proof-of-work coin for long-term saving: 21 million CTN maximum, all issued to miners, hash-based post-quantum signatures, selected properties checked in Lean 4, base layer frozen after launch",
+    "purpose": "Pre-launch proof-of-work coin for long-term saving: 21 million CTN maximum, all issued to miners, hash-based post-quantum signatures, selected properties checked in Lean 4, base layer frozen after launch. Goal: hand the upkeep of the software, not the rules, over to AI step by step, as each job becomes safe to hand over",
     "launch_status": "pre-launch; no token exists, and there is no sale or airdrop",
     "phase": "phase-0-open-architecture",
     "repository": "https://github.com/continuon-org/core",

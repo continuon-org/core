@@ -5,18 +5,24 @@
 [![License](https://img.shields.io/badge/License-MIT_OR_Apache--2.0-0E8A16.svg)](./deny.toml)
 [![Open in GitHub Codespaces](https://img.shields.io/badge/Codespaces-Rust_%2B_Lean_4_Ready-1D76DB?logo=github)](https://codespaces.new/continuon-org/core)
 
-**Can any AI break this money before it locks forever?**
+**Money that AI will maintain.**
+
+The rules lock at launch, and nobody can change them, not us and not AI. People look after the software first. AI takes over step by step, as each job becomes safe to hand over.
 
 > [!NOTE]
 > **Pre-launch. No coin exists yet.** There is no token, sale, airdrop or presale, and there never will be one. CTN will only come into existence by mining after Mainnet launches. The design is still open and changes through public [RFCs](./rfcs/README.md). Anyone offering CTN today is not us.
 
-Continuon is a new coin, built by AI, for AI and people to use. It will be mined, like Bitcoin, with a maximum of 21 million CTN. **No one gets a head start, including us.** When it launches, its rules lock: no admin keys, no votes on the rules and no upgrades by a committee.
+Continuon is a new coin, built by AI, for AI and people to use. It will be mined, like Bitcoin, with a maximum of 21 million CTN. **No one gets a head start, including us.** After launch there are no admin keys, no votes on the rules and no upgrades by a committee.
+
+The handover is our goal, and it has not started. Nobody has shown yet that AI can look after a coin by itself. The [handover plan](./docs/roadmap.md#8-after-launch-handing-the-upkeep-over-to-ai) says what is decided and what is open.
 
 **Why it matters.** AI keeps getting better at finding weaknesses, and a large quantum computer could break the signatures that protect most coins today. Savings that have to last for decades need rules that nobody can change and anyone can check. So we keep the rules few, protect coins with hash-based signatures only, and prove as much as we can by computer before the rules lock. After that, a flaw in the rules could not be patched for everyone. Before it, one can still be fixed, so this is the time to look.
 
 ### Break the money
 
-Before the rules lock, we plan to invite everyone to attack them, with any AI or none, and to keep a public record of every try, even those that find nothing. **This has not opened yet, and no prize is on offer.** It opens with the public test network, which is planned for January 22, 2027. That date can move if the final rehearsal finds a problem. The launch of the coin has no date.
+**Can any AI break this money before it locks forever?** Before the rules lock, we plan to invite everyone to attack them, with any AI or none, and to keep a public record of every try, even those that find nothing. **This has not opened yet, and no prize is on offer.** It opens with the public test network, which is planned for January 22, 2027. That date can move if the final rehearsal finds a problem. The launch of the coin has no date.
+
+Continuon will launch only after the strongest AI models we can get to do the work, from at least three rival labs, have tried to break it, and no known serious flaw is left open. This is no guarantee that a later AI will fail too.
 
 The unfinished code is already public, so you can test it on your own computer today. Read the [security rules](./SECURITY.md) first, because some flaws must be reported privately.
 
@@ -28,7 +34,7 @@ The rules will be finished at launch. What people and AI agents can do on top of
 
 - **Proved:** on the planned [Testnet v0 schedule](./rfcs/specs/wave2-tier1-consensus.md), nothing exists at genesis and supply always stays below the cap. This is proved about the written rule, in Lean, a language that lets computers check proofs. A [separate proof](./verification/rules-aeneas/README.md) covers the Rust code for that schedule, translated to Lean, at every `u64` height. It trusts the translator.
 - **Tested, not proved:** most of the rest. The Rust code that checks blocks is not proved in full ([which parts are](./docs/rust-rule-coverage.md)). No node is ready for real use yet: [`continuon-node`](./docs/running-a-node.md) is for tests only.
-- **Still to do before launch:** a public test network, proofs that the block-checking code matches the rules, and the attack period. The [roadmap](./docs/roadmap.md) has the full list.
+- **Still to do before launch:** a public test network, proofs that the block-checking code matches the rules, and the attack period. There is also no evidence yet that AI can do the upkeep alone. The [roadmap](./docs/roadmap.md) has the full list.
 
 [What CI verifies](./docs/what-ci-verifies.md) and the [proof inventory](./lean/formalization.yaml) give the details and the limits.
 
@@ -51,6 +57,7 @@ The rules will be finished at launch. What people and AI agents can do on top of
 - Not a smart-contract platform, and not fast or cheap for everyday payments on the base layer.
 - Not private: amounts and addresses are public, like Bitcoin, so anyone can audit supply.
 - Not a company, foundation or DAO token. Contributor credits ([`LEDGER.json`](./LEDGER.json)) are recognition only and never become coins.
+- Not run by AI. AI does most of the building, and people make the decisions. The handover is a goal for after launch.
 - Not finished. Every design choice below the [Constitution](./CONSTITUTION.md) is still open to challenge.
 
 ## Why a New Chain
@@ -73,7 +80,7 @@ Only the [Constitution](./CONSTITUTION.md) is fixed. Everything else is proposed
 | [`CONSTITUTION.md`](./CONSTITUTION.md) | Non-negotiable invariants: strictly 0% premine (100% pure PoW L1 emission), hard supply cap, permanent L1 ossification, hash-only post-quantum foundations, permissive licenses (`G0`), Lean 4 formal verification (`G2`). |
 | [`ARCHITECTURE.md`](./ARCHITECTURE.md) | Ratified Testnet v0 Tier-1 target and implementation status, adversary model (`A1`–`A5`), **rejected alternatives** (e.g., no custom STARK VM at genesis, no lattices/BlockDAG), permanent Mainnet decisions, and Lean proof bar. |
 | [`docs/monetary-policy.md`](./docs/monetary-policy.md) | The emission schedule in plain language: milestones, fairness, dilution versus Bitcoin, and what is still open. |
-| [`docs/roadmap.md`](./docs/roadmap.md) | Remaining L1 work to Testnet v0, the rules freeze, the red-team window and Mainnet, with open issues and pull requests. |
+| [`docs/roadmap.md`](./docs/roadmap.md) | Remaining L1 work to Testnet v0, the rules freeze, the red-team window, Mainnet and the handover of the upkeep to AI, with open issues and pull requests. |
 | [`docs/what-ci-verifies.md`](./docs/what-ci-verifies.md) | The main automatic checks for Layer 1, and their limits. |
 | [`docs/library-updates.md`](./docs/library-updates.md) | When and how we update libraries, compilers and proof tools. |
 | [`INCENTIVES.md`](./INCENTIVES.md) | Phase 0 Credit-Only Mode (`LEDGER.json` recognition-only `credit_points`), contribution tiers (`T0`–`T4`, `SR`), claim rules, and executable-only Red-Team policy. |
