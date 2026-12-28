@@ -48,6 +48,7 @@ test network, whose coins have no value. Pre-launch: no coin exists yet.
   compare <mark> [port] [node port]
       The same, and checks that the pool shows you the log that another miner saw. The mark is what
       audit and mine show at the end. Get it from the other miner, not from the pool's operator.
+      Run this in the directory in which you mine, and again from time to time with new marks.
 
 mine and audit remember the log in the file pool-seen-<port>.json of the current directory. The
 next time, the pool must still show what it showed then.
@@ -58,7 +59,9 @@ const NODE_PORT: u16 = 19332;
 
 /// How often the pool looks for a new tip, and how old a job can get.
 const POLL: Duration = Duration::from_millis(250);
-const JOB_AGE: Duration = Duration::from_secs(5);
+/// The log has the payments of every job, and nobody loses anything by an older one: shares count from
+/// the next job on, and a new tip has a new job at once.
+const JOB_AGE: Duration = Duration::from_secs(15);
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -312,16 +315,26 @@ fn check(port: u16, node: u16) -> Result<()> {
 
 fn compare(mark: &str, port: u16, node: u16) -> Result<()> {
     let mark: Mark = mark.parse()?;
-    let report = judge(&Copied::get(local(port), local(node))?)?;
+    let copy = Copied::get(local(port), local(node))?;
+    let report = judge(&copy)?;
+    if !copy.seen_before() {
+        println!(
+            "WARNING: no program in this directory has seen this pool before, so it may show you \
+             another log here than your miner. Run this in the directory in which you mine."
+        );
+    }
     let lines = mark.seen.lines;
     match report.compare(&mark) {
         Compared::Same => {
-            println!("The pool shows both of you the same log, up to line {lines}.");
+            println!(
+                "The pool shows both of you the same log, up to line {lines}. It can part after \
+                 that, so compare again later, with new marks."
+            );
             Ok(())
         }
         Compared::OtherPool => Err("The other miner is in another pool, whose log has another name. \
-             If you were told that it is the same pool, each of you has a log of your own, and only \
-             the operator gains from that. Leave it."
+             If you were told that it is the same pool, and the other miner is honest, each of you has \
+             a log of your own, and only the operator gains from that. Leave it."
             .into()),
         Compared::OtherLog => Err(format!(
             "The other miner saw another log of this pool: one of the first {lines} lines is \
@@ -331,7 +344,8 @@ fn compare(mark: &str, port: u16, node: u16) -> Result<()> {
         .into()),
         Compared::Shorter => Err(Doubtful(format!(
             "The pool shows you {} lines, and the other miner saw {lines}. So this says nothing yet. \
-             Try again. If it stays so, the pool holds back a part of its log.",
+             Give the other miner your own mark, which is shown above: whoever sees the longer log gets \
+             an answer.",
             report.heads.len()
         ))
         .into()),

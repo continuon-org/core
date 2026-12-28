@@ -184,6 +184,11 @@ impl Ledger {
         &self.book
     }
 
+    /// See [`Book::settle`].
+    pub fn settle(&mut self, lowest: u64, counts: impl Fn(usize) -> bool) {
+        self.book.settle(lowest, counts);
+    }
+
     pub fn miners(&self) -> &[Hash32] {
         &self.miners
     }

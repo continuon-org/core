@@ -400,9 +400,10 @@ pub fn audit(
     // could show only the first line.
     let first = ledger.jobs().iter().map(|job| job.height).min();
     let first = first.unwrap_or(1).saturating_sub(DEEPEST_STEP).max(1);
+    let found: BTreeSet<Hash32> = book.found().iter().map(|found| found.id).collect();
     for height in first..=height {
         if let Some(block) = chain.block(height)? {
-            if book.found().iter().any(|found| found.id == block.id) {
+            if found.contains(&block.id) {
                 continue;
             }
             if ledger.job_of(&pow_context(&sha3, &block.header)).is_some() {
@@ -438,14 +439,19 @@ pub fn audit(
     }
     // Every job, not only those that became blocks. A job that pays something else and wins would
     // not be in the log.
-    for (number, job) in ledger.jobs().iter().enumerate() {
+    let mut highest = 0;
+    for number in 0..ledger.jobs().len() {
+        // No later job is on a block below these, or it has a fault already.
+        highest = highest.max(ledger.jobs()[number].height);
+        ledger.settle(highest.saturating_sub(DEEPEST_STEP), |at| active[at]);
+        let job = &ledger.jobs()[number];
         let parent = chain.block(job.height - 1)?;
         let known = parent.is_some_and(|parent| parent.id == job.header.prev_hash);
         if let Err(fault) = payments_right(&ledger, &active, known, job) {
             report.faults.push(format!("job {number}: {fault}"));
         }
     }
-    let accounts = book.accounts(|at| active[at]);
+    let accounts = ledger.book().accounts(|at| active[at]);
     let balances = accounts.into_iter().filter(|(_, a)| a.balance != 0);
     report.balances = balances
         .filter_map(|(miner, a)| Some((*ledger.payee(miner)?, a.balance)))
