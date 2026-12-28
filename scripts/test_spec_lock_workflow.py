@@ -26,9 +26,10 @@ if "/statuses/" in " ".join(sys.argv):
     fields = dict(a.split("=", 1) for a in sys.argv if "=" in a and "?" not in a)
     print(sys.argv[2].rsplit("/", 1)[1], fields["state"], file=open(os.environ["STATUSES"], "a"))
 elif "--jq" in sys.argv:
-    assert "APP_TOKEN" not in os.environ
+    assert "APP_TOKEN" not in os.environ and os.environ["GH_TOKEN"] == "job"
     print(os.environ["QUEUED_LABELS"])
 else:
+    assert os.environ["GH_TOKEN"] == "job"
     print(open(os.environ["PULLS"]).read())
 """
 

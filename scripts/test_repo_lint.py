@@ -2034,7 +2034,8 @@ class CargoTests(unittest.TestCase):
 
     def test_accepts_ordinary_manifests(self):
         self.assertEqual(self.lint("[package]\nautotests = true\n[lib]\npath = 'lib.rs'\n[[bin]]\nrequired-features = ['afl']\n"
-                                   "[[bench]]\nharness = false\n[profile.dev.package.a]\nopt-level = 3\n"), [])
+                                   "[[bench]]\nharness = false\n[profile.dev.package.a]\nopt-level = 3\n"
+                                   "[profile.dist]\ninherits = 'release'\n"), [])
 
     def test_a_manifest_that_cannot_be_read_is_refused(self):
         with tempfile.TemporaryDirectory() as td:

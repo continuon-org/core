@@ -42,13 +42,14 @@ class SettingsFileTests(unittest.TestCase):
         for path in ("rust-toolchain", "rust-toolchain.toml", "crates/node/rust-toolchain.toml", ".cargo/config.toml",
                      ".cargo/config", "crates/.cargo/config.toml", ".Cargo/config.toml", ".cargo", "unittest.py",
                      "unittest/__init__.py", "unittest.pyc", "unittest.abi3.so", "tools/a/unittest.py",
-                     "a\nb/.cargo/config", "deny.exceptions.toml", ".deny.exceptions.toml", ".config/deny.exceptions.toml"):
+                     "a\nb/.cargo/config", "deny.exceptions.toml", ".deny.exceptions.toml", ".config/deny.exceptions.toml",
+                     "target/a/Cargo.toml", "target"):
             with self.subTest(path):
                 self.assertFalse(self.passes(path))
 
     def test_other_files_are_accepted(self) -> None:
         self.assertTrue(self.passes("scripts/release-toolchain.env", "lean/a/lean-toolchain", "crates/a/Cargo.toml",
-                                    "scripts/test_unittest_helpers.py", "docs/rust-toolchain-notes.md"))
+                                    "scripts/test_unittest_helpers.py", "docs/rust-toolchain-notes.md", "docs/target/a.md", "targets.md"))
 
     def test_the_refusal_comes_before_any_code_of_the_pull_request(self) -> None:
         steps = job("docs-and-manifests")
@@ -82,6 +83,74 @@ class CratesOutsideTheWorkspaceTests(unittest.TestCase):
         for path in ("b/Cargo.toml", "a/b/Cargo.toml", "tools/x/cargo.toml", "\u00e9/Cargo.toml"):
             with self.subTest(path):
                 self.assertFalse(self.passes(path))
+
+
+@unittest.skipUnless(all(map(shutil.which, ("bash", "cargo", "jq"))), "needs bash, cargo and jq")
+class RustTestTests(unittest.TestCase):
+    """Runs a step on a workspace of two crates: a, with a library and the test tests/t.rs, and b."""
+
+    PACKAGE = '[package]\nname = "{}"\nversion = "0.1.0"\nedition = "2021"\n'
+
+    def run_step(self, job_name: str, step: str, files: dict[str, str], **settings: str) -> subprocess.CompletedProcess[str]:
+        body = job(job_name).split(f"      - name: {step}\n", 1)[1].split("        run: |\n", 1)[1]
+        script = textwrap.dedent(body.split("\n      - name:", 1)[0])
+        files = {"Cargo.toml": '[workspace]\nmembers = ["a", "b"]\nresolver = "2"\n',
+                 "a/Cargo.toml": self.PACKAGE.format("a"), "a/src/lib.rs": "pub fn f(n: u8) -> u8 { n + 1 }",
+                 "a/tests/t.rs": "#[test]\nfn one() { assert_eq!(a::f(1), 2) }\n#[test]\nfn two() { assert_eq!(a::f(2), 3) }\n",
+                 "b/Cargo.toml": self.PACKAGE.format("b"), "b/src/lib.rs": "", **files}
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            for path, text in files.items():
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(text, encoding="utf-8")
+            env = {**os.environ, "RUNNER_TEMP": tmp, "CARGO_TARGET_DIR": f"{tmp}/target", "CARGO_TERM_COLOR": "never", **settings}
+            subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=repo, env=env, check=True, capture_output=True)
+            return subprocess.run(["bash", "-c", script], cwd=repo, env=env, capture_output=True, text=True)
+
+    def test_each_test_program_must_report_a_result(self) -> None:
+        def tests(**files: str) -> subprocess.CompletedProcess[str]:
+            return self.run_step("g3-rust-tests", "Run cargo test --workspace (debug + release)", files)
+
+        good = tests()
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        for code, lib in (("stops early", "pub fn f(n: u8) -> u8 { if n == 2 { std::process::exit(0) } n + 1 }"),
+                          ("stops early in release", "pub fn f(n: u8) -> u8 { if n == 2 && !cfg!(debug_assertions) "
+                                                     "{ std::process::exit(0) } n + 1 }")):
+            with self.subTest(code):
+                done = tests(**{"a/src/lib.rs": lib})
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn("::error::5 test programs started and 4 reported a result", done.stdout)
+        # With one thread the name of a test comes first, without a line end, and Cargo's next line follows it.
+        done = self.run_step("g3-rust-tests", "Run cargo test --workspace (debug + release)",
+                             {"a/src/lib.rs": "pub fn f(_: u8) -> u8 { std::process::exit(0) }"}, RUST_TEST_THREADS="1")
+        self.assertIn("::error::5 test programs started and 4 reported a result", done.stdout)
+        failing = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 { n }"})
+        self.assertNotEqual(failing.returncode, 0)
+
+    def test_crates_whose_tests_would_not_run_are_refused(self) -> None:
+        def refused(**files: str) -> str:
+            done = self.run_step("g0-license-audit", "Refuse a crate whose tests Cargo would not run as written", files)
+            self.assertEqual(done.returncode, 1 if done.stdout else 0, done.stderr)
+            return done.stdout
+
+        package, a = self.PACKAGE, self.PACKAGE.format("a")
+        self.assertEqual(refused(**{"a/Cargo.toml": a + '[dev-dependencies]\nb = { path = "../b" }\n',
+                                    "a/tests/test.rs": "", "a/src/bin/test.rs": "fn main() {}"}), "")
+        for case, wanted, files in (
+            ("renamed", "a dependency called test", {"a/Cargo.toml": a + '[dev-dependencies]\ntest = { path = "../b", package = "b" }\n'}),
+            ("one system", "a dependency called test",
+             {"a/Cargo.toml": a + "[target.'cfg(windows)'.dev-dependencies]\ntest = { path = \"../b\", package = \"b\" }\n"}),
+            ("optional", "a dependency called test",
+             {"a/Cargo.toml": a + '[dependencies]\ntest = { path = "../b", package = "b", optional = true }\n'}),
+            ("library", "a library called test", {"b/Cargo.toml": package.format("b") + '[lib]\nname = "test"\n'}),
+            ("package", "edition 2015", {"a/Cargo.toml": a.replace("2021", "2015")}),
+            ("no edition", "edition 2015", {"a/Cargo.toml": a.replace('edition = "2021"\n', "")}),
+            ("package with other targets", "edition 2015",
+             {"a/Cargo.toml": a.replace("2021", "2015") + '[lib]\nedition = "2021"\n[[test]]\nname = "t"\nedition = "2021"\n'}),
+            ("target", "edition 2015", {"a/Cargo.toml": a + '[[test]]\nname = "t"\nedition = "2015"\n'}),
+        ):
+            with self.subTest(case):
+                self.assertIn(wanted, refused(**files))
 
 
 class WorkflowTests(unittest.TestCase):
