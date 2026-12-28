@@ -987,7 +987,10 @@ impl State {
                 let newest = self.newest().max(latest.unwrap_or(0));
                 let refused = self.shares.get_mut(&id);
                 if let Some((_, job)) = refused.and_then(|share| share.refused.as_mut()) {
-                    *job = Some(newest.saturating_add(1));
+                    // Nobody has signed this number. Each honest answer is late enough, so the smallest
+                    // counts, and a false one that the log never reaches holds nothing up for ever.
+                    let next = newest.saturating_add(1);
+                    *job = Some(job.map_or(next, |job| job.min(next)));
                 }
                 Ok(self.settle(&[]))
             }
@@ -1043,7 +1046,8 @@ impl State {
             // The program was told that it counts. If the jobs come late, the pool forgets old shares before
             // the lines about them are here.
             Err(reason) if share.counted.is_some() => {
-                share.refused = Some((reason, None));
+                // `until` stays, or refusals would give a thief more time.
+                share.refused.get_or_insert((reason, None));
                 return vec![Ask::Ping { id }];
             }
             Err(reason) => {
@@ -1080,13 +1084,17 @@ impl State {
             }
             if let Some((reason, job)) = &share.refused {
                 let shown = job.is_some_and(|job| copy.reaches(job));
-                if share.counted.is_some() {
+                if let Some((_, asked)) = &mut share.counted {
                     if shown {
                         self.lost += 1;
                         share.counted = None;
                         share.refused = None;
                         // The program may not have taken its answer yet, and removes the share when it does.
                         return share.result.is_some();
+                    }
+                    if copy.reaches(asked.saturating_add(JOBS_LATER)) {
+                        *asked = copy.by.unwrap_or(0);
+                        asks.push(Ask::Ping { id: *id });
                     }
                     return true;
                 }
@@ -1459,6 +1467,7 @@ mod tests {
         state.take_result(7, Ok(accepted(0)));
         assert_eq!(state.shares[&7].counted, Some((usize::MAX, 0)));
         let late = || Err("too late".to_owned());
+        let limit = state.shares[&7].until;
         let latest = |job| Answer::Pong {
             id: 7,
             latest: Some(job),
@@ -1481,13 +1490,26 @@ mod tests {
             identity: Identity::read(&line, &log).unwrap(),
             copy: Copy::new(&format!("{line}\n")).unwrap(),
         });
-        state.take(latest(20)).unwrap();
-        assert!(state.all_questions().is_empty());
+        // Somebody on the way names a job that the log never reaches. The pool is asked again after some
+        // more jobs, and later numbers change nothing.
+        state.take(latest(u32::MAX)).unwrap();
         let reach = |state: &mut State, job| {
             state.known.as_mut().unwrap().copy.by = Some(job);
             state.settle(&[])
         };
-        // No more questions about it, and the limit for work holds all the same.
+        assert!(reach(&mut state, 3).is_empty());
+        assert!(matches!(reach(&mut state, 4)[..], [Ask::Ping { id: 7 }]));
+        assert!(reach(&mut state, 7).is_empty());
+        state.take(latest(20)).unwrap();
+        assert!(matches!(reach(&mut state, 8)[..], [Ask::Ping { id: 7 }]));
+        state.take(latest(30)).unwrap();
+        state.take_result(7, late());
+        assert_eq!(
+            state.shares[&7].refused,
+            Some(("too late".into(), Some(21)))
+        );
+        assert_eq!(state.shares[&7].until, limit);
+        reach(&mut state, 19);
         assert!(reach(&mut state, 20).is_empty());
         assert_eq!(state.lost, 0);
         assert!(!state.is_unpaid(start));
@@ -1505,6 +1527,7 @@ mod tests {
         state.take_result(7, Ok(accepted(3)));
         state.take_result(7, late());
         state.take(latest(30)).unwrap();
+        assert!(state.shares[&7].refused.is_some());
         state.known.as_mut().unwrap().copy.by = Some(31);
         state.settle(&[(0, [1; 32], [2; 32])]);
         assert!(state.shares[&7].counted.is_none());

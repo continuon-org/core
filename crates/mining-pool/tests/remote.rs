@@ -26,7 +26,7 @@ use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
 use parts::{fill, mine_alone, mine_program, serve, start_node, Place};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::Write;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -554,6 +554,56 @@ fn the_work_goes_on_when_the_log_comes() {
     until(|| jobs.try_iter().any(|job| job > end));
     assert_eq!(net.shares(), 1);
     info(at).unwrap();
+}
+
+/// Somebody on the way says that a share counts, refuses it when it comes again, and names a job that the
+/// log never reaches. When they are gone, the work goes on without a new start.
+#[test]
+fn a_false_latest_job_stops_nobody_for_ever() {
+    let net = network("latest", Limits::DEFAULT);
+    let lies = Arc::new(Mutex::new((true, VecDeque::new(), 0)));
+    let told = lies.clone();
+    let change = move |from_miner: bool, message: Value| {
+        let mut lies = told.lock().unwrap();
+        let (lying, asked, shares) = &mut *lies;
+        if from_miner {
+            // The pool never sees the share, but its answers still come in order.
+            if let Some(share) = message.get("share").filter(|_| *lying) {
+                let ping = json!({ "ping": { "id": share["id"] } });
+                *shares += 1;
+                asked.push_back(*shares);
+                return vec![ping];
+            }
+            if message.get("ping").is_some() {
+                asked.push_back(0);
+            }
+        } else if let Some(pong) = message.get("pong") {
+            let id = &pong["id"];
+            return vec![match asked.pop_front().unwrap() {
+                0 if *lying && *shares > 1 => {
+                    *lying = false;
+                    json!({ "pong": { "id": id, "latest": u32::MAX } })
+                }
+                0 => message,
+                1 => {
+                    json!({ "share": { "id": id, "result": { "Ok": { "shares": 1, "block": null } } } })
+                }
+                _ => json!({ "share": { "id": id, "result": { "Err": "it is too old" } } }),
+            }];
+        }
+        vec![message]
+    };
+    let at = net.proxy("miner", between(net.open, Arc::new(change)));
+    let payee = [2; 32];
+    let first = work(at, payee).unwrap();
+    let nonce = no_block(at, payee, &first);
+    send_share(at, &first, payee, nonce).unwrap();
+    until(|| !lies.lock().unwrap().0);
+    // It says once that the share is lost.
+    until(|| info(at).is_err());
+    until(|| work(at, payee).is_ok());
+    info(at).unwrap();
+    assert_eq!(net.shares(), 0);
 }
 
 /// Changes one digit of a hexadecimal text.
