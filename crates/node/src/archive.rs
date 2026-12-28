@@ -317,7 +317,7 @@ impl<F: ArchiveFs> BlockArchive<F> {
     /// Replaces a whole segment by a thin one. `cuts` says for each block where the places start that
     /// are left out, each of `cut_bytes`.
     ///
-    /// The whole file goes only after the thin one is durable. So after an error, or if the process
+    /// The whole file goes only after the thin one is durable and has been read again. So after an error, or if the process
     /// stops, every block is still there, and the caller may try again.
     pub fn thin_out(
         &mut self,
@@ -332,7 +332,9 @@ impl<F: ArchiveFs> BlockArchive<F> {
                 "only a whole segment before the last one can go",
             ));
         }
-        let written = self.write_thin(segment, cut_bytes, cuts);
+        let written = self
+            .write_thin(segment, cut_bytes, cuts)
+            .and_then(|()| self.check_thin(segment));
         if written.is_err() {
             // The disk may be full. What stays does no harm.
             let _ = self.fs.remove(&thin::name(segment));
@@ -364,6 +366,28 @@ impl<F: ArchiveFs> BlockArchive<F> {
             at = record.mark.end;
         }
         writer.finish(&mut self.fs, self.genesis_id, previous, end)
+    }
+
+    /// Reads the new file once, because the whole one goes next. Each block must have its old mark and
+    /// its old bytes, or zeros.
+    fn check_thin(&self, segment: u32) -> Result<(), StoreError> {
+        let differs = |at| corrupt(at, "the thin segment is not like the whole one");
+        let end = self.end_before(segment + 1)?;
+        let header = thin::Header::read(&self.fs, segment)?;
+        let mut at = Position::first_in(segment);
+        if (header.previous, header.end) != (self.end_before(segment)?, end) {
+            return Err(differs(at));
+        }
+        while at.offset < end.len.into() {
+            let whole = self.read(at)?.ok_or(differs(at))?;
+            let thin = self.read_thin(at)?;
+            let mut bytes = whole.block.iter().zip(&thin.block);
+            if whole.mark != thin.mark || !bytes.all(|(old, new)| new == old || *new == 0) {
+                return Err(differs(at));
+            }
+            at = whole.mark.end;
+        }
+        Ok(())
     }
 
     fn read_thin(&self, start: Position) -> Result<Record, StoreError> {

@@ -23,7 +23,7 @@ Dropping signatures does not help against blocks that hold few of them. The wors
 
 ## 2. How signatures are dropped
 
-The archive consists of files of 128 MiB, `blk00000.dat` and so on. When every block of the active chain in a file is old enough, the node writes `thin00000.dat` with the same blocks but without the signatures, makes it durable, and only then deletes the old file. If the power fails in between, both files are there and the old one counts.
+The archive consists of files of 128 MiB, `blk00000.dat` and so on. When every block of the active chain in a file is old enough, the node writes `thin00000.dat` with the same blocks but without the signatures, makes it durable, reads it once more, and only then deletes the old file. If the power fails in between, both files are there and the old one counts.
 
 - **Only signatures go.** The header, every transaction, and the kind and public key of each signature stay.
 - **Only checked blocks lose them.** A block that is not in the active chain at that moment stays whole inside the new file, because this node may never have checked it. So a missing signature always means that this node has accepted the block.

@@ -134,8 +134,8 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 | File | Functions | Tests |
 | --- | --- | --- |
 | `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
-| `rules.rs` | `signatures`, `link_unsigned`, `connect_unsigned`, `signature_places` | `returns_to_a_branch_without_signatures`, `a_reorganized_store_has_the_coins_of_its_branch_alone` in `reorganization.rs` |
-| `spending.rs` | `connect_unsigned` | `returns_to_a_branch_without_signatures`, `a_reorganized_store_has_the_coins_of_its_branch_alone` in `reorganization.rs` |
+| `rules.rs` | `signatures`, `link_unsigned`, `connect_unsigned`, `signature_places` | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
+| `spending.rs` | `connect_unsigned` | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 | `rules.rs` | `sha3`, `blake3` | `hashes_are_the_published_functions` in `rules.rs` |
 | `rules.rs` | `signature_valid`, `verify` | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
 | `spending.rs` | `connect`, `env` | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |

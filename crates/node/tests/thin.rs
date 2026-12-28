@@ -245,6 +245,36 @@ fn reports_every_damaged_byte() {
     assert!(reads > 1000, "{reads}");
 }
 
+/// Rows of the directory that name each other's place lead to an error, not to the other block.
+#[test]
+fn reports_a_place_that_holds_another_block() {
+    let (disk, marks) = thinned();
+    let mut files = disk.contents();
+    let file = files.get_mut("thin00000.dat").unwrap();
+    // Two rows of 12 bytes at the end, each with the place in its last 8 bytes.
+    let rows = file.len() - 24;
+    for i in 4..12 {
+        file.swap(rows + i, rows + 12 + i);
+    }
+    let files: Vec<_> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let archive = open(&SimDisk::holding(&files), marks.last().copied()).unwrap();
+    for mark in &marks[..2] {
+        let read = archive.read(mark.start);
+        assert!(matches!(read, Err(StoreError::Corrupt { .. })));
+    }
+}
+
+/// An earlier try can have left more than the new one writes, because fewer signatures went then.
+#[test]
+fn replaces_a_longer_file_of_an_earlier_try() {
+    let disk = SimDisk::new(Fault::Never);
+    let marks = whole(&disk);
+    let mut files = disk.contents();
+    files.insert("thin00000.dat".into(), vec![0xee; 1_000]);
+    let files: Vec<_> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    check_recovery(&SimDisk::holding(&files), &marks).unwrap();
+}
+
 /// A cut file is damaged too, wherever it ends.
 #[test]
 fn reports_a_file_cut_short() {
@@ -345,11 +375,12 @@ fn refuses_a_segment_or_a_mark_that_does_not_belong() {
     for (block, _) in &blocks()[1..] {
         archive.append(block).unwrap();
     }
-    assert!(refuses(&[
+    let files: [(&str, &[u8]); 3] = [
         ("blk00000.dat", &other.contents()["blk00000.dat"]),
         ("thin00001.dat", second),
         ("blk00002.dat", last),
-    ]));
+    ];
+    assert!(open(&SimDisk::holding(&files), None).is_err());
 
     // An older mark in a thin segment.
     assert!(open(&disk, Some(marks[1])).is_ok());
