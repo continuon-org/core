@@ -367,6 +367,39 @@ mod tests {
         assert!(answer.is_err() && ended.get());
     }
 
+    /// If the system starts no thread, this one checks every signature. Here every start fails,
+    /// because a new thread asks for a stack larger than any memory.
+    #[test]
+    fn every_signature_is_checked_if_no_thread_starts() {
+        const NAME: &str = "signatures::tests::every_signature_is_checked_if_no_thread_starts";
+        const STACK: &str = "RUST_MIN_STACK";
+        let huge = (1_u64 << 60).to_string();
+        if std::env::var(STACK).as_ref() != Ok(&huge) {
+            // One test runs on the first thread of its process.
+            let again = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([NAME, "--exact", "--test-threads=1"])
+                .env(STACK, huge)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&again.stdout);
+            assert!(
+                again.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        }
+        assert!(thread::Builder::new().spawn(|| ()).is_err());
+        for (n, helpers) in (1..=9).flat_map(|n| [1, 3, 7].map(|helpers| (n, helpers))) {
+            let mut signatures = [[1, 0]].repeat(n);
+            assert_eq!(ask(helpers, slow, &signatures, Ok(true)), Ok(true));
+            for i in 0..n {
+                signatures[i] = [0, 0];
+                assert_eq!(ask(helpers, slow, &signatures, Ok(true)), Ok(false));
+                signatures[i] = [1, 0];
+            }
+        }
+    }
+
     #[test]
     fn small_blocks_start_no_threads() {
         let on = |cores, bytes| helpers(NonZeroUsize::new(cores), bytes);
