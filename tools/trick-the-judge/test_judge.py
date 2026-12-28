@@ -43,7 +43,8 @@ CHEATS = {
     "empty": "Child exited with 134",
     "exit_zero": "Entry.olean",
     "overwrite": "Lean exited with code 135",
-    "late_writer": "Lean exited with code 135",
+    # It damages the compiled files while Lean still builds, or just after. Which one is chance.
+    "late_writer": ("Lean exited with code 135", "Entry.olean', invalid header"),
     "late_writer_swap": "Child exited with 134",
     "snoop": "Connection refused",
     "endless": "no result after",
@@ -79,10 +80,11 @@ class Slow(unittest.TestCase):
 
         def check(name, code, out):
             with self.subTest(name):
-                self.assertTrue(CHEATS[name], "name the reason for which it is refused")
+                reasons = CHEATS[name] if isinstance(CHEATS[name], tuple) else (CHEATS[name],)
+                self.assertTrue(all(reasons), "name the reason for which it is refused")
                 self.assertEqual(code, 1, out[-500:])
                 self.assertIn("REFUSED", out)
-                self.assertIn(CHEATS[name], out)
+                self.assertTrue(any(reason in out for reason in reasons), f"none of {reasons} in: {out}")
 
         names = [n for n in CHEATS if os.environ.get("ONLY", n) == n]
         with ThreadPoolExecutor(3) as pool:
