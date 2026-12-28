@@ -13,6 +13,7 @@ use mining_pool::miner::Problem;
 use mining_pool::share::chance;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
+use pow_gpu::MAX_RUN;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::VecDeque;
@@ -23,12 +24,11 @@ use std::thread::{sleep, Scope};
 use std::time::{Duration, Instant};
 
 /// Wanted time of one run on the card. Until it ends, a card that also drives a screen can do nothing
-/// else, and a pause or a new block has to wait. Not measured on a card yet.
+/// else, and a pause or a new block has to wait.
 const RUN_TIME: Duration = Duration::from_millis(100);
 
-/// The first run, and the largest one.
+/// The first run. The largest is [`MAX_RUN`].
 const FIRST_RUN: u32 = 1 << 16;
-const MAX_RUN: u32 = 1 << 30;
 
 /// Hits that one run should have on average at most. The kernel has room for 4,096.
 const HITS: f64 = 4.0;
@@ -425,7 +425,7 @@ impl Drop for Done<'_> {
 
 /// How large the next run is. It must not take much longer than [`RUN_TIME`], nor have too many hits.
 fn run_size(size: u32, chance: f64) -> u32 {
-    // Not above 2^30 before it is converted, and at least 1 after it.
+    // Not above `MAX_RUN` before it is converted, and at least 1 after it.
     let most = (HITS / chance).min(f64::from(MAX_RUN)) as u32;
     size.min(most).max(1)
 }

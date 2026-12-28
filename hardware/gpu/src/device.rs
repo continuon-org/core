@@ -19,6 +19,10 @@ const KERNEL_SOURCE: &str = include_str!("../kernels/pow.cl");
 /// Hits that one [`Miner::search`] call can return.
 pub const HIT_CAPACITY: usize = 4096;
 
+/// Hashes that one run should have at most. An RTX 4090 (driver 620.85.02) ran 2^29 in 0.15 s, and failed
+/// at 2^30 with the driver's own error -9999.
+pub const MAX_RUN: u32 = 1 << 28;
+
 /// One OpenCL device. Its index in [`list_devices`] is the `--device` number.
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
@@ -238,11 +242,14 @@ impl Miner {
     fn wait(&self, run: &Event) -> Result<()> {
         // Without this, a driver may never start the run.
         self.queue.flush()?;
-        // Above CL_COMPLETE it has not ended, and below it has failed. `read` reports that.
-        while run.command_execution_status()?.0 > CL_COMPLETE {
-            std::thread::sleep(Duration::from_micros(500));
+        loop {
+            match run.command_execution_status()?.0 {
+                CL_COMPLETE => return Ok(()),
+                // Before anything else is asked of the driver, whose next error would say less.
+                error if error < CL_COMPLETE => return Err(run_failed(error)),
+                _ => std::thread::sleep(Duration::from_micros(500)),
+            }
         }
-        Ok(())
     }
 
     /// Reads `len` elements after `run`, the kernel run that wrote them, and fails if it failed.
@@ -262,10 +269,15 @@ impl Miner {
         // A run can fail after it was accepted. `out` then still holds its initial values.
         let status = run.command_execution_status()?;
         if status.0 < 0 {
-            return Err(format!("the kernel run failed with OpenCL error {}", status.0).into());
+            return Err(run_failed(status.0));
         }
         Ok(data)
     }
+}
+
+/// With the number, because the drivers' own errors have no names.
+fn run_failed(error: i32) -> Box<dyn std::error::Error> {
+    format!("the kernel run failed with OpenCL error {error}").into()
 }
 
 /// A 256-bit big-endian number as four words, most significant first.

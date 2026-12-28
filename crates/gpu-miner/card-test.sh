@@ -84,7 +84,7 @@ rust() {
 
 code() {
   [ -d core ] || git init -q core
-  git -C core fetch --depth 1 "$REPO" "$COMMIT" && git -C core checkout -q --detach FETCH_HEAD
+  git -C core fetch --depth 1 "$REPO" "$COMMIT" && git -C core checkout -q --force --detach FETCH_HEAD
 }
 
 build() {
