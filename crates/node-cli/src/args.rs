@@ -21,6 +21,9 @@ Pre-launch: no coin exists yet, and the public test network is not open yet.
         --seed <address:port[=operator]>
                                    a node to connect to first; can be repeated. These take the
                                    place of the first nodes that the network names
+        --drop-signatures          delete the signatures of blocks older than about 15 days, once
+                                   the node has checked them. Only another download brings them
+                                   back, and new nodes then need others to get the old blocks
         --rpc-port <port>          where programs on this computer reach the node (default 19332)
   status [--rpc-port <port>]
       Shows the chain and the connections of the node that runs on this computer.
@@ -53,6 +56,8 @@ pub struct Options {
     pub network: Choice,
     /// Whether the nodes have private addresses.
     pub private: bool,
+    /// Whether to delete the signatures of old blocks.
+    pub drop_signatures: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -105,9 +110,11 @@ fn run<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Options, String> {
         (None, None, None, None, None);
     let mut seeds: Vec<Seed> = Vec::new();
     let mut private = false;
+    let mut drop_signatures = false;
     while let Some(name) = args.next() {
         match name {
             "--private" => private = true,
+            "--drop-signatures" => drop_signatures = true,
             "--listen" => set(&mut listen, name, address(value(name, args.next())?)?)?,
             "--announce" => set(&mut announce, name, address(value(name, args.next())?)?)?,
             "--rpc-port" => set(&mut rpc_port, name, port(value(name, args.next())?)?)?,
@@ -155,6 +162,7 @@ fn run<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Options, String> {
         seeds,
         rpc_port: rpc_port.unwrap_or(RPC_PORT),
         private: private || network == Choice::Local,
+        drop_signatures,
         network,
     })
 }
@@ -213,7 +221,7 @@ mod tests {
     #[test]
     fn every_option() {
         let line = "run --listen 0.0.0.0:1 data --announce 1.2.3.4:2 --seed 5.6.7.8:3=ann \
-                    --seed [2001:db8::1]:4 --rpc-port 5 --launch a.json --private";
+                    --seed [2001:db8::1]:4 --rpc-port 5 --launch a.json --private --drop-signatures";
         let at = |text: &str| text.parse().unwrap();
         let seed = |addr, operator: Option<&str>| Seed {
             addr: at(addr),
@@ -230,6 +238,7 @@ mod tests {
             rpc_port: 5,
             network: Choice::Launch("a.json".into()),
             private: true,
+            drop_signatures: true,
         };
         assert_eq!(parsed(line), Ok(Command::Run(expected)));
     }
@@ -244,6 +253,7 @@ mod tests {
             rpc_port: 19332,
             network: Choice::Public,
             private: false,
+            drop_signatures: false,
         };
         assert_eq!(parsed("run data"), Ok(Command::Run(expected)));
         assert_eq!(parsed("status"), Ok(Command::Status { rpc_port: 19332 }));

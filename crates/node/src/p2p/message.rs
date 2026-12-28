@@ -125,8 +125,10 @@ impl From<CodecError> for Malformed {
 
 /// Bit of [`Hello::services`]: serves every block since genesis.
 pub const FULL_HISTORY: u64 = 1;
-/// Bit of [`Hello::services`]: serves at least the last 10,080 blocks.
+/// Bit of [`Hello::services`]: serves at least the last [`RECENT_SERVED`] blocks.
 pub const RECENT_BLOCKS: u64 = 1 << 1;
+/// How many blocks [`RECENT_BLOCKS`] promises, about 14 days.
+pub const RECENT_SERVED: u64 = 10_080;
 /// Bit of [`Hello::flags`]: send me transactions.
 pub const WANTS_TRANSACTIONS: u8 = 1;
 

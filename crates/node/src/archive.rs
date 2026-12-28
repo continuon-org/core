@@ -308,6 +308,11 @@ impl<F: ArchiveFs> BlockArchive<F> {
         Ok(self.fs.read_at(&name, from, part)?)
     }
 
+    /// Whether any segment is a thin one.
+    pub fn has_thin(&self) -> bool {
+        !self.thin.is_empty()
+    }
+
     /// The first segment before `limit` that is still whole. The last segment never counts.
     pub fn first_whole(&self, limit: u32) -> Option<u32> {
         let limit = limit.min(self.end.segment);

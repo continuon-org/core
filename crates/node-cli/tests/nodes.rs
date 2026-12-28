@@ -3,12 +3,16 @@
 
 use core_types::codec::{
     txid, Amount, BaseTx, Block, BlockHeader, BoundedVec, OutPoint, Reader, SchemeId, Spend,
-    Spendable, TxIn, TxOut, Wire,
+    Spendable, TxIn, TxOut, Wire, SIGNATURE_BYTES,
 };
 use core_types::u256::U256;
 use core_types::Hash32;
-use devnet::genesis::GENESIS_ID;
+use devnet::genesis::{GENESIS_ID, REGTEST};
+use node::chain::Added;
+use node::fs::DirFs;
+use node::redb_index::RedbIndex;
 use node::rules::sha3;
+use node::spending::Spending;
 use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
 use node_rpc::mining::solve;
@@ -70,8 +74,17 @@ fn refusal(dir: &Path, options: &[&str]) -> String {
     String::from_utf8(output.stderr).unwrap()
 }
 
+/// The answer to `getblock`.
+#[derive(Deserialize)]
+struct BlockAt {
+    block: Hex<Vec<u8>>,
+    has_signatures: bool,
+}
+
 struct Node {
     child: Child,
+    /// What it said while it started.
+    said: String,
     rpc: SocketAddr,
     /// Where others connect.
     address: Option<SocketAddr>,
@@ -95,9 +108,14 @@ impl Node {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut said = String::new();
         let mut find = |start: &str| {
             let mut lines = lines.by_ref().map_while(Result::ok);
-            let found = lines.find_map(|line| Some(line.strip_prefix(start)?.to_owned()));
+            let found = lines.find_map(|line| {
+                said += &line;
+                said += "\n";
+                Some(line.strip_prefix(start)?.to_owned())
+            });
             found.unwrap_or_else(|| panic!("the node did not say {start}"))
         };
         // Two networks can have the same name.
@@ -108,6 +126,7 @@ impl Node {
         std::thread::spawn(move || lines.map_while(Result::ok).for_each(drop));
         let node = Node {
             child,
+            said,
             rpc,
             address,
         };
@@ -468,6 +487,42 @@ fn payments_reach_the_other_node_and_survive_a_restart() {
     let shop = Node::start(&dirs.of("shop"), &["--seed", &seed]);
     until("the miner has the second payment", || pending(&miner) == 1);
     assert_eq!(pending(&shop), 1);
+
+    // The program would keep the first signature for 10,800 blocks, so the store drops it here.
+    agree(&[&miner, &shop]);
+    let whole: BlockAt = call(miner.rpc, "getblock", json!({ "height": 722 })).unwrap();
+    assert!(whole.has_signatures);
+    assert_eq!(&whole.block.0, mined);
+    assert!(miner.stop().success());
+    let next = shop.mine(1, &[1; 32]).remove(0);
+    assert!(shop.stop().success());
+    let dir = dirs.of("miner");
+    {
+        let index = RedbIndex::open(dir.join("index.redb"), 1 << 20).unwrap();
+        let fs = DirFs::open(&dir).unwrap();
+        // This block starts a new file, so the first one is complete.
+        let mut store = REGTEST.open(fs, 1, index, Spending::REAL).unwrap();
+        assert_eq!(store.add_block(&next).unwrap(), Added::Active);
+        assert!(store.drop_signatures(0).unwrap());
+    }
+
+    let miner = Node::start(&dir, &LISTEN);
+    let warning = "this node gives others only recent blocks";
+    assert!(miner.said.contains(warning), "{}", miner.said);
+    let thin: BlockAt = call(miner.rpc, "getblock", json!({ "height": 722 })).unwrap();
+    assert!(!thin.has_signatures);
+    // The signature is the end of the block.
+    let kept = mined.len() - SIGNATURE_BYTES;
+    assert_eq!(thin.block.0[..kept], mined[..kept]);
+    assert_eq!(thin.block.0[kept..], [0; SIGNATURE_BYTES]);
+    // Nobody gets this block from here.
+    let seed = miner.address.unwrap().to_string();
+    let new = Node::start(&dirs.of("new"), &[&LISTEN[..], &["--seed", &seed]].concat());
+    until("the new node has the blocks before", || new.height() == 721);
+    // One that keeps everything fills the gap.
+    let seed = new.address.unwrap().to_string();
+    let shop = Node::start(&dirs.of("shop"), &["--seed", &seed]);
+    agree(&[&miner, &shop, &new]);
 }
 
 /// A limit on the size of files stands for a full disk. The program must not go on with a store that

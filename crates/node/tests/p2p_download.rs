@@ -92,11 +92,23 @@ impl Node {
     /// Connects a peer that has the first `count` blocks of a chain. It answers questions for
     /// headers at once.
     fn connect(&mut self, id: u64, kind: Option<Outbound>, chain: usize, count: usize) {
+        self.connect_with(id, kind, chain, count, FULL_HISTORY);
+    }
+
+    /// The same for a peer that offers these services.
+    fn connect_with(
+        &mut self,
+        id: u64,
+        kind: Option<Outbound>,
+        chain: usize,
+        count: usize,
+        services: u64,
+    ) {
         let peer = PeerId(id);
         self.peers.insert(peer, (chain, count));
         let ip = IpAddr::V4(Ipv4Addr::new(20, id as u8, (id >> 8) as u8, 1));
         self.blocks
-            .connected(peer, kind.is_some(), FULL_HISTORY, count as u64, self.now());
+            .connected(peer, kind.is_some(), services, count as u64, self.now());
         let out = self.headers.connected(peer, kind, ip, self.now());
         self.send(out);
         self.go_on();
@@ -165,6 +177,13 @@ impl Node {
         let out = self.headers(peer, headers, now);
         self.send(out);
         self.go_on();
+    }
+
+    /// The peer shows its last block once more, as after a `getheaders` that this node sends later.
+    fn announce_again(&mut self, id: u64) {
+        let (chain, count) = self.peers[&PeerId(id)];
+        self.peers.insert(PeerId(id), (chain, count - 1));
+        self.announce(id);
     }
 
     fn go_on(&mut self) {
@@ -805,6 +824,76 @@ fn a_peer_that_keeps_no_old_blocks() {
         node.blocks.not_found(&node.headers, PeerId(1), &lost, now);
         node.go_on();
         assert_eq!(node.acts.len(), acts);
+    }
+}
+
+/// Only peers that keep everything are asked for blocks that others have dropped. Such a peer has the
+/// blocks from 21 to 10,100 here, which are 10,080.
+#[test]
+fn old_blocks_come_from_peers_that_keep_them() {
+    let chain = chain(10_100);
+    let outbound = Some(Outbound::Full);
+    let mut node = Node::new(vec![chain.clone()]);
+    (1..=2).for_each(|id| node.connect_with(id, outbound, 0, 10_100, RECENT_BLOCKS));
+    assert_eq!(node.asked(), []);
+    assert!(node.blocks.needs_old_blocks() && !node.blocks.is_synced());
+    // An inbound peer takes no place that another one needs.
+    node.connect_with(5, None, 0, 10_100, RECENT_BLOCKS);
+    node.announce_again(5);
+    assert_eq!(node.asked(), []);
+
+    // The newest of them makes room for another address, once a minute.
+    node.acts.clear();
+    node.pass(LOOK_FOR_OLD - Duration::from_millis(1));
+    assert_eq!(node.acts, []);
+    node.pass(Duration::from_millis(1));
+    assert_eq!(node.acts, [Action::Replace(PeerId(2))]);
+    node.pass(LOOK_FOR_OLD - Duration::from_millis(1));
+    assert_eq!(node.acts.len(), 1);
+    node.pass(Duration::from_millis(1));
+    assert_eq!(node.acts.len(), 2);
+
+    // An inbound peer is enough to go on, but not to end the search. One that promises nothing may
+    // have the blocks too.
+    node.connect_with(3, None, 0, 10_100, 0);
+    node.announce_again(3);
+    assert!(!node.blocks.needs_old_blocks());
+    assert!(node.asked().iter().all(|(id, _)| *id == 3));
+    node.pass(LOOK_FOR_OLD);
+    assert_eq!(node.acts.len(), 3);
+    node.close(PeerId(3));
+
+    node.full(4, 0);
+    node.acts.clear();
+    let mut todo = VecDeque::from(node.asked());
+    let mut from_recent = 0;
+    while let Some((id, ids)) = todo.pop_front() {
+        // What is asked for now, the node can use at once or after what it lacks before it.
+        if id != 4 {
+            assert!(node.height() >= 20, "{}", node.height());
+            assert!(heights(&chain, &ids).iter().all(|height| *height >= 21));
+            from_recent += ids.len();
+        }
+        for block in ids {
+            node.deliver(PeerId(id), block);
+        }
+        todo.extend(node.asked());
+        if node.height() > 500 {
+            break;
+        }
+    }
+    assert!(node.height() > 500 && from_recent > 100, "{from_recent}");
+    let replaced = node.acts.iter().any(|a| matches!(a, Action::Replace(_)));
+    assert!(!replaced && !node.blocks.needs_old_blocks());
+}
+
+#[test]
+fn a_peer_with_recent_blocks_has_the_last_10_080() {
+    for (count, asks) in [(10_080, true), (10_081, false)] {
+        let mut node = Node::new(vec![chain(count)]);
+        node.connect_with(1, Some(Outbound::Full), 0, count, RECENT_BLOCKS);
+        assert_eq!(!node.asked().is_empty(), asks, "{count}");
+        assert_eq!(node.blocks.needs_old_blocks(), !asks, "{count}");
     }
 }
 

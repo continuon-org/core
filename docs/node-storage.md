@@ -2,7 +2,7 @@
 
 - **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86) slice N2). Pre-launch: no coin exists yet.
 - **Scope:** how a node can drop old signatures and keep the rest of every block, what it can still do afterwards, and why nodes do not share an archive among them yet. None of this is a consensus rule. No block becomes valid or invalid by it, and every node can choose differently.
-- **Code:** [`crates/node/src/thin.rs`](../crates/node/src/thin.rs) describes the file format, [`archive.rs`](../crates/node/src/archive.rs) replaces the files, and `ChainStore::drop_signatures` in [`chain.rs`](../crates/node/src/chain.rs) decides which signatures go. The program [`continuon-node`](./running-a-node.md) does not use it yet. Section 7 lists what is left.
+- **Code:** [`crates/node/src/thin.rs`](../crates/node/src/thin.rs) describes the file format, [`archive.rs`](../crates/node/src/archive.rs) replaces the files, and `ChainStore::drop_signatures` in [`chain.rs`](../crates/node/src/chain.rs) decides which signatures go. The option `--drop-signatures` of [`continuon-node`](./running-a-node.md) turns it on. Section 7 lists what is left.
 
 ## 1. Where the space goes
 
@@ -31,7 +31,9 @@ The archive consists of files of 128 MiB, `blk00000.dat` and so on. When every b
 
 A full file of 71 blocks shrinks from 133 MB to 2.9 MB in about 2 seconds `[measured]`. The node does nothing else with its blocks meanwhile. A file of nearly empty blocks takes longer, about 12 seconds `[measured]`, but it holds the blocks of a year and a half.
 
-**How old.** The node program will keep the signatures of the last 10,800 blocks, or 15 days. A node that offers `RECENT_BLOCKS` promises the last 10,080 ([peer protocol](./p2p-wire.md)), and the difference leaves room for a branch that overtakes. In the code the number is a parameter.
+**How old.** With [`continuon-node run --drop-signatures`](./running-a-node.md) the last 10,800 blocks, or 15 days, keep their signatures. A node that offers `RECENT_BLOCKS` promises the last 10,080 ([peer protocol](./p2p-wire.md)), and the difference leaves room for a branch that overtakes. In the code the number is a parameter.
+
+**When.** The program looks every five seconds and does one file at a time, also during the first sync. After an error, such as a full disk, it says so, loses nothing and tries again after 10 minutes.
 
 ## 3. When the chain reorganizes
 
@@ -52,7 +54,11 @@ So it trusts its own disk for that, as it trusts its own database today. Two lim
 
 ## 5. What other nodes notice
 
-A node answers `notfound` for a block without signatures, as for one that it does not have. It never sends an incomplete block. A node that has dropped signatures must therefore not offer `FULL_HISTORY`. It offers `RECENT_BLOCKS` instead.
+A node answers `notfound` for a block without signatures, as for one that it does not have. It never sends an incomplete block. A node that has dropped signatures must therefore not offer `FULL_HISTORY`. It offers `RECENT_BLOCKS` instead, from its start with the option on, and also later without the option.
+
+**Old blocks come only from nodes that keep everything.** A node does not ask a peer with `RECENT_BLOCKS` alone for older blocks. If none of the peers it has chosen keeps the next one, it replaces one of them each minute until it finds one that does ([peer protocol](./p2p-wire.md#8-blocks) §8). Until then it does not count as caught up, and the program says what is missing.
+
+**Wallets read such blocks as before.** [`getblock`](./node-rpc.md#getblock-height) gives a block with zeros in place of the signatures and says so. A wallet compares the transactions with the header, and never needed the signatures.
 
 **A new node still checks everything itself,** as the [Constitution](../CONSTITUTION.md) demands. It downloads whole blocks from nodes with `FULL_HISTORY` and checks every signature before it drops any. For that, some nodes must keep everything. Dropping is therefore a choice of the operator, and the default is to keep.
 
@@ -80,5 +86,4 @@ These nodes must be online, independent and honest. With 20 nodes that keep one 
 
 ## 7. What is left
 
-1. The option in `continuon-node`, with `RECENT_BLOCKS` in place of `FULL_HISTORY`. A node must then ask only peers with `FULL_HISTORY` for old blocks. The interface for wallets must say when signatures are missing, because a wallet that searches old blocks checks today that they are complete.
-2. Dropping old undo data. It can be made again from the archive, but a reorganization deeper than that then needs a rebuild.
+1. Dropping old undo data. It can be made again from the archive, but a reorganization deeper than that then needs a rebuild.

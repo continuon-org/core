@@ -191,6 +191,8 @@ struct HeightParams {
 struct BlockAt {
     id: Hex<Hash32>,
     block: Hex<Vec<u8>>,
+    /// If not, the node has dropped them, and each is 7,856 zeros.
+    has_signatures: bool,
 }
 
 #[derive(Deserialize)]
@@ -440,10 +442,11 @@ impl<F: ArchiveFs, I: UtxoIndex, R: TemplateRules> State<'_, F, I, R> {
         let Some(id) = self.store.active_block(height)?.map(|entry| entry.id) else {
             return Ok(None);
         };
-        let block = self.store.block(&id)?;
-        Ok(block.map(|block| BlockAt {
+        let record = self.store.record(&id)?;
+        Ok(record.map(|record| BlockAt {
             id: Hex(id),
-            block: Hex(block),
+            block: Hex(record.block),
+            has_signatures: record.is_whole,
         }))
     }
 

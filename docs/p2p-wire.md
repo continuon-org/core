@@ -233,6 +233,8 @@ The *block time* is 2,097,152 bytes times the number of peers asked at once, div
 
 A node replaces an outbound peer that sets `FULL_HISTORY` and answers `notfound` for an old block, if it knows another address to try. That peer has probably reached G25.
 
+A node does not ask a peer that sets only `RECENT_BLOCKS` for a block more than 10,079 below the last one of the chain that this peer has shown. The height in its `hello` does not count here, because it costs nothing to claim. If no outbound peer keeps the next missing block of the best chain for 60 s, the node replaces the newest outbound peer that no longer does, if it knows another address, and again after each further 60 s. While nobody at all keeps it, the node counts as behind.
+
 The deadline alone is too weak: a peer that holds 16 blocks may take 1,054 s `[computed]`, and the window cannot move past the lowest missing block. So when G7, and not merely G6, prevents the next request, the node:
 
 1. asks another peer for the lowest missing block at once, even if this exceeds G6 by one. It takes an outbound peer before an inbound one, then the peer that owes the fewest blocks, then the one that has been connected longest. Otherwise silent peers that come back could be asked each time before an honest one, and the sync might never end. `notfound` counts as an answer: the node asks elsewhere, and steps 2 and 3 do not apply;

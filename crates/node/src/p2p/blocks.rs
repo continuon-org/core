@@ -11,7 +11,7 @@
 use super::finder::Now;
 use super::frame::deadline;
 use super::headers::{HeaderRules, Missing};
-use super::message::{GetBlock, Message, FULL_HISTORY};
+use super::message::{GetBlock, Message, FULL_HISTORY, RECENT_BLOCKS, RECENT_SERVED};
 use super::peers::PeerId;
 use super::session::{MAX_BLOCKS_ASKED, PUSH_GRACE};
 use super::storage::Body;
@@ -59,6 +59,9 @@ pub const SLOW_BLOCK: Duration = Duration::from_secs(47);
 /// How long a peer that did not have a block is not asked for it and later ones again, unless it
 /// shows a better chain.
 pub const LACKS_FOR: Duration = Duration::from_secs(600);
+/// How long no outbound peer may have the old blocks that the node needs next, before one that keeps
+/// only recent ones makes room for another, and the time from one to the next.
+pub const LOOK_FOR_OLD: Duration = Duration::from_secs(60);
 /// Pause after a failure of this node's own disk.
 pub const PAUSE: Duration = Duration::from_secs(10);
 /// How many blocks before the height of its `hello` a peer may lack although it promised to have
@@ -84,7 +87,7 @@ pub enum Action {
     Send(PeerId, Message),
     /// The peer broke a rule or holds up the sync.
     Disconnect(PeerId),
-    /// The peer does not have an old block although it said so. Disconnect it if there is another
+    /// The peer does not have an old block that the node needs. Disconnect it if there is another
     /// address to try.
     Replace(PeerId),
     /// The peer delivered a new block of the best chain.
@@ -185,6 +188,8 @@ struct Waiting {
 struct Path {
     missing: Missing,
     can: Vec<(Supplier, usize)>,
+    /// The peers that no longer keep the first missing block.
+    too_old_for: Vec<Supplier>,
 }
 
 /// Bytes and the time they took.
@@ -296,6 +301,11 @@ pub struct BlockSync {
     /// Until when it must not fall.
     keep_until: Duration,
     paused_until: Duration,
+    /// Since when no outbound peer keeps the old blocks that the node needs next, or since the last
+    /// one had to make room.
+    lacks_old: Option<Duration>,
+    /// Nobody at all has them.
+    needs_old: bool,
     /// Which peer is asked first.
     turn: usize,
     /// Whether to ask for new blocks in compact form.
@@ -323,6 +333,8 @@ impl BlockSync {
             expected: None,
             keep_until: Duration::ZERO,
             paused_until: Duration::ZERO,
+            lacks_old: None,
+            needs_old: false,
             turn: 0,
             uses_compact: false,
             selected: Vec::new(),
@@ -339,6 +351,11 @@ impl BlockSync {
     /// Whether the node has caught up.
     pub fn is_synced(&self) -> bool {
         self.synced
+    }
+
+    /// Whether the node needs old blocks that none of its peers keeps.
+    pub fn needs_old_blocks(&self) -> bool {
+        self.needs_old
     }
 
     /// Blocks that have arrived and are not in the store.
@@ -806,11 +823,12 @@ impl BlockSync {
             self.expire(now);
         }
         let paths = self.paths(headers, now);
+        self.look_for_old(paths.first(), now);
         // Nobody may have the blocks of the best chain. It must not keep the node from another one.
         let lead = paths.iter().position(|p| self.is_alive(p));
         let was_synced = self.synced;
         match lead.and_then(|at| paths.get(at)) {
-            None => self.synced = true,
+            None => self.synced = !self.needs_old,
             Some(path) if path.missing.ids.len() > NEAR => self.synced = false,
             Some(_) => {}
         }
@@ -885,8 +903,16 @@ impl BlockSync {
                 let shared = *shared.or_insert_with(|| tree.shared(&missing, &s.has));
                 (*s, shared.min(self.has_up_to(s.id, missing.from, now)))
             });
-            let can = can.filter(|(_, count)| *count > 0).collect();
-            Some(Path { missing, can })
+            let can: Vec<_> = can.filter(|(_, count)| *count > 0).collect();
+            let keeps = |(s, _): &(Supplier, usize)| {
+                self.keeps(s.id, tree.height(&s.has).unwrap_or(0), missing.from)
+            };
+            let (can, too_old): (_, Vec<_>) = can.into_iter().partition(keeps);
+            Some(Path {
+                missing,
+                can,
+                too_old_for: too_old.into_iter().map(|(s, _)| s).collect(),
+            })
         };
         let mut paths = Vec::new();
         for path in tips.iter().filter_map(path) {
@@ -912,6 +938,38 @@ impl BlockSync {
                 }
                 _ => usize::MAX,
             },
+        }
+    }
+
+    /// Whether the peer still has the block at this height, by what it promised, and all later ones.
+    /// It has shown a chain up to `shown`. The height in its `hello` does not count, because it needs no
+    /// work: a peer could otherwise show one new block, claim to have dropped it, and make the node
+    /// count as behind.
+    fn keeps(&self, id: PeerId, shown: u64, height: u64) -> bool {
+        self.peers.get(&id).is_some_and(|peer| {
+            // One that promises nothing may have it.
+            let only_recent = peer.services & (FULL_HISTORY | RECENT_BLOCKS) == RECENT_BLOCKS;
+            !only_recent || height.saturating_add(RECENT_SERVED) > shown
+        })
+    }
+
+    /// If no outbound peer keeps the next block of the best chain, one of those that no longer do
+    /// makes room for another address from time to time. Otherwise a new node whose peers all keep
+    /// only recent blocks would never get the old ones.
+    fn look_for_old(&mut self, best: Option<&Path>, now: Now) {
+        self.needs_old =
+            best.is_some_and(|path| !path.too_old_for.is_empty() && !self.is_alive(path));
+        let of_no_use = best.filter(|path| !path.can.iter().any(|(s, _)| s.outbound));
+        let of_no_use = of_no_use.into_iter().flat_map(|path| &path.too_old_for);
+        // The newest, so that the first ones stay, which are the seeds at first.
+        let newest = of_no_use.filter(|s| s.outbound).map(|s| s.id).max();
+        let Some(newest) = newest else {
+            self.lacks_old = None;
+            return;
+        };
+        if now.mono >= *self.lacks_old.get_or_insert(now.mono) + LOOK_FOR_OLD {
+            self.lacks_old = Some(now.mono);
+            self.out.push(Action::Replace(newest));
         }
     }
 
