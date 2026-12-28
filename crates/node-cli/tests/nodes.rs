@@ -101,16 +101,20 @@ impl Node {
             found.unwrap_or_else(|| panic!("the node did not say {start}"))
         };
         // Two networks can have the same name.
-        assert_eq!(find("Genesis ID: ").len(), 64);
+        let genesis_id = find("Genesis ID: ");
         let rpc = find("Programs on this computer: ").parse().unwrap();
         let address = find("Other nodes: ").parse().ok();
         // Otherwise a full pipe would stop the node.
         std::thread::spawn(move || lines.map_while(Result::ok).for_each(drop));
-        Node {
+        let node = Node {
             child,
             rpc,
             address,
-        }
+        };
+        // People compare this line, so it must name the chain that the node runs.
+        let spec = node.call("getchainspec", json!({}));
+        assert_eq!(spec["genesis_id"], json!(genesis_id));
+        node
     }
 
     fn call(&self, method: &str, params: Value) -> Value {
