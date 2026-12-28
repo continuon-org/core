@@ -1,6 +1,7 @@
 //! `continuon-pool`: a mining pool for the local test network, a miner for it, and its auditor.
 #![forbid(unsafe_code)]
 
+use mining_pool::audit::{Compared, Mark, Report};
 use mining_pool::book::Rules;
 use mining_pool::miner::{Miner, NOT_ON_TIP};
 use mining_pool::pool::{AccountInfo, Pool, PoolInfo};
@@ -44,6 +45,9 @@ test network, whose coins have no value. Pre-launch: no coin exists yet.
       Shows an address's work in the window, and its credit or advance.
   audit [port] [node port]
       Checks the pool's whole log against the chain of a node that you trust.
+  compare <mark> [port] [node port]
+      The same, and checks that the pool shows you the log that another miner saw. The mark is what
+      audit and mine show at the end. Get it from the other miner, not from the pool's operator.
 
 mine and audit remember the log in the file pool-seen-<port>.json of the current directory. The
 next time, the pool must still show what it showed then.
@@ -89,6 +93,11 @@ fn main() -> ExitCode {
         ["audit"] => fair(POOL_PORT, check(POOL_PORT, NODE_PORT)),
         ["audit", port] => number(port).and_then(|p| fair(p, check(p, NODE_PORT))),
         ["audit", port, node] => number(port).and_then(|p| fair(p, check(p, number(node)?))),
+        ["compare", mark] => fair(POOL_PORT, compare(mark, POOL_PORT, NODE_PORT)),
+        ["compare", mark, port] => number(port).and_then(|p| fair(p, compare(mark, p, NODE_PORT))),
+        ["compare", mark, port, node] => {
+            number(port).and_then(|p| fair(p, compare(mark, p, number(node)?)))
+        }
         _ => Err(USAGE.into()),
     };
     match done {
@@ -298,10 +307,38 @@ fn balance(atoms: i64) -> String {
 }
 
 fn check(port: u16, node: u16) -> Result<()> {
-    judge(&Copied::get(local(port), local(node))?)
+    judge(&Copied::get(local(port), local(node))?).map(|_| ())
 }
 
-fn judge(copy: &Copied) -> Result<()> {
+fn compare(mark: &str, port: u16, node: u16) -> Result<()> {
+    let mark: Mark = mark.parse()?;
+    let report = judge(&Copied::get(local(port), local(node))?)?;
+    let lines = mark.seen.lines;
+    match report.compare(&mark) {
+        Compared::Same => {
+            println!("The pool shows both of you the same log, up to line {lines}.");
+            Ok(())
+        }
+        Compared::OtherPool => Err("The other miner is in another pool, whose log has another name. \
+             If you were told that it is the same pool, each of you has a log of your own, and only \
+             the operator gains from that. Leave it."
+            .into()),
+        Compared::OtherLog => Err(format!(
+            "The other miner saw another log of this pool: one of the first {lines} lines is \
+             different. If the mark is copied without a mistake and the other miner is honest, \
+             the pool shows people different logs. Leave it."
+        )
+        .into()),
+        Compared::Shorter => Err(Doubtful(format!(
+            "The pool shows you {} lines, and the other miner saw {lines}. So this says nothing yet. \
+             Try again. If it stays so, the pool holds back a part of its log.",
+            report.heads.len()
+        ))
+        .into()),
+    }
+}
+
+fn judge(copy: &Copied) -> Result<Report> {
     let info = &copy.info;
     let report = copy.audit()?;
     println!(
@@ -336,15 +373,11 @@ fn judge(copy: &Copied) -> Result<()> {
     println!(
         "Every share is real work, and every job on a block of the chain pays what the log says."
     );
-    let Some(seen) = report.seen() else {
-        return Ok(());
-    };
-    println!(
-        "Others who audit this pool must have the same digest after {} lines: {}",
-        seen.lines,
-        node_rpc::hex::encode(&seen.head.0)
-    );
-    copy.remember(&report)
+    copy.remember(&report)?;
+    if let Some(mark) = report.mark() {
+        println!("Others in this pool can check that they see the same log:\n  continuon-pool compare {mark}");
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
