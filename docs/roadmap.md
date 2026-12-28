@@ -148,7 +148,9 @@ Slice N1 should therefore keep the rule functions apart from storage and network
 5. **T_freeze.** At least 7 days before `GENESIS_TIMESTAMP`, publish the release manifest with `GENESIS_TIMESTAMP`, `R_launch` and `GENESIS_NBITS` (wave 2 §6.1).
 6. **Mainnet genesis** from the Bitcoin and drand beacon. The Bitcoin block is the first whose median time past is at or after 6 h before launch. If either source is late, the launch aborts and re-pins with 48 h notice.
 
-**Launch condition: AI attack.** The maintainer decided on 2026-12-26 that Mainnet launches only after strong AI models have attacked the finished rules and no known serious flaw is left open. That means the strongest model that we can get to do the work, from each of at least three rival labs. A model that refuses the work does not count. `T_freeze` waits until the condition is met. No lab's approval is needed, and passing does not prove that the rules are unbreakable.
+**Launch condition: AI attack.** The maintainer decided on 2026-12-26 that Mainnet launches only after strong AI models have attacked the finished rules and no known serious flaw is left open. That means the strongest model that we can get to do the work, from each of at least three rival labs. At least one of them must be newer than the finished rules, unless none appears in time, and we publish the runs. A model that refuses the work does not count. `T_freeze` waits until the condition is met. No lab's approval is needed, and passing does not prove that the rules are unbreakable.
+
+**Launch condition: 30 days without human help.** The test network must first run that long by itself ([section 8](#8-after-launch-handing-the-upkeep-over-to-ai)).
 
 **Working plan for the window**, which may change until the final terms are published: at least 45 days on the candidate freeze, 14 days for a newly released top model, and at most 90 days of waiting for that release. Any consensus, wire, crypto-profile or `*Spec.lean` change regenerates the manifest and restarts the window. Still a proposal from review: off-consensus P2P and RPC fixes need a 14-day soak before `T_freeze`. Open: who pays for the model runs.
 
@@ -226,4 +228,4 @@ In public text, call these research goals. "We plan to research money that unloc
 
 **No endless delay.** There will be a limit on how long the maintainer can put off the last step of a job.
 
-**Still open:** the limit on the damage for each job, how long a job stays at each level, how long the maintainer can delay, who besides the maintainer can approve changes, and how the upkeep is paid for.
+**Still open:** what counts as human help and on which version of the rules the 30 days run, the limit on the damage for each job, how long a job stays at each level, how long the maintainer can delay, who besides the maintainer can approve changes, and how the upkeep is paid for.

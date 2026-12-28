@@ -57,7 +57,7 @@ The rules will be finished at launch. What people and AI agents can do on top of
 - Not a smart-contract platform, and not fast or cheap for everyday payments on the base layer.
 - Not private: amounts and addresses are public, like Bitcoin, so anyone can audit supply.
 - Not a company, foundation or DAO token. Contributor credits ([`LEDGER.json`](./LEDGER.json)) are recognition only and never become coins.
-- Not run by AI. AI does most of the building, and people make the decisions. The handover is a goal for after launch.
+- Not run by AI. AI does most of the building, and people set the rules and the goals. The handover is a goal for after launch.
 - Not finished. Every design choice below the [Constitution](./CONSTITUTION.md) is still open to challenge.
 
 ## Why a New Chain
