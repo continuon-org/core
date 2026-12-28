@@ -251,8 +251,12 @@ fn concurrent_connections() {
             stream
         })
         .collect();
-    let (status, _) = send(address, &request);
-    assert_eq!(status, 503);
+    // Only the first one waits. A caller behind many silent connections would else wait for all of them.
+    let start = Instant::now();
+    for _ in 0..10 {
+        assert_eq!(send(address, &request).0, 503);
+    }
+    assert!(start.elapsed() < Duration::from_secs(4), "2 are expected");
 
     for mut stream in waiting.drain(..) {
         stream.write_all(&request[request.len() - 1..]).unwrap();
@@ -265,13 +269,17 @@ fn concurrent_connections() {
         assert!(start.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(10));
     }
+    ends_are_waited_for(address);
 }
 
 /// These have their answers, but the server does not know yet that they have read them. A program that
 /// makes one call after the other can meet such ends of its own calls on a busy computer.
 #[test]
 fn a_call_waits_for_the_ends_of_others() {
-    let address = start();
+    ends_are_waited_for(start());
+}
+
+fn ends_are_waited_for(address: SocketAddr) {
     let body = call("echo", json!({ "text": "ab" })).to_string();
     let request = post(body.as_bytes());
     let ends: Vec<_> = (0..MAX_CONNECTIONS)
@@ -288,7 +296,13 @@ fn a_call_waits_for_the_ends_of_others() {
         std::thread::sleep(Duration::from_millis(200));
         drop(ends);
     });
+    let start = Instant::now();
     assert_eq!(send(address, &request).0, 200);
+    let time = start.elapsed();
+    assert!(
+        time < Duration::from_secs(1),
+        "a free place is taken at once"
+    );
     later.join().unwrap();
 }
 

@@ -80,7 +80,7 @@ impl Clock {
     /// Whether the miner was told not to work.
     pub fn pause(&self, paused: bool) {
         let mut state = self.state();
-        state.stops += u32::from(paused && !state.paused);
+        state.stops += u32::from(paused != state.paused);
         state.paused = paused;
     }
 
@@ -101,7 +101,7 @@ impl Clock {
         state.away = away;
     }
 
-    /// How many pauses there were, and how often the miner's own node was away.
+    /// Changes when a pause begins or ends, and when the miner's own node is away.
     pub fn stops(&self) -> u32 {
         self.state().stops
     }

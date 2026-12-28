@@ -1161,6 +1161,9 @@ fn the_audit_names_cheap_work() {
         active: 0,
     };
     assert_eq!(report.cheap, Some(cheap));
+    let said = warnings(&report).concat();
+    let end = "It found 4, and 0 of these are in the chain.";
+    assert!(said.contains(end), "{said}");
 }
 
 fn mine_and_send(node: SocketAddr) {
