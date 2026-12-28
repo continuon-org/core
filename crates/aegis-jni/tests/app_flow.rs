@@ -786,6 +786,7 @@ fn the_summary_before_a_release_is_the_one_from_confirm_checked_again() {
     for (t, decision, result) in [(NOW + DAY, "WAIT", "too_early"), (NOW + DAY + 3600, "MATCH", "show")] {
         let s = app.review(&id, &chain(t), t);
         assert_eq!((&s["decision"], &s["built"]), (&Value::from(decision), &Value::from(false)), "{s}");
+        assert_eq!(s["releasable"], result == "show", "{s}");
         for k in ["network", "txid", "outputs", "inputs", "fee", "vsize", "fee_rate", "debit"] {
             assert_eq!(s[k], first[k], "{k}");
         }
@@ -1100,6 +1101,7 @@ fn export_android_restart_fixtures() {
     let (config, _, ledger) = m.last();
     let (psbt, _) = wallet_psbt(BOB_SCRIPT, 50_000, 151);
     std::fs::write(dir.join("config"), config).unwrap();
+    std::fs::write(dir.join("account"), aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap())).unwrap();
     std::fs::write(dir.join("ledger"), ledger).unwrap();
     std::fs::write(dir.join("psbt"), psbt).unwrap();
     let (mut app, mut disk, _, id) = instructed_hold();
@@ -4114,8 +4116,11 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert_eq!(r["result"], "show", "{r}");
     let id = r["txid"].as_str().unwrap();
     let began = 40 * DAY;
+    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
     let from = |boot: &str, date: u64, began: Option<u64>| {
         let mut v: Value = serde_json::from_str(&chain_json(date, "[]", "[]", "[]")).unwrap();
+        v["origin"] = json!({"account": account, "window": {"external": 20, "internal": 20}});
+        v["unconfirmed"] = json!([]);
         if let Some(b) = began {
             v["began"] = json!({"boot": boot, "uptime": b});
         }
@@ -4150,9 +4155,7 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert!(!shows(&mut again(""), &mut m, &from("", NOW, new), NOW));
     // Data that no check may use gets no date from its age.
     let mut v: Value = serde_json::from_str(&raw(NOW, new)).unwrap();
-    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
-    v["origin"] = json!({"account": account, "window": {"external": 0, "internal": 0}});
-    v["unconfirmed"] = json!([]);
+    v["origin"]["window"] = json!({"external": 0, "internal": 0});
     assert_eq!(again("one").chain(&v.to_string(), NOW).unwrap().chain.synced_at, 0);
     // Its history still serves, and the Receive screen warns without a date.
     let c = app.receive_chain(&raw(NOW, new), NOW).unwrap();
@@ -4724,5 +4727,58 @@ fn a_wrong_date_does_not_come_back() {
             let r = app.release(&mut Mem::authed(), &held, &chain(t), t);
             assert_eq!(r["result"], if done { "show" } else { "too_early" }, "{hours} ahead, at {h}: {r}");
         }
+    }
+}
+
+/// What the screens show without working anything out themselves: which label a
+/// waiting payment and a new address get, and what the replace-by-fee button asks for.
+#[test]
+fn the_view_says_what_waits_and_what_the_next_step_is() {
+    let (app, _, _, _) = instructed_hold();
+    for (t, due) in [(NOW, false), (NOW + DAY - 1, false), (NOW + DAY, true)] {
+        let v = app.view(t, t);
+        assert_eq!((&v["approvals"][0]["release_at"], &v["approvals"][0]["due"]), (&Value::from(NOW + DAY), &Value::from(due)), "{t}: {v}");
+    }
+
+    let (mut app, mut m) = enrolled();
+    app.state.payees[0].addresses[0].added_at = NOW;
+    let until = app.view(NOW, NOW)["payees"][0]["addresses"][0]["cooling_until"].as_u64().unwrap();
+    assert!(until >= NOW + DAY, "{until}");
+    for (t, cooling) in [(until - 1, true), (until, false)] {
+        assert_eq!(app.view(t, t)["payees"][0]["addresses"][0]["cooling"], cooling, "{t}");
+    }
+
+    let rbf = |app: &App, t| app.view(t, t)["rbf"].clone();
+    let allow = |app: &mut App, m: &mut Mem, v: &Value| {
+        let s = parse_setting(&json!({"kind": "allow_rbf", "value": v}).to_string()).unwrap();
+        assert_eq!(app.set_rule(m, s, NOW, NOW)["result"], "ok");
+    };
+    app.state.rules.allow_rbf = false;
+    let start = rbf(&app, NOW);
+    assert_eq!(start, json!({"waits": false, "next": true}));
+    allow(&mut app, &mut m, &start["next"]);
+    let waiting = rbf(&app, NOW);
+    assert_eq!(waiting, json!({"waits": true, "next": false}));
+    assert_eq!(rbf(&app, NOW + DAY), json!({"waits": false, "next": false}), "allowed: the button disallows it");
+    allow(&mut app, &mut m, &waiting["next"]);
+    assert_eq!(rbf(&app, NOW), start, "the waiting change is gone");
+}
+
+/// §5.3: from 20 receive or 10 change addresses up to 1,000. The rule is the
+/// core's, whatever a screen sends.
+#[test]
+fn a_window_outside_the_bounds_is_refused() {
+    let (mut app, mut m) = enrolled();
+    let bounds = &app.view(NOW, NOW)["window_bounds"];
+    assert_eq!(bounds, &json!({"external": [20, 1000], "internal": [10, 1000]}));
+    for (chain, refused, tightest) in [("external", [0, 19, 1001], 20), ("internal", [0, 9, 1001], 10)] {
+        let set = |n: u32| parse_setting(&json!({"kind": "window", "chain": chain, "value": n}).to_string()).unwrap();
+        for n in refused {
+            let (before, writes) = (app.state.clone(), m.writes.len());
+            let r = app.change_rule(&mut m, set(n), "", NOW);
+            assert_eq!(r["error"], format!("Enter a number from {tightest} to 1000."), "{chain} {n}: {r}");
+            assert_eq!((&app.state, m.writes.len()), (&before, writes));
+        }
+        assert_eq!(app.change_rule(&mut m, set(tightest), "", NOW)["result"], "ok");
     }
 }
