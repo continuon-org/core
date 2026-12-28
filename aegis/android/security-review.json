@@ -1,7 +1,7 @@
 {
-  "unsigned_sha256": "10a6c5f43eeb2fb8c3610a879a28866e10527dc664132a934c8c968ad822dad6",
-  "date": "2026-12-25",
-  "reviewer": "Claude (an AI, not a human audit), in a session that wrote neither this change nor this gate, though it proposed one line and the dialog text of the change before it (#656); it reviewed the difference from build 36b22170b9a5, whose own difference from build e88435b16fcd was reviewed on 2026-12-25 after the full review of 2026-12-24; 0 medium and 8 low findings open, not cleared for real funds",
-  "url": "https://github.com/continuon-org/core/pull/687#pullrequestreview-6508300790",
+  "unsigned_sha256": "ae171169fa160bacde27e979605a3cf81fa66cea1a7154fd57a8a12e63d61eab",
+  "date": "2026-12-28",
+  "reviewer": "Claude (an AI, not a human audit), in a session that wrote none of these changes; it reviewed everything in the app that changed between build 10a6c5f43eeb (39edca4), reviewed on 2026-12-25, and b0ff147; 0 medium and 9 low findings open, not cleared for real funds",
+  "url": "https://github.com/continuon-org/core/issues/217#issuecomment-8150439454",
   "open_serious": 0
 }
