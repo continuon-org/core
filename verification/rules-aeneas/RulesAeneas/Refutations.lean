@@ -40,6 +40,17 @@ theorem div_rem_refuted : ∃ f, ¬ DivRemMatchesFor f := ⟨fun _ _ => ok none,
   obtain rfl := ok_inj ho
   simp [toNat_one] at hv⟩
 
+/-- One times one is not `2 ^ 256 + 1`. -/
+theorem mul_wide_refuted : ∃ f, ¬ MulWideMatchesFor f := ⟨fun a b => ok (a, b), fun h => by
+  obtain ⟨p, hp, hv⟩ := h one one
+  obtain rfl := ok_inj hp
+  simp [toNat_one] at hv⟩
+
+theorem next_target_refuted : ∃ f, ¬ NextTargetMatchesFor f := ⟨fun _ _ _ => ok none, fun h => by
+  obtain ⟨o, ho, hv⟩ := h one 0#u64 0#i64
+  obtain rfl := ok_inj ho
+  simp [toNat_one, ConsensusRules.MIN_TARGET, ConsensusRules.MAX_TARGET] at hv⟩
+
 theorem compress_refuted : ∃ f, ¬ CompressMatchesFor f := ⟨fun _ => ok 0#u32, fun h => by
   obtain ⟨n, hn, hv⟩ := h one
   obtain rfl := ok_inj hn
@@ -55,6 +66,43 @@ theorem expand_refuted : ∃ f, ¬ ExpandMatchesFor f := ⟨fun _ => ok none, fu
   obtain rfl := ok_inj ho
   rw [show WireCodec.canonicalNBits nBitsOne.val = true by decide] at hv
   simp at hv⟩
+
+/-- After one block at time 0, the next one may be at time 1. -/
+theorem timestamp_valid_refuted : ∃ f, ¬ TimestampValidMatchesFor f := ⟨fun _ _ => ok false, fun h => by
+  have := ok_inj (h (.from [0#u64] (by scalar_tac)) 1#u64)
+  revert this
+  rw [times, Slice.from_val]
+  decide⟩
+
+theorem template_timestamp_refuted : ∃ f, ¬ TemplateTimestampMatchesFor f := ⟨fun _ _ => ok none, fun h => by
+  obtain ⟨o, ho, hv⟩ := h (.from [0#u64] (by scalar_tac)) 1#u64
+  obtain rfl := ok_inj ho
+  revert hv
+  rw [times, Slice.from_val]
+  decide⟩
+
+theorem block_work_refuted : ∃ f, ¬ BlockWorkMatchesFor f := ⟨fun _ => ok none, fun h => by
+  obtain ⟨o, ho, hv⟩ := h one
+  obtain rfl := ok_inj ho
+  simp [toNat_one] at hv⟩
+
+/-- The work of no block. -/
+private def noWork : chainwork.ChainWork := Array.repeat 6#usize 0#u64
+
+private theorem workOf_noWork : workOf noWork = 0 := by decide
+
+set_option exponentiation.threshold 384 in
+theorem add_work_refuted : ∃ f, ¬ AddWorkMatchesFor f := ⟨fun _ _ => ok none, fun h => by
+  obtain ⟨o, ho, hv⟩ := h noWork one
+  obtain rfl := ok_inj ho
+  simp [workOf_noWork, toNat_one] at hv⟩
+
+theorem compare_work_refuted : ∃ f, ¬ CompareWorkMatchesFor f := ⟨fun _ _ => ok .lt, fun h => by
+  have := ok_inj (h noWork noWork)
+  simp [workOf_noWork] at this⟩
+
+theorem partial_compare_work_refuted : ∃ f, ¬ PartialCompareWorkMatchesFor f :=
+  ⟨fun _ _ => ok none, fun h => by simpa using ok_inj (h noWork noWork)⟩
 
 private def zeroHash : WireCodec.Hash32 := ⟨List.replicate 32 0, by decide⟩
 

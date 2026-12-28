@@ -2,7 +2,7 @@
 
 A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function.
 
-**No method is proved as a whole yet.** 6 of the 138 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
+**No method is proved as a whole yet.** 10 of the 129 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
 
 This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-coverage.md) lists the Lean definition of each rule. Vectors, random blocks and Kani also test this code, but they do not try every input, so they are not counted here.
 
@@ -25,13 +25,26 @@ Each statement is in [`RustSpec.lean`](../verification/rules-aeneas/RulesAeneas/
 | --- | --- | --- | --- | --- | --- | --- |
 | `scheduled_supply_matches` | `emission::scheduled_supply_after` | `scheduledSupplyAfter` | EmissionSpec | None | A1 to A5 | Rule Code Proofs |
 | `subsidy_matches` | `emission::subsidy_at_height` | `subsidyAtHeight` | EmissionSpec | None | A1 to A5 | Rule Code Proofs |
+| `timestamp_valid_matches` | `timestamps::timestamp_valid` | `timestampValid` | AsertSpec | None | A1 to A5 | Rule Code Proofs |
+| `template_timestamp_matches` | `timestamps::template_timestamp` | `templateTimestamp` | AsertSpec | None | A1 to A5 | Rule Code Proofs |
 | `div_rem_matches` | `u256::{U256}::div_rem` | Division of natural numbers | RustSpec | None | A1 to A5 | Rule Code Proofs |
+| `mul_wide_matches` | `u256::{U256}::mul_wide` | Multiplication of natural numbers | RustSpec | None | A1 to A5 | Rule Code Proofs |
+| `next_target_matches` | `asert::asert_next_target` | `asertNextTarget` | AsertSpec | None | A1 to A5 | Rule Code Proofs |
 | `compress_matches` | `asert::compress` | `compress` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
 | `expand_matches` | `asert::expand` | `expand`, `canonicalNBits` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
+| `block_work_matches` | `chainwork::block_work` | `blockWork` | ChainSpec | None | A1 to A5 | Rule Code Proofs |
+| `add_work_matches` | `chainwork::{ChainWork}::checked_add` | Addition of natural numbers | RustSpec | None | A1 to A5 | Rule Code Proofs |
+| `compare_work_matches` | `chainwork::{impl Ord for ChainWork}::cmp` | Order of natural numbers | RustSpec | None | A1 to A5 | Rule Code Proofs |
+| `partial_compare_work_matches` | `chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp` | Order of natural numbers | RustSpec | None | A1 to A5 | Rule Code Proofs |
 | `header_read_matches` | `codec::{impl Wire for BlockHeader}::read` | `headerCodec` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
 | `merkle_root_matches` | `merkle::domain_merkle_root` | `root` | DomainMerkleSpec | The hash and the leaf encoding always return, and give the same answer for the same input | A1 to A6 | Rule Code Proofs |
 
-Two results are narrower than they may sound. `header_read_matches` does not say which error a bad header gives, and compares the unread bytes only for a header that is accepted. `domain_merkle_root` gives no root for an empty list or for more leaves than half the address space, where the definition still has one. A block has 1 to 4,096 transactions.
+Some results are narrower than they may sound. `header_read_matches` does not say which error a bad header gives, and compares the unread bytes only for a header that is accepted. These functions give no answer where the definition still has one, and the statement says exactly when:
+
+- `domain_merkle_root` for an empty list or for more leaves than half the address space. A block has 1 to 4,096 transactions.
+- `asert_next_target` for a genesis target outside 1 to `2^252`. `expand`, where the rules get it from, never gives such a target.
+- `block_work` for the target 0, and `checked_add` for a sum from `2^384` up.
+- `template_timestamp`, which is for miners and not a rule, without earlier headers or above the ceiling of `2^40`.
 
 ## Assumptions
 
@@ -77,7 +90,7 @@ Checks the header against the chain that it extends, and adds up the work.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work`, `block::check_header`, `chainwork::block_work`, `u256::{U256}::div_rem`, `chainwork::{ChainWork}::checked_add` | —, —, —, `div_rem_matches`, — |
+| 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work`, `block::check_header`, `chainwork::block_work`, `chainwork::{ChainWork}::checked_add` | —, —, `block_work_matches`, `add_work_matches` |
 | 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
 | 2.2 | `pow_hash`, from both hash functions | `block::pow_hash`, `codec::pow_context`, `codec::pow_outer` | —, —, — |
 | 2.3 | The tag and contents of every hashed byte string | `codec::block_id`, `codec::pow_context`, `codec::pow_outer` | —, —, — |
@@ -85,11 +98,11 @@ Checks the header against the chain that it extends, and adds up the work.
 | 3.1 | Genesis needs no proof of work | `chain_rules::chain_work` | — |
 | 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work`, `block::genesis_header_valid` | —, — |
 | 3.1 | Each header names its parent | `chain_rules::parent_and_times`, `block::check_unmined_header` | —, — |
-| 3.2 | Not before the parent, after the median of the last 11 | `timestamps::timestamp_valid`, `timestamps::mtp11` | —, — |
+| 3.2 | Not before the parent, after the median of the last 11 | `timestamps::timestamp_valid` | `timestamp_valid_matches` |
 | 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
 | 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 3.3 | `n_bits` is the difficulty that the parent sets | `block::expected_n_bits`, `asert::expand`, `asert::asert_next_target`, `asert::compress` | —, `expand_matches`, —, `compress_matches` |
-| 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `asert::asert_next_target`, `u256::{U256}::mul_wide`, `u256::{U256}::shl`, `u256::{U256}::shr` | —, —, —, — |
+| 3.3 | `n_bits` is the difficulty that the parent sets | `block::expected_n_bits`, `asert::expand`, `asert::asert_next_target`, `asert::compress` | —, `expand_matches`, `next_target_matches`, `compress_matches` |
+| 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `asert::asert_next_target` | `next_target_matches` |
 | 3.3 | `pow_hash` is at most the target | `block::pow_valid`, `asert::expand`, `u256::{U256}::from_be_bytes`, `u256::{impl Ord for U256}::cmp` | —, `expand_matches`, —, — |
 
 ### `connect`
@@ -125,7 +138,7 @@ Compares the work of two chains.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 1 | The valid chain with the most work wins | `chain_rules::outworks`, `chainwork::{impl Ord for ChainWork}::cmp`, `u256::cmp_limbs` | —, —, — |
+| 1 | The valid chain with the most work wins | `chain_rules::outworks`, `chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp` | —, `partial_compare_work_matches` |
 
 ## Between the node and the rule code
 
@@ -137,13 +150,16 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 | `rules.rs` | `sha3`, `blake3` | `hashes_are_the_published_functions` in `rules.rs` |
 | `rules.rs` | `signature_valid`, `verify` | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
 | `spending.rs` | `connect`, `env` | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
+| `signatures.rs` | `on_cores`, `help`, `helpers`, `cores`, `is_valid` | `a_block_gets_the_same_answer_on_any_number_of_cores` in `spending.rs` |
 | `spending.rs` | `take`, `add`, `key` | `the_blocks_of_the_specification` in `spend_vectors.rs` |
 | `header_rules.rs` | `chain_work`, `outworks` | `headers_get_the_same_answers` in `rules.rs` |
 | `spending.rs` | `encode_coin`, `decode_coin` | `only_the_bytes_of_a_coin_are_read_as_one`, `a_damaged_coin_is_a_local_failure` in `spend_vectors.rs` |
 
 `header_rules.rs` checks the headers that peers send, before the node asks for their blocks. It cannot make a bad block valid, but with wrong arguments the node would never ask for a good one.
 
-The other functions in these three files are for a miner, for waiting payments, for tests or for the choice of which headers to download: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `threshold`, `height_bound`, `less`.
+`signatures.rs` checks the signatures of a block on several cores. For this it gives `connect` a check that answers "valid" before the signature has been checked, and refuses the block afterwards if one was invalid. The proofs assume a check that always gives the same answer to the same question. So they apply to the node only with the argument at the top of that file, which no proof covers. The tests at the end of the file try it with checks that end in different orders.
+
+The other functions in these files are for a miner, for waiting payments, for tests or for the choice of which headers to download: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `with_cores`, `threshold`, `height_bound`, `less`.
 
 ## What keeps this page true
 

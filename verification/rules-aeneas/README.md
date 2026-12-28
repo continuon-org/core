@@ -1,13 +1,20 @@
 # Proofs about the rule code
 
-The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-rust-rule-code): steps 1 and 2 are done.
+The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-rust-rule-code): steps 1 to 4 are done.
 
 [Charon and Aeneas](https://github.com/AeneasVerif/aeneas) translate the Rust in `crates/core-types` to Lean. The proofs then show that, for every input, each translated function returns (no panic, no overflow, no endless loop, apart from running out of memory) and gives the value the rules define:
 
 | Rust | Equal to | Theorem |
 | --- | --- | --- |
 | `scheduled_supply_after` and `subsidy_at_height` in `emission.rs` | `scheduledSupplyAfter` and `subsidyAtHeight` in `EmissionSpec.lean`, for every `u64` height | `scheduled_supply_matches`, `subsidy_matches` |
+| `timestamp_valid` in `timestamps.rs` | `timestampValid` in `AsertSpec.lean`: the parent, median and ceiling rules | `timestamp_valid_matches` |
+| `template_timestamp` in `timestamps.rs` | `templateTimestamp` in `AsertSpec.lean`. `None` only without ancestors or above the ceiling | `template_timestamp_matches` |
+| `block_work` in `chainwork.rs` | `blockWork` in `ChainSpec.lean`. `None` only for the target 0, which no header can have | `block_work_matches` |
+| `ChainWork::checked_add` in `chainwork.rs` | Addition of natural numbers. `None` only from `2^384` up | `add_work_matches` |
+| The order of `ChainWork` in `chainwork.rs` | The order of natural numbers | `compare_work_matches`, `partial_compare_work_matches` |
 | `U256::div_rem` in `u256.rs` | Division of natural numbers. `None` only for a zero divisor | `div_rem_matches` |
+| `U256::mul_wide` in `u256.rs` | Multiplication of natural numbers, with all 512 bits of the result | `mul_wide_matches` |
+| `asert_next_target` in `asert.rs` | `asertNextTarget` in `AsertSpec.lean`, for every height and time. `None` only for an anchor outside the target range | `next_target_matches` |
 | `Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes. When it accepts, it reads the same fields and leaves the same bytes unread | `header_read_matches` |
 | `domain_merkle_root` in `merkle.rs` | `root` in `DomainMerkleSpec.lean` | `merkle_root_matches` |
 | `expand` and `compress` in `asert.rs`, which the header reader uses | `expand`, `canonicalNBits` and `compress` in `CodecSpec.lean` | `expand_matches`, `compress_matches` |
@@ -75,11 +82,13 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 - The proofs are about `core-types` alone. Nothing here checks that the node uses this crate, and unsafe code in another crate of the node could still replace or overwrite parts of it.
 - It does not admit this code to consensus use (`ARCHITECTURE.md` §8(a)).
 
-Kani checks most of the same functions without Charon, Aeneas or Lean: `div_step_is_exact`, `header_read_takes_each_field_from_its_bytes` and `domain_root_is_the_padded_tree`, the last for one to four leaves.
+Kani checks most of the same functions without Charon, Aeneas or Lean: `div_step_is_exact`, `header_read_takes_each_field_from_its_bytes`, `checked_add_is_exact`, `order_is_numeric`, `timestamp_valid_is_the_three_rules` for at most 64 ancestors, and `domain_root_is_the_padded_tree` for one to four leaves. Its harnesses for `asert_next_target` cover the range of the result, a parent on schedule, whole half-lives and ten times in between.
 
 ## Do the proofs notice a wrong rule?
 
-Fifteen faults were put into the Rust one at a time, then translated again. The proofs stopped compiling for every one, and still compiled for a change that only moved lines. For three of them (`shl` losing the carry, padding hashed as a leaf, last leaf repeated) the first error was only a missing name or a changed signature. A [separate review session](https://github.com/continuon-org/core/pull/594#pullrequestreview-6494717629), also Claude, then ran all fifteen faulty versions against the locked rules and found, for each one, an input that gives a different answer.
+In step 2, fifteen faults were put into the Rust one at a time, then translated again. The proofs stopped compiling for every one, and still compiled for a change that only moved lines. For three of them (`shl` losing the carry, padding hashed as a leaf, last leaf repeated) the first error was only a missing name or a changed signature. A [separate review session](https://github.com/continuon-org/core/pull/594#pullrequestreview-6494717629), also Claude, then ran all fifteen faulty versions against the locked rules and found, for each one, an input that gives a different answer.
+
+Steps 3 and 4 added 29 faults. The proofs failed for every one, and so did the tests in `crates/core-types`. After the last change to `asert_next_target`, fourteen faults were planted there again, four of them new. The proofs and the tests failed for all fourteen.
 
 | Part | Faults |
 | --- | --- |
@@ -87,14 +96,19 @@ Fifteen faults were put into the Rust one at a time, then translated again. The 
 | `expand`, `compress` | Refuses the largest target, refuses exponent 32, moves the threshold for the sign bit |
 | `BlockHeader::read` | Swaps two fields, refuses the last valid timestamp, accepts one version only, refuses input that ends exactly at the header |
 | `domain_merkle_root` | Wrong node tag, children in the wrong order, padding hashed as a leaf, one level too many, last leaf repeated instead of padding |
+| `timestamp_valid`, `template_timestamp` | Median of 10 blocks, equal to the median allowed, equal to the parent refused, last second refused, ceiling of `2^41`, template ignores the parent, template takes the oldest ancestor as the parent |
+| `block_work`, `ChainWork` | No work at the easiest target, one too little, two limbs swapped or one dropped in the sum, carry lost, lowest limb compared first, order reversed |
+| `U256::mul_wide` | Last carry dropped, halves swapped, wrong column |
+| `asert_next_target` | Sign of the drift, too few half-lives added to a negative drift or taken off again, remainder one too large, wrong coefficient or rounding in the cubic, wrong bits joined after the product, wrong shift, shift capped too early in either direction, no saturation, largest anchor refused, anchor 0 accepted, no upper clamp |
 
-A proof can also fail when the code is right but written differently, so a failure is a reason to look, not a verdict.
+A proof can also fail when the code is right but written differently, so a failure is a reason to look, not a verdict. Two more changes to `asert_next_target` showed this: the quadratic coefficient of the cubic one larger, and one added before the division that gives `frac`. Both leave every result the same, and the proofs failed for both.
 
 ## What resisted
 
 Nothing was left unproved. These parts cost extra:
 
-- **The translator, not the proofs, forced the Rust changes.** It has no model for `?` on an `Option`, `Iterator::position`, `map` with `collect`, `checked_shl`, `split_at_checked` or `split_first_chunk`. About ten small rewrites removed all of them. None changes a result.
+- **The translator, not the proofs, forced the Rust changes.** It has no model for `?` on an `Option`, `Iterator::position`, `map` with `collect`, `checked_shl`, `split_at_checked`, `split_first_chunk`, `div_euclid`, `rem_euclid` or `try_from` between integers. Its model of `%` on signed numbers is wrong: `i128::MIN % -1` panics in Rust and gives 0 there, so `models` leaves it out. About fifteen small rewrites removed all of these. None changes a result.
+- **What suits the translator can be too hard for Kani.** An earlier version of `asert_next_target` took the remainder by a subtraction. The Kani harness for every input then needed more than its five minutes instead of about one. After a change to rule code, also run the Kani harnesses of `core-types` (job G3b in `ci-gates.yml`).
 - **Shifts with a carry took the most proof**, more than the division. `shl` and `shr` share a loop shape but not a proof, because one runs up and the other down.
 - **The library has gaps**: no lemma for a reversed range, for comparing arrays, or for the numeric value of bytes. They are in `DivRem.lean` and `BytesMath.lean` for the next proofs.
 
@@ -102,16 +116,14 @@ One limit remains, though these three parts did not meet it: the translator does
 
 ## What the rest will cost
 
-This trial covers about 300 lines of Rust with about 2,100 lines of Lean, so 7 lines of proof for each line of Rust. An AI agent wrote it in about an hour, including the set-up. The estimate below is a judgement from that, not a measurement. The axiom counts are for each rule function named as the start of the translation. Naming a whole file instead adds 2 for each derived `Hash`, so `chainwork.rs` then has 4 and `u256.rs` has 2.
+This trial covers about 300 lines of Rust with about 2,100 lines of Lean, so 7 lines of proof for each line of Rust. An AI agent wrote it in about an hour, including the set-up. The estimate below is a judgement from that, not a measurement. The axiom counts are for each rule function named as the start of the translation. Naming a whole file instead adds 2 for each derived `Hash`, so `u256.rs` then has 2.
 
 | Step in the roadmap | State now | Left | Pull requests |
 | --- | --- | --- | --- |
-| 3. `timestamps.rs`, `chainwork.rs` | 4 axioms in `timestamps.rs`, 2 of them also in `chainwork.rs`, all removable by the rewrites used here | Small loops over at most 11 timestamps, a carry loop, and `block_work`, which can now use `div_rem_matches` | 1 |
-| 4. `u256.rs`, `asert.rs` | `u256.rs` translates with none, `asert_next_target` with 6: signed 128-bit division and narrowing conversions | `mul_wide` (a loop inside a loop) and the ASERT formula. **The hardest part left** | 2 |
 | 5. The rest of `codec.rs` and `merkle.rs` | The whole `Block` decoder now translates, with 5 axioms. `txid` and `wtxid` have the same 5. `tx_merkle_root` and `witness_commitment_root` have 3, because they pass the hash function by reference. `block_id` and `verify_domain_merkle_proof` have none | Many types with one repeated shape, the counted lists, and the encoders that the ids hash | 2 to 3 |
 | 6. Weight, spending and the four `ChainRules` methods | The Rust is merged (#619, #639) | The proofs. The changes to the coin set are the largest unknown | 3 to 5 |
 
-In all, 8 to 11 pull requests, 5,000 to 9,000 lines of Lean, and 10 to 25 hours of agent work before review. Review will probably take longer than the proofs. Step 6 could move this most. Two habits keep it cheap: write rule code without the constructs listed above, and prove each function in the pull request that adds it.
+In all, 5 to 8 pull requests, 4,000 to 8,000 lines of Lean, and 8 to 20 hours of agent work before review. Steps 3 and 4 went faster than estimated: about 850 lines of Lean in an hour and a half, because the shift, comparison and division proofs of step 2 could be used again. Review will probably take longer than the proofs. Step 6 could move this most. Two habits keep it cheap: write rule code without the constructs listed above, and prove each function in the pull request that adds it.
 
 ## Credit
 

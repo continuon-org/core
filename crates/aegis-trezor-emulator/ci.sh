@@ -22,6 +22,10 @@ sudo apt-get update -q >/dev/null
 sudo apt-get install -qy --no-install-recommends \
   libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl3-0 libsdl3-image0 libjpeg62 >/dev/null
 
+# The compiler of the released app, not whichever one this machine has.
+RUSTUP_TOOLCHAIN=$(sed -n 's/^RUST_VERSION=//p' "$here/../../aegis/android/release-toolchain.env")
+export RUSTUP_TOOLCHAIN
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 cargo build --locked --manifest-path "$here/Cargo.toml" --example emulators
 
 curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$work/$name" \

@@ -8,7 +8,8 @@
 //! the code stays easy to translate to Lean.
 //!
 //! Status: admitted only as the arithmetic inside rules that have a Lean spec and vectors, such as
-//! `asert` and `chainwork` (`ARCHITECTURE.md` §8(a)). It has no spec of its own.
+//! `asert` and `chainwork` (`ARCHITECTURE.md` §8(a)). `verification/rules-aeneas` proves `div_rem`
+//! and `mul_wide` exact for every input. The other functions have no spec of their own.
 
 use core::cmp::Ordering;
 

@@ -1,0 +1,52 @@
+name: Known flaws in libraries
+# Looks up the libraries of the node, the wallets and the mining pool in the public database of known
+# flaws (https://osv.dev) and fails if one has a flaw that nobody has excused. Not a required check:
+# a flaw published today must not stop every open pull request. GitHub mails a failed scheduled run to
+# the person who last changed the cron line. docs/library-updates.md says what to do then.
+on:
+  schedule:
+    # New flaws are published while the code stands still.
+    - cron: '41 4 * * 1'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Cargo.lock'
+      - '**/Cargo.toml'
+      - 'scripts/library_flaws.py'
+      - 'scripts/accepted-library-flaws.json'
+      - '.github/workflows/library-flaws.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: library-flaws-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Known flaws in the node's and wallets' libraries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Scan
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 --retry-all-errors -o osv-scanner https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_amd64
+          echo "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f  osv-scanner" | sha256sum -c
+          chmod +x osv-scanner
+          # Exit 1 means it found flaws, which library_flaws.py judges. Anything else is an error.
+          # The empty --config stops an osv-scanner.toml in the tree from hiding flaws.
+          : > no-exceptions.toml
+          status=0
+          OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$RUNNER_TEMP/osv" ./osv-scanner scan source \
+            --offline-vulnerabilities --download-offline-databases --all-packages --format json \
+            --config no-exceptions.toml -L "$GITHUB_WORKSPACE/Cargo.lock" > osv.json || status=$?
+          [ "$status" -le 1 ] || { echo "::error::OSV-Scanner stopped with $status."; exit 1; }
+          cd "$GITHUB_WORKSPACE"
+          python3 -I scripts/library_flaws.py "$RUNNER_TEMP/osv.json" "$RUNNER_TEMP/osv"

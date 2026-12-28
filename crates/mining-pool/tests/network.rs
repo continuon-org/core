@@ -26,7 +26,9 @@ use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
 use node_rpc::jsonrpc::{result, Params, RpcError, Service};
 use node_rpc::mining::solve;
-use parts::{fill, mine_alone, mine_program, node_with, serve, start_node, ticking, Place};
+use parts::{
+    fill, mine_alone, mine_program, node_with, pool_program, serve, start_node, ticking, Place,
+};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -1601,8 +1603,9 @@ fn a_miner_remembers_the_log() {
     assert!(said.contains("Every share is real work"), "{said}");
     assert!(!good && fault.contains("another log"), "{fault}");
     // It does not get used to the new one.
-    let (good, _, fault) = run_miner(at, net.node, &net.place.0);
+    let (good, said, fault) = run_miner(at, net.node, &net.place.0);
     assert!(!good && fault.contains("another log"), "{fault}");
+    assert!(!said.contains("compare"), "no mark of a false log: {said}");
     // Somebody who sees it for the first time finds nothing.
     let elsewhere = net.place.0.join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
@@ -1612,6 +1615,82 @@ fn a_miner_remembers_the_log() {
     *swapped.pool.lock().unwrap() = net.pool.clone();
     let (good, _, fault) = run_miner(at, net.node, &net.place.0);
     assert!(good, "{fault}");
+}
+
+/// Two miners compare what they see, without anybody else.
+#[test]
+fn miners_compare_their_logs() {
+    let net = network("compare");
+    let mut miners = vec![net.miner([1; 32], 3)];
+    net.mine(&mut miners, 3);
+    let copy = net.place.0.join("copy");
+    let home = net.place.0.join("home");
+    std::fs::create_dir(&copy).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    let start = net.log();
+    std::fs::write(copy.join(LOG_NAME), &start).unwrap();
+    let mark = |pool: SocketAddr| {
+        let (good, said, fault) = pool_program(&["audit"], pool, net.node, &net.place.0);
+        assert!(good, "{fault}");
+        said.split_whitespace().last().unwrap().to_owned()
+    };
+    let swapped = Arc::new(Swapped {
+        pool: Mutex::new(net.pool.clone()),
+        refuse: AtomicBool::new(false),
+    });
+    let at = serve(swapped.clone());
+    let compare = |mark: &str| {
+        let _ = std::fs::remove_file(home.join(format!("pool-seen-{}.json", at.port())));
+        pool_program(&["compare", mark], at, net.node, &home)
+    };
+    let first = mark(at);
+    let lines = start.lines().count();
+    let heads = parse_all(&start).heads().to_vec();
+    let digest = |head: &Hash32| node_rpc::hex::encode(head);
+    let (name, last) = (digest(&heads[0]), digest(heads.last().unwrap()));
+    assert_eq!(first, format!("{name}-{lines}-{last}"));
+
+    // The other miner comes later, when the log is longer.
+    net.mine(&mut miners, 3);
+    let (good, said, fault) = compare(&first);
+    assert!(good && said.contains("the same log"), "{said}{fault}");
+    let second = mark(at);
+
+    // The end is missing: nobody can say more yet.
+    let other = Arc::new(Pool::open(&copy, net.node, RULES).unwrap());
+    *swapped.pool.lock().unwrap() = other.clone();
+    let (good, _, fault) = compare(&second);
+    assert!(!good && fault.contains("says nothing yet"), "{fault}");
+    let (good, said, fault) = compare(&first);
+    assert!(good, "{fault}");
+    assert!(said.contains("in which you mine"), "{said}");
+    let (good, said, _) = pool_program(&["compare", &first], at, net.node, &home);
+    assert!(good && !said.contains("in which you mine"), "{said}");
+
+    // The pool goes on in another way than the other miner saw.
+    let mut miner = Miner::new(serve(other), [2; 32], 3, [9; 7]);
+    miner.node = Some(net.node);
+    while lines_in(&copy) < net.log().lines().count() {
+        let _ = miner.step();
+    }
+    let (good, said, fault) = compare(&second);
+    assert!(said.contains("Every share is real work"), "{said}");
+    assert!(!good && fault.contains("saw another log"), "{fault}");
+    let (good, _, fault) = compare(&first);
+    assert!(good, "{fault}");
+
+    // A pool of its own for each miner.
+    let stranger = first.replacen(&name, &"ab".repeat(32), 1);
+    let (good, _, fault) = compare(&stranger);
+    assert!(!good && fault.contains("in another pool"), "{fault}");
+    let (good, said, fault) = compare(&first[1..]);
+    assert!(!good && said.is_empty(), "{said}");
+    assert!(fault.contains("not the mark of a log"), "{fault}");
+}
+
+fn lines_in(place: &Path) -> usize {
+    let log = std::fs::read_to_string(place.join(LOG_NAME)).unwrap();
+    log.lines().count()
 }
 
 fn parse_all(log: &str) -> Ledger {

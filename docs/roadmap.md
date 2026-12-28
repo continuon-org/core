@@ -19,7 +19,7 @@ flowchart TD
     A --> B --> G1 --> C --> G2 --> D --> G3 --> E
 ```
 
-No phase has a date yet, because nobody has estimated the rest of `crates/node`.
+**Dates.** The public testnet is planned for January 22, 2027. That date can move if the final rehearsal finds a problem, and [what must come first](./testnet.md#5-what-comes-before-it-opens) is listed with the network. No other phase has a date, and that includes the launch of the coin.
 
 ## 1. Testnet v0 consensus admission
 
@@ -75,6 +75,7 @@ These items come from the [study of other chains on 2026-12-23](./comparative-ch
 | T11 | Work above a payment, as raw work and an equivalent number of blocks, without advice. [Built](./node-rpc.md#getworkabove-block_id) | N3 | The RPC returns both values, checked against hand-worked chains |
 | T12 | Mining that is ready and never stops: the GPU miner, FPGA design and pool of the launch gate (#95), and no node warning ever stops mining. The [pool](./mining-pool.md) and the [GPU miner](./gpu-miner.md) are built for the local test network | N3, #95 | The conditions of the launch gate in section 3 are met, and a testnet node mines on a tip that is several days old |
 | T13 | One-command mining for AI agents and people, asked for by the maintainer on 2026-12-26. Not a launch condition. One command checks the release, makes a wallet, starts a node and mines, alone or through the pool. It reports in JSON, and [`llms.txt`](../llms.txt) will point to it once it exists. Without consent recorded by the computer's owner, with limits on power and hours, it exits before any hashing. It says not to mine where the host's terms forbid it, and it promises no income | After N4 and the GPU miner and pool of T12 | Fresh sessions of agents from three AI vendors, each given only the repository address and hardware whose owner has agreed, never a vendor's sandbox, mine a block or a pool share on the public testnet with no other human help. A test shows that nothing is hashed without the owner's consent |
+| T14 | Every library and tool checked for known flaws before the public testnet opens ([library updates](./library-updates.md)) | None | Each known flaw is fixed, or excused with a reason and a date |
 
 ### T13: rules for agent mining
 
@@ -121,7 +122,7 @@ After Mainnet there is no later ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §1), s
 
 ### Proofs of the Rust rule code
 
-The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. The trial in step 2 puts the rest at 8 to 11 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)).
+The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. The trial in step 2 puts the rest at 5 to 8 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)).
 
 Translation alone proves nothing. The axiom counts below are standard-library functions that the translator has no model for; each must go, usually by a small change to the Rust. They come from trial runs with the tool versions in [`install.sh`](../verification/rules-aeneas/install.sh), the latest on 2026-12-24, with each rule function named as the start. Naming a whole file also brings in its derived `Hash`, which adds 2.
 
@@ -129,8 +130,8 @@ Translation alone proves nothing. The axiom counts below are standard-library fu
 | --- | --- | --- | --- |
 | 1 | `emission.rs` | Proved equal to `EmissionSpec` for every `u64` height (#541), in [`verification/rules-aeneas`](../verification/rules-aeneas/README.md) | Only to make its job a required check |
 | 2 | Trial on the parts with the largest unknowns: `domain_merkle_root`, `BlockHeader::read` and the `div_rem` loop of `u256.rs` | Proved for every input in the same package (#594), with `expand` and `compress` of `asert.rs`. No axioms from the translation | Only to make its job a required check |
-| 3 | `timestamps.rs`, `chainwork.rs` | 4 and 2 axioms. Kani shows that `block_work` is exact for every target, given an exact division (#545, #642) | The Rust changes, then the proofs. The exact value of `block_work` can use the division proved in step 2 |
-| 4 | The rest of `u256.rs` and `asert.rs` | `u256.rs` translates without axioms, `asert_next_target` with 6 | The full product of two 256-bit numbers, and ASERT between whole half-lives. Kani covers both in part (#642): products with a factor below 2^17, and ASERT for any anchor at ten chosen times |
+| 3 | `timestamps.rs`, `chainwork.rs` | Proved for every input in the same package: the timestamp rule, the template timestamp, the exact value of `block_work`, and the sum and order of chain work. No axioms from the translation | Only to make its job a required check |
+| 4 | The rest of `u256.rs` and `asert.rs` | Proved for every input in the same package: the full 512-bit product, and `asert_next_target` equal to `asertNextTarget` for every anchor, height and time. No axioms from the translation | Only to make its job a required check |
 | 5 | The rest of `codec.rs` and `merkle.rs` | The `Block` decoder, `txid` and `wtxid` translate with 5 axioms, the two root functions with 3, `block_id` and `verify_domain_merkle_proof` with none. The translator stops on `codec.rs` when given the whole file | The Rust changes, then the proofs, including the encoders that the ids hash |
 | 6 | Weight, spending and the four `ChainRules` methods (#528) | `block.rs` has the header, genesis and block-reading rules. They translate and add no axioms to those of steps 3 to 5. The spending rules (`spend.rs`, #619) and the node methods (`chain_rules.rs`, #639) are merged. They take the hash and signature functions as arguments. `weight.rs` stops the translator, because it uses `try_fold` | A small change to `weight.rs`, then the proofs |
 
@@ -141,7 +142,7 @@ Slice N1 should therefore keep the rule functions apart from storage and network
 ## 4. Freeze, red-team window and Mainnet
 
 1. **Re-lock.** One pass updates and locks the specifications again with every option admitted in section 3, so that they change once.
-2. **Candidate freeze.** Generate the manifest (#253): `CONSTITUTION.md`, the wave 2 specification, the locked Lean statements with their build closure, and consensus-only vector files, each by path and hash (Constitution §1.7). No RFC is listed. If two entries conflict, the order in wave 2 §6.1 decides.
+2. **Candidate freeze.** Check every library and tool for known flaws first ([library updates](./library-updates.md)). Generate the manifest (#253): `CONSTITUTION.md`, the wave 2 specification, the locked Lean statements with their build closure, and consensus-only vector files, each by path and hash (Constitution §1.7). No RFC is listed. If two entries conflict, the order in wave 2 §6.1 decides.
 3. **Public testnet on the frozen rules**, from a reproducible release, so outside reviewers attack what will launch.
 4. **Red-team window and bug bounty.** Draft terms are in [`INCENTIVES.md`](../INCENTIVES.md#draft-red-team-window-and-bug-bounty) (not in effect; amounts and funding open). External implementation work stays closed through launch; what would open is red-team bounty work before Mainnet and a standing bounty after it. `T4` credit in `LEDGER.json` stays open for executable security breaks on `main`. On 2026-12-26 the maintainer adopted three changes for the final terms, which stay one program ([#648](https://github.com/continuon-org/core/issues/648)): a first stage that opens with the public testnet, before the freeze; small fixed prizes beside the shares for major flaws; and a private machine that judges entries, because public CI logs would reveal the flaw. No amount is set, and nothing is on offer until the terms are ratified through RFC-004. We also plan a public record of every try, even those that find nothing. A flaw that must be reported privately appears there without details until they are published under [`SECURITY.md`](../SECURITY.md#what-happens-to-a-private-report).
 5. **T_freeze.** At least 7 days before `GENESIS_TIMESTAMP`, publish the release manifest with `GENESIS_TIMESTAMP`, `R_launch` and `GENESIS_NBITS` (wave 2 §6.1).
