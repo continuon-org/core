@@ -17,7 +17,9 @@ ASSUMPTIONS
   false, because the rule that drops silent peers is only for inbound ones. In the node, nine silent
   outbound peers hold at most 9 × 16 = 144 of the 160 places.
 
-Left out: the measured line speed and the rules that use it; the stall time that doubles and falls; one
+Left out: peers whose chains differ in length, and so the second start of the stall rule, when a peer has
+nothing to do and only others have what is left (here every peer has all blocks, so both starts are the
+same); the measured line speed and the rules that use it; the stall time that doubles and falls; one
 block at a time for a peer that held up the sync; requests in groups of eight; at most ten peers asked at
 once; `notfound`; peers that deliver now and then; several chains; blocks that the store refuses.
 The Boolean constants plant one mistake each. -/
@@ -96,7 +98,8 @@ action ask (p : peer) {
   since p := 0
 }
 
--- `press`: the stall rule starts only when nothing is left to ask for in the window.
+-- `press`: the stall rule starts only when nothing is left to ask for in the window. Every peer has the
+-- same blocks here, so this is also when a peer has nothing left that it could give.
 action arm (p : peer) {
   require ¬ noStall
   require blocked ∧ ¬ armed
