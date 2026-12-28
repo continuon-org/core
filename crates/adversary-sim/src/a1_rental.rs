@@ -10,8 +10,8 @@
 //!
 //! All hardware figures below are explicitly tagged `[estimate]`. The ASIC row and the speed and power
 //! of the FPGA row are derived from published figures for other coins (see [`reference_profiles`]).
-//! The speed and power of the GPU rows, and all rental prices, unit counts and rental card prices,
-//! are not sourced yet.
+//! The speed and power of the RTX 4090 row are measured on one card. The speed and power of the H100
+//! row, and all rental prices, unit counts and rental card prices, are not sourced yet.
 
 /// Hardware class parameters for mining `pow_hash` (`wave2` §2.2: `BLAKE3` of the header inside
 /// `0x07`-tagged `SHA3-256`, with a `0x08` context digest computed once per template) (`[estimate]`).
@@ -21,7 +21,8 @@ pub struct HardwareProfile {
     /// Sustained rate of full PoW hashes per unit in GH/s (`[estimate]`): 3 BLAKE3 compressions and
     /// 1 Keccak-f\[1600\] each (the once-per-template context permutation is left out).
     pub gh_per_sec: f64,
-    /// Wall power draw per unit in Watts (`[estimate]`).
+    /// Power draw per unit in Watts (`[estimate]`), as the source gives it. That is mostly the power
+    /// of the device, without the losses of a power supply or the rest of the computer.
     pub watts: f64,
     /// Cloud / marketplace spot rental price in USD/hour (`None` if non-rentable dedicated ASIC).
     pub spot_rental_usd_per_hr: Option<f64>,
@@ -134,14 +135,24 @@ pub struct AlgoSharingRow {
 ///
 /// For a rented class this model reads the speed and never the watts. 12 GH/s is a deliberate upper
 /// figure, which favours the attacker. A rented cloud card is probably nearer 3 to 5 GH/s
-/// `[estimate]`. Below
-/// 9.375 GH/s (at these prices) the RTX 4090 row becomes the cheapest class.
+/// `[estimate]`. The
+/// two classes cost nearly the same per hash at these prices: the FPGA is the cheaper one only above
+/// 12.47 GH/s.
+///
+/// **RTX 4090 row.** Speed and median card power of our own kernel, measured on one rented card for
+/// 300 s on 2026-12-28 (`hardware/gpu/README.md`). It keeps the tag `[estimate]`: one card for five
+/// minutes says little about a fleet, and the price and the unit count are not sourced.
+///
+/// The kernel is not tuned, and the row does not guess at a better one. The FPGA method applied to
+/// published rates of tuned miners (Tari 1.653 GH/s at 264 W, <https://minerstat.com/hardware/nvidia-rtx-4090>,
+/// and Alephium 6.0 GH/s at 350 W) gives about 3.7 GH/s and 0.0128 GH/J `[estimate]`. A rental
+/// attack would then cost about a tenth less per hash than this row says.
 pub fn reference_profiles() -> [HardwareProfile; 4] {
     [
         HardwareProfile {
             name: "Consumer GPU (RTX 4090 spot) [est]",
-            gh_per_sec: 2.5,
-            watts: 350.0,
+            gh_per_sec: 3.326,
+            watts: 418.0,
             spot_rental_usd_per_hr: Some(0.40),
             max_rentable_units: Some(150_000.0),
             unit_capex_usd: 1_800.0,

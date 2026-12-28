@@ -120,7 +120,7 @@ Everything in a fork's pull request is hostile: code, text, branch name, depende
 
 **Why it is plausible.**
 
-- With the current inputs of [`a1_rental.rs`](../crates/adversary-sim/src/a1_rental.rs), a dedicated chip does about 315 times the hashes per watt of an RTX 4090 GPU and about 56 times those of a tuned FPGA miner `[estimate]`. None of this is measured on our proof of work yet (#95). With more hashrate than all others together, an operator can ignore rival blocks and take all of them.
+- With the current inputs of [`a1_rental.rs`](../crates/adversary-sim/src/a1_rental.rs), a dedicated chip does about 283 times the hashes per watt of an RTX 4090 GPU and about 56 times those of a tuned FPGA miner `[estimate]`. Only the GPU is [measured on our proof of work](../hardware/gpu/README.md), on one card with a miner that is not tuned (#95). Published rates of tuned miners for other coins would put its lead over the GPU nearer 180 times `[estimate]`. With more hashrate than all others together, an operator can ignore rival blocks and take all of them.
 - Chip design can start once the rule is final.
 
 **What limits it.** Mainly open chip, FPGA and GPU designs before launch (#95). They help a second supplier, but not in a foundry's queue. `BLAKE3` keeps out chips for plain SHA3-256 coins, not chips for ours.
