@@ -3,7 +3,7 @@ package promises
 import kotlin.random.Random
 import kotlin.system.exitProcess
 
-// The promise machine (README.md). Arguments: breaks, run FIRST COUNT, or show SEED.
+// The promise machine (README.md). Arguments: breaks, recovery, run FIRST COUNT, or show SEED.
 
 private const val STEPS = 60
 
@@ -76,9 +76,10 @@ fun main(args: Array<String>) {
     Thread.setDefaultUncaughtExceptionHandler { t, e -> if (e !is Killed || t.name == "main") { e.printStackTrace(); exitProcess(3) } }
     val ok = when (args.firstOrNull()) {
         "breaks" -> breaks()
+        "recovery" -> recovery()
         "run" -> random(args[1].toInt(), args[2].toInt())
         "show" -> { val e = run(steps(args[1].toInt())) { println(it) }; println("=> ${e ?: "every promise kept"}"); e?.takeIf { it !is Broken }?.printStackTrace(); e == null }
-        else -> error("breaks | run FIRST COUNT | show SEED")
+        else -> error("breaks | recovery | run FIRST COUNT | show SEED")
     }
     exitProcess(if (ok) 0 else 1)
 }

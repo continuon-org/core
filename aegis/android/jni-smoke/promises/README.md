@@ -12,6 +12,7 @@ It tests promises 1 to 10 of [promises.md](../../../promises.md) over long rando
 
 ```bash
 promises/machine.sh breaks         # the known breaks
+promises/machine.sh recovery       # the way back after a failure
 promises/machine.sh run 1000 300   # 300 other histories, about 2 to 3 seconds each
 promises/machine.sh show 1012      # one history, step by step
 ```
@@ -26,9 +27,13 @@ When a history breaks a promise, the machine leaves out steps for as long as the
 
 An entry is a debt, not an excuse: add one only for a break that is reported in an issue or in the pull request that adds it.
 
+## The way back after a failure
+
+`Recovery.kt` runs the app's own `Reminders.kt` and `CameraScanner.kt` with stand-ins for Android's alarms, notifications and camera. A failure must not take away the owner's way on: the hourly alarm goes on, a reminder comes later, a failed cancel leaves its button, and **Start again** opens a camera that stopped. Storage fails at every step in turn.
+
 ## What it does not cover
 
-- The screens, notifications, reminders, alarms and reports. The machine makes the hourly save itself, in some histories and not in others. For promise 6 it compares only the summary's data, before a screen draws it.
+- The screens and reports, and in the random histories also notifications, reminders and alarms. The machine makes the hourly save itself, in some histories and not in others. For promise 6 it compares only the summary's data, before a screen draws it.
 - `MainActivity.kt`. The machine repeats the order of its calls (sync, check, unlock, act) by hand.
 - Taproot accounts: the account here is a P2WPKH one, on regtest.
 - The Trezor path, promise 11, a real phone, a real Keystore and the fingerprint prompt.

@@ -21,7 +21,7 @@ val nativeKt = tasks.register<Sync>("nativeKt") {
 // The promise machine (promises/README.md) also runs the real Vault.kt. Only
 // the clock differs: it reads the machine's.
 val promisesKt = tasks.register<Sync>("promisesKt") {
-    from("../app/src/main/java/org/continuon/aegis") { include("Native.kt", "ElectrumLink.kt", "SealedFile.kt", "Aegis.kt", "ChainSync.kt", "Vault.kt") }
+    from("../app/src/main/java/org/continuon/aegis") { include("Native.kt", "ElectrumLink.kt", "SealedFile.kt", "Aegis.kt", "ChainSync.kt", "Vault.kt", "Reminders.kt", "CameraScanner.kt") }
     into(layout.buildDirectory.dir("promises"))
     val clock = "System.currentTimeMillis()"
     val mine = "promises.Clock.millis()"
