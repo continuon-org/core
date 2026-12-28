@@ -4,7 +4,7 @@
 # worthless. docs/gpu-miner.md, section 1 explains it.
 #
 #   bash card-test.sh [commit]         on a computer that you own, or have rented where mining is allowed
-#   bash card-test.sh --try [commit]   without a card: skips the measurement
+#   bash card-test.sh --try [commit]   without a card: tests on the processor and skips the measurement
 #
 # It needs Linux and the root user, as in a rented container. It asks for no key and no password,
 # and sends nothing anywhere. It installs packages, so do not use it on a computer that you care about.
@@ -16,7 +16,8 @@ COMMIT=${1:-main}
 REPO=${CONTINUON_REPO:-https://github.com/continuon-org/core}
 RUST=1.100.1
 SECONDS_TO_MEASURE=300
-WORK=${CARD_TEST_DIR:-$HOME/card-test}
+# A directory of its own: old test data in it is deleted.
+WORK=$(realpath -m "${CARD_TEST_DIR:-$HOME/card-test}")
 LOG=$WORK/log.txt
 RESULT=$WORK/result.txt
 PIDS=()
@@ -65,7 +66,7 @@ listens() {
 
 install() {
   export DEBIAN_FRONTEND=noninteractive
-  apt-get update && apt-get install -y build-essential ca-certificates curl git ocl-icd-libopencl1
+  apt-get update && apt-get install -y build-essential ca-certificates curl git ocl-icd-libopencl1 ${TRY:+pocl-opencl-icd}
 }
 
 # A container often gets the driver's library without the file that names it.
@@ -90,7 +91,7 @@ build() {
   (cd core && cargo "+$RUST" build --release --locked -p pow-gpu -p devnet -p wallet -p mining-pool -p gpu-miner)
 }
 
-echo "This takes about 15 to 25 minutes. Leave this window open."
+echo "This takes about 15 to 25 minutes. Leave this window open: closing it ends the test."
 say "card-test, $(date -u +%Y-%m-%dT%H:%MZ)${TRY:+, WITHOUT A CARD}"
 if [ -z "$TRY" ]; then
   command -v nvidia-smi > /dev/null || { say "FAILED: this computer shows no NVIDIA card (no nvidia-smi)"; exit 1; }
@@ -113,15 +114,18 @@ step "Compare the card with the processor" "$bin/pow-gpu" check
 say "PASSED: the card computes the same hashes as the processor"
 
 if [ -z "$TRY" ]; then
-  nvidia-smi --query-gpu=power.draw,temperature.gpu,clocks.gr --format=csv,noheader,nounits -i 0 -l 1 > watts.csv 2>> "$LOG" &
+  # Every card, because the first one of OpenCL need not be number 0 here.
+  nvidia-smi --query-gpu=index,power.draw,temperature.gpu,clocks.gr --format=csv,noheader,nounits -l 1 > watts.csv 2>> "$LOG" &
   meter=$!
   PIDS+=("$meter")
   step "Measure the speed for $((SECONDS_TO_MEASURE / 60)) minutes" "$bin/pow-gpu" bench --seconds "$SECONDS_TO_MEASURE"
   kill "$meter" 2>/dev/null
   say "$(grep -E 'GH/s|hashes in' "$LOG")"
   # The median leaves out the seconds before and after the work.
-  middle() { cut -d, -f"$1" watts.csv | tr -d ' ' | grep -E '^[0-9.]+$' | sort -n | awk '{ v[NR] = $1 } END { print NR ? v[int((NR + 1) / 2)] : "unknown" }'; }
-  say "median while measuring: $(middle 1) W, $(middle 2) degrees C, $(middle 3) MHz ($(wc -l < watts.csv) readings)"
+  middle() { grep "^$1," watts.csv | cut -d, -f"$2" | tr -d ' ' | grep -E '^[0-9.]+$' | sort -n | awk '{ v[NR] = $1 } END { print NR ? v[int((NR + 1) / 2)] : "unknown" }'; }
+  cut -d, -f1 watts.csv | sort -un | while read -r card; do
+    say "card $card, median while measuring: $(middle "$card" 2) W, $(middle "$card" 3) degrees C, $(middle "$card" 4) MHz ($(grep -c "^$card," watts.csv) readings)"
+  done
 fi
 
 "$bin/continuon-devnet" run "$WORK/net" >> "$LOG" 2>&1 &
@@ -135,11 +139,15 @@ device=()
 [ -z "$TRY" ] || device=(--device 0)
 mine() { "$bin/continuon-gpu-miner" mine --to "$address" --max-hashes 16777216 ${device[@]+"${device[@]}"} "$@"; }
 step "Mine 100 blocks alone" mine --solo --count 100
+# The miner also ends without an error when it reaches its limit of hashes.
+enough() { [ "$(grep -cE "$1" "$LOG")" -ge 100 ] || { echo "only $(grep -cE "$1" "$LOG") found"; return 1; }; }
+step "Count the blocks" enough '^Block [0-9]+: active'
 say "PASSED: mined 100 blocks alone"
 
 "$bin/continuon-pool" run "$WORK/pool" >> "$LOG" 2>&1 &
 PIDS+=($!)
 step "Start a pool" listens 19333
 step "Mine 100 shares in the pool, and check its log" mine --pool 19333 --count 100
+step "Count the shares" enough '^Share accepted'
 say "PASSED: mined 100 shares in a pool, and its log is right"
 say "ALL PASSED"
