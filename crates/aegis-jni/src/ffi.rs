@@ -382,8 +382,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appView<'l>(
     with_app(&mut env, h, |a, _| a.view(now, mtp))
 }
 
-/// The network of a new account. The screens refuse mainnet too, and sync has no
-/// mainnet header rules.
+/// The network of a new account. Sync has no mainnet header rules.
 fn enroll_network(s: &str) -> Result<Network, String> {
     match network_parse(s)? {
         Network::Mainnet => Err("This build is for test networks only.".into()),

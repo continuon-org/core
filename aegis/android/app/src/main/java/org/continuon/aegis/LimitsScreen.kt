@@ -11,10 +11,7 @@ private val PAYEE_CAPS = listOf(
     Triple("payee_month_cap", "month_cap", "30-day cap"),
 )
 
-/** The longest window (§5.3). The shortest that the app offers is the default. */
-private const val WIDEST = 1000L
-
-private val WINDOWS = listOf(Triple("external", "Receive window", 20L), Triple("internal", "Change window", 10L))
+private val WINDOWS = listOf("external" to "Receive window", "internal" to "Change window")
 
 /** One line with the caps in force for the payee [e]. */
 internal fun payeeCaps(e: JSONObject): String {
@@ -64,12 +61,12 @@ internal fun MainActivity.windows(): Unit = page {
     text("Raising a window needs a chain sync from the last hour and takes effect after 24 hours. Lowering it applies at once, also to payments on hold: one whose change lies past the new limit is then refused as if the computer had changed it.", size = 13f)
     text("Each sync asks your server for every address in the window, one at a time. With 1,000 on both, that is about 2,000 requests: minutes on a slow connection, and a sync stops after 10 minutes.", size = 13f)
     val now = view.getJSONObject("window")
-    for ((chain, label, least) in WINDOWS) {
-        text("$label ($least to $WIDEST addresses)", bold = true)
+    for ((chain, label) in WINDOWS) {
+        val bounds = view.getJSONObject("window_bounds").getJSONArray(chain)
+        text("$label (${bounds.getLong(0)} to ${bounds.getLong(1)} addresses)", bold = true)
         val field = edit(label, now.getString(chain), number = true)
         button("Save $label (needs unlock)") {
-            val n = field.text.toString().trim().toLongOrNull()
-            if (n == null || n !in least..WIDEST) return@button toast("Enter a number from $least to $WIDEST.")
+            val n = field.text.toString().trim().toLongOrNull() ?: return@button toast("Enter a number.")
             setRule(JSONObject().put("kind", "window").put("chain", chain).put("value", n)) { windows() }
         }
     }
