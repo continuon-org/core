@@ -939,5 +939,12 @@ mod tests {
         assert_eq!(blocks(1_050, Some(Clock::pause)), 4, "those of a pause");
         assert_eq!(blocks(1_060, Some(Clock::set_away)), 4, "the node was away");
         assert_eq!(blocks(1_061, None), 5);
+        // A call that was under way when the pause began ends in it. Then the pause goes on.
+        miner.clock.pause(true);
+        miner.node_info(node).unwrap();
+        at.0.store(2_000, std::sync::atomic::Ordering::SeqCst);
+        miner.clock.pause(false);
+        miner.node_info(node).unwrap();
+        assert_eq!(miner.blocks, 5, "those of the rest of the pause");
     }
 }

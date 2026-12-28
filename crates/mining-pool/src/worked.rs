@@ -87,6 +87,8 @@ mod tests {
         );
         let worked = BTreeMap::from([(v4, seconds(0)), (v6, seconds(600))]);
         for _ in 0..2 {
+            // The program was killed before it could rename this one.
+            std::fs::write(place.join("worked-lately.new"), "{").unwrap();
             file.write(10_000, &worked).unwrap();
         }
         // 50 minutes later, both are within the hour, and then only one.

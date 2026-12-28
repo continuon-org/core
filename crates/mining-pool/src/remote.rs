@@ -101,12 +101,39 @@ impl Place {
     }
 }
 
+/// An address from which a share counted.
+struct Worker {
+    /// When the last one did.
+    at: Duration,
+    /// What its connections can have that only inherit its work. It is for all of them together, because
+    /// otherwise each new connection would begin with a full budget again.
+    budget: Bucket,
+}
+
+impl Worker {
+    fn new(limits: &Limits, at: Duration) -> Worker {
+        Worker {
+            at,
+            budget: Bucket::new(limits.burst, limits.per_10_s, at),
+        }
+    }
+}
+
+/// How a question for transactions, blocks or the log goes on.
+#[derive(Debug, PartialEq)]
+enum Turn {
+    Now,
+    /// The budget of the address is used up for so long.
+    Wait(Duration),
+    /// With those who have no counted share.
+    Stranger,
+}
+
 #[derive(Default)]
 struct Places {
     next: u64,
     open: BTreeMap<u64, Place>,
-    /// When a share from an address counted last.
-    worked: BTreeMap<Payer, Duration>,
+    worked: BTreeMap<Payer, Worker>,
     /// Who came lately. The budgets in it are for nodes and stay unused.
     came: Ledger,
 }
@@ -135,7 +162,7 @@ impl Places {
         let from = Payer::of(ip);
         let same = || self.open.values().filter(|place| place.from == from);
         // After a broken connection, a miner is not as anybody else who comes.
-        let worked = self.worked.get(&from).copied();
+        let worked = self.worked.get(&from).map(|worker| worker.at);
         let worked = worked.filter(|at| now.saturating_sub(*at) <= limits.earned);
         let inherited = worked.filter(|_| !same().any(|place| place.has_worked(limits, now)));
         // If its address has no place left, one of the same address goes. Many people can share one.
@@ -181,19 +208,42 @@ impl Places {
         Some(id)
     }
 
+    /// Whether a connection can have `units` now. Its own budget is not looked at.
+    fn turn(&mut self, limits: &Limits, id: u64, units: u64, now: Duration) -> Turn {
+        let lately =
+            |at: Option<Duration>| at.is_some_and(|at| now.saturating_sub(at) <= limits.earned);
+        let Some(place) = self.open.get(&id) else {
+            return Turn::Stranger;
+        };
+        if lately(place.earned) {
+            return Turn::Now;
+        }
+        let worker = self.worked.get_mut(&place.from);
+        let Some(worker) = worker.filter(|_| lately(place.inherited)) else {
+            return Turn::Stranger;
+        };
+        let wait = worker.budget.open_at(now).saturating_sub(now);
+        if wait > Duration::ZERO {
+            return Turn::Wait(wait);
+        }
+        worker.budget.charge(units, now);
+        Turn::Now
+    }
+
     /// A share of this connection counted.
     fn earn(&mut self, limits: &Limits, id: u64, now: Duration) {
         let Some(place) = self.open.get_mut(&id) else {
             return;
         };
         place.earned = Some(now);
-        self.worked.insert(place.from, now);
+        let worker = self.worked.entry(place.from);
+        worker.or_insert_with(|| Worker::new(limits, now)).at = now;
         if self.worked.len() > MOST_WORKED {
             self.worked
-                .retain(|_, at| now.saturating_sub(*at) <= limits.earned);
+                .retain(|_, worker| now.saturating_sub(worker.at) <= limits.earned);
         }
         if self.worked.len() > MOST_WORKED {
-            let oldest = self.worked.iter().min_by_key(|(_, at)| **at);
+            let oldest = self.worked.iter().min_by_key(|(_, worker)| worker.at);
             if let Some(oldest) = oldest.map(|(from, _)| *from) {
                 self.worked.remove(&oldest);
             }
@@ -443,7 +493,12 @@ impl Remote {
         let worked = worked.into_iter();
         let places = Places {
             worked: worked
-                .map(|(from, ago)| (from, limits.earned.saturating_sub(ago)))
+                .map(|(from, ago)| {
+                    (
+                        from,
+                        Worker::new(&limits, limits.earned.saturating_sub(ago)),
+                    )
+                })
                 .collect(),
             ..Places::default()
         };
@@ -491,21 +546,27 @@ impl Remote {
 
     fn write_worked(&self) {
         let file = Worked::of(self.pool.directory());
-        let mut last = BTreeMap::new();
+        // The file can have some of an earlier run whose hour is over.
+        let mut last = None;
         loop {
             std::thread::sleep(self.limits.written);
-            let worked = lock(&self.places).worked.clone();
-            if worked == last {
+            let now = self.now();
+            let ago = |at: &Duration| now.saturating_sub(*at);
+            let worked = lock(&self.places);
+            let worked = worked
+                .worked
+                .iter()
+                .map(|(from, worker)| (*from, worker.at));
+            let worked: BTreeMap<_, _> = worked
+                .filter(|(_, at)| ago(at) <= self.limits.earned)
+                .collect();
+            if last.as_ref() == Some(&worked) {
                 continue;
             }
-            let now = self.now();
-            let ago = worked
-                .iter()
-                .map(|(from, at)| (*from, now.saturating_sub(*at)));
-            let lately = ago.filter(|(_, ago)| *ago <= self.limits.earned);
+            let times = worked.iter().map(|(from, at)| (*from, ago(at)));
             // On a full disk, the miners are newcomers after the next start. The pool works on.
-            if file.write(clock(), &lately.collect()).is_ok() {
-                last = worked;
+            if file.write(clock(), &times.collect()).is_ok() {
+                last = Some(worked);
             }
         }
     }
@@ -731,18 +792,20 @@ impl Seat {
         Ok(())
     }
 
-    /// Whether a share of this connection counted lately, or of an earlier one from its address.
-    fn works(&self) -> bool {
-        let (limits, now) = (&self.remote.limits, self.remote.now());
-        let place = lock(&self.remote.places);
-        let place = place.open.get(&self.id);
-        place.is_some_and(|place| place.has_worked(limits, now))
-    }
-
-    /// Strangers cannot use up the pool's line, not even with many connections.
+    /// Strangers cannot use up the pool's line, not even with many connections. Nor can those who worked
+    /// once and connect again and again.
     fn wait_for_turn(&self, bytes: usize) {
-        if bytes == 0 || self.works() {
+        if bytes == 0 {
             return;
+        }
+        loop {
+            let (limits, now) = (&self.remote.limits, self.remote.now());
+            let turn = lock(&self.remote.places).turn(limits, self.id, units(bytes), now);
+            match turn {
+                Turn::Now => return,
+                Turn::Stranger => break,
+                Turn::Wait(wait) => std::thread::sleep(wait.min(LOOK)),
+            }
         }
         let from = Payer::of(self.ip);
         let turn = units(bytes).max(LEAST_TURN);
@@ -863,6 +926,44 @@ mod tests {
         assert_eq!(come(&mut places, &stream, "192.0.2.2", 5_200), None);
         // After an hour without a share, one can go again.
         assert!(come(&mut places, &stream, "192.0.2.3", 8_601).is_some());
+    }
+
+    /// Who comes again and again after one counted share goes on with what is left. Another share does not
+    /// fill it either: it opens the budget of the connection that sent it.
+    #[test]
+    fn an_address_has_one_budget() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let stream = Arc::new(stream);
+        let mut places = Places::default();
+        let turn = |places: &mut Places, id, now| places.turn(&LIMITS, id, 1_024, at(now));
+        let one = come(&mut places, &stream, "203.0.113.1", 0).unwrap();
+        assert_eq!(turn(&mut places, one, 0), Turn::Stranger);
+        for _ in 0..2 {
+            places.earn(&LIMITS, one, at(1));
+            assert_eq!(turn(&mut places, one, 1), Turn::Now);
+        }
+        places.open.clear();
+        // 10 MiB at once, and then 512 KiB a second.
+        for _ in 0..10 {
+            let next = come(&mut places, &stream, "203.0.113.1", 1).unwrap();
+            assert_eq!(turn(&mut places, next, 1), Turn::Now);
+            places.open.clear();
+        }
+        let next = come(&mut places, &stream, "203.0.113.1", 1).unwrap();
+        assert!(matches!(turn(&mut places, next, 1), Turn::Wait(_)));
+        assert_eq!(turn(&mut places, next, 2), Turn::Now);
+        assert!(matches!(turn(&mut places, next, 2), Turn::Wait(_)));
+        // One of the address at a time.
+        let second = come(&mut places, &stream, "203.0.113.1", 2).unwrap();
+        assert_eq!(turn(&mut places, second, 2), Turn::Stranger);
+        places.earn(&LIMITS, next, at(2));
+        assert_eq!(turn(&mut places, next, 2), Turn::Now);
+        places.open.clear();
+        let next = come(&mut places, &stream, "203.0.113.1", 2).unwrap();
+        assert!(matches!(turn(&mut places, next, 2), Turn::Wait(_)));
+        // Nobody is known for more than an hour.
+        assert_eq!(turn(&mut places, next, 3_603), Turn::Stranger);
     }
 
     /// Someone with one site and a little work cannot keep all others out.

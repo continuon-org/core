@@ -269,13 +269,17 @@ fn concurrent_connections() {
         assert!(start.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(10));
     }
+    ends_are_waited_for(address);
 }
 
 /// These have their answers, but the server does not know yet that they have read them. A program that
 /// makes one call after the other can meet such ends of its own calls on a busy computer.
 #[test]
 fn a_call_waits_for_the_ends_of_others() {
-    let address = start();
+    ends_are_waited_for(start());
+}
+
+fn ends_are_waited_for(address: SocketAddr) {
     let body = call("echo", json!({ "text": "ab" })).to_string();
     let request = post(body.as_bytes());
     let ends: Vec<_> = (0..MAX_CONNECTIONS)

@@ -46,6 +46,8 @@ struct Network {
     remote: Arc<Remote>,
     open: SocketAddr,
     stop: Arc<AtomicBool>,
+    /// No new jobs by themselves while this is set.
+    quiet: Arc<AtomicBool>,
     place: Place,
 }
 
@@ -83,10 +85,13 @@ fn network_after(name: &str, limits: Limits, prepare: fn(SocketAddr)) -> Network
     let (listener, open) = listen();
     remote.serve(listener).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
-    let (maker, end) = (pool.clone(), stop.clone());
+    let quiet = Arc::new(AtomicBool::new(false));
+    let (maker, end, rest) = (pool.clone(), stop.clone(), quiet.clone());
     std::thread::spawn(move || {
         while !end.load(Ordering::SeqCst) {
-            let _ = maker.refresh();
+            if !rest.load(Ordering::SeqCst) {
+                let _ = maker.refresh();
+            }
             std::thread::sleep(SECOND);
         }
     });
@@ -96,6 +101,7 @@ fn network_after(name: &str, limits: Limits, prepare: fn(SocketAddr)) -> Network
         remote,
         open,
         stop,
+        quiet,
         place,
     }
 }
@@ -1034,35 +1040,28 @@ fn a_share_can_be_in_the_log_before() {
     let net = network("twice", Limits::DEFAULT);
     let (one, other) = (net.proxy("one", net.open), net.proxy("other", net.open));
     let payee = [1; 32];
-    // The questions come without a pause, because the pool forgets a job after 16 newer ones. On a busy
-    // computer that can still be too late, and then it starts over.
-    let twice = || -> Result<(), CallError> {
-        let before = net.shares();
-        let job = work(one, payee)?;
-        work(other, payee)?;
-        let nonce = no_block(one, payee, &job);
-        for sent in [&[one][..], &[other, one]] {
-            for at in sent {
-                assert_eq!(
-                    send_share(*at, &job, payee, nonce)?.shares as u64,
-                    before + 1
-                );
+    work(one, payee).unwrap();
+    // The pool forgets a job after 16 newer ones, which a busy computer would not wait for.
+    net.quiet.store(true, Ordering::SeqCst);
+    let job = work(one, payee).unwrap();
+    until(|| work(other, payee).is_ok_and(|now| now.job >= job.job));
+    let nonce = no_block(one, payee, &job);
+    for sent in [&[one][..], &[other, one]] {
+        for at in sent {
+            assert_eq!(send_share(*at, &job, payee, nonce).unwrap().shares, 1);
+        }
+        // Each answer needs a job that is newer than the question. These make at most ten.
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            let asked = [one, other].map(|at| scope.spawn(move || info(at).unwrap()));
+            while !asked.iter().all(|asked| asked.is_finished()) {
+                net.pool.refresh().unwrap();
+                std::thread::sleep(2 * SECOND);
             }
-            let start = Instant::now();
-            info(one).unwrap();
-            info(other).unwrap();
-            assert!(start.elapsed() < 20 * SECOND);
-        }
-        assert_eq!(net.shares(), before + 1);
-        Ok(())
-    };
-    until(|| match twice() {
-        Err(e) if e.to_string().contains("out of date") => false,
-        done => {
-            done.unwrap();
-            true
-        }
-    });
+        });
+        assert!(start.elapsed() < 20 * SECOND);
+    }
+    assert_eq!(net.shares(), 1);
 }
 
 /// A pool that signs jobs which its own log contradicts. Nobody else can do that, so it is said as it is.
@@ -1855,6 +1854,48 @@ fn miners_are_no_strangers_after_a_new_start() {
     let earlier = at.parse::<u64>().unwrap() - 20;
     std::fs::write(&file, text.replace(at, &earlier.to_string())).unwrap();
     answered(limits, 12 * SECOND, 1);
+    // Its hour is over, and nothing is kept.
+    assert_eq!(std::fs::read(&file).unwrap(), b"{}");
+}
+
+/// One counted share opens the pool's line for one connection's budget, not for each new connection.
+#[test]
+fn a_new_connection_has_no_new_budget() {
+    let limits = Limits {
+        written: SECOND / 10,
+        ..Limits::DEFAULT
+    };
+    let net = network("budget", limits);
+    let file = net.place.0.join("pool").join("worked-lately.json");
+    step(&mut net.miner(net.proxy("miner", net.open), [1; 32]));
+    until(|| std::fs::read(&file).is_ok_and(|text| text.len() > 2));
+
+    let limits = Limits {
+        burst: 5,
+        per_10_s: 1,
+        strangers_burst: 1,
+        strangers_per_10_s: 1,
+        ..limits
+    };
+    let key = PoolKey::open(&net.place.0.join("pool")).unwrap();
+    let again = Remote::new(net.pool.clone(), key, limits).unwrap();
+    let (listener, open) = listen();
+    again.serve(listener).unwrap();
+    let mut answers = 0;
+    for _ in 0..12 {
+        let line = net.plain_to(open);
+        ask(&line, &Ask::Log { from: 0 });
+        let end = Instant::now() + SECOND;
+        answers += usize::from(loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match receive(&line, MOST_ANSWERED, left.max(SECOND / 10)) {
+                Ok(Answer::Job(_)) => {}
+                answer => break matches!(answer, Ok(Answer::Log { .. })),
+            }
+        });
+    }
+    // Each answer has at least 1 KiB, and the pool can have a stranger's answer for the first one.
+    assert!((1..=7).contains(&answers), "{answers} answers");
 }
 
 /// The pool would end the connection of a program with more payees.
