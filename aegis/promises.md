@@ -10,7 +10,7 @@ How to use this page:
 
 - **A rule that stands only in the specification stays in force.** The promises add to it and do not replace it.
 - **Changing a promise** or one of its limits needs the owner's explicit approval, recorded in the pull request. Updating the status table does not: a pull request that closes a finding edits its row.
-- **When it disagrees with the [specification](phone-verifier.md)**, the promise wins, and the specification is corrected in the pull request that changes the code. Promises 3, 4, 5 and 8 go further than the specification, as noted there. Promises 7, 10 and 11 also cover things it does not mention: an older copy of the files, logs and screenshots, and how an APK is checked.
+- **When it disagrees with the [specification](phone-verifier.md)**, the promise wins, and the specification is corrected in the pull request that changes the code. Promises 3, 5 and 8 go further than the specification, as noted there. Promises 7, 10 and 11 also cover things it does not mention: an older copy of the files, logs and screenshots, and how an APK is checked.
 - **A pull request that changes how Aegis behaves** says which promises it touches and adds a test that fails if one of them is broken.
 
 ## The promises
@@ -41,9 +41,8 @@ How to use this page:
 
 ### 4. Change comes home
 
-**Change goes only to your own unused change addresses, close enough for any wallet to find again. The fields a signer does not show you, such as time locks, follow the rules.** A change address that was unused when you confirmed stays allowed until the payment is released. (§5.2, §5.3)
+**Change goes only to your own unused change addresses, close enough for any wallet to find again. The fields a signer does not show you, such as time locks, follow the rules.** A change address that was unused when you confirmed stays allowed until the payment is in a block. (§5.2, §5.3)
 
-- Goes further than the specification: §5.3 refuses a waiting payment if its change address is paid before the release.
 - Limit: if you raise the change window, other wallets may need the same setting to find your change.
 - Limit: a server that hides a payment can make a used address look unused. The coins stay yours.
 
@@ -112,7 +111,7 @@ Status at `eb43d29`, 25 December 2026. F-numbers are findings from the review in
 | 1. Payees | No known break | Rules proved; Rust tests of payments and enrollment; one address reader for the app, the QR reader and the command line; promise machine | The screens that show the address to compare |
 | 2. Waiting | No known break | Rules proved, on dates that the app moves later while the phone's running time is behind (§3.1); 6,000 random steps on approvals; tests with a moved clock, restarts and failed saves; promise machine | A test on a real phone, with a restart and a night of sleep |
 | 3. Limits | No known break | Rules proved, among them that a payee's limits follow its addresses and that a payment on chain counts after a cancellation too; promise machine | Reorganisations of the chain in random histories |
-| 4. Change | A waiting payment is refused at release if its change address got a confirmed payment meanwhile (#696); someone who pays a few coins to a change address up to 20 ahead moves the limit with it, so Electrum no longer finds change that Aegis accepts after that (#785) | Rules proved, but without the sentence on waiting payments; Rust compared with recorded Bitcoin Core output; promise machine, with the same gaps | The same histories with a Taproot account |
+| 4. Change | No known break | Rules proved, among them that a waiting payment keeps its change address; Rust compared with recorded Bitcoin Core output; promise machine | The same histories with a Taproot account |
 | 5. Signing | No known break | Rust tests, published signature cases, a lying signer; promise machine | A Lean model of the signed check |
 | 6. Screen | Smaller faults in dates and very large numbers (F-11) | Tests of the summary text, reports and payee names; promise machine | Reading each screen back and comparing it with the decision |
 | 7. Failures | No known break | Lean model of approvals; restart test on Android; promise machine | The same on a real phone, with its own storage and Keystore |

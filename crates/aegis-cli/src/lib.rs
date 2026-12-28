@@ -286,7 +286,7 @@ fn effective_context_for_psbt_with_spends(
     if let Some(rbf) = allow_rbf_override {
         st.rules.allow_rbf = rbf;
     }
-    let ext = stateful_external(loaded, &st)?;
+    let ext = stateful_external(loaded, &st, &psbt.txid)?;
     let approval = st.approval(&psbt.txid);
     // `context` takes the instruction recorded at Confirm. A typed one that
     // differs is checked instead, as in the app.
@@ -324,7 +324,12 @@ fn effective_context_for_psbt(
 /// then the state's payees are checked against those keys (§4.2), since they
 /// replace the context's checked payees, and any BIP 21 intended payment is
 /// resolved against the state's settled payee book (§5.2).
-fn stateful_external(loaded: &LoadedContext, st: &state::State) -> Result<External, CliError> {
+/// `txid` is the payment that the rules will read.
+fn stateful_external(
+    loaded: &LoadedContext,
+    st: &state::State,
+    txid: &[u8; 32],
+) -> Result<External, CliError> {
     let settled = st.settled(aegis_check::time::Clocks::new(
         loaded.ctx.now,
         loaded.ctx.chain.mtp,
@@ -337,6 +342,8 @@ fn stateful_external(loaded: &LoadedContext, st: &state::State) -> Result<Extern
     }
     check_payees_against_account(st, &account)?;
     check_payees_against_account(&settled, &account)?;
+    account.window = settled.window;
+    account.drop_late_paid(&loaded.ctx.chain.used, st.own_scripts(txid));
     let intended = match &loaded.bip21_intended {
         Some(bip) => Some(bip.resolve_in_state(&settled.payees)),
         None => loaded.ctx.intended.clone(),
@@ -588,7 +595,7 @@ fn run_check(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput, C
                             txid: Some(psbt.txid),
                             raw_bytes: &psbt_bytes,
                             findings: &summary.findings,
-                            tampering: has_presign_tampering(&eff_ctx, &psbt, &summary.findings),
+                            tampering: has_presign_tampering(&summary.findings),
                             malformed_reason: None,
                         },
                     ));
@@ -601,7 +608,7 @@ fn run_check(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput, C
                 render_summary_human(&summary)
             };
             if !as_json {
-                text.push_str(&refusal_note(&eff_ctx, &psbt, &summary.findings));
+                text.push_str(&refusal_note(&summary.findings));
             }
             Ok(RunOutput {
                 exit_code,
@@ -807,7 +814,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
     let mut st = store.load_or_seed(&loaded.ctx)?;
     chain_res.observe(&mut st, &mut store, loaded.ctx.now)?;
 
-    let ext = stateful_external(&loaded, &st)?;
+    let ext = stateful_external(&loaded, &st, &psbt.txid)?;
     if let Some(refusal) = refuse_on_chain(&st, &chain_res, &psbt.txid, ext.intended.as_ref()) {
         return Ok(refusal);
     }
@@ -844,7 +851,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                         txid: Some(psbt.txid),
                         raw_bytes: &psbt_bytes,
                         findings: &preview_fs,
-                        tampering: has_presign_tampering(&preview_ctx, &psbt, &preview_fs),
+                        tampering: has_presign_tampering(&preview_fs),
                         malformed_reason: None,
                     },
                 ));
@@ -857,7 +864,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
             decision_name(d),
             reasons.join(", ")
         );
-        msg.push_str(&refusal_note(&preview_ctx, &psbt, &preview_fs));
+        msg.push_str(&refusal_note(&preview_fs));
         msg.push_str(&ev_warn);
         return Ok(RunOutput {
             exit_code: decision_exit_code(d),
@@ -935,7 +942,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                             txid: Some(psbt.txid),
                             raw_bytes: &psbt_bytes,
                             findings: &fs,
-                            tampering: has_presign_tampering(&preview_ctx, &psbt, &fs),
+                            tampering: has_presign_tampering(&fs),
                             malformed_reason: None,
                         },
                     ));
@@ -948,7 +955,7 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                 decision_name(d),
                 reasons.join(", ")
             );
-            msg.push_str(&refusal_note(&preview_ctx, &psbt, &fs));
+            msg.push_str(&refusal_note(&fs));
             msg.push_str(&ev_warn);
             Ok(RunOutput {
                 exit_code: decision_exit_code(d),
@@ -1082,7 +1089,7 @@ fn run_release(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
     let mut st = store.load_existing()?;
     chain_res.observe(&mut st, &mut store, loaded.ctx.now)?;
 
-    let ext = stateful_external(&loaded, &st)?;
+    let ext = stateful_external(&loaded, &st, &psbt.txid)?;
     if let Some(refusal) = refuse_on_chain(&st, &chain_res, &psbt.txid, ext.intended.as_ref()) {
         return Ok(refusal);
     }
@@ -1130,7 +1137,7 @@ fn run_release(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
             decision_name(d),
             reasons.join(", ")
         );
-        msg.push_str(&refusal_note(&preview_ctx, &psbt, &fs));
+        msg.push_str(&refusal_note(&fs));
         return Ok(RunOutput {
             exit_code: decision_exit_code(d),
             stdout: Vec::new(),
@@ -1193,7 +1200,7 @@ fn run_release(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
                 decision_name(d),
                 reasons.join(", ")
             );
-            msg.push_str(&refusal_note(&preview_ctx, &psbt, &fs));
+            msg.push_str(&refusal_note(&fs));
             Ok(RunOutput {
                 exit_code: decision_exit_code(d),
                 stdout: Vec::new(),

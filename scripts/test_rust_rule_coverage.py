@@ -29,7 +29,7 @@ FILES = {**SPECS, "DomainMerkleSpec": "lean/domain-merkle/DomainMerkle/DomainMer
 NO_PROOF = "—"
 # What each file of the node calls in `chain_rules`. Together with a method that only a miner needs, these are METHODS.
 CALLS = {"rules.rs": {"link", "chain_work", "outworks", "unmined_header_valid"}, "spending.rs": {"connect"},
-         "header_rules.rs": {"outworks"}}
+         "header_rules.rs": {"outworks"}, "signatures.rs": set()}
 # The other methods of the trait. They are only for blocks of which the node has dropped the signatures.
 OLD_BLOCKS = ("signatures", "link_unsigned", "connect_unsigned")
 
@@ -160,7 +160,7 @@ def problems(files: dict[str, str]) -> list[str]:
     code = {file: files[NODE + file].split("\n#[cfg(test)]\nmod tests {", 1)[0] for file in named}
     for file, text in code.items():
         text = re.sub(r"//.*", "", text)
-        if "\nuse core_types::chain_rules;\n" not in text or (
+        if ("\nuse core_types::chain_rules;\n" in text) != bool(CALLS[file]) or (
                 calls := set(re.findall(r"\bchain_rules::(\w+)\(", text))) != CALLS[file]:
             out.append(f"{NODE}{file} should call these functions of chain_rules: {sorted(CALLS[file])}")
     trait = files[NODE + "chain.rs"].split("\npub trait ChainRules {\n", 1)[1].split("\n}\n", 1)[0]
@@ -249,7 +249,9 @@ class RustRuleCoverageTests(unittest.TestCase):
         self.assertIn("has connect_unsigned, which the page does not name",
                       self.edited(DOC, row, row.replace(" `connect_unsigned`,", "")))
         self.assertIn("fn_new", self.edited(NODE + "rules.rs", "\nfn chain<", "\nfn fn_new() {}\nfn chain<"))
-        self.assertIn("the page should say that 6 of the", self.edited(DOC, "** 6 of the", "** 7 of the"))
+        [proved] = re.findall(r"\*\* (\d+) of the", self.files[DOC])
+        self.assertIn(f"the page should say that {proved} of the",
+                      self.edited(DOC, f"** {proved} of the", f"** {int(proved) + 1} of the"))
         # A claim that the script cannot read is an error, not a missing row.
         with self.assertRaises(ValueError):
             self.edited(AXIOMS, "def claims : List Claim := [\n", "def claims : List Claim := [\n  extra,\n")
@@ -257,7 +259,8 @@ class RustRuleCoverageTests(unittest.TestCase):
     def test_the_node_calls_the_four_methods(self):
         for file, old, new in (("rules.rs", "chain_rules::link(&sha3, block)", "core_types::block::link(&sha3, block)"),
                                ("spending.rs", "chain_rules::connect(", "chain_rules::connect_all("),
-                               ("header_rules.rs", "chain_rules::outworks(a, b)", "a > b")):
+                               ("header_rules.rs", "chain_rules::outworks(a, b)", "a > b"),
+                               ("signatures.rs", "use core_types::Hash32;", "use core_types::chain_rules;\nuse core_types::Hash32;")):
             with self.subTest(file=file):
                 self.assertIn("should call these functions", self.edited(NODE + file, old, new))
         self.assertIn("the methods of ChainRules", self.edited(NODE + "chain.rs", "    fn outworks(&self, a: &ChainWork, b: &ChainWork) -> bool;\n",

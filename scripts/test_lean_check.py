@@ -8,6 +8,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -270,6 +272,27 @@ class CoverageTests(unittest.TestCase):
                 self.assertEqual(m.main([d]), 1)
             finally:
                 os.environ["PATH"] = path
+
+    def test_every_checker_must_have_run(self):
+        # Lean 4.38 stops including lean4lean and nanoda, and `lake check --paranoid` passes without them.
+        names = ["Lean paranoid", "lean4lean", "nanoda", "con-leche", "con-ron", "Lean default"]
+        def run(checkers, code=0):
+            text = "\n".join(f"Running {c} kernel on solution\n{c} kernel accepts the solution" for c in checkers)
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                result = m.run_paranoid([sys.executable, "-c", f"print({text!r}); raise SystemExit({code})"])
+            return result, err.getvalue()
+        self.assertEqual(run(names), (0, ""))
+        self.assertEqual(run(names, 1)[0], 1)
+        for name in names:
+            code, err = run([n for n in names if n != name])
+            self.assertEqual(code, 1)
+            self.assertIn(f"did not run: {name}.", err)
+        # The Lean job has the same list.
+        script = (Path(__file__).resolve().parents[1] / "verification/rules-aeneas/check.sh").read_text()
+        listed = re.search(r"^for checker in (.*); do$", script, re.M)[1]
+        self.assertEqual(sorted(shlex.split(listed)), sorted(m.PARANOID))
+        self.assertEqual(sorted(names), sorted(m.PARANOID))
 
     @needs_lake
     def test_commented_root_does_not_hide_a_module(self):

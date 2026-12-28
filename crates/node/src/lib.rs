@@ -29,6 +29,7 @@ pub mod pool;
 pub mod redb_index;
 pub mod rules;
 pub mod saved;
+mod signatures;
 pub mod spending;
 pub mod template;
 pub mod thin;

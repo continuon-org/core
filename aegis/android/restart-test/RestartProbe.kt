@@ -47,7 +47,7 @@ class RestartProbe : Activity() {
         val saved = vault.load()
         val doc = JSONObject(String(checkNotNull(saved.ledger)))
         val timer = doc.getJSONObject("timer")
-        timer.put("count", timer.getLong("count") + 88_000)
+        timer.put("count", timer.getLong("count") + 87_000)
         check(vault.Writer(null).write(checkNotNull(saved.config), false, doc.toString().toByteArray()))
     }
 

@@ -69,6 +69,10 @@ case "$*" in
       done
       grep -q " /proc proc ro" /proc/self/mounts || echo "WROTE /proc, which is not read-only" >&2
     fi ;;
+  "comparator "*)
+    for checker in "Lean paranoid" lean4lean nanoda con-leche con-ron "Lean default"; do
+      echo "$checker kernel accepts the solution"
+    done ;;
 esac
 """
 # `lean --print-prefix` names the folder of the stand-ins.
@@ -207,6 +211,14 @@ class Check(unittest.TestCase):
                                              encoding="utf-8")
             with self.subTest(step=step):
                 self.assertEqual(self.check().returncode, 1)
+
+    def test_every_checker_must_have_run(self) -> None:
+        for checker in ('"Lean paranoid"', "lean4lean", "nanoda", "con-leche", "con-ron", '"Lean default"'):
+            (self.tools / "lake").write_text(re.sub(f"(in|[\\w\"-]) {checker}(?=[ ;])", r"\1", LAKE), encoding="utf-8")
+            with self.subTest(checker=checker):
+                result = self.check()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"the checker {checker.strip(chr(34))} did not run", result.stdout)
 
     @unittest.skipUnless(REAL_BWRAP, "needs bubblewrap")
     def test_the_build_of_the_proofs_can_change_nothing_else(self) -> None:
@@ -568,6 +580,26 @@ class Audit(unittest.TestCase):
         found = re.findall(r"^error: (Lean misreads .*|.* is not in .*\.lean)$", output, re.M)
         self.assertEqual(sorted(found), sorted(MISREAD.splitlines()))
 
+    def test_every_kind_of_difference_is_found(self) -> None:
+        # Each pair differs in one thing. A wrong field or variant is reported under its type, S or E.
+        pairs = {
+            "literal : Nat :=": ("1", "2"),
+            "argument (x y : Nat) : Nat :=": ("x", "y"),
+            "order (x y : Nat) : Nat :=": ("Nat.sub x y", "Nat.sub y x"),
+            "library (x : Nat) : Nat :=": ("Nat.succ x", "Nat.pred x"),
+            "level : Nat :=": ("(ULift.up.{0} 1).down", "(ULift.up.{1} 1).down"),
+            "binder : Nat → Nat → Nat := fun": ("(_ : Nat) => id", "(_ : id Nat) => id"),
+            "value : Nat :=": ("let x := 1; x", "let x := 2; x"),
+            "type :": ("Nat := (1 : Nat)", "id Nat := (1 : Nat)"),
+            "_field (s : S) : Nat :=": ("s.a", "s.b"),
+            "_variant : E :=": ("E.a", "E.b"),
+        }
+        types = "structure S where\n  a : Nat\n  b : Nat\ninductive E where\n| a\n| b\ninductive variants where\n| a\n"
+        ours, theirs = ("module\n@[expose] public section\nnamespace core_types\n" + types + "| b\n" * side +
+                        "".join(f"def {head} {body[side]}\n" for head, body in pairs.items()) for side in (0, 1))
+        found = re.findall(r"^error: Lean misreads core_types\.(\w+)", self.audit({"Generated": ours}, renamed=theirs), re.M)
+        self.assertEqual({head.split()[0] for head in pairs if head[0] != "_"} | {"S", "E", "variants"}, set(found))
+
     def test_the_rust_may_use_only_models_in_the_list(self) -> None:
         found = self.audit({"Generated": "import Aeneas\nopen Aeneas Aeneas.Std\n"
                             "def core_types._x (n : U64) (v : alloc.vec.Vec U64) := (v.len, U64.checked_mul n n)\n"})
@@ -660,14 +692,15 @@ class RuleFunctions(unittest.TestCase):
         # A proved function that the list still calls unproved, and one that it leaves out.
         listed = tmp / "verification/rule-functions.txt"
         text = rule_functions.LIST.read_text(encoding="utf-8")
-        [proved] = [line for line in text.splitlines() if line.startswith("proved") and "div_rem" in line]
+        proved = next(line for line in text.splitlines() if line.startswith("proved"))
+        _, method, name = proved.split()
         [gone] = [line for line in text.splitlines() if line.endswith("::outworks")]
         listed.write_text(text.replace(proved, proved.replace("proved  ", "unproved", 1)).replace(gone + "\n", ""),
                           encoding="utf-8")
-        self.assertEqual(rule_functions.problems(tmp), [
+        self.assertEqual(rule_functions.problems(tmp), sorted([
             "core_types::chain_rules::outworks is a rule function that is not in rule-functions.txt",
             "core_types::chain_rules::planted is a rule function that is not in rule-functions.txt",
-            "core_types::u256::{U256}::div_rem is proved and reached by chain_work, not as rule-functions.txt says"])
+            f"{name} is proved and reached by {method}, not as rule-functions.txt says"]))
         # Methods that the compiler normally writes. Without the refusal, they would be missing from the list.
         rules.write_text(source, encoding="utf-8")
         codec = tmp / CRATE / "src/codec.rs"

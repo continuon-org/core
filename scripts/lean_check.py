@@ -508,6 +508,26 @@ def replay(pkg: Path, root: Path, libs: list[Path], exes: list[Path],
     return 0
 
 
+# Every program that `--paranoid` must run. Lean 4.38 stops including lean4lean and nanoda, and then
+# passes without them (leanprover/lean4#16903). verification/rules-aeneas/check.sh has the same list.
+PARANOID = ("Lean default", "Lean paranoid", "lean4lean", "nanoda", "con-leche", "con-ron")
+
+
+def run_paranoid(cmd: list[str], **kwargs) -> int:
+    """Run `lake check --paranoid`. Fail also if one of PARANOID did not say that it accepts the export."""
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, errors="replace", **kwargs) as run:
+        said = set()
+        for line in run.stdout:
+            print(line, end="", flush=True)
+            said.add(line.rstrip("\n"))
+    missing = [name for name in PARANOID if f"{name} kernel accepts the solution" not in said]
+    if run.returncode == 0 and missing:
+        print(f"::error::These checkers did not run: {', '.join(missing)}. See docs/library-updates.md.",
+              file=sys.stderr)
+        return 1
+    return run.returncode
+
+
 def replay_group(pkg: Path, root: Path, names: list[str], thms_only: bool,
                  paranoid: bool) -> int:
     flag = ["--theorems-only"] if thms_only else []
@@ -524,8 +544,9 @@ def replay_group(pkg: Path, root: Path, names: list[str], thms_only: bool,
             print("lean_export.lean wrote nothing for the library modules", file=sys.stderr)
             return 1
         cmd = ["lake", "check", f"--from-export={export.name}"]
-        return subprocess.run(cmd + (["--paranoid"] if paranoid else []), cwd=pkg,
-                              env=clean_env()).returncode
+        if paranoid:
+            return run_paranoid(cmd + ["--paranoid"], cwd=pkg, env=clean_env())
+        return subprocess.run(cmd, cwd=pkg, env=clean_env()).returncode
 
 
 def main(argv=None) -> int:

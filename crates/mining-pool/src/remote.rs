@@ -208,6 +208,13 @@ impl Places {
         Some(id)
     }
 
+    /// From where a share counted lately, and when.
+    fn lately(&self, limits: &Limits, now: Duration) -> BTreeMap<Payer, Duration> {
+        let worked = self.worked.iter().map(|(from, worker)| (*from, worker.at));
+        let lately = worked.filter(|(_, at)| now.saturating_sub(*at) <= limits.earned);
+        lately.collect()
+    }
+
     /// Whether a connection can have `units` now. Its own budget is not looked at.
     fn turn(&mut self, limits: &Limits, id: u64, units: u64, now: Duration) -> Turn {
         let lately =
@@ -551,19 +558,13 @@ impl Remote {
         loop {
             std::thread::sleep(self.limits.written);
             let now = self.now();
-            let ago = |at: &Duration| now.saturating_sub(*at);
-            let worked = lock(&self.places);
-            let worked = worked
-                .worked
-                .iter()
-                .map(|(from, worker)| (*from, worker.at));
-            let worked: BTreeMap<_, _> = worked
-                .filter(|(_, at)| ago(at) <= self.limits.earned)
-                .collect();
+            // Not under the lock below: a slow disk must not stop the pool.
+            let worked = lock(&self.places).lately(&self.limits, now);
             if last.as_ref() == Some(&worked) {
                 continue;
             }
-            let times = worked.iter().map(|(from, at)| (*from, ago(at)));
+            let times = worked.iter();
+            let times = times.map(|(from, at)| (*from, now.saturating_sub(*at)));
             // On a full disk, the miners are newcomers after the next start. The pool works on.
             if file.write(clock(), &times.collect()).is_ok() {
                 last = Some(worked);
@@ -964,6 +965,18 @@ mod tests {
         assert!(matches!(turn(&mut places, next, 2), Turn::Wait(_)));
         // Nobody is known for more than an hour.
         assert_eq!(turn(&mut places, next, 3_603), Turn::Stranger);
+        assert!(places.lately(&LIMITS, at(3_603)).is_empty());
+        // The hour begins with the last share, for the connection and for its address.
+        for second in [4_000, 6_000] {
+            places.earn(&LIMITS, next, at(second));
+        }
+        assert_eq!(turn(&mut places, next, 9_600), Turn::Now);
+        assert_eq!(turn(&mut places, next, 9_601), Turn::Stranger);
+        assert_eq!(places.lately(&LIMITS, at(9_600)).len(), 1);
+        assert!(places.lately(&LIMITS, at(9_601)).is_empty());
+        places.open.clear();
+        let next = come(&mut places, &stream, "203.0.113.1", 9_600).unwrap();
+        assert_eq!(turn(&mut places, next, 9_600), Turn::Now);
     }
 
     /// Someone with one site and a little work cannot keep all others out.

@@ -38,6 +38,14 @@ def claims : List Claim := [
     `core_types.u256.U256.div_rem,
     "core_types::u256::{core_types::u256::U256}::div_rem",
     `RulesAeneas.div_rem_refuted⟩,
+  ⟨`RulesAeneas.mul_wide_matches, `RulesAeneas.MulWideMatchesStmt,
+    `core_types.u256.U256.mul_wide,
+    "core_types::u256::{core_types::u256::U256}::mul_wide",
+    `RulesAeneas.mul_wide_refuted⟩,
+  ⟨`RulesAeneas.next_target_matches, `RulesAeneas.NextTargetMatchesStmt,
+    `core_types.asert.asert_next_target,
+    "core_types::asert::asert_next_target",
+    `RulesAeneas.next_target_refuted⟩,
   ⟨`RulesAeneas.compress_matches, `RulesAeneas.CompressMatchesStmt,
     `core_types.asert.compress,
     "core_types::asert::compress",
@@ -46,6 +54,30 @@ def claims : List Claim := [
     `core_types.asert.expand,
     "core_types::asert::expand",
     `RulesAeneas.expand_refuted⟩,
+  ⟨`RulesAeneas.timestamp_valid_matches, `RulesAeneas.TimestampValidMatchesStmt,
+    `core_types.timestamps.timestamp_valid,
+    "core_types::timestamps::timestamp_valid",
+    `RulesAeneas.timestamp_valid_refuted⟩,
+  ⟨`RulesAeneas.template_timestamp_matches, `RulesAeneas.TemplateTimestampMatchesStmt,
+    `core_types.timestamps.template_timestamp,
+    "core_types::timestamps::template_timestamp",
+    `RulesAeneas.template_timestamp_refuted⟩,
+  ⟨`RulesAeneas.block_work_matches, `RulesAeneas.BlockWorkMatchesStmt,
+    `core_types.chainwork.block_work,
+    "core_types::chainwork::block_work",
+    `RulesAeneas.block_work_refuted⟩,
+  ⟨`RulesAeneas.add_work_matches, `RulesAeneas.AddWorkMatchesStmt,
+    `core_types.chainwork.ChainWork.checked_add,
+    "core_types::chainwork::{core_types::chainwork::ChainWork}::checked_add",
+    `RulesAeneas.add_work_refuted⟩,
+  ⟨`RulesAeneas.compare_work_matches, `RulesAeneas.CompareWorkMatchesStmt,
+    `core_types.chainwork.ChainWork.Insts.CoreCmpOrd.cmp,
+    "core_types::chainwork::{impl core::cmp::Ord for core_types::chainwork::ChainWork}::cmp",
+    `RulesAeneas.compare_work_refuted⟩,
+  ⟨`RulesAeneas.partial_compare_work_matches, `RulesAeneas.PartialCompareWorkMatchesStmt,
+    `core_types.chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork.partial_cmp,
+    "core_types::chainwork::{impl core::cmp::PartialOrd<core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}::partial_cmp",
+    `RulesAeneas.partial_compare_work_refuted⟩,
   ⟨`RulesAeneas.header_read_matches, `RulesAeneas.HeaderReadMatchesStmt,
     `core_types.codec.BlockHeader.Insts.Core_typesCodecWire.read,
     "core_types::codec::{impl core_types::codec::Wire for core_types::codec::BlockHeader}::read",
@@ -57,37 +89,46 @@ def claims : List Claim := [
 
 /-- All definitions of Aeneas that `Generated.lean` may use, without `Aeneas.Std` in front. Aeneas wrote them
 by hand, so the proofs trust that each does the same as the part of Rust that it stands for, such as
-`core.slice.Slice.split_at`. That is not true for all of them: `alloc.vec.from_elem`, for `vec![x; n]`, clones
-`x` once more than Rust does. Before you add one, compare it with the Rust in the standard library. -/
+`core.slice.Slice.split_at`. That is not true for all that Aeneas has, so these two are not here:
+`alloc.vec.from_elem`, for `vec![x; n]`, clones `x` once more than Rust does, and `instHModIScalarResult`, for `%` on
+signed numbers, gives 0 for `i128::MIN % -1`, where Rust panics. Before you add one, compare it with the Rust in the
+standard library. -/
 def models : List Name := [
-  `Array._sizeOf_inst, `Array.empty, `Array.index_usize, `Array.make, `Array.repeat, `Array.to_slice,
-  `Array.to_slice_mut, `Array.update, `I32.ofInt, `Isize, `Isize.ofInt, `Result, `Result.ok,
+  `Array._sizeOf_inst, `Array.empty, `Array.index_mut_usize, `Array.index_usize, `Array.make, `Array.repeat,
+  `Array.to_slice, `Array.to_slice_mut, `Array.update, `HNeg.hNeg, `I128, `I128.ofInt, `I32.ofInt, `I64,
+  `IScalar.hcast, `IScalarDecidableLE, `Isize, `Isize.ofInt, `Result, `Result.ok,
   `SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter, `Slice._sizeOf_inst,
-  `Slice.index_usize, `Slice.len, `U128, `U128.ofNat, `U32, `U32.ofNat, `U64, `U64.checked_sub, `U64.ofNat,
-  `U8, `U8.ofNat, `UScalar._sizeOf_inst, `UScalar.cast, `UScalar.decLt, `UScalarDecidableLE, `Usize,
-  `Usize.ofNat, `alloc.vec.Vec.deref, `alloc.vec.Vec.index, `alloc.vec.Vec.len, `alloc.vec.Vec.new,
-  `alloc.vec.Vec.push, `alloc.vec.Vec.resize, `bind, `core.array.Array.index_mut,
-  `core.array.equality.PartialEqArray.eq, `core.clone.CloneArray, `core.clone.CloneU8,
-  `core.cmp.PartialEqU64, `core.cmp.PartialEqU8, `core.cmp.PartialOrd.ge.default,
-  `core.cmp.PartialOrd.ge.trait_default, `core.cmp.PartialOrd.gt_body, `core.cmp.PartialOrd.le.default,
-  `core.cmp.PartialOrd.le.trait_default, `core.cmp.PartialOrd.lt_body, `core.cmp.impls.OrdU64.cmp,
-  `core.convert.AsRef.as_ref, `core.convert.FromSame, `core.convert.num.FromU64U32.from,
-  `core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next,
+  `Slice.index_usize, `Slice.len, `U128, `U128.ofNat, `U32, `U32.ofNat, `U64, `U64.checked_add,
+  `U64.checked_sub, `U64.ofNat, `U8, `U8.ofNat, `UScalar._sizeOf_inst, `UScalar.cast, `UScalar.decLt,
+  `UScalar.hcast, `UScalarDecidableLE, `Usize, `Usize.ofNat, `alloc.vec.Vec.deref, `alloc.vec.Vec.index,
+  `alloc.vec.Vec.len, `alloc.vec.Vec.new, `alloc.vec.Vec.push, `alloc.vec.Vec.resize, `bind,
+  `core.array.Array.index_mut, `core.array.equality.PartialEqArray.eq, `core.clone.CloneArray,
+  `core.clone.CloneU8, `core.cmp.Ord.clamp.default, `core.cmp.Ord.clamp.trait_default,
+  `core.cmp.Ord.max.default, `core.cmp.Ord.min.default, `core.cmp.PartialEqU64, `core.cmp.PartialEqU8,
+  `core.cmp.PartialOrd.ge.default, `core.cmp.PartialOrd.ge.trait_default, `core.cmp.PartialOrd.gt,
+  `core.cmp.PartialOrd.gt.default, `core.cmp.PartialOrd.gt.trait_default, `core.cmp.PartialOrd.le,
+  `core.cmp.PartialOrd.le.default, `core.cmp.PartialOrd.le.trait_default, `core.cmp.PartialOrd.lt,
+  `core.cmp.PartialOrd.lt.default, `core.cmp.PartialOrd.lt.trait_default, `core.cmp.impls.OrdI128.min,
+  `core.cmp.impls.OrdU64.cmp, `core.cmp.impls.OrdU64.max, `core.cmp.impls.OrdUsize.min,
+  `core.convert.AsRef.as_ref, `core.convert.FromSame, `core.convert.num.FromI128I64.from,
+  `core.convert.num.FromU64U32.from, `core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next,
   `core.iter.range.IteratorRange.next, `core.iter.range.StepUsize,
   `core.iter.traits.iterator.Iterator.rev.trait_default, `core.iter.traits.iterator.IteratorRange,
-  `core.marker.CopyU8, `core.num.U32.from_be_bytes, `core.num.U32.from_le_bytes,
+  `core.marker.CopyU8, `core.num.U32.from_be_bytes, `core.num.U32.from_le_bytes, `core.num.U64.MAX,
   `core.num.U64.from_le_bytes, `core.num.U64.leading_zeros, `core.num.U64.to_be_bytes, `core.num.Usize.BITS,
   `core.ops.control_flow.ControlFlow.casesOn, `core.ops.function.Fn.call, `core.ops.index.IndexMutSlice,
-  `core.ops.range.Range.Insts.DoubleEndedIterator, `core.result.Result.Insts.CoreOpsTry.branch,
-  `core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual,
-  `core.slice.Slice.chunks_exact, `core.slice.Slice.copy_from_slice, `core.slice.Slice.split_at,
-  `core.slice.cmp.PartialEqSlice.eq, `core.slice.index.SliceIndexRangeFromUsizeSlice,
-  `core.slice.index.SliceIndexRangeToUsizeSlice, `core.slice.index.SliceIndexUsizeSlice,
-  `core.slice.iter.IteratorChunksExact.next, `core.slice.iter.IteratorSliceIter.next, `instBEqUScalar_1,
-  `instDecidableEqUScalar_1, `instHAddUScalarResult, `instHAndUScalar, `instHDivUScalarResult,
-  `instHModUScalarResult, `instHMulUScalarResult, `instHShiftLeftUScalarIScalarResult,
+  `core.ops.range.Range.Insts.DoubleEndedIterator, `core.option.Option.map,
+  `core.result.Result.Insts.CoreOpsTry.branch,
+  `core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual, `core.slice.Slice.chunks_exact,
+  `core.slice.Slice.copy_from_slice, `core.slice.Slice.split_at, `core.slice.cmp.PartialEqSlice.eq,
+  `core.slice.index.SliceIndexRangeFromUsizeSlice, `core.slice.index.SliceIndexRangeToUsizeSlice,
+  `core.slice.index.SliceIndexUsizeSlice, `core.slice.iter.IteratorChunksExact.next,
+  `core.slice.iter.IteratorSliceIter.next, `instBEqUScalar_1, `instDecidableEqUScalar_1, `instHAddIScalarResult,
+  `instHAddUScalarResult, `instHAndUScalar, `instHDivUScalarResult, `instHModUScalarResult,
+  `instHMulIScalarResult, `instHMulUScalarResult, `instHNegIScalarResult, `instHShiftLeftUScalarIScalarResult,
   `instHShiftLeftUScalarResult, `instHShiftRightUScalarIScalarResult, `instHShiftRightUScalarResult,
-  `instHSubUScalarResult, `instLEUScalar, `instLTUScalar, `instMonadResult, `lift, `loop, `uncurry]
+  `instHSubIScalarResult, `instHSubUScalarResult, `instLEIScalar, `instLEUScalar, `instLTUScalar,
+  `instMonadResult, `lift, `loop, `uncurry]
 
 def moduleOf? (env : Environment) (n : Name) : Option Name :=
   (env.getModuleIdxFor? n).map fun i => env.header.moduleNames[i.toNat]!
@@ -239,16 +280,19 @@ def main (args : List String) : IO UInt32 := do
     let (wrong, found) ← checkClaim env started c
     errors := errors ++ wrong
     theorems := theorems ++ found
-  for e in errors do IO.eprintln s!"error: {e}"
-  let load (module : Name) : IO (Name → Option ConstantInfo) := do
-    let env ← importModules #[{ module }] {} 0
-    return fun n => if moduleOf? env n == some module then env.find? n else none
-  searchPathRef.modify ((folder / "renamed") :: ·)
+  -- Only the file with the second translation, without Mathlib and Aeneas once more.
+  let file := folder / "renamed" / "Renamed.olean"
+  let files ← #[file, file.addExtension "server", file.addExtension "private"].filterM (·.pathExists)
+  let mut theirs : NameMap ConstantInfo := {}
+  for (data, _) in ← readModuleDataParts files do
+    for c in data.constants do theirs := theirs.insert c.name c
+  let statements := env
+  let ours (n : Name) := if moduleOf? statements n == some `RulesAeneas.Generated then statements.find? n else none
   let renamed ← namesIn (folder / "renamed")
   let pairs := (← namesIn (folder / "release" / "out")).toList.map fun (item, n) => (n, renamed.getD item .anonymous)
-  let misread := compareReadings (← load `RulesAeneas.Generated) (← load `Renamed) pairs
-  for e in misread do IO.eprintln s!"error: {e}"
-  unless errors.isEmpty && misread.isEmpty do return 1
+  errors := errors ++ compareReadings ours theirs.find? pairs
+  for e in errors do IO.eprintln s!"error: {e}"
+  unless errors.isEmpty do return 1
   for (name, type) in theorems do
     -- Nothing reads the value, because the challenge has no proofs.
     match env.addDeclCore 0 0 (.thmDecl { name, type, levelParams := [], value := type }) none (doCheck := false) with

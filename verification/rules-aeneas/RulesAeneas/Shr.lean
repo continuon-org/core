@@ -158,18 +158,22 @@ theorem cmp_top {a b x y : Nat} (P : Nat) (h : a / P / 2 ^ 64 = b / P / 2 ^ 64)
     rw [Nat.compare_eq_gt.mpr hlt, Nat.compare_eq_gt.mpr this]
 
 @[step]
-theorem cmp_limbs_spec (a b : u256.U256) :
-    u256.cmp_limbs a b ⦃ o => o = compare (toNat a) (toNat b) ⦄ := by
-  have ha := toNat_lt a
-  have hb := toNat_lt b
-  have loop_spec : u256.cmp_limbs_loop ⟨{ start := 0#usize, «end» := 4#usize }⟩ a b
-      ⦃ o => o = compare (toNat a) (toNat b) ⦄ := by
+theorem cmp_limbs_spec {N : Std.Usize} (a b : Array Std.U64 N) :
+    u256.cmp_limbs a b ⦃ o => o = compare (limbs a.val) (limbs b.val) ⦄ := by
+  have la : a.val.length = N.val := by scalar_tac
+  have lb : b.val.length = N.val := by scalar_tac
+  have ha := limbs_lt a.val
+  have hb := limbs_lt b.val
+  rw [la] at ha
+  rw [lb] at hb
+  have loop_spec : u256.cmp_limbs_loop ⟨{ start := 0#usize, «end» := N }⟩ a b
+      ⦃ o => o = compare (limbs a.val) (limbs b.val) ⦄ := by
     unfold u256.cmp_limbs_loop
     apply loop.spec_decr_nat
       (measure := fun (s : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize)) =>
         s.iter.end.val)
-      (inv := fun s => s.iter.start = 0#usize ∧ s.iter.end.val ≤ 4 ∧
-        toNat a / 2 ^ (64 * s.iter.end.val) = toNat b / 2 ^ (64 * s.iter.end.val))
+      (inv := fun s => s.iter.start = 0#usize ∧ s.iter.end.val ≤ N.val ∧
+        limbs a.val / 2 ^ (64 * s.iter.end.val) = limbs b.val / 2 ^ (64 * s.iter.end.val))
     · rintro ⟨⟨s, e⟩⟩ ⟨rfl, h4, hinv⟩
       simp only at *
       unfold u256.cmp_limbs_loop.body
@@ -182,8 +186,8 @@ theorem cmp_limbs_spec (a b : u256.U256) :
       · rw [ite_eq_left (Nat.pos_of_ne_zero h)] at ho
         obtain ⟨i, rfl, hie, hst, hend⟩ := ho
         simp only
-        have hx := toNat_getElem a (i := i.val) (by omega)
-        have hy := toNat_getElem b (i := i.val) (by omega)
+        have hx := limb_eq a.val i.val (by omega)
+        have hy := limb_eq b.val i.val (by omega)
         step as ⟨x, hx'⟩
         step as ⟨y, hy'⟩
         rw [← hx'] at hx
@@ -193,7 +197,7 @@ theorem cmp_limbs_spec (a b : u256.U256) :
         · subst hne
           simp only [bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
           refine (WP.spec_ok _).mpr ⟨hst, by rw [hend]; omega, ?_, by rw [hend]; omega⟩
-          rw [hend, top_step, top_step (toNat b), hinv, ← hx, ← hy]
+          rw [hend, top_step, top_step (limbs b.val), hinv, ← hx, ← hy]
         · simp only [bne_iff_ne, ne_eq, hne, not_false_eq_true, ↓reduceIte, lift]
           refine WP.spec_bind (Pₘ := fun o => o = compare x.val y.val) ((WP.spec_ok _).mpr rfl) ?_
           rintro _ rfl
@@ -202,10 +206,10 @@ theorem cmp_limbs_spec (a b : u256.U256) :
           rw [Nat.mul_add 64 _ 1, Nat.pow_add, ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul] at hinv
           rw [← cmp_top _ hinv hx hy (fun h => hne (UScalar.eq_of_val_eq h))]
     · refine ⟨rfl, Nat.le_refl _, ?_⟩
-      rw [show (UScalar.val 4#usize) = 4 from rfl, Nat.div_eq_of_lt ha, Nat.div_eq_of_lt hb]
+      rw [Nat.div_eq_of_lt ha, Nat.div_eq_of_lt hb]
   unfold u256.cmp_limbs
   step as ⟨it, hit⟩
-  have : it = ⟨{ start := 0#usize, «end» := 4#usize }⟩ := by cases it; simp_all
+  have : it = ⟨{ start := 0#usize, «end» := N }⟩ := by cases it; simp_all
   subst this
   exact loop_spec
 
@@ -215,7 +219,7 @@ theorem partial_cmp_spec (a b : u256.U256) :
       ⦃ o => o = some (compare (toNat a) (toNat b)) ⦄ := by
   unfold u256.U256.Insts.CoreCmpPartialOrdU256.partial_cmp u256.U256.Insts.CoreCmpOrd.cmp
   step as ⟨o, ho⟩
-  rw [ho]
+  rw [ho]; rfl
 
 @[step]
 theorem le_spec (a b : u256.U256) :

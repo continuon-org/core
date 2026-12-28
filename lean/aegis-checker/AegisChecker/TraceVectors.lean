@@ -505,6 +505,37 @@ def second (i : Nat) : Psbt :=
   { psbt [inp (wkey .external 1) (fund 2 (wkey .external 1) 200000)]
       [pay 50000, own 149000 (wkey .internal i)] with txid := txB }
 
+/-- The synced chain once somebody paid to change address 0. -/
+def paidChange (t : Nat) : External :=
+  { at' t with chain := { (at' t).chain with used := (at' t).chain.used ++ [changeScript 0] } }
+
+/-- An output to change address 0 that is nobody's: it claims a key of the owner, and
+all 200,000 count as spent. -/
+def notChange : List Finding :=
+  [.unknownOutput (changeScript 0), .outputClaimsOwner (changeScript 0),
+   .outputKeyNotAllowed (changeScript 0) .bip32Derivation, .paymentCapExceeded 200000]
+
+/-- A's change address was unused at Confirm, so a payment to it during the hold stops
+neither the release nor a later look at the QR (§5.3). It is used for every other
+payment, and for A once A was cancelled. -/
+def t5_change_paid : StateTrace :=
+  { name := "change_address_paid_during_hold", init := heldA
+    steps := [
+      { op := .release (paidChange (now + day)) baseline, out := .showQr txA
+        post := releasedAfterHold, reserved := resA },
+      { op := .confirm (paidChange (now + day)) baseline, out := .showQr txA
+        post := releasedAfterHold, reserved := resA },
+      { op := .confirm (paidChange (now + day)) (second 0)
+        out := .err (.notApprovable .reject notChange)
+        post := releasedAfterHold, reserved := resA }] }
+def t5_change_paid_cancelled : StateTrace :=
+  { name := "change_address_paid_after_cancel", init := heldA
+    steps := [
+      { op := .cancel txA, out := .ok, post := cancelledA, reserved := [] },
+      { op := .confirm (paidChange (now + 60)) baseline
+        out := .err (.notApprovable .reject notChange)
+        post := cancelledA, reserved := [] }] }
+
 /-- The 30-day cap at 100,000: one 51,000 debit fits, two (102,000) do not. -/
 def lowMonth (l : List ApprovalRecord) : State :=
   { base with rules := { rules with monthCap := 100000 }, approvals := l }
@@ -928,7 +959,7 @@ def stateTraces : List StateTrace := [
   t4_cancel, t4_spent_by_other, t4_spent_by_self,
   t4_on_chain_then_cancel, t4_cancel_then_on_chain, t4_remove_payee_then_mined,
   t4_cancelled_conflict, t4_on_chain_conflict,
-  t5_depth, t5_void_frees, t5_mined_counts,
+  t5_depth, t5_change_paid, t5_change_paid_cancelled, t5_void_frees, t5_mined_counts,
   t5_cancelled_counts, t5_cancelled_seen_counts, t5_cancelled_again,
   t5_own_wins_together, t5_own_wins_after, t5_own_wins_before,
   t6_expiry, t6_cancelled, t6_order, t6_payee_cap,
