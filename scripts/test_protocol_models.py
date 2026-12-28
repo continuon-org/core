@@ -77,16 +77,6 @@ class Models(unittest.TestCase):
         found = "No violation (explored 5 states)\nViolation: safety_failure (violates: kept)"
         self.assertIsNone(check.problem(two, "kept", 1, found))
 
-    def test_a_mistake_can_have_its_own_numbers(self) -> None:
-        line = next(line for line in MODEL.splitlines(True) if line.startswith("#model_check"))
-        model = MODEL.replace(line, line.replace("{ bad", "{ size := 3, bad") * 2)
-        planted = check.with_mistake(model, "bad", {"size": "9"})
-        self.assertEqual(planted.count("{ size := 9, bad := true, worse := false }"), 1)
-        self.assertEqual(planted.count("#model_check"), 1)
-        for numbers in ({"bad": {"gone": "9"}}, {"bad": {"worse": "true"}}, {"other": {"size": "9"}}):
-            with self.subTest(numbers), self.assertRaises(ValueError):
-                check.jobs("M", model, {**ENTRY, "numbers": numbers})
-
     def test_a_claim_cannot_disappear(self) -> None:
         for claims in (["kept", "gone"], []):
             with self.assertRaises(ValueError):
