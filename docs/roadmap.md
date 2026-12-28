@@ -19,7 +19,7 @@ flowchart TD
     A --> B --> G1 --> C --> G2 --> D --> G3 --> E
 ```
 
-No phase has a date yet, because nobody has estimated the rest of `crates/node`.
+**Dates.** The public testnet is planned for January 22, 2027. That date can move if the final rehearsal finds a problem, and [what must come first](./testnet.md#5-what-comes-before-it-opens) is listed with the network. No other phase has a date, and that includes the launch of the coin.
 
 ## 1. Testnet v0 consensus admission
 

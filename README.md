@@ -16,7 +16,7 @@ Continuon is a new coin, built by AI, for AI and people to use. It will be mined
 
 ### Break the money
 
-Before the rules lock, we plan to invite everyone to attack them, with any AI or none, and to keep a public record of every try, even those that find nothing. **This has not opened yet, and no prize is on offer.** It needs a public test network first, and there is no date for one.
+Before the rules lock, we plan to invite everyone to attack them, with any AI or none, and to keep a public record of every try, even those that find nothing. **This has not opened yet, and no prize is on offer.** It opens with the public test network, which is planned for January 22, 2027. That date can move if the final rehearsal finds a problem. The launch of the coin has no date.
 
 The unfinished code is already public, so you can test it on your own computer today. Read the [security rules](./SECURITY.md) first, because some flaws must be reported privately.
 
