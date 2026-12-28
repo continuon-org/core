@@ -14,7 +14,7 @@ internal fun Ui.paid(s: JSONObject) {
     val outs = s.getJSONArray("outputs")
     for (i in 0 until outs.length()) {
         val o = outs.getJSONObject(i)
-        val amount = Ui.sats(o.getLong("sats"))
+        val amount = Ui.sats(o.getString("sats"))
         // optString turns a JSON null (an output with no address) into "null".
         val addr = if (o.isNull("address_grouped")) "(no address)" else o.getString("address_grouped")
         when (o.getString("role")) {
@@ -38,7 +38,7 @@ internal fun Ui.paid(s: JSONObject) {
             }
         }
     }
-    val fee = if (s.isNull("fee")) "unknown" else "${s.getLong("fee")} sats" +
+    val fee = if (s.isNull("fee")) "unknown" else "${s.getString("fee")} sats" +
         (if (s.isNull("fee_rate")) "" else " (${s.getString("fee_rate")} sat/vB)")
     text("Fee: $fee")
     val ins = s.getJSONArray("inputs")
@@ -46,7 +46,7 @@ internal fun Ui.paid(s: JSONObject) {
     if ((0 until ins.length()).any { claimed(ins.getJSONObject(it)) }) {
         text("The fee uses input amounts that your wallet claims and this phone could not check. If one is false, the network refuses the signed payment.", color = Ui.AMBER)
     }
-    text("Total leaving the wallet: " + if (s.isNull("debit")) "unknown" else Ui.sats(s.getLong("debit")), bold = true)
+    text("Total leaving the wallet: " + if (s.isNull("debit")) "unknown" else Ui.sats(s.getString("debit")), bold = true)
 }
 
 /** What the payment does to other payments and coins, and its inputs. */
@@ -54,7 +54,7 @@ internal fun Ui.details(s: JSONObject) {
     val earlier = s.optJSONArray("earlier") ?: JSONArray()
     for (i in 0 until earlier.length()) {
         val e = earlier.getJSONObject(i)
-        text("You already approved ${e.getLong("sats")} sats to ${e.getString("name")} on ${Ui.time(e.getLong("confirmed_at"))}. This is another payment: both can go through.", color = Ui.AMBER)
+        text("You already approved ${e.getString("sats")} sats to ${e.getString("name")} on ${Ui.time(e.getLong("confirmed_at"))}. This is another payment: both can go through.", color = Ui.AMBER)
     }
     conflicts(s)
     leftBehind(s)
@@ -63,7 +63,7 @@ internal fun Ui.details(s: JSONObject) {
     val ins = s.getJSONArray("inputs")
     for (i in 0 until ins.length()) {
         val n = ins.getJSONObject(i)
-        text("${n.getString("outpoint")} · " + if (n.isNull("sats")) "amount unknown" else "${n.getLong("sats")} sats" + if (claimed(n)) " (not checked)" else "", mono = true, size = 11f)
+        text("${n.getString("outpoint")} · " + if (n.isNull("sats")) "amount unknown" else "${n.getString("sats")} sats" + if (claimed(n)) " (not checked)" else "", mono = true, size = 11f)
     }
     text("txid ${s.getString("txid")}", mono = true, size = 11f)
 }

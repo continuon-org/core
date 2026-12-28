@@ -80,7 +80,7 @@ These items come from the [study of other chains on 2026-12-23](./comparative-ch
 
 ### T13: rules for agent mining
 
-Adapted from the maintainer's notes of 2026-12-26. A [first version](../crates/mine/SKILL.md) works on the local test network: the owner's permission, limits on hours and average power, the checks for clouds, CI and sandboxes, and `pause`, `resume` and `stop`. It starts the [graphics card miner](./gpu-miner.md), which checks the owner's permission too. The two have run together in short tests on a processor, but not on a card yet. The rest waits for that and the public testnet: giving way to the owner's other work, measured power, the MCP server, mining elsewhere, and the public page.
+Adapted from the maintainer's notes of 2026-12-26. A [first version](../crates/mine/SKILL.md) works on the local test network and in rehearsals of the public one: the owner's permission, limits on hours and average power, the checks for clouds, CI and sandboxes, and `pause`, `resume` and `stop`. It starts the [graphics card miner](./gpu-miner.md), which checks the owner's permission too. The two have run together in short tests on a processor, but not on a card yet. The rest waits for that and the public testnet: giving way to the owner's other work, measured power, the MCP server, mining elsewhere, and the public page.
 
 - **Own hardware first.** The main case is an agent that runs on its owner's machine, whose graphics card is idle between other work. Idle does not mean free: the program shows the power it uses and what that costs at the owner's electricity price.
 - **Visible, never hidden.** The owner approves the first start, sees that it runs and can stop it with one command. It never starts by itself after installation. [AVG's guideline](https://support.avg.com/SupportArticleView?l=en&urlname=avg-threat-lab-cryptomining-behavior-guideline) asks for much the same. This matters because [real mining malware](https://www.microsoft.com/en-us/security/blog/2026/05/26/poisoned-search-results-gpu-mining-cryptojacking-campaign-abusing-screenconnect-microsoft-net-utilities) also mines only when nobody is looking.
@@ -227,6 +227,16 @@ In public text, call these research goals. "We plan to research money that unloc
 
 **Two tests of time.** Before launch, the test network has to run for 30 days without human help. After launch, 90 days without human help must pass before the first job goes to AI alone. Such a test can show that the plan fails. It cannot show that it works for decades.
 
+**What counts as human help** (draft of 2026-12-28, which the test network may still improve). During such a test, people may:
+
+- pay bills and own the accounts and the domain, and renew a login that has run out if they write it down
+- run their own nodes and miners, and choose what they install
+- report bugs like any user, and attack the test network within the [rules for testers](../SECURITY.md#rules-of-engagement-for-testers-and-their-ai-agents)
+
+They may not write, change or approve code, tell an AI what to do or which repair to choose, restart the project's servers, answer reports or post warnings. If people could be harmed, someone steps in, and the test ends openly. The [emergency plan](./testnet-emergency.md) and the [security rules](../SECURITY.md) stay in force: when they call for a person, that person acts, and it counts as a rescue. One rescue sets the clock back to zero.
+
+The 30 days run on the final rules. We plant faults, such as a crash, a split of the chain or the loss of all first nodes, and do not tell the AIs which ones or when. Without them, a quiet month would prove little.
+
 **No endless delay.** There will be a limit on how long the maintainer can put off the last step of a job.
 
-**Still open:** what counts as human help and on which version of the rules the 30 days run, the limit on the damage for each job, how long a job stays at each level, how long the maintainer can delay, who besides the maintainer can approve changes, and how the upkeep is paid for.
+**Still open:** the limit on the damage for each job, how long a job stays at each level, how long the maintainer can delay, who besides the maintainer can approve changes, and how the upkeep is paid for.

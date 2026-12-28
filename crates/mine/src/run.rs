@@ -6,10 +6,11 @@
 //! happens to it.
 
 use crate::computer::Computer;
+use crate::network::TestNetwork;
 use crate::permit::{self, Permit};
+use crate::practice::MOST_BLOCKS;
 use crate::usage::{Usage, STEP};
 use crate::{files, Failure, Result};
-use devnet::genesis::GENESIS_ID;
 use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
 use serde::Deserialize;
@@ -55,8 +56,9 @@ pub struct Setup {
     /// The local port of a pool. Without one it mines alone.
     pub pool: Option<u16>,
     pub device: Option<u32>,
-    /// It stops after this many blocks, or shares with a pool.
-    pub count: u32,
+    /// It stops after this many blocks, or shares with a pool. Without a number it goes on until it is
+    /// stopped, but on the local test network, where a block takes milliseconds, after 10.
+    pub count: Option<u32>,
 }
 
 pub fn unix_now() -> u64 {
@@ -133,7 +135,7 @@ impl Drop for Miner {
 }
 
 impl Miner {
-    fn start(setup: &Setup, permit: &Permit) -> Result<Self> {
+    fn start(setup: &Setup, permit: &Permit, count: Option<u32>) -> Result<Self> {
         let failed = |e: String| {
             let name = setup.miner.first().map_or("the miner", String::as_str);
             Failure::new("miner_missing", format!("{name} cannot be started: {e}"))
@@ -144,11 +146,14 @@ impl Miner {
             .ok_or_else(|| failed("it has no name".into()))?;
         let log = setup.dir.join("miner.log");
         let log = File::create(&log).map_err(|e| failed(format!("{}: {e}", log.display())))?;
-        // The miner works in the directory, so that it finds what it remembers of a pool's log.
+        // The miner works in the network's place, so that it finds what it remembers of a pool's log.
         let dir = std::path::absolute(&setup.dir).map_err(|e| failed(e.to_string()))?;
         let mut command = Command::new(program);
         command.args(first).args(["mine", "--to", &permit.address]);
-        command.arg("--permission").arg(&dir).current_dir(&dir);
+        command
+            .arg("--permission")
+            .arg(&dir)
+            .current_dir(permit.network.place(&dir));
         match setup.pool {
             Some(port) => command.args(["--pool", &port.to_string()]),
             None => command.arg("--solo"),
@@ -159,7 +164,7 @@ impl Miner {
         command
             .args(["--node", &setup.node_port.to_string()])
             .args(["--load", &permit.load().to_string()])
-            .args(["--count", &setup.count.to_string()])
+            .args(count.map_or_else(Vec::new, |n| vec!["--count".into(), n.to_string()]))
             .args(["--json", "--control"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -222,6 +227,18 @@ impl End {
 /// started before the permission has been checked.
 pub fn run(setup: &Setup, out: impl Write + Send + 'static, stop: &AtomicBool) -> Result<()> {
     let permit = permit::check(&setup.dir, &setup.computer)?;
+    permit.network.check_round(&setup.node)?;
+    let count = if permit.network.is_local() {
+        Some(setup.count.unwrap_or(10))
+    } else {
+        setup.count
+    };
+    if count == Some(0) || permit.network.is_local() && count > Some(MOST_BLOCKS) {
+        let message = format!(
+            "--blocks must be at least 1, and at most {MOST_BLOCKS} on the local test network"
+        );
+        return Err(Failure::new("usage", message));
+    }
     let usage = Usage::open(&setup.dir)?;
     let _lock = files::lock(&setup.dir)?.ok_or_else(|| {
         let message = "it runs already. See: continuon-mine status";
@@ -232,6 +249,7 @@ pub fn run(setup: &Setup, out: impl Write + Send + 'static, stop: &AtomicBool) -
     let mut watch = Watch {
         setup,
         permit,
+        count,
         usage,
         stop,
         stopping: None,
@@ -255,6 +273,7 @@ pub fn run(setup: &Setup, out: impl Write + Send + 'static, stop: &AtomicBool) -
 struct Watch<'a> {
     setup: &'a Setup,
     permit: Permit,
+    count: Option<u32>,
     usage: Usage,
     stop: &'a AtomicBool,
     /// When the miner said that it stops.
@@ -274,6 +293,7 @@ impl Watch<'_> {
         self.output.say(&json!({
             "event": "started",
             "network": self.permit.network,
+            "until_blocks_or_shares": self.count,
             "coins_have_value": false,
             "address": self.permit.address,
             "limits": limits(&self.permit),
@@ -284,7 +304,7 @@ impl Watch<'_> {
             Ok(node) => node,
             Err(end) => return Ok(end),
         };
-        let mut miner = Miner::start(self.setup, &self.permit)?;
+        let mut miner = Miner::start(self.setup, &self.permit, self.count)?;
         let done = self.mine(&mut miner, &mut node);
         // First the miner: the node can take a while to stop, and nobody watches the limits then.
         drop(miner);
@@ -345,7 +365,7 @@ impl Watch<'_> {
         let address: SocketAddr = (Ipv4Addr::LOCALHOST, self.setup.node_port).into();
         let mut node = match genesis(address) {
             Some(found) => {
-                right_network(found)?;
+                right_network(found, &self.permit.network)?;
                 None
             }
             None => Some(self.start_node()?),
@@ -358,7 +378,7 @@ impl Watch<'_> {
             self.node_lives(&mut node)?;
             match genesis(address) {
                 Some(found) => {
-                    right_network(found)?;
+                    right_network(found, &self.permit.network)?;
                     if has_synced(address) {
                         return Ok(Ok(node));
                     }
@@ -385,8 +405,9 @@ impl Watch<'_> {
         let errors = log.try_clone().map_err(|e| failed(e.to_string()))?;
         let child = Command::new(program)
             .arg("run")
-            .arg(self.setup.dir.join("node"))
-            .args(["--local", "--rpc-port", &self.setup.node_port.to_string()])
+            .arg(self.permit.network.place(&self.setup.dir).join("node"))
+            .args(self.permit.network.node_options(&self.setup.dir))
+            .args(["--rpc-port", &self.setup.node_port.to_string()])
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(errors)
@@ -455,6 +476,8 @@ impl Watch<'_> {
 
             let rest = match self.request()?.as_deref() {
                 Some("pause") => Some("asked_to_pause"),
+                // A block would be thrown away, and the hours used up for nothing.
+                _ if !self.permit.network.takes_blocks(unix_now()) => Some("network_not_open_yet"),
                 _ => {
                     // Early, so that the next tick does not come too late.
                     let soon = Instant::now() + 2 * TICK;
@@ -542,7 +565,11 @@ impl Watch<'_> {
             "stopped" => self.hashes = event.get("hashes").cloned().unwrap_or_default(),
             "error" => {
                 let message = format!("{} ({})", text("message"), text("code"));
-                return Err(Failure::new("miner_failed", message));
+                let code = match text("code") {
+                    "wrong_network" => "wrong_network",
+                    _ => "miner_failed",
+                };
+                return Err(Failure::new(code, message));
             }
             _ => {}
         }
@@ -614,11 +641,13 @@ fn genesis(address: SocketAddr) -> Option<[u8; 32]> {
     Some(info.genesis_id.0)
 }
 
-fn right_network(genesis: [u8; 32]) -> Result<()> {
-    if genesis == GENESIS_ID {
+fn right_network(genesis: [u8; 32], allowed: &TestNetwork) -> Result<()> {
+    if allowed.genesis() == Some(genesis) {
         return Ok(());
     }
-    let message = "the node on this port belongs to another network";
+    let message =
+        "the node on this port belongs to another network than the permission. Stop that node, \
+                   or use another --node-port";
     Err(Failure::new("wrong_network", message))
 }
 

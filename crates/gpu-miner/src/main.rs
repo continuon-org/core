@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use core_types::codec::HEADER_BYTES;
+use core_types::Hash32;
 use gpu_miner::engine::{connect, run, Control, Settings, Shared, LOG_CHECK};
 use gpu_miner::event::Event;
 use gpu_miner::source::{self, LONGEST_WAIT};
@@ -189,11 +190,11 @@ fn is_test(max_hashes: Option<u64>) -> bool {
     max_hashes.is_some_and(|most| most <= TEST_HASHES)
 }
 
-/// The highest load that the owner of the computer allows. Only `continuon-mine` keeps the hours, so mining
-/// needs a program that controls it.
-fn permitted(options: &Options, computer: &Computer) -> Result<u8, Fault> {
+/// The highest load and the genesis ID of the network that the owner of the computer allows. Only
+/// `continuon-mine` keeps the hours, so mining needs a program that controls it.
+fn permitted(options: &Options, computer: &Computer) -> Result<(u8, Option<Hash32>), Fault> {
     if is_test(options.max_hashes) {
-        return Ok(100);
+        return Ok((100, None));
     }
     if !options.control {
         let message = format!(
@@ -215,7 +216,11 @@ fn permitted(options: &Options, computer: &Computer) -> Result<u8, Fault> {
         let message = format!("the owner has allowed a load of at most {most} percent");
         return Err(("beyond_permission", message));
     }
-    Ok(most)
+    // The check has made sure that there is one.
+    let network = permit.network.genesis();
+    let network =
+        network.ok_or_else(|| ("internal", "the permission has no network".to_owned()))?;
+    Ok((most, Some(network)))
 }
 
 /// The device's number, if the program may hash that much on it.
@@ -278,9 +283,10 @@ fn listen(shared: &Shared, json: bool, input: impl BufRead) {
 
 /// Fails if the owner of the computer has not allowed this.
 fn settings(options: &Options, computer: &Computer) -> Result<Settings, Fault> {
-    let most_load = permitted(options, computer)?;
+    let (most_load, network) = permitted(options, computer)?;
     Ok(Settings {
         node: local(options.node),
+        network,
         speed: FIRST_SPEED,
         load: options.load.unwrap_or(most_load),
         most_load,
@@ -371,18 +377,24 @@ mod tests {
             card_watts: 400,
             max_watts: 150,
             hours_per_day: 8,
-            price: None,
-            address: None,
+            ..Default::default()
         };
         let (mut typed, mut page) = (&b"yes\n"[..], Vec::new());
         mine::allow::allow(&place, &computer, &wish, 0, &mut typed, &mut page).unwrap();
-        let owner = permit::check(&place, &computer).unwrap().address;
+        let permit = permit::check(&place, &computer).unwrap();
+        let (owner, network) = (permit.address, permit.network.genesis());
+        assert!(network.is_some());
 
         let dir = place.to_str().unwrap();
         let loads = |more: &[&str]| {
             let args = ["--to", &owner, "--solo", "--control", "--permission", dir];
             let options = parse(&[&args, more].concat()).unwrap();
             let settings = settings(&options, &computer).map_err(|(code, _)| code)?;
+            // It mines on no other network. A short test may.
+            assert_eq!(
+                settings.network,
+                network.filter(|_| !is_test(options.max_hashes))
+            );
             Ok((settings.load, settings.most_load))
         };
         assert_eq!(loads(&[]), Ok((37, 37)));

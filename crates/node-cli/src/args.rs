@@ -27,9 +27,9 @@ Pre-launch: no coin exists yet, and the public test network is not open yet.
         --rpc-port <port>          where programs on this computer reach the node (default 19332)
   status [--rpc-port <port>]
       Shows the chain and the connections of the node that runs on this computer.
-  network [file]
+  network [file] [--json]
       Shows the public test network, or the one in this file, and what it still needs before it can
-      be opened to the public.
+      be opened to the public. With --json for programs, which get an error if none is open.
   version
 ";
 
@@ -65,7 +65,7 @@ pub enum Command {
     Help,
     Run(Options),
     Status { rpc_port: u16 },
-    Network { file: Option<PathBuf> },
+    Network { file: Option<PathBuf>, json: bool },
     Version,
 }
 
@@ -86,9 +86,15 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Status { rpc_port })
         }
         Some("network") => {
-            let file = args.next().map(PathBuf::from);
-            nothing_more("network", args)?;
-            Ok(Command::Network { file })
+            let (mut file, mut json) = (None, false);
+            for name in args {
+                match name {
+                    "--json" => json = true,
+                    _ if file.is_none() && !name.starts_with('-') => file = Some(name.into()),
+                    _ => return Err(format!("network does not know {name}")),
+                }
+            }
+            Ok(Command::Network { file, json })
         }
         Some("version" | "--version") => {
             nothing_more("version", args)?;
@@ -263,9 +269,14 @@ mod tests {
         );
         assert_eq!(parsed(""), Ok(Command::Help));
         assert_eq!(parsed("version"), Ok(Command::Version));
-        assert_eq!(parsed("network"), Ok(Command::Network { file: None }));
-        let file = Some("a".into());
-        assert_eq!(parsed("network a"), Ok(Command::Network { file }));
+        for (line, file, json) in [
+            ("network", None, false),
+            ("network a", Some("a".into()), false),
+            ("network --json", None, true),
+            ("network a --json", Some("a".into()), true),
+        ] {
+            assert_eq!(parsed(line), Ok(Command::Network { file, json }));
+        }
     }
 
     /// Only the local test network is private without being told.
@@ -320,6 +331,7 @@ mod tests {
             ("run a --launch b --network b", "only one"),
             ("run a --network", "--network needs"),
             ("network a b", "network does not know b"),
+            ("network --jso", "network does not know --jso"),
             ("version a", "version does not know a"),
             ("run a --peers 5", "--peers"),
             ("status a", "status does not know a"),

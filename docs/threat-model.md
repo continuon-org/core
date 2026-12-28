@@ -24,11 +24,12 @@
 | `crates/gpu-miner` | Miner for graphics cards, alone or in a pool | Covered: §4 (P3, P6) |
 | `crates/mine` | One command that starts a node and a miner within the owner's limits | Covered: §4 (P3, P7, P12) |
 | `crates/aegis-check`, `crates/aegis-chain`, `crates/aegis-qr`, `crates/aegis-report`, `crates/aegis-trezor`, `crates/aegis-jni`, `crates/aegis-cli`, `aegis/android` | The Aegis app and command line | Covered: the Aegis model linked at the top |
+| `tools/trick-the-judge` | A public challenge: a proof check that strangers try to fool. It runs their code in a sandbox | Out of scope: no program that people run depends on its output. Its README says to use a machine that you can throw away |
 | `tools/claim-check` | Tells people and AI agents what backs a claim. A changed copy can give false answers | Covered: §4 (A6, P7) |
 | `tools/packages` | Builds the packages for crates.io and PyPI. A changed one reaches everyone who installs it | Covered: §4 (P7) |
 | `tools/genesis-beacon` | Values of the first block, of a launch and of a test network | Covered: §4 (P8) |
 | `.github`, `scripts` | CI gates, review counting, release builds | Covered: §2 to §5 (A6, P7) |
-| `lean`, `verification`, `vectors` | Locked rules, proofs and test vectors | Covered: §3 and §5 (A6) |
+| `lean`, `verification`, `vectors`, `breaks` | Locked rules, proofs, test vectors and records of fixed flaws | Covered: §3 and §5 (A6) |
 | `crates/crypto-diff`, `crates/decoder-fuzz`, `crates/work-harness`, `crates/aegis-trezor-emulator` | Tests of other code. | Covered: §4 (A6) |
 | `crates/adversary-sim`, `crates/pq-bench`, `crates/slh-verify` | Simulations, benchmarks and a trial verifier | Out of scope: offline, and used at most by tests |
 | `hardware/gpu`, `hardware/fpga` | Open mining designs | Out of scope: the node checks every result. See the first chips in §4 |
@@ -119,7 +120,7 @@ Everything in a fork's pull request is hostile: code, text, branch name, depende
 
 **Why it is plausible.**
 
-- With the current inputs of [`a1_rental.rs`](../crates/adversary-sim/src/a1_rental.rs), a dedicated chip does about 315 times the hashes per watt of an RTX 4090 GPU and about 56 times those of a tuned FPGA miner `[estimate]`. None of this is measured on our proof of work yet (#95). With more hashrate than all others together, an operator can ignore rival blocks and take all of them.
+- With the current inputs of [`a1_rental.rs`](../crates/adversary-sim/src/a1_rental.rs), a dedicated chip does about 283 times the hashes per watt of an RTX 4090 GPU and about 56 times those of a tuned FPGA miner `[estimate]`. Only the GPU is [measured on our proof of work](../hardware/gpu/README.md), on one card with a miner that is not tuned (#95). Published rates of tuned miners for other coins would put its lead over the GPU nearer 180 times `[estimate]`. With more hashrate than all others together, an operator can ignore rival blocks and take all of them.
 - Chip design can start once the rule is final.
 
 **What limits it.** Mainly open chip, FPGA and GPU designs before launch (#95). They help a second supplier, but not in a foundry's queue. `BLAKE3` keeps out chips for plain SHA3-256 coins, not chips for ours.

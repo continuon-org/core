@@ -1,6 +1,8 @@
 import org.continuon.aegis.Native
 import org.continuon.aegis.PickedFile
 import org.continuon.aegis.claimed
+import org.continuon.aegis.dayText
+import org.continuon.aegis.isDate
 import org.continuon.aegis.satsText
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -76,8 +78,18 @@ fun main() {
     for (tag in listOf("en-US", "de-DE", "ar-EG")) {
         java.util.Locale.setDefault(java.util.Locale.forLanguageTag(tag))
         check(satsText(123_456_789) == "123,456,789 sats (1.23456789 BTC)", "an amount in $tag: ${satsText(123_456_789)}")
+        check(satsText("18446744073709551615") == "18,446,744,073,709,551,615 sats (184467440737.09551615 BTC)", "an amount past a Long in $tag: ${satsText("18446744073709551615")}")
         check(satsText(-50_000) == "-50,000 sats (-0.00050000 BTC)", "a negative amount in $tag: ${satsText(-50_000)}")
     }
+    java.util.Locale.setDefault(locale)
+    check(isDate(0) && isDate(253_402_300_799) && !isDate(253_402_300_800) && !isDate(Long.MAX_VALUE) && !isDate(-1), "what is a date")
+    // 28 December 2026, noon, and 366 days later: "Wed 29 Dec" would look like tomorrow.
+    val zone = java.util.TimeZone.getDefault()
+    java.util.Locale.setDefault(java.util.Locale.US)
+    java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+    check(dayText(1_798_459_200, 1_798_459_200) == "Mon 28 Dec 12:00", "a day of this year")
+    check(dayText(1_830_081_600, 1_798_459_200) == "Wed 29 Dec 2027 12:00", "a day of another year: ${dayText(1_830_081_600, 1_798_459_200)}")
+    java.util.TimeZone.setDefault(zone)
     java.util.Locale.setDefault(locale)
     // An input as the summary has it now, and as a refused payment has it that a
     // version before "verified" saved.
@@ -141,11 +153,11 @@ fun main() {
     val read = JSONObject(Native.appReadPayee(h, link, "scanned"))
     check(read.getString("address") == "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080" && read.getString("last") == "7kygt080", "a scanned link reads as its address: $read")
     check(JSONObject(Native.appReadPayee(h, link, "typed")).getString("result") == "error", "a typed link is refused")
-    check(JSONObject(Native.appAddPayee(h, auth, "Alice", link, "scanned", 86400, 1_800_000_000, chain)).getString("result") == "error", "a link is not saved")
-    check(JSONObject(Native.appAddPayee(h, auth, "Alice\nBob", read.getString("address"), "scanned", 86400, 1_800_000_000, chain)).getString("result") == "error", "a name with a line break is refused")
-    val r = JSONObject(Native.appAddPayee(h, Mem(true, boom = true), "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, 1_800_000_000, chain))
+    check(JSONObject(Native.appAddPayee(h, auth, "Alice", link, "scanned", "24", 1_800_000_000, chain)).getString("result") == "error", "a link is not saved")
+    check(JSONObject(Native.appAddPayee(h, auth, "Alice\nBob", read.getString("address"), "scanned", "24", 1_800_000_000, chain)).getString("result") == "error", "a name with a line break is refused")
+    val r = JSONObject(Native.appAddPayee(h, Mem(true, boom = true), "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", "24", 1_800_000_000, chain))
     check(r.getString("result") == "error", "throwing sink is an error, no crash: $r")
-    val added = JSONObject(Native.appAddPayee(h, auth, "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, 1_800_000_000, chain))
+    val added = JSONObject(Native.appAddPayee(h, auth, "Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", "24", 1_800_000_000, chain))
     check(added.getString("result") == "ok", "add payee: $added")
     val v = JSONObject(Native.appView(h, 1_800_000_000, ""))
     check(v.getJSONArray("payees").length() == 1, "view shows payee")
@@ -168,15 +180,20 @@ fun main() {
     // A clock before 1970 decides nothing, and stops neither the home screen nor a cancel (#686, F-23).
     val unset = "The phone clock is not set."
     val at = 1_800_000_000L
-    check(JSONObject(Native.appSetRule(h, auth, """{"kind":"payment_cap","value":2000000000000}""", at, chain)).getLong("effective_at") > at, "a loosening waits")
+    // The largest number that Rust has is past a Long, and arrives whole (F-11).
+    val most = "18446744073709551615"
+    val loose = JSONObject(Native.appSetRule(h, auth, """{"kind":"payment_cap","value":$most}""", at, chain))
+    check(loose.getBoolean("waits") && loose.getLong("effective_at") > at, "a loosening waits: $loose")
+    val waiting = JSONObject(Native.appView(h, at, Native.chainHead(chain))).getJSONArray("pending").getJSONObject(0)
+    check(waiting.getJSONObject("setting").getString("value") == most, "a number past a Long arrives whole: $waiting")
     val later = Native.chainHead(chain.replace("1800000000", "${at + 10 * 86_400}"))
     check(JSONObject(Native.appView(h, at + 10 * 86_400, later)).getJSONArray("pending").length() == 1, "the running time counts too")
-    for (t in listOf(-1L, Long.MIN_VALUE)) {
+    for (t in listOf(-1L, Long.MIN_VALUE, 0L, 86_400L)) {
         check(JSONObject(Native.appView(h, t, later)).getJSONArray("pending").length() == 1, "a loosening still waits at clock $t")
         check(JSONObject(Native.appCheck(h, psbt, chain, t, "")).toString() == """{"decision":"HOLD","findings":["$unset"]}""", "no check at clock $t")
         check(JSONObject(Native.appConfirm(h, auth, psbt, chain, t, "", "MATCH")).getString("error") == unset, "no confirm at clock $t")
         check(JSONObject(Native.appRelease(h, auth, "00".repeat(32), chain, t)).getString("error") == unset, "no release at clock $t")
-        check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", 86400, t, chain)).getString("error") == unset, "no payee at clock $t")
+        check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", "24", t, chain)).getString("error") == unset, "no payee at clock $t")
         check(JSONObject(Native.appSetRule(h, auth, rule, t, chain)).getString("error") == unset, "no rule at clock $t")
         check(Native.appLoosens(h, rule, t, chain) && !proves(t) && listOf(Native.appChainStatus(h, "", t, 1_000), Native.chainStore(chain, t, "one", 1_000)).all { JSONObject(it).getString("error") == unset }, "nothing is fresh at clock $t")
         val f = JSONObject(Native.appBackupFrame(h, auth, desc, t))
@@ -199,9 +216,12 @@ fun main() {
             check(JSONObject(answer).getJSONArray("findings").getString(0) == unset, "no review of a payment at clock $t")
         check(JSONObject(Native.appRemovePayee(h, auth, "Nobody", t)).getString("error") != unset, "removing a payee reads no clock")
         check(JSONObject(Native.appCancel(h, auth, "00".repeat(32), t)).getString("error") != unset, "a cancel reads no clock")
-        check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", t, at, chain)).getString("error").contains("cooling-off"), "no cooling-off of $t")
     }
-    check(JSONObject(Native.appSetRule(h, auth, rule, at, chain)).getString("result") == "ok", "the loosening is taken back")
+    // Hours that wrapped to 25 hours, to no time at all and to 24 hours (F-11), and too few.
+    for (t in listOf("5124095576030456", "2562047788015216", "99999999999999999999", "2562047788015215", "23", "0", "", "-24", "24.5"))
+        check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", t, at, chain)).getString("error").contains("cooling-off period"), "no cooling-off of $t hours")
+    val back = JSONObject(Native.appSetRule(h, auth, rule, at, chain))
+    check(back.getString("result") == "ok" && !back.getBoolean("waits"), "the loosening is taken back at once: $back")
     // The Receive screen: works without a sync, and each call takes the next address.
     check(JSONObject(Native.appReceive(h, Mem(false, boom = true), "", 1_800_000_000)).getString("result") == "error", "an unsaved receive address is an error")
     val first = JSONObject(Native.appReceive(h, auth, "", 1_800_000_000))

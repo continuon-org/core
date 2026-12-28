@@ -1,0 +1,6 @@
+name = "trick"
+defaultTargets = ["Rule"]
+
+[[lean_lib]]
+name = "Rule"
+roots = ["EmissionSpec", "Rule", "Program", "Challenge", "Entry"]

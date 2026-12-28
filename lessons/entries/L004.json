@@ -6,7 +6,7 @@
   "rule": "Use explicit 0x00/0x01/0x02 domain tags and depth-checked leaf counts with sentinel padding in Merkle trees.",
   "checks": [
     "crates/core-types/src/merkle.rs",
-    "crates/core-types/tests/redteam_t4_core_types.rs"
+    "crates/core-types/tests/break_001.rs"
   ],
   "coverage": "one",
   "gap": "Merge G1-locked lean/domain-merkle spec and Rust<->Lean differential vectors (Issue #56 / PR #67) so Merkle binding is formally proved rather than Rust-tested only."

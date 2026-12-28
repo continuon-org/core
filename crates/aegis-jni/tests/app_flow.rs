@@ -2534,6 +2534,89 @@ fn pay_and_sign(app: &mut App, m: &mut Mem, c: &aegis_jni::codec::ChainInput, pa
     (r["txid"].as_str().unwrap().to_owned(), s, funding)
 }
 
+/// §3.5: what the phone sends is the transaction it has just checked, whatever
+/// the screens ask for, and only for a payment it built.
+#[test]
+fn only_the_payment_just_checked_can_be_sent() {
+    let k = |n: u32| k256::Scalar::from(n);
+    let (_, mut m) = enrolled();
+    let mut app = started(&m, 0);
+    app.tick(40 * DAY);
+    let synced = |began: u64| {
+        let mut c = history(NOW, &[], &[]);
+        c.began = Some(("one".into(), began));
+        c
+    };
+    let c = synced(40 * DAY);
+    let (id, signed, _) = pay_and_sign(&mut app, &mut m, &c, 0, 50_000, [k(5), k(6)], NOW);
+    let raw = signed.serialize();
+    let mut wrong = signed.clone();
+    wrong.locktime ^= 1;
+    let sends = |app: &App| app.to_send(&id).ok().map(|(_, t)| t);
+
+    // A wallet built this one, so the wallet sends it.
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    assert_eq!(sends(&app), None);
+    for e in &mut app.extras {
+        e.built = true;
+    }
+    assert_eq!(sends(&app), None, "not checked since");
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    assert_eq!(sends(&app), Some(raw.clone()));
+    assert!(app.to_send(&"00".repeat(32)).is_err(), "another payment");
+    // A result that does not match takes the earlier one back, and so do a
+    // sync that is too old or missing and a save that failed.
+    let old = synced(40 * DAY - 3601);
+    for (what, returned, chain) in [("changed", wrong.serialize(), Some(&c)), ("an old sync", raw.clone(), Some(&old)), ("no sync", raw.clone(), None)] {
+        assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+        assert!(sends(&app).is_some());
+        app.check_signed(&mut m, &id, &returned, chain, NOW);
+        assert_eq!(sends(&app), None, "{what}");
+    }
+    let nonces = std::mem::take(&mut app.signed_nonces);
+    m.fail = true;
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "HOLD");
+    m.fail = false;
+    assert_eq!(sends(&app), None, "a save that failed");
+    app.signed_nonces = nonces;
+    // Nor does one whose coins are spent since, or a restart, keep it.
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    app.state.spent.push(signed.txid());
+    assert_eq!(sends(&app), None);
+    assert_eq!(sends(&started(&m, 40 * DAY)), None);
+}
+
+/// Two payments are released: only the one checked last can be sent, only under
+/// its own name, and only while it is released.
+#[test]
+fn a_payment_is_sent_only_under_its_own_name() {
+    let k = |n: u32| k256::Scalar::from(n);
+    let (_, mut m) = enrolled();
+    let mut app = started(&m, 0);
+    app.tick(40 * DAY);
+    let mut c = history(NOW, &[], &[]);
+    c.began = Some(("one".into(), 40 * DAY));
+    let paid = [(0, 50_000, [k(5), k(6)]), (10, 40_000, [k(7), k(8)])].map(|(pad, pay, k)| {
+        let (id, signed, _) = pay_and_sign(&mut app, &mut m, &c, pad, pay, k, NOW);
+        (id, signed.serialize())
+    });
+    for e in &mut app.extras {
+        e.built = true;
+    }
+    for (checked, other) in [(0, 1), (1, 0)] {
+        let (id, raw) = &paid[checked];
+        assert_eq!(app.check_signed(&mut m, id, raw, Some(&c), NOW)["decision"], "MATCH");
+        assert_eq!(app.to_send(id).ok().map(|(_, t)| t).as_ref(), Some(raw));
+        assert!(app.to_send(&paid[other].0).is_err(), "the other payment, which is released too");
+    }
+    // A sync after the check can end the payment.
+    let (id, _) = &paid[1];
+    for a in &mut app.state.approvals {
+        a.status = Status::Voided;
+    }
+    assert!(app.to_send(id).is_err(), "another payment spent its coins");
+}
+
 /// Two payments in one sitting, before any sync shows the first.
 #[test]
 fn a_nonce_repeated_from_a_payment_this_phone_checked_is_withheld() {
@@ -4155,6 +4238,47 @@ fn the_app_is_told_when_to_sync() {
         assert_eq!((&s["check"], &s["date"], &s["release"]), (&json!(false), &json!(false), &json!(false)), "{s}");
         assert_eq!(s["summary"], "Chain data out of date. Sync again.");
     }
+}
+
+/// F-11: hours that wrapped to 25 hours, to a negative time and to 24 hours.
+#[test]
+fn a_cooling_off_period_is_read_as_typed_or_refused() {
+    use aegis_jni::app::read_hours;
+    for (typed, seconds) in [("24", 86_400), (" 168 ", 604_800), ("0030", 108_000), ("87600", 315_360_000)] {
+        assert_eq!(read_hours(typed, NOW), Ok(seconds), "{typed}");
+    }
+    let long = "This cooling-off period is too long.";
+    let short = "The cooling-off period must be at least 24 hours.";
+    let words = "Enter the cooling-off period in whole hours, at least 24.";
+    for (typed, why) in [
+        ("5124095576030456", long),
+        ("2562047788015216", long),
+        ("2562047788015215", long),
+        ("99999999999999999999", long),
+        ("23", short),
+        ("0", short),
+        ("", words),
+        ("-24", words),
+        ("+24", words),
+        ("24.5", words),
+        ("1e9", words),
+        ("٢٤", words),
+    ] {
+        assert_eq!(read_hours(typed, NOW).unwrap_err(), why, "{typed}");
+    }
+    // To the last second of the year 9999, and one hour further.
+    let last = 253_402_300_799;
+    assert_eq!(read_hours("24", last - DAY), Ok(DAY));
+    assert_eq!(read_hours("25", last - DAY).unwrap_err(), long);
+}
+
+/// F-11: an end that no clock can show was an internal error.
+#[test]
+fn a_wait_without_an_end_is_still_a_wait() {
+    let (mut app, mut m) = enrolled();
+    assert_eq!(app.add_payee(&mut m, "Bob", BOB, Method::Scanned, u64::MAX, NOW, NOW - 3600, UNUSED)["result"], "ok");
+    let s = app.check(&wallet_psbt(BOB_SCRIPT, 50_000, 151).0, &chain(NOW), NOW, None);
+    assert_eq!((&s["decision"], &s["release_time"]), (&json!("WAIT"), &json!(u64::MAX)), "{s}");
 }
 
 /// §4.4: an address that stays on the screen gets its warning when the sync is a

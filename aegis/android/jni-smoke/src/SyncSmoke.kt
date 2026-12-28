@@ -155,15 +155,13 @@ fun syncSmoke() {
     check(sync(tcp, save = { throw IOException("disk") }).getString("code") == "store", "a throwing save is an error, no crash")
     check(sync(tcp, """{"network":"signet"}""").getString("code") == "settings", "a server saved for another network is refused")
 
-    // Sending a payment (§3.5) over the same kind of link.
-    val known = f.getJSONObject("servers").getJSONObject("A").getJSONObject("txs").let { unhex(it.getString(it.keys().next())) }
-    fun send(tx: ByteArray, set: String = settings): JSONObject {
-        val l = ElectrumLink.open(pinned) { false }
-        try { return JSONObject(Native.chainBroadcast(plan, set, tx, l)) } finally { l.close() }
-    }
-    check(send(known).getString("result") == "ok", "a payment sent over pinned TLS")
-    check(send(byteArrayOf(2)).getString("code") == "unsent", "bytes that are no transaction are not sent")
-    check(send(known, "{").getString("result") == "error", "bad settings are an error")
+    // Sending a payment (§3.5): only one that the core has just checked. The
+    // promise machine sends such payments.
+    val unsent = JSONObject(Native.appPrepareSend(h, "00".repeat(32)))
+    check(unsent.getString("code") == "unsent" && unsent.getString("error").contains("not checked"), "no payment that was never checked: $unsent")
+    val l = ElectrumLink.open(pinned) { false }
+    val asks = asked.get()
+    try { check(JSONObject(Native.chainBroadcast(settings, l)).getString("code") == "unsent" && asked.get() == asks, "and nothing goes out") } finally { l.close() }
 
     // Certificates.
     val before = asked.get()

@@ -37,7 +37,7 @@ One small file defines a test network. A rehearsal runs from the file, and an op
 
 ```sh
 python3 tools/genesis-beacon/testnet.py --name testnet-rehearsal-1 \
-    --opens 2027-01-10T16:00:00Z --hashrate 3400000000 --safety 1 > rehearsal.json
+    --opens 2027-01-09T16:00:00Z --hashrate 3326000000 --safety 1 > rehearsal.json
 
 target/release/continuon-node network rehearsal.json       # what it is, and what it still lacks
 target/release/continuon-node run ./data --network rehearsal.json --private --listen 0.0.0.0:19333
@@ -45,7 +45,7 @@ target/release/continuon-node run ./data --network rehearsal.json --private --li
 
 The tool and the node each work out the first block with their own code. The node stops if its ID is not the one in the file. It also stops if the first difficulty does not follow from the speed and the safety factor in the file. That finds a damaged file, not a false one: compare the genesis ID with other people. The node prints it at every start.
 
-In a rehearsal, mine with the pool and its miner (`continuon-pool`). `continuon-devnet mine` refuses `tctn1...` addresses.
+In a rehearsal, mine with [`continuon-mine`](../crates/mine/SKILL.md#other-test-networks), or for a short test with the pool and its miner (`continuon-pool`). For programs, `continuon-node network rehearsal.json --json` prints the same as JSON. `continuon-devnet mine` refuses `tctn1...` addresses.
 
 **A first node** names its own address with `--announce`, exactly as it stands in the file, so that it does not count itself among the nodes it has to hear from. Start the first nodes at least an hour before the opening. Until a node has heard from three other operators, its first sync goes on for up to 33 minutes after the first answer.
 
@@ -59,7 +59,7 @@ Nobody knows who will mine. So we count only the computers that will surely be t
 
 `target = 2^256 / (hashrate × 10 × 120 s)`
 
-`--hashrate` is the **measured** speed of our own machines together. The number in the example above is a guess from published figures of other coins, not a measurement.
+`--hashrate` is the **measured** speed of our own machines together. The number in the example above is one RTX 4090 at its standard limit of 450 W, [measured](../hardware/gpu/README.md) on 2026-12-28 as an average over five minutes. An average over some hours is still missing. Count only cards that have passed `crates/gpu-miner/card-test.sh` and that will surely mine from the opening on: with a card too many in the number, the start is too hard for the others.
 
 After that the difficulty follows the real speed. A delay of two days makes it half as hard, and a lead of two days twice as hard. Computed for a constant speed, with every block taking its average time:
 
@@ -91,7 +91,7 @@ The date is a plan, not a promise. It moves if a step below is late, and the fin
 | Fri, January 22 | The network opens |
 
 1. Every rule change chosen for this round is merged, with its proof. For round 1 that is the smallest coin of 0.00001 CTN. Any later rule change, such as new coin types, needs a new round.
-2. The graphics card miner has run on a real card, and its speed is measured. Computers with that speed together will surely mine from the opening on, day and night.
+2. The graphics card miner has run on a real card, and its speed is measured (done on 2026-12-28 for five minutes; a run over some hours is left). Computers with that speed together will surely mine from the opening on, day and night.
 3. The computers for the rehearsal are ready, on at least three different internet lines, with the programs built as for a release.
 4. A rehearsal has run for a week on these computers, with moving difficulty. If it finds a serious fault, the week starts again after the fix.
 5. The [emergency plan](./testnet-emergency.md) is approved, and its [list of things to do before the opening](./testnet-emergency.md#before-the-testnet-opens) is done (roadmap item [T8](./roadmap.md#testnet-work-list)).
@@ -108,7 +108,7 @@ The date is a plan, not a promise. It moves if a step below is late, and the fin
 
 ### What the round needs
 
-1. **A node that checks signatures on several cores.** On one core of a cloud server the worst 4 MB block took about 0.8 s, by scaling up a measurement at 2 MB. The limit is 0.5 s.
+1. **A node that checks signatures on several cores.** Built (#834). On one core of a cloud server the worst 4 MB block took about 0.8 s, by scaling up a measurement at 2 MB. The limit is 0.5 s. With twice today's ordinary signatures, two cores were 1.9 times and four about 3 times as fast as one. A worst block of 4 MB has not been tried, and neither has a home computer.
 2. **Programs of its own.** The limit is a constant in the program, and its proofs hold for 2 MB. So the round gets a branch and a release of its own, for the node, the pool, the miner and the wallet. The branch is never merged, and the release says that its size limit is not proved.
 3. **A network file that names the size.** Today the file says nothing about it, so a 2 MB program would join and then split off at the first larger block. With a new field for the size, older programs refuse the file, and a newer one stops if the size is not its own.
 4. **Larger memory limits,** which are fixed numbers today:

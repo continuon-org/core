@@ -61,6 +61,28 @@
         "anySecond": "never_stuck",
         "onlyFull": "never_stuck"
       }
+    },
+    "Blame.lean": {
+      "sections": {
+        "docs/gpu-miner.md ## 2. What it does": "794e7395b4704af4aa102102d17df582a222edb238761c58b6de177bc4d15baf"
+      },
+      "claims": [
+        "honest_not_blamed",
+        "honest_shares_not_blamed",
+        "idle_is_noticed"
+      ],
+      "mistakes": {
+        "noWaits": "idle_is_noticed",
+        "noEnd": "idle_is_noticed",
+        "poolBlamesNode": "idle_is_noticed",
+        "ownBanked": "idle_is_noticed",
+        "nodeIsPools": "honest_not_blamed",
+        "awayIsPools": "honest_not_blamed",
+        "solvedIsPools": "honest_not_blamed",
+        "pauseCounts": "honest_not_blamed",
+        "lateIsPools": "honest_shares_not_blamed",
+        "solvedLasts": "idle_is_noticed"
+      }
     }
   }
 }

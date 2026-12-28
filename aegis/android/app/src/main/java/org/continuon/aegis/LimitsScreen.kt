@@ -19,7 +19,7 @@ private val WINDOWS = listOf(Triple("external", "Receive window", 20L), Triple("
 /** One line with the caps in force for the payee [e]. */
 internal fun payeeCaps(e: JSONObject): String {
     val set = PAYEE_CAPS.filter { (_, k, _) -> !e.isNull(k) }
-    return if (set.isEmpty()) "No limits of its own." else set.joinToString("\n") { (_, k, label) -> "$label: ${Ui.sats(e.getLong(k))}" }
+    return if (set.isEmpty()) "No limits of its own." else set.joinToString("\n") { (_, k, label) -> "$label: ${Ui.sats(e.getString(k))}" }
 }
 
 internal fun MainActivity.payeeLimits(name: String): Unit = page {
@@ -41,7 +41,7 @@ internal fun MainActivity.payeeLimits(name: String): Unit = page {
     text("Setting or lowering a limit applies at once, also to payments on hold. Raising or removing one needs a chain sync from the last hour and takes effect after 24 hours.", size = 13f)
     for ((kind, key, label) in PAYEE_CAPS) {
         text("$label (sats)", bold = true)
-        val field = edit("$label, empty for none", if (e.isNull(key)) "" else e.getLong(key).toString(), number = true)
+        val field = edit("$label, empty for none", if (e.isNull(key)) "" else e.getString(key), number = true)
         button("Save $label (needs unlock)") {
             val typed = field.text.toString().trim()
             val sats = typed.toLongOrNull()
@@ -66,7 +66,7 @@ internal fun MainActivity.windows(): Unit = page {
     val now = view.getJSONObject("window")
     for ((chain, label, least) in WINDOWS) {
         text("$label ($least to $WIDEST addresses)", bold = true)
-        val field = edit(label, now.getLong(chain).toString(), number = true)
+        val field = edit(label, now.getString(chain), number = true)
         button("Save $label (needs unlock)") {
             val n = field.text.toString().trim().toLongOrNull()
             if (n == null || n !in least..WIDEST) return@button toast("Enter a number from $least to $WIDEST.")

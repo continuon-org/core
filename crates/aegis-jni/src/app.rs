@@ -147,6 +147,10 @@ pub struct App {
     /// settling a loosening on time never counts as an owner write.
     saved: Config,
     saved_bytes: Vec<u8>,
+    /// The last signed payment that [`App::check_signed`] passed and that this
+    /// phone may send ([`App::to_send`]). Not stored: after a restart the
+    /// signer's result is checked again first.
+    sendable: Option<(Txid, Vec<u8>)>,
 }
 
 /// The [`Store`] the state methods commit through.
@@ -389,7 +393,8 @@ fn summary_json(s: &Summary, relay_error: Option<String>) -> Value {
         "vsize": s.vsize,
         "fee_rate": s.fee_rate,
         "debit": s.debit,
-        "release_time": s.release_time,
+        // Later than any clock can show, all the same.
+        "release_time": s.release_time.map(|t| u64::try_from(t).unwrap_or(u64::MAX)),
         "relay_error": relay_error,
     })
 }
@@ -505,6 +510,7 @@ impl App {
             backup_text: BbqrDecoder::for_text(),
             saved,
             saved_bytes,
+            sendable: None,
         })
     }
 
@@ -705,7 +711,8 @@ impl App {
     /// checker calls old.
     fn dates(&self, chain: &ChainInput, now: u64) -> bool {
         let at = chain.chain.synced_at;
-        at != 0 && self.sync_age(chain).is_some() && now.checked_sub(at).is_some_and(|a| a <= Need::Date.max_age())
+        let new = |age: Option<u64>| age.is_some_and(|a| a <= Need::Date.max_age());
+        at != 0 && new(self.sync_age(chain)) && new(now.checked_sub(at))
     }
 
     /// [`App::chain`] for what may only be done on a sync from the last hour:
@@ -1758,6 +1765,7 @@ impl App {
     /// with the account's earlier signatures in `chain` (§5.4 step 6),
     /// whatever its age. What was not compared never changes the decision; `history_note` tells the owner.
     pub fn check_signed<S: Sink>(&mut self, sink: &mut S, txid: &str, returned: &[u8], chain: Option<&ChainInput>, now: u64) -> Value {
+        self.sendable = None;
         let txid = match txid_parse(txid) {
             Ok(t) => t,
             Err(e) => return json!({"decision": "HOLD", "findings": [e]}),
@@ -1828,8 +1836,24 @@ impl App {
         r["history_note"] = json!(describe::earlier(c.earlier, old));
         r["history_gap"] = json!(old || c.earlier.is_none_or(|e| e.unverified > 0));
         // The app offers to send only what it built (§3.5).
-        r["built"] = json!(self.extras.iter().any(|e| e.txid == txid && e.built));
+        let built = self.extras.iter().any(|e| e.txid == txid && e.built);
+        r["built"] = json!(built);
+        if built && c.decision == Decision::Matched && chain.is_some_and(|c| self.dates(c, now)) {
+            self.sendable = c.tx.map(|t| (txid, t));
+        }
         r
+    }
+
+    /// The signed payment to send (§3.5), and where from. Only one that this
+    /// phone built and that the last [`App::check_signed`] passed, on a sync
+    /// from the last hour: the screens choose when to send, not what.
+    pub fn to_send(&self, txid: &str) -> R<(crate::sync::Plan, Vec<u8>)> {
+        let txid = txid_parse(txid)?;
+        let live = self.state.approval(&txid).is_some_and(|a| a.status == Status::Released) && !self.state.spent.contains(&txid);
+        match &self.sendable {
+            Some((t, raw)) if *t == txid && live => Ok((self.sync_plan()?, raw.clone())),
+            _ => Err("This payment was not checked on this phone just now. Scan the signer's result again.".into()),
+        }
     }
 
     // ------------------------------------------------------------ Payee book and rules
@@ -1931,7 +1955,7 @@ impl App {
         let n = self.network();
         let extras = self.extras.clone();
         match self.with_store(sink, now.min(mtp), extras, |st, c| st.set(c, setting, Clocks::new(now, mtp))) {
-            Ok(at) => json!({"result": "ok", "effective_at": at}),
+            Ok(at) => json!({"result": "ok", "effective_at": at, "waits": at > now}),
             Err(e) => state_err(e, n),
         }
     }
@@ -2106,6 +2130,27 @@ impl App {
 fn ran_since(began: &Option<(String, u64)>, boot: &str, uptime: u64) -> Option<u64> {
     let (then, at) = began.as_ref()?;
     (!then.is_empty() && then == boot).then(|| uptime.checked_sub(*at))?
+}
+
+/// The last second of the year 9999, after which a phone shows no sensible date.
+const LAST_DATE: u64 = 253_402_300_799;
+
+/// The cooling-off period in seconds from the hours that the owner typed. A
+/// shorter one than a day is refused, not made longer without a word, and so is
+/// one whose end is no date.
+pub fn read_hours(typed: &str, now: u64) -> R<u64> {
+    let typed = typed.trim();
+    if typed.is_empty() || !typed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Enter the cooling-off period in whole hours, at least 24.".into());
+    }
+    // Only too many digits are left to fail.
+    typed
+        .parse::<u64>()
+        .ok()
+        .and_then(|h| h.checked_mul(3600))
+        .filter(|s| now.checked_add(*s).is_some_and(|end| end <= LAST_DATE))
+        .ok_or_else(|| "This cooling-off period is too long.".to_string())
+        .and_then(|s| if s < DAY { Err("The cooling-off period must be at least 24 hours.".into()) } else { Ok(s) })
 }
 
 /// An unsigned decimal with at most `places` decimals, times 10^`places`.

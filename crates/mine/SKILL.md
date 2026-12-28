@@ -1,11 +1,11 @@
 ---
 name: continuon-mine
-description: Use when someone asks an AI agent to mine Continuon (CTN) or to try its mining on their own computer. Runs one command within limits that the computer's owner has set. Local test network only so far.
+description: Use when someone asks an AI agent to mine Continuon (CTN) or to try its mining on their own computer. Runs one command within limits that the computer's owner has set. Test networks only so far.
 ---
 
 # Mine with one command
 
-**Today this is practice.** There is no public network, no release and no Continuon coin (CTN). The command works on a test network on one computer, whose coins are worthless. Do not tell anyone that they can mine or earn CTN now.
+**Today this is practice.** There is no public network, no release and no Continuon coin (CTN). The command works on a test network on one computer, or on a [rehearsal](#other-test-networks) of the public one. All their coins are worthless. Do not tell anyone that they can mine or earn CTN now.
 
 ## Rules for agents
 
@@ -27,7 +27,7 @@ target/release/continuon-mine status
 `status` answers in JSON. `next` says what to do. If `allowed` is `false`, give the owner this command, with their numbers:
 
 ```sh
-target/release/continuon-mine allow --card-watts 300 --max-watts 150 --hours 8 --price 0.30
+target/release/continuon-mine allow --local --card-watts 300 --max-watts 150 --hours 8 --price 0.30
 ```
 
 `--card-watts` is what the graphics card draws at full load, from its data sheet. `--price` is for one kWh in the owner's currency. The program shows what this allows and what the electricity costs at most, and the owner types `yes`. It makes a wallet for the coins, or takes `--address`. Once is enough for this computer. Then:
@@ -37,7 +37,7 @@ target/release/continuon-mine start --practice     # 10 blocks, on the processor
 target/release/continuon-mine pause                # also: resume, stop, status
 ```
 
-`start` runs a node if there is none, prints one JSON object on each line, and keeps running until it has its blocks (`--blocks`, at most 1,000). Run it where the owner can see it. Without `--practice` it needs [`continuon-gpu-miner`](../../docs/gpu-miner.md), the program for graphics cards, next to it: build it with `cargo build --release --locked -p gpu-miner`. On a graphics card it has only had a short test, without this command.
+`start` runs a node if there is none, prints one JSON object on each line, and keeps running until it has its blocks (`--blocks`, at most 1,000 on the local test network). Run it where the owner can see it. Without `--practice` it needs [`continuon-gpu-miner`](../../docs/gpu-miner.md), the program for graphics cards, next to it: build it with `cargo build --release --locked -p gpu-miner`. On a graphics card it has only had a short test, without this command.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -45,9 +45,26 @@ target/release/continuon-mine pause                # also: resume, stop, status
 | 3 | Only the owner can go on. The message says how |
 | 1 | Anything else. The last line has a `code` and a `message` |
 
+## Other test networks
+
+The owner chooses the network in `allow`, and `start` has no option to change it:
+
+| Option of `allow` | Network |
+| --- | --- |
+| `--local` | The one on this computer |
+| `--network <file>` | The one in a [network file](../../docs/testnet.md#3-the-network-file), for a rehearsal |
+| neither | The public test network that `continuon-node` knows. Today it stops, because none is open |
+
+- **The permission is for one genesis ID.** `allow` shows it, so compare it with the announcement. The program for graphics cards compares it with your node again before each new job, and stops if another network's node has taken the port. A new round needs a new yes: `start` and `status` then say so.
+- **Mining goes on until it is stopped,** or has as many blocks as `--blocks` says. Such a network has a real difficulty, so one card can search for hours or days without a block. `--practice` works only with `--local`.
+- **Before the opening it waits,** and uses up none of the owner's hours. It begins 15 minutes before, when nodes start to take blocks.
+- **Each network has its own place,** `network-<genesis ID>` in the program's directory, with its wallet and its node's data. The hours are counted together.
+- **The node:** a program `continuon-node` that already runs on the port is used, if it is on the right network. Start it yourself if it needs options, such as `--private` for a rehearsal between private addresses, or `--announce` for a first node.
+- For the public test network, build all programs from the tag of its release. Others do not know it.
+
 ## What the owner can rely on
 
-- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. The program for graphics cards checks the permission, the address and the load itself too, also when somebody starts it directly. Two things get past the owner then: short tests need no permission, however many follow each other, and nobody counts the hours if another program controls it. The practice miner does not ask at all when somebody starts it directly.
+- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. The program for graphics cards checks the permission, the network, the address and the load itself too, also when somebody starts it directly. Two things get past the owner then: short tests need no permission, however many follow each other, and nobody counts the hours if another program controls it. The practice miner does not ask at all when somebody starts it directly.
 - **Hours:** counted over the last 24 hours and the hour that has begun, also after a restart.
 - **Watts:** a limit on the average. The card works only part of the time: 150 of 300 watts means half. The program does not measure the draw, so this rests on the number that the owner gave. The card still draws up to its full power for moments, and some while it rests. For a fixed ceiling, set the limit of the card itself, for example with `nvidia-smi -pl`.
 - **Stopping:** `continuon-mine stop`, Ctrl-C or closing the terminal. The card stops at once. With a slow pool the program can then take up to 25 minutes to check the pool's log. If the program is killed, the miner stops too, but a node that it started goes on. The node does not mine, and the next `start` uses it.
@@ -59,4 +76,4 @@ target/release/continuon-mine pause                # also: resume, stop, status
 
 ## Not built yet
 
-Mining on a public network, a check of the release (there is none), a pause when the owner uses the card for something else, a local MCP server, and rented machines. See [item T13](../../docs/roadmap.md#t13-rules-for-agent-mining).
+Mining for real, a check of the release (there is none), a pause when the owner uses the card for something else, a local MCP server, and rented machines. See [item T13](../../docs/roadmap.md#t13-rules-for-agent-mining).

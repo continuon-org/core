@@ -176,7 +176,7 @@ fn connect(dir: &str, pool: &str, port: u16, node: u16) -> Result<()> {
     server.serve(proxy)
 }
 
-/// Makes a new job at each new tip, and every few seconds.
+/// Makes a new job at each new tip, and when the last one is [`JOB_AGE`] old.
 fn keep_up_to_date(pool: &Pool) {
     let mut made: Option<Instant> = None;
     let mut problem = String::new();
