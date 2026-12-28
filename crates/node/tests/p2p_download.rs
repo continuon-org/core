@@ -190,7 +190,8 @@ impl Node {
         loop {
             let now = self.now();
             let actions = self.blocks.go_on(&mut self.headers, now);
-            self.check_limits();
+            let is_adding = actions.iter().any(|a| matches!(a, Action::Add(..)));
+            self.check_limits(is_adding);
             if actions.is_empty() {
                 return;
             }
@@ -216,13 +217,13 @@ impl Node {
     }
 
     /// What must hold after every step.
-    fn check_limits(&mut self) {
+    fn check_limits(&mut self, is_adding: bool) {
         let waiting = self.blocks.waiting();
         self.most_waiting = self.most_waiting.max(waiting);
         // One more for the stall rule.
         assert!(self.blocks.asked() <= MAX_ASKED + 1, "G6");
         // One more while the store checks it.
-        let most = 1_023 + usize::from(self.busy_store);
+        let most = 1_023 + usize::from(is_adding || self.busy_store);
         assert!(waiting <= most, "G28: {waiting}");
     }
 
@@ -821,6 +822,7 @@ fn a_peer_that_keeps_no_old_blocks() {
         (RECENT_BLOCKS, 40, 5, true),
         (0, 40, 5, false),
         (FULL_HISTORY, 10_100, 20, true),
+        (FULL_HISTORY | RECENT_BLOCKS, 10_100, 20, true),
         (RECENT_BLOCKS, 10_100, 21, true),
         (RECENT_BLOCKS, 10_100, 20, false),
     ] {
@@ -835,43 +837,180 @@ fn a_peer_that_keeps_no_old_blocks() {
         let replaced = node.acts.contains(&Action::Replace(PeerId(1)));
         assert_eq!(replaced, is_replaced, "{services}, {length} blocks");
     }
+
+    // Only the chain that the peer has shown counts, and only for an outbound one.
+    for (outbound, is_replaced) in [(true, true), (false, false)] {
+        let chain = chain(10_100);
+        let mut node = Node::new(vec![chain.clone()]);
+        node.full(1, 0);
+        let kind = outbound.then_some(Outbound::Full);
+        node.connect_with(2, kind, 0, 40, RECENT_BLOCKS);
+        node.announce_again(2);
+        let now = node.now();
+        node.blocks
+            .connected(PeerId(2), outbound, RECENT_BLOCKS, 1_000_000, now);
+        node.blocks
+            .not_found(&node.headers, PeerId(2), &[chain.ids[5]], now);
+        node.go_on();
+        let replaced = node.acts.contains(&Action::Replace(PeerId(2)));
+        assert_eq!(replaced, is_replaced, "outbound: {outbound}");
+    }
 }
 
-/// Nine peers keep only recent blocks. The only one with the old ones is hostile and gives a block a
-/// minute, which breaks no other rule. The search must go on until others keep them too.
+/// Nine peers keep only recent blocks. The first ones with the old blocks are hostile and give one from
+/// time to time, which breaks no other rule. The search must go on until others keep the blocks too, and
+/// the node must ask those, although slow peers look like a slow line.
 #[test]
-fn one_slow_peer_does_not_end_the_search_for_old_blocks() {
-    let chain = chain(10_300);
-    let mut node = Node::new(vec![chain.clone()]);
-    (1..=9).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_300, RECENT_BLOCKS));
-    let slow = 10;
-    node.full(slow, 0);
-    let mut next = 11;
-    let mut slow_ones = VecDeque::new();
-    // The others drop the first 220.
-    while node.height() < 220 {
-        assert!(node.now < secs(600), "still at {}", node.height());
-        node.pass_busy(1);
+fn slow_peers_do_not_hold_up_the_search_for_old_blocks() {
+    let every = [40, 48, 50, 55, 60, 65, 80, 94];
+    let one = every.map(|every| vec![every]);
+    let two = every.map(|every| vec![every, every]);
+    for slow in one
+        .into_iter()
+        .chain(two)
+        .chain([vec![60, 50], vec![50, 90]])
+    {
+        let chain = chain(10_300);
+        let mut node = Node::new(vec![chain.clone()]);
+        (1..=9).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_300, RECENT_BLOCKS));
+        node.full(10, 0);
+        let mut next = 11;
+        let mut queues = vec![VecDeque::new(); slow.len()];
+        let last_slow = 9 + slow.len() as u64;
+        // The others drop the first 220.
+        while node.height() < 220 {
+            let (now, height) = (node.now.as_secs(), node.height());
+            assert!(now < 1_800, "{slow:?}: still at {height}");
+            node.pass(secs(1));
+            let mut arrived = Vec::new();
+            for (id, ids) in node.asked() {
+                match id.checked_sub(10).and_then(|n| queues.get_mut(n as usize)) {
+                    Some(queue) => queue.extend(ids),
+                    None => arrived.extend(ids.into_iter().map(|block| (id, block))),
+                }
+            }
+            for (n, queue) in queues.iter_mut().enumerate() {
+                let id = n as u64 + 10;
+                if node.now.as_secs().is_multiple_of(slow[n])
+                    && node.peers.contains_key(&PeerId(id))
+                {
+                    arrived.extend(queue.pop_front().map(|block| (id, block)));
+                }
+            }
+            for (id, block) in arrived {
+                node.received.fetch_add(u64::from(FULL), Ordering::Relaxed);
+                node.deliver(PeerId(id), block);
+            }
+            for act in std::mem::take(&mut node.acts) {
+                if let Action::Replace(id) | Action::Disconnect(id) = act {
+                    assert!(id.0 <= last_slow, "{slow:?}: an honest peer has to go");
+                    node.close(id);
+                    node.full(next, 0);
+                    next += 1;
+                }
+            }
+        }
+    }
+}
+
+/// While the node asks fewer than ten peers, each new one gets one block to send, one peer at a time. The
+/// node asks ten again only if more bytes arrive meanwhile, and then for at least 10 minutes.
+#[test]
+fn new_peers_are_tried_on_a_slow_line() {
+    type Queues = BTreeMap<u64, VecDeque<Hash32>>;
+    /// The peers up to `slow` give a block a minute. Returns how many blocks each peer was asked for.
+    fn pass(node: &mut Node, queues: &mut Queues, slow: u64, seconds: u64) -> BTreeMap<u64, usize> {
+        let mut counts = BTreeMap::new();
+        for _ in 0..seconds {
+            let bytes = slow * u64::from(FULL) / 60;
+            node.received.fetch_add(bytes, Ordering::Relaxed);
+            node.pass(secs(1));
+            if node.now.as_secs().is_multiple_of(60) {
+                (1..=slow).for_each(|id| give(node, queues, id));
+            }
+            for (id, ids) in node.asked() {
+                *counts.entry(id).or_insert(0) += ids.len();
+                queues.entry(id).or_default().extend(ids);
+            }
+        }
+        counts
+    }
+    fn give(node: &mut Node, queues: &mut Queues, id: u64) {
+        let block = queues.get_mut(&id).and_then(VecDeque::pop_front);
+        block.into_iter().for_each(|b| node.deliver(PeerId(id), b));
+    }
+    let new = |counts: BTreeMap<u64, usize>| -> Vec<_> {
+        counts.into_iter().filter(|(id, _)| *id > 2).collect()
+    };
+
+    let mut node = Node::new(vec![chain(5_000)]);
+    let mut queues = Queues::new();
+    node.full(1, 0);
+    node.full(2, 0);
+    pass(&mut node, &mut queues, 2, 50);
+    // The node has just taken its line for a slow one, and first measures whether that is true.
+    (3..=5).for_each(|id| node.full(id, 0));
+    assert_eq!(new(pass(&mut node, &mut queues, 2, 55)), []);
+    assert_eq!(new(pass(&mut node, &mut queues, 2, 20)), [(3, 1)]);
+    // The line has carried no more than before.
+    give(&mut node, &mut queues, 3);
+    assert_eq!(new(pass(&mut node, &mut queues, 2, 20)), [(4, 1)]);
+    // This time it has.
+    node.received.fetch_add(u64::from(FULL), Ordering::Relaxed);
+    give(&mut node, &mut queues, 4);
+    let counts = new(pass(&mut node, &mut queues, 2, 1));
+    assert_eq!(counts, [(3, 16), (4, 16), (5, 16)]);
+
+    // All of them are slow now. Those that come later must get their share all the same.
+    pass(&mut node, &mut queues, 5, 500);
+    node.full(6, 0);
+    let counts = pass(&mut node, &mut queues, 5, 10);
+    assert_eq!(counts.get(&6), Some(&16));
+}
+
+/// On a line that is not slow, ten peers at once are enough, and an eleventh gets no trial.
+#[test]
+fn no_trial_on_a_fast_line() {
+    let mut node = Node::new(vec![chain(1_000)]);
+    (1..=11).for_each(|id| node.full(id, 0));
+    node.pass_busy(30);
+    let asked = node.asked();
+    assert_eq!(asked.len(), 10);
+    // This makes room for more requests.
+    for (id, ids) in asked {
+        node.deliver(PeerId(id), ids[0]);
+    }
+    node.pass_busy(1);
+    assert!(node.asked().iter().all(|(id, _)| *id <= 10));
+}
+
+/// Peers that say height 0 and answer `notfound` for an old block make room too, or the search would give
+/// them all places. A new block may only not have reached them yet.
+#[test]
+fn those_who_lack_old_blocks_make_room_too() {
+    for (length, is_replaced) in [(11, true), (10, false)] {
+        let mut node = Node::new(vec![chain(length)]);
+        for id in 1..=2 {
+            node.full(id, 0);
+            let now = node.now();
+            node.blocks
+                .connected(PeerId(id), true, FULL_HISTORY, 0, now);
+        }
         for (id, ids) in node.asked() {
-            if id == slow {
-                slow_ones.extend(ids);
-            } else {
-                ids.into_iter().for_each(|b| node.deliver(PeerId(id), b));
-            }
+            let now = node.now();
+            node.blocks.not_found(&node.headers, PeerId(id), &ids, now);
         }
-        if node.now.as_secs().is_multiple_of(60) && node.peers.contains_key(&PeerId(slow)) {
-            if let Some(block) = slow_ones.pop_front() {
-                node.deliver(PeerId(slow), block);
-            }
+        node.go_on();
+        // The other one is asked now.
+        for (id, ids) in node.asked() {
+            let now = node.now();
+            node.blocks.not_found(&node.headers, PeerId(id), &ids, now);
         }
-        for act in std::mem::take(&mut node.acts) {
-            if let Action::Replace(id) | Action::Disconnect(id) = act {
-                assert!(id.0 <= 10, "an honest peer has to go");
-                node.close(id);
-                node.full(next, 0);
-                next += 1;
-            }
-        }
+        node.go_on();
+        node.acts.clear();
+        node.pass(LOOK_FOR_OLD);
+        let replaced = node.acts.contains(&Action::Replace(PeerId(2)));
+        assert_eq!(replaced, is_replaced, "{length} blocks");
     }
 }
 
@@ -881,6 +1020,7 @@ fn three_peers_with_old_blocks_are_enough() {
     let mut node = Node::new(vec![chain(10_100)]);
     (1..=2).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_100, RECENT_BLOCKS));
     node.connect_with(3, None, 0, 10_100, FULL_HISTORY);
+    node.announce_again(3);
     (4..=5).for_each(|id| node.full(id, 0));
     let replaced = |node: &Node| {
         let acts = node.acts.iter();
