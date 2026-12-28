@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail on a publicly known flaw in a library of the node, the wallets or the mining pool.
+"""Fail on a publicly known flaw in a library of the node, the wallets, the mining pool or the miners.
 
     library_flaws.py OSV.json DATABASES_DIR
 
@@ -8,7 +8,7 @@ counts when its library is built into one of PROGRAMS on any system, or runs whi
 The Aegis release gate judges the libraries of the app.
 
 A flaw that does not affect us is excused in scripts/accepted-library-flaws.json, for example
-"RUSTSEC-2026-0001 some-crate", with a reason and an `until` date on which it counts again.
+"RUSTSEC-2026-0001 some-crate@1.2.3", with a reason and an `until` date on which it counts again.
 A scanner that stopped part-way finds nothing and looks clean, so this also checks that it had its
 database and reported on every library. Standard library only.
 """
@@ -20,11 +20,14 @@ import re
 import subprocess
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ACCEPTED = ROOT / "scripts" / "accepted-library-flaws.json"
-PROGRAMS = ("node-cli", "wallet", "wallet-online", "mining-pool")
+PROGRAMS = ("node-cli", "wallet", "wallet-online", "mining-pool", "mine", "gpu-miner")
+# The database lists more than a thousand flaws. Fewer than this is a broken download.
+FEWEST_FLAWS = 500
 
 
 class Bad(Exception):
@@ -57,12 +60,22 @@ def used() -> set[str]:
 def database(folder: Path) -> None:
     """Without its database OSV-Scanner goes on and finds nothing."""
     path = folder / "osv-scalibr" / "crates.io" / "all.zip"
-    if not zipfile.is_zipfile(path) or not zipfile.ZipFile(path).namelist():
+    if not zipfile.is_zipfile(path):
         raise Bad("OSV-Scanner had no crates.io database")
+    with zipfile.ZipFile(path) as z:
+        if (count := sum(name.endswith(".json") for name in z.namelist())) < FEWEST_FLAWS:
+            raise Bad(f"OSV-Scanner's crates.io database has only {count} entries")
+        # OSV-Scanner skips an entry that it cannot read, and says nothing.
+        try:
+            damaged = z.testzip()
+        except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+            damaged = e
+        if damaged is not None:
+            raise Bad(f"OSV-Scanner's crates.io database is damaged: {damaged}")
 
 
 def flaws(scan: dict, ours: set[str]) -> dict[str, str]:
-    """Known flaws in our libraries: "ID crate" -> description."""
+    """Known flaws in our libraries: "ID crate@version" -> description."""
     found, seen = {}, set()
     for source in scan["results"]:
         for p in source["packages"]:
@@ -71,7 +84,7 @@ def flaws(scan: dict, ours: set[str]) -> dict[str, str]:
             seen.add(key)
             if key in ours:
                 for v in p.get("vulnerabilities", []):
-                    found[f"{v['id']} {name}"] = f"{key}: {v.get('summary') or 'no summary'}"
+                    found[f"{v['id']} {key}"] = v.get("summary") or "no summary"
     if lost := ours - seen:
         raise Bad(f"OSV-Scanner did not report on: {', '.join(sorted(lost))}")
     return found
