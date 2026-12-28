@@ -1101,6 +1101,7 @@ fn export_android_restart_fixtures() {
     let (config, _, ledger) = m.last();
     let (psbt, _) = wallet_psbt(BOB_SCRIPT, 50_000, 151);
     std::fs::write(dir.join("config"), config).unwrap();
+    std::fs::write(dir.join("account"), aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap())).unwrap();
     std::fs::write(dir.join("ledger"), ledger).unwrap();
     std::fs::write(dir.join("psbt"), psbt).unwrap();
     let (mut app, mut disk, _, id) = instructed_hold();
@@ -4115,8 +4116,11 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert_eq!(r["result"], "show", "{r}");
     let id = r["txid"].as_str().unwrap();
     let began = 40 * DAY;
+    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
     let from = |boot: &str, date: u64, began: Option<u64>| {
         let mut v: Value = serde_json::from_str(&chain_json(date, "[]", "[]", "[]")).unwrap();
+        v["origin"] = json!({"account": account, "window": {"external": 20, "internal": 20}});
+        v["unconfirmed"] = json!([]);
         if let Some(b) = began {
             v["began"] = json!({"boot": boot, "uptime": b});
         }
@@ -4151,9 +4155,7 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert!(!shows(&mut again(""), &mut m, &from("", NOW, new), NOW));
     // Data that no check may use gets no date from its age.
     let mut v: Value = serde_json::from_str(&raw(NOW, new)).unwrap();
-    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
-    v["origin"] = json!({"account": account, "window": {"external": 0, "internal": 0}});
-    v["unconfirmed"] = json!([]);
+    v["origin"]["window"] = json!({"external": 0, "internal": 0});
     assert_eq!(again("one").chain(&v.to_string(), NOW).unwrap().chain.synced_at, 0);
     // Its history still serves, and the Receive screen warns without a date.
     let c = app.receive_chain(&raw(NOW, new), NOW).unwrap();
