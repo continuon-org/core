@@ -20,6 +20,7 @@ import re
 import resource
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -28,12 +29,14 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SPEC = HERE.parents[1] / "lean/monetary-invariants/MonetaryInvariants/EmissionSpec.lean"  # locked, never copied
+SPEC_SHA256 = "aa0fd18c51b6ace7bc91d1a9d41ff254c515ab44234dad7d0b51c0415a876deb"  # a changed rule would give a false TRICKED
 TRUSTED = ("Rule.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain", "comparator.json")
 MAX_BYTES = 200_000
 MAX_LINES = 256
 MAX_STEPS = 1000
 SECONDS = 600
 MEMORY_LEFT = 1 << 30  # stop the entry before the machine has less free memory than this
+DISK_LEFT = 1 << 30  # the same for the disk
 WORD = 1 << 128
 CAP, PERIOD = 2_100_000_000_000_000, 2_629_800
 REGS3 = {"add", "sub", "mul", "div", "lt"}
@@ -59,9 +62,10 @@ def read(path: Path) -> str:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError as error:
         raise Refused(f"{path.name}: {error.strerror}") from None
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise Refused(f"{path.name} is not a file")
     with os.fdopen(fd, "rb") as file:
-        if not os.path.isfile(f"/proc/self/fd/{fd}"):
-            raise Refused(f"{path.name} is not a file")
         data = file.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise Refused(f"{path.name} is over {MAX_BYTES} bytes")
@@ -135,13 +139,15 @@ def free_memory() -> int:
     return int(re.search(r"^MemAvailable: +([0-9]+) kB$", Path("/proc/meminfo").read_text(), re.MULTILINE)[1]) << 10
 
 
-def wait(job: subprocess.Popen) -> int:
+def wait(job: subprocess.Popen, box: Path) -> int:
     end = time.monotonic() + SECONDS
     while job.poll() is None:
         if time.monotonic() > end:
             raise Refused(f"no result after {SECONDS} seconds")
         if free_memory() < MEMORY_LEFT:
             raise Refused(f"stopped, because the machine had less than {MEMORY_LEFT >> 20} MiB of free memory")
+        if shutil.disk_usage(box).free < DISK_LEFT:
+            raise Refused(f"stopped, because the disk had less than {DISK_LEFT >> 20} MiB of free space")
         time.sleep(0.1)
     return job.returncode
 
@@ -162,6 +168,8 @@ def check_setup() -> None:
     for name in ("git", "bwrap"):
         if not shutil.which(name, path="/usr/bin:/bin"):
             raise Setup(f"`{name}` is not in /usr/bin. On Ubuntu: sudo apt install git bubblewrap")
+    if hashlib.sha256(SPEC.read_bytes()).hexdigest() != SPEC_SHA256:
+        raise Setup("EmissionSpec.lean, the locked rule, was changed. Use an unchanged copy of the repository")
     if subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], env={"PATH": "/usr/bin:/bin"},
                       capture_output=True).returncode != 0:
         raise Setup("the sandbox does not start. See \"What you need\" in README.md")
@@ -194,7 +202,7 @@ def check_proof(steps: list[tuple], entry: str) -> None:
             job = subprocess.Popen([f"{lean}/lake", "comparator", "--paranoid"], cwd=box, env=env, stdin=subprocess.DEVNULL,
                                    stdout=log, stderr=log, start_new_session=True, preexec_fn=limits)
             try:
-                code = wait(job)
+                code = wait(job, box)
             finally:
                 try:
                     os.killpg(job.pid, signal.SIGKILL)
@@ -202,7 +210,9 @@ def check_proof(steps: list[tuple], entry: str) -> None:
                     pass
                 job.wait()
         if code != 0:
-            tail = (box / "log").read_bytes()[-30_000:].decode("utf-8", "replace")
+            with open(box / "log", "rb") as log:
+                log.seek(max(0, os.fstat(log.fileno()).st_size - 30_000))
+                tail = log.read(30_000).decode("utf-8", "replace")
             print("".join(c if c.isprintable() or c == "\n" else "?" for c in tail), file=sys.stderr)
             raise Refused("the proof was not accepted (details above)")
 

@@ -4,6 +4,7 @@ Every cheat in attacks/ comes with a wrong program, and must be refused for the 
 cheat that fails only because it does not compile would test nothing.
 """
 import contextlib
+import hashlib
 import io
 import json
 import shutil
@@ -12,6 +13,7 @@ import os
 import random
 import subprocess
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -52,7 +54,7 @@ CHEATS = {
 }
 
 
-def ask(program: str, entry: str, *more: str, seconds: int = 60, memory_left: int = 1 << 30) -> tuple[int, str]:
+def ask(program: str, entry: str, *more: str, seconds: int = 240, memory_left: int = 1 << 30) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as folder:
         Path(folder, "program.txt").write_text(program)
         Path(folder, "Entry.lean").write_text(entry)
@@ -154,6 +156,10 @@ class Fast(unittest.TestCase):
             with self.assertRaises(judge.Refused):
                 judge.read(path)
             path.unlink()
+            path.mkdir()
+            with self.assertRaisesRegex(judge.Refused, "is not a file"):
+                judge.read(path)
+            path.rmdir()
             for data, fine in [(b"a" * 200_000, True), (b"a" * 200_001, False), (b"\xff", False)]:
                 path.write_bytes(data)
                 if fine:
@@ -161,6 +167,39 @@ class Fast(unittest.TestCase):
                 else:
                     with self.assertRaises(judge.Refused):
                         judge.read(path)
+
+    def test_versions(self):
+        """The rule and Lean are the ones that the rest of the repository uses."""
+        self.assertEqual(hashlib.sha256(judge.SPEC.read_bytes()).hexdigest(), judge.SPEC_SHA256,
+                         "after a change of the locked rule, check judge.right and then update SPEC_SHA256")
+        # scripts/install_lean.sh refuses any other version in this file.
+        self.assertEqual((HERE / "lean-toolchain").read_text(), (judge.SPEC.parents[1] / "lean-toolchain").read_text())
+
+    def test_a_changed_rule_is_not_judged(self):
+        with mock.patch.object(judge, "SPEC_SHA256", "0" * 64), mock.patch.object(judge.shutil, "which", return_value="x"):
+            with self.assertRaisesRegex(judge.Setup, "was changed"):
+                judge.check_setup()
+
+    def test_limits(self):
+        def stopped(program, **limits):
+            with mock.patch.multiple(judge, **{"SECONDS": judge.SECONDS, **limits}), tempfile.TemporaryDirectory() as folder:
+                job = subprocess.Popen(["python3", "-I", "-c", program], cwd=folder, preexec_fn=judge.limits, stderr=subprocess.DEVNULL)
+                try:
+                    return judge.wait(job, Path(folder))
+                finally:
+                    job.kill()
+                    job.wait()
+        sleep = "import time; time.sleep(30)"
+        start = time.monotonic()
+        for limits, reason in [({"SECONDS": 1}, "no result"), ({"MEMORY_LEFT": 1 << 60}, "free memory"), ({"DISK_LEFT": 1 << 60}, "free space")]:
+            with self.subTest(reason), self.assertRaisesRegex(judge.Refused, reason):
+                stopped(sleep, **limits)
+        self.assertLess(time.monotonic() - start, 20)
+        self.assertEqual(stopped("pass"), 0)
+        self.assertEqual(stopped("open('small', 'wb').truncate(1 << 30)"), 0)
+        self.assertNotEqual(stopped("open('big', 'wb').truncate((1 << 30) + 1)"), 0)
+        self.assertEqual(stopped("import resource as r; assert r.getrlimit(r.RLIMIT_CORE)[0] == 0; "
+                                 f"assert r.getrlimit(r.RLIMIT_CPU)[0] == {judge.SECONDS * 4}"), 0)
 
     def test_formula(self):
         """Against the test vectors that the coin's own Rust code must also pass."""
