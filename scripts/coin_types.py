@@ -186,6 +186,14 @@ class Sentence(NamedTuple):
     threshold2: int
     wait: int
 
+    def check(self, keys: int) -> None:
+        need(0 <= self.mask | self.mask2 < 1 << keys, "sentence key")
+        need(0 <= self.wait <= U32, "sentence wait")
+        need(1 <= self.threshold <= self.mask.bit_count(), "sentence threshold")
+        need(self.mask & self.mask2 == 0, "groups share a key")
+        low = 1 if self.mask2 else 0
+        need(low <= self.threshold2 <= self.mask2.bit_count(), "sentence threshold")
+
     def branches(self) -> list[Branch]:
         """The branches that say exactly this."""
         if not self.mask2:
@@ -213,30 +221,42 @@ def two_group_rules(keys: int) -> list[tuple[Sentence, frozenset[Branch]]]:
     return sorted((r for r in rules if len(r[1]) > 1), key=lambda r: (-len(r[1]), r[0]))
 
 
-def sentences(policy: Custody) -> list[Sentence]:
-    """What a signing device shows (RFC §6.1). Raises `Invalid` if it must refuse.
-
-    How the sentences are found does not matter. What counts is the comparison
-    at the end: they must rebuild the branches of the policy, byte for byte.
-    """
-    policy.check()
-    shown: list[Sentence] = []
+def find_sentences(policy: Custody) -> list[Sentence]:
+    """The device's own search: always takes the longest two-group rule that fits."""
+    found: list[Sentence] = []
     for wait in sorted({b.wait for b in policy.branches}):
         left = {b._replace(wait=0) for b in policy.branches if b.wait == wait}
         for rule, needed in two_group_rules(len(policy.keys)):
             if needed <= left:
                 left -= needed
-                shown.append(rule._replace(wait=wait))
-        shown += [Sentence(b.mask, b.threshold, 0, 0, wait) for b in sorted(left)]
+                found.append(rule._replace(wait=wait))
+        found += [Sentence(b.mask, b.threshold, 0, 0, wait) for b in sorted(left)]
+    return found
+
+
+def sentences(policy: Custody, given: list[Sentence] | None = None) -> list[Sentence]:
+    """What a signing device shows (RFC §6.1). Raises `Invalid` if it must refuse.
+
+    `given` comes from a computer that may be dishonest. The device shows the
+    shorter of that list and its own, so nobody can bury a branch in a long one.
+    """
+    policy.check()
+    shown = find_sentences(policy)
     check_sentences(policy, shown)
+    if given is not None:
+        check_sentences(policy, given)
+        shown = min(shown, given, key=len)
+    need(len(shown) <= MAX_SENTENCES, "too long to read")
     return shown
 
 
 def check_sentences(policy: Custody, shown: list[Sentence]) -> None:
+    """The sentences must rebuild the branches byte for byte, each exactly once."""
+    for s in shown:
+        s.check(len(policy.keys))
     rebuilt = tuple(sorted(b for s in shown for b in s.branches()))
     same = policy._replace(branches=rebuilt)
     need(same.params() == policy.params(), "sentences say something else")
-    need(len(shown) <= MAX_SENTENCES, "too long to read")
 
 
 # --- 0x03 swap ---------------------------------------------------------------

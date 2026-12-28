@@ -7,6 +7,7 @@ import math
 import random
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import coin_types as ct
 from coin_swap_search import FIRST_DRAFT, JOINT_RULE, find_loss
@@ -39,6 +40,8 @@ class Figures(unittest.TestCase):
         text = RFC.read_text(encoding="utf-8")
         for quote in ct.quotes():
             self.assertIn(quote, text)
+        overview = (RFC.parents[1] / "003-pq-cryptography-and-privacy.md").read_text(encoding="utf-8")
+        self.assertIn(f"up to {ct.MAX_BRANCHES} branches", overview)
 
     def test_digests_from_bytes_written_out(self):
         def h(hexa):
@@ -306,7 +309,98 @@ class CustodyRules(unittest.TestCase):
         later = ct.Branch(255, 2, 262_980)
         both = longest._replace(branches=tuple(sorted([*rule.branches(), later])))
         self.assertEqual(len(both.branches), 31)
-        self.assertEqual(ct.sentences(both), [rule, (255, 2, 0, 0, 262_980)])
+        shown = [rule, ct.Sentence(255, 2, 0, 0, 262_980)]
+        self.assertEqual(ct.sentences(both), shown)
+
+        # What would let a thief spend: a hidden branch, or a lowered threshold.
+        low = (longest.branches[0]._replace(threshold=1), *longest.branches[1:])
+        for policy, claimed in (
+            (both, [rule]),
+            (longest._replace(branches=low), [ct.EX_TWO_GROUPS]),
+            (both, [*shown, shown[1]]),  # one branch shown twice
+            # Sentences that say nothing, next to the right ones.
+            (both, [*shown, ct.Sentence(1, 2, 2, 1, 0)]),
+            (both, [*shown, ct.Sentence(1, 1, 2, 2, 0)]),
+        ):
+            policy.check()
+            with self.assertRaises(ct.Invalid):
+                ct.check_sentences(policy, claimed)
+
+    def test_a_computer_cannot_bury_a_branch(self):
+        """Two sentences, or the same policy in 15 true ones."""
+        rule = ct.Sentence(0b0001_1111, 3, 0b1110_0000, 2, 0)
+        danger = ct.Sentence(0b1000_0001, 2, 0, 0, 1)  # one owner and one checker, a block later
+        keys = ct.EX_LONGEST.keys
+        policy = custody(*rule.branches(), danger[:2] + (1,), keys=keys)
+        policy = policy._replace(branches=tuple(sorted(policy.branches)))
+        # 3 of 5 owners in full: ten groups, each with "any 2 of 3 checkers".
+        split = [
+            ct.Sentence(sum(1 << i for i in g), 3, 0b1110_0000, 2, 0)
+            for g in itertools.combinations(range(5), 3)
+        ]
+        singles = [ct.Sentence(b.mask, b.threshold, 0, 0, 0) for s in split[:2] for b in s.branches()]
+        long = [*split[2:], danger, *singles]
+        self.assertEqual(len(long), 15)
+        ct.check_sentences(policy, long)  # every word of it is true
+        self.assertEqual(ct.sentences(policy, long), [rule, danger])
+        self.assertEqual(ct.sentences(policy, [danger, rule]), [rule, danger])  # equally long: its own
+        with self.assertRaises(ct.Invalid):
+            ct.sentences(policy, [rule])
+
+    def test_malformed_sentences(self):
+        ct.Sentence(0b011, 2, 0b100, 1, 0).check(3)
+        ct.Sentence(0b011, 1, 0, 0, 0).check(3)
+        for bad in (
+            (0b011, 0, 0b100, 1),
+            (0b011, 3, 0b100, 1),
+            (0b011, 1, 0b100, 0),
+            (0b011, 1, 0b100, 2),
+            (0b011, 1, 0b110, 1),
+            (0b011, 1, 0, 1),
+            (0, 0, 0, 0),
+            (0b1000, 1, 0, 0),  # a key that the policy does not have
+            (0b001, 1, 0b1000, 1),
+            (-1, 1, 0, 0),
+        ):
+            with self.assertRaises(ct.Invalid):
+                ct.Sentence(*bad, 0).check(3)
+        for wait in (-1, 2**32):
+            with self.assertRaises(ct.Invalid):
+                ct.Sentence(0b011, 1, 0, 0, wait).check(3)
+
+    def test_the_shortest_list_is_not_the_easiest_to_read(self):
+        """Any two of: the chair, 1 of 2 auditors, 2 of 5 directors (RFC §6.1)."""
+        chair, auditors, directors = 0b1, 0b110, 0b1111_1000
+        keys = tuple(ct.key(1, i) for i in range(8))
+
+        def rule(g):
+            parts = (g & chair, g & auditors, (g & directors).bit_count() >= 2)
+            return sum(map(bool, parts)) >= 2
+
+        def same(branches):
+            return all(
+                rule(g) == any((g & b.mask).bit_count() >= b.threshold for b in branches)
+                for g in range(256)
+            )
+
+        easy = [
+            ct.Sentence(chair | auditors, 1, directors, 2, 0),
+            ct.Sentence(chair, 1, auditors, 1, 0),
+        ]
+        policy = ct.Custody(b"\0" * 32, keys, tuple(sorted(b for s in easy for b in s.branches())))
+        ct.check_sentences(policy, easy)
+        self.assertEqual(ct.sentences(policy, easy), easy)
+        self.assertEqual(len(policy.branches), 32)
+        self.assertTrue(same(policy.branches))
+
+        # A device whose own search finds only single branches still shows the easy list.
+        def search(p):
+            return [ct.Sentence(b.mask, b.threshold, 0, 0, b.wait) for b in p.branches]
+
+        with mock.patch.object(ct, "find_sentences", search):
+            self.assertEqual(ct.sentences(policy, easy), easy)
+            with self.assertRaises(ct.Invalid):
+                ct.sentences(policy)
 
     def test_devices_refuse_what_is_too_long_to_read(self):
         keys = tuple(ct.key(1, i) for i in range(6))
