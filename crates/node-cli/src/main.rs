@@ -32,7 +32,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Ok(Command::Run(options)) => run::run(&options),
-        Ok(Command::Network { file }) => network(file.as_deref()),
+        Ok(Command::Network { file, json }) => network(file.as_deref(), json),
         Ok(Command::Version) => {
             println!("continuon-node {VERSION}");
             Ok(())
@@ -60,13 +60,14 @@ fn status(port: u16) -> Result<()> {
     Ok(())
 }
 
-/// Shows a test network, so that people can compare it.
-fn network(file: Option<&Path>) -> Result<()> {
+/// Shows a test network, so that people can compare it, or a program can use it.
+fn network(file: Option<&Path>, json: bool) -> Result<()> {
     let text = match (file, PUBLIC) {
         (Some(file), _) => {
             std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?
         }
         (None, Some(text)) => text.into(),
+        (None, None) if json => return Err("The public test network is not open yet.".into()),
         (None, None) => {
             println!("The public test network is not open yet.");
             return Ok(());
@@ -74,6 +75,22 @@ fn network(file: Option<&Path>) -> Result<()> {
     };
     let testnet = Testnet::read(&text)?;
     let config = &testnet.config;
+    if json {
+        let nodes = testnet.seeds().into_iter();
+        let nodes = nodes.map(|node| json!({ "address": node.addr, "operator": node.operator }));
+        let network = json!({
+            "name": testnet.name.as_str(),
+            "genesis_id": encode(&config.expected_genesis_id),
+            "opens": config.genesis_time,
+            "hashrate": testnet.hashrate,
+            "safety": testnet.safety,
+            "first_nodes_as_of": testnet.seeds_as_of,
+            "first_nodes": nodes.collect::<Vec<_>>(),
+            "not_ready_for_the_public": testnet.missing(),
+        });
+        println!("{network:#}");
+        return Ok(());
+    }
     println!("name           {}", testnet.name.as_str());
     println!("genesis ID     {}", encode(&config.expected_genesis_id));
     println!("first text     {}", testnet.name.text());

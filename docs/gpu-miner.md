@@ -16,9 +16,11 @@ You need Linux, Rust and a graphics driver with OpenCL. All coins of this networ
 
 ```bash
 cargo build --release --locked -p mine -p node-cli -p wallet -p gpu-miner
-target/release/continuon-mine allow --card-watts 300 --max-watts 150 --hours 8
+target/release/continuon-mine allow --local --card-watts 300 --max-watts 150 --hours 8
 target/release/continuon-mine start --blocks 20
 ```
+
+This is the local test network. [Other test networks](../crates/mine/SKILL.md#other-test-networks) need another `allow`, and there it mines until it is stopped.
 
 Started directly, the miner runs only short tests of at most 16,777,216 hashes. They need no permission:
 
@@ -79,7 +81,7 @@ On a device that is no graphics card, and in CI or an AI provider's sandbox, it 
 
 - Your node checks each job in full before the card works on it.
 - It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time. With two minutes between blocks, a run of a day allows only about 9% of the shares and of the time. In a longer run it comes close to 10 seconds for each block. A slow line, a slow computer and a tie between two blocks count too, so a miner that often waits longer than that also leaves an honest pool.
-- At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory, as `continuon-mine` does with `~/.continuon-mine`. If you start a new pool of your own on the same port, delete this file. Otherwise the miner takes the new log for a false one. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away. To see whether the pool shows another miner the same log, run `continuon-pool audit` in this directory for your mark, and [`continuon-pool compare`](./mining-pool.md#comparing-with-other-miners) with the other one's.
+- At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory, as `continuon-mine` does with the place of the network. If you start a new pool of your own on the same port, delete this file. Otherwise the miner takes the new log for a false one. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away. To see whether the pool shows another miner the same log, run `continuon-pool audit` in this directory for your mark, and [`continuon-pool compare`](./mining-pool.md#comparing-with-other-miners) with the other one's.
 - A call to the pool ends after 40 seconds, however slowly the answer comes. The card stops at once when you stop the miner, but the program ends after such a call (shares that still wait are then left), and after the last check of the log, which can take ten minutes with a very slow pool, and twice that if the check of every six hours is under way.
 
 Five things differ, because it runs for days and works on while an answer is on its way:
@@ -125,6 +127,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | `tests_only`, `use_continuon_mine` | Only a short test is allowed here, or without `continuon-mine` (section 1) |
 | `permission_missing`, `permission_unusable`, `mining_forbidden_here` | There is no permission that is good for this computer |
 | `beyond_permission` | Another address or a higher load than the owner allows |
+| `wrong_network` | Your node now belongs to another network than the one that the owner allows |
 | `node`, `block_refused` | Your node gives answers that make no sense, or refuses a block that it had approved |
 | `pool`, `pool_log` | The pool breaks its promises, or its log could not be checked |
 | `target`, `internal` | A fault of this program |

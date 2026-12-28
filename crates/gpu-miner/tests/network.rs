@@ -139,12 +139,17 @@ fn place(name: &str) -> PathBuf {
 }
 
 fn node(name: &str) -> SocketAddr {
+    node_of(name, GENESIS_ID)
+}
+
+/// One that says it is on the network with this genesis ID.
+fn node_of(name: &str, id: Hash32) -> SocketAddr {
     let place = place(name);
     let genesis = genesis_block().unwrap();
     let (fs, index) = (DirFs::open(&place).unwrap(), MemoryIndex::default());
     let rules = regtest(Spending::REAL);
     let store = ChainStore::open(fs, 1 << 24, index, rules, GENESIS_ID, &genesis).unwrap();
-    serve(Arc::new(Node::new("regtest", GENESIS_ID, store, ticking)))
+    serve(Arc::new(Node::new("regtest", id, store, ticking)))
 }
 
 /// Tells the threads of a test that it has ended.
@@ -191,6 +196,7 @@ fn block(node: SocketAddr, height: u64) -> Block {
 fn settings(node: SocketAddr) -> Settings {
     Settings {
         node,
+        network: Some(GENESIS_ID),
         speed: 1e6,
         load: 100,
         most_load: 100,
@@ -690,6 +696,59 @@ where
     let real = serve(pool.clone());
     let at = serve(Arc::new(Between { pool: real, change }));
     (node, pool, work(source::pool(at, node, &address())))
+}
+
+/// The owner allows one network. A node of another one can take the port while the miner works, also one
+/// whose addresses begin the same.
+#[test]
+fn it_leaves_a_node_of_another_network() {
+    for in_a_pool in [false, true] {
+        let name = |part: &str| format!("swapped-{in_a_pool}-{part}");
+        let nodes = [node(&name("first")), node_of(&name("second"), [9; 32])];
+        let swapped = Arc::new(AtomicBool::new(false));
+        let now = swapped.clone();
+        let port = serve(Arc::new(Switch { nodes, now }));
+        let pool = pool(&name("pool"), nodes[0]);
+        let source = if in_a_pool {
+            source::pool(serve(pool), port, &address())
+        } else {
+            source::solo(port, &address())
+        };
+        let cpu = Cpu {
+            time: Duration::from_millis(20),
+            ..Cpu::new()
+        };
+        let parent = cpu.parent.clone();
+        let miner = Running::start(work(source), cpu, settings(port));
+        miner.wait_for(|event| matches!(event, Event::Block { height: 2, .. }));
+        swapped.store(true, Ordering::SeqCst);
+        let (clean, events) = miner.end();
+        assert!(!clean);
+        assert_eq!(code(&events), Some("wrong_network"), "{events:?}");
+        // The card had no work of the other network, which begins with the same block here.
+        assert_eq!(height(nodes[1]), 0);
+        assert_ne!(*parent.lock().unwrap(), GENESIS_ID);
+    }
+}
+
+/// A port on which the second node takes the place of the first.
+struct Switch {
+    nodes: [SocketAddr; 2],
+    now: Arc<AtomicBool>,
+}
+
+impl Service for Switch {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        let other = self.now.load(Ordering::SeqCst);
+        // The first blocks of both are the same here. On real networks they differ, so the check of a
+        // pool's log would blame the pool.
+        let change = |method: &str| {
+            let differs = other && method == "getblock";
+            differs.then(|| refusal(1, "no such block")).flatten()
+        };
+        let pool = self.nodes[usize::from(other)];
+        Between { pool, change }.call(method, params)
+    }
 }
 
 fn refusal(code: i32, message: &'static str) -> Option<Result<Value, RpcError>> {
