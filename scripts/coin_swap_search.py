@@ -10,8 +10,9 @@ claimed by R with the secret or taken back late by C.
 
 The honest side follows the wallet rules and misses no deadline. The other side
 does whatever both chains allow. A loss is an end in which it holds both coins.
-Heights are abstract. Reorganizations, blocked claims and fees are not modelled:
-the timing of a swap (#715) is about those.
+The search starts when both coins are locked, so it says nothing about who may
+lock first (§6.2). Heights are abstract. Reorganizations, blocked claims and fees
+are not modelled: the timing of a swap (#715) is about those.
 """
 
 from __future__ import annotations

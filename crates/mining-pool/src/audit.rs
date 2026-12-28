@@ -390,10 +390,9 @@ struct Past {
 }
 
 /// How much of the window of a job with this `target` is work that was less than half as hard, how many
-/// blocks' worth that is, and the blocks that it found. Nothing
-/// shows when work was done. An operator can begin a log with old blocks that were easy, and have
-/// today's blocks pay for it. In an honest pool it takes a difficulty that doubles while the window
-/// lasts.
+/// blocks' worth that is, and the blocks that it found. Nothing shows when work was done. An operator can
+/// begin a log with old blocks that were easy, and have today's blocks pay for it. In an honest pool it
+/// takes a difficulty that doubles while the window lasts.
 fn cheap_part(rules: &Rules, work: &[Past], target: &U256) -> (f64, f64, Vec<usize>) {
     let size = rules.window_blocks * BLOCK_UNITS;
     let (mut newer, mut cheap, mut blocks) = (0, 0, Vec::new());

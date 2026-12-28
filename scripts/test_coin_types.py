@@ -3,6 +3,7 @@
 
 import hashlib
 import itertools
+import math
 import random
 import unittest
 from pathlib import Path
@@ -104,20 +105,42 @@ class Figures(unittest.TestCase):
         self.assertGreater(24 * full + last + 83, room)
         self.assertEqual(ct.max_open_inputs_per_block(), 24 * 1_024 + 679)
 
+    def test_longest_policy_from_bytes_written_out(self):
+        keys = "".join(f"01{b:02x}" + f"{b:02x}" * 31 for b in range(0xA1, 0xA7))
+        keys += "02" + "b1" * 32 + "02" + "b2" * 32
+        # Six low bits with three set, and one of the two high bits.
+        masks = [m for m in range(256) if f"{m & 63:b}".count("1") == 3 and m >> 6 in (1, 2)]
+        self.assertEqual((len(masks), masks[0], masks[-1]), (40, 0x47, 0xB8))
+        branches = "".join(f"{m:02x}0400000000" for m in masks)
+        preimage = bytes.fromhex("3001" + "5a" * 32 + "08" + keys + "28" + branches)
+        self.assertEqual(len(preimage), 540)
+        self.assertEqual(ct.EX_LONGEST.digest(), hashlib.sha3_256(preimage).digest())
+
     def test_wallet_derivations_from_bytes_written_out(self):
         def h(text, hexa):
             return hashlib.shake_256(text + bytes.fromhex(hexa)).digest(32)
 
         self.assertEqual(
             ct.wallet_salt(b"\x42" * 32, 1, 0, 7),
-            h(b"PQR-WALLET-SALT-V1", "42" * 32 + "01" + "00" + "07000000"),
+            h(b"CTN-WALLET-SALT-V1", "42" * 32 + "01" + "00" + "07000000"),
         )
         rest = ct.EX_CUSTODY.params().hex()[64:]
         self.assertTrue(rest.startswith("0401a1"))
         self.assertEqual(
             ct.policy_code(b"\x42" * 32, 1, ct.EX_CUSTODY),
-            h(b"PQR-WALLET-POLICY-V1", "42" * 32 + "01" + rest),
+            h(b"CTN-WALLET-POLICY-V1", "42" * 32 + "01" + rest),
         )
+        self.assertEqual(len(ct.wallet_salt(b"\x42" * 32, 1, 1, 9_999)), 32)
+        for bad in (
+            lambda: ct.wallet_salt(b"\x42" * 31, 1, 0, 7),
+            lambda: ct.wallet_salt(b"\x42" * 32, 1, 2, 7),
+            lambda: ct.wallet_salt(b"\x42" * 32, 1, 0, 10_000),
+            lambda: ct.wallet_salt(b"\x42" * 32, 3, 0, 7),
+            lambda: ct.policy_code(b"\x42" * 32, 3, ct.EX_CUSTODY),
+            lambda: ct.policy_code(b"\x42" * 33, 1, ct.EX_CUSTODY),
+        ):
+            with self.assertRaises(ct.Invalid):
+                bad()
 
 
 class CustodyRules(unittest.TestCase):
@@ -130,12 +153,12 @@ class CustodyRules(unittest.TestCase):
         custody((0b111, 1, 9), (0b111, 2, 0)).check()  # one mask, two thresholds
         keys = tuple(ct.key(1, i) for i in range(1, 10))
         custody((255, 8, 0), keys=keys[:8]).check()
-        sixteen = [(m, 1, 0) for m in range(1, 17)]
-        custody(*sixteen, keys=keys[:5]).check()
+        forty = [(m, 1, 0) for m in range(1, 41)]
+        custody(*forty, keys=keys[:6]).check()
         for bad in (
             custody((1, 1, 0), keys=()),
             custody((1, 1, 0), keys=keys),
-            custody(*sixteen, (17, 1, 0), keys=keys[:5]),
+            custody(*forty, (41, 1, 0), keys=keys[:6]),
             custody((1, 1, 0), keys=(B, A)),
             custody((1, 1, 0), keys=(A, A)),
             custody((1, 1, 0), keys=(b"\x03" + A[1:],)),
@@ -153,30 +176,30 @@ class CustodyRules(unittest.TestCase):
             self.reject(bad)
 
     def test_every_accepted_spend_has_its_signers(self):
-        """All 1- and 2-branch policies over three keys, every branch and signer byte."""
+        """All masks and thresholds of 1- and 2-branch policies over three keys,
+        with waits 0 and 5, every signer byte below 16, one block before the
+        second branch opens and at its first block."""
         rows = [(m, t) for m in range(1, 8) for t in range(1, m.bit_count() + 1)]
         policies = [(a,) for a in rows] + list(itertools.combinations(rows, 2))
-        accepted = 0
-        for policy in policies:
+        for policy, height in itertools.product(policies, (104, 105)):
             p = custody(*[(m, t, 5 * i) for i, (m, t) in enumerate(policy)])
+            accepted = {}
             for branch, signers in itertools.product(range(3), range(16)):
                 sigs = (S,) * signers.bit_count()
                 try:
                     w = ct.CustodyWitness(p, branch, signers, sigs)
-                    tag, keys = w.unlock(p.digest(), 104, 100)
+                    tag, keys = w.unlock(p.digest(), height, 100)
                 except ct.Invalid:
                     continue
-                accepted += 1
-                mask, threshold = policy[branch]
-                self.assertEqual((tag, branch), (0, 0))  # branch 1 waits until 105
-                self.assertEqual(len(set(keys)), threshold)
-                self.assertTrue(all(p.keys.index(k) in _bits(mask) for k in keys))
-        # Independent count: one accepted spend for each choice of `t` keys of
-        # `m`. The first branch is the only one that is open at this height.
-        choices = {
-            r: len(list(itertools.combinations(_bits(r[0]), r[1]))) for r in rows
-        }
-        self.assertEqual(accepted, sum(choices[policy[0]] for policy in policies))
+                self.assertEqual(tag, branch)
+                accepted.setdefault(branch, []).append(tuple(keys))
+            # Worked out without the model: every choice of `t` keys of the mask.
+            expected = {
+                i: sorted(itertools.combinations([p.keys[b] for b in _bits(m)], t))
+                for i, (m, t) in enumerate(policy)
+                if i == 0 or height == 105
+            }
+            self.assertEqual({i: sorted(k) for i, k in accepted.items()}, expected)
 
     def test_last_branch_and_signer_count(self):
         def spend(branch, signers, signatures, height=262_980):
@@ -231,6 +254,84 @@ class CustodyRules(unittest.TestCase):
             self.assertNotIn(1, useless(3, pair, pairs[3]))
         self.assertEqual(ct.useless_branches(ct.EX_CUSTODY.branches, 4), [])
 
+    def test_every_two_group_rule_fits_and_is_one_sentence(self):
+        """Counts and meaning come from the rule itself, not from the model's expansion."""
+        sizes = {}
+        for x, y in itertools.product(range(1, 8), repeat=2):
+            for a, b in itertools.product(range(1, x + 1), range(1, y + 1)):
+                if x + y <= 8 and (x, a) <= (y, b):
+                    sizes[x, a, y, b] = math.comb(x, a) * math.comb(y, b)
+        self.assertEqual(len(sizes), 110)
+        self.assertEqual(sum(v > 16 for v in sizes.values()), 20)
+        self.assertEqual([k for k, v in sizes.items() if v >= 40], [(2, 1, 6, 3)])
+        self.assertEqual(max(sizes.values()), ct.MAX_BRANCHES)
+
+        for (x, a, y, b), count in sizes.items():
+            keys = tuple(ct.key(1, i) for i in range(x + y))
+            first, second = range(x), range(x, x + y)
+            masks = sorted(
+                sum(1 << i for i in g)
+                for g in itertools.chain.from_iterable(
+                    itertools.combinations(range(x + y), size) for size in range(x + y + 1)
+                )
+                if len(set(g) & set(first)) == a and len(set(g) & set(second)) == b
+            )
+            self.assertEqual(len(masks), count)
+            policy = custody(*((m, a + b, 7) for m in masks), keys=keys)
+            shown = ct.sentences(policy)
+            self.assertEqual(len(shown), 1)
+            if count == 1:
+                self.assertEqual(shown[0], (masks[0], a + b, 0, 0, 7))
+                continue
+            groups = {(shown[0].mask, shown[0].threshold), (shown[0].mask2, shown[0].threshold2)}
+            low = (1 << x) - 1
+            self.assertEqual(shown[0].wait, 7)
+            self.assertEqual(groups, {(low, a), ((1 << x + y) - 1 - low, b)})
+
+    def test_sentences_say_exactly_what_the_branches_say(self):
+        longest = ct.EX_LONGEST
+        self.assertEqual(ct.sentences(longest), [ct.EX_TWO_GROUPS])
+        self.assertEqual(ct.useless_branches(longest.branches, 8), [])
+
+        # One branch with another wait, or one missing: not one sentence any more.
+        odd = longest.branches[:7] + (longest.branches[7]._replace(wait=1),) + longest.branches[8:]
+        for branches in (odd, longest.branches[1:]):
+            changed = longest._replace(branches=branches)
+            self.assertGreater(len(ct.sentences(changed)), 1)
+            with self.assertRaises(ct.Invalid):
+                ct.check_sentences(changed, [ct.EX_TWO_GROUPS])
+
+        # 3 of 5 and 2 of 3, or any 2 of the 8 keys after a year: two sentences.
+        rule = ct.Sentence(0b0001_1111, 3, 0b1110_0000, 2, 0)
+        later = ct.Branch(255, 2, 262_980)
+        both = longest._replace(branches=tuple(sorted([*rule.branches(), later])))
+        self.assertEqual(len(both.branches), 31)
+        self.assertEqual(ct.sentences(both), [rule, (255, 2, 0, 0, 262_980)])
+
+    def test_devices_refuse_what_is_too_long_to_read(self):
+        keys = tuple(ct.key(1, i) for i in range(6))
+        rows = [(m, 1, m) for m in range(1, 41)]  # valid for nodes, no two waits alike
+        self.assertEqual(len(ct.sentences(custody(*rows[:16], keys=keys))), 16)
+        for count in (17, 40):
+            with self.assertRaises(ct.Invalid):
+                ct.sentences(custody(*rows[:count], keys=keys))
+
+    def test_three_devices_and_two_families(self):
+        """The example policy of section 5 of the RFC."""
+        branches = [{"A1", "B1"}, {"A2", "B1"}, {"A1", "B2"}]
+        devices = [{"A1"}, {"B1"}, {"A2", "B2"}]
+        everything = set().union(*devices)
+
+        def can_spend(keys):
+            return any(branch <= keys for branch in branches)
+
+        for device in devices:
+            self.assertTrue(can_spend(everything - device))  # lost or stolen
+            self.assertFalse(can_spend(device))  # stolen
+        for family in ({"A1", "A2"}, {"B1", "B2"}):
+            self.assertFalse(can_spend(family))  # forged
+            self.assertFalse(can_spend(everything - family))  # unusable
+
 
 class SwapRules(unittest.TestCase):
     T = ct.EX_SWAP
@@ -250,6 +351,7 @@ class SwapRules(unittest.TestCase):
             (0, 1, ct.EX_SECRET[:31]),
             (0, 1, ct.EX_SECRET + b"\0"),
             (3, 1, b""),
+            (1, 100_000, ct.EX_SECRET),  # only a claim carries a secret
         ):
             with self.assertRaises(ct.Invalid):
                 self.unlock(path, height, secret)
@@ -278,6 +380,18 @@ class SwapRules(unittest.TestCase):
 
 
 class Encoding(unittest.TestCase):
+    def test_unknown_scheme_and_path(self):
+        """Offsets counted from the layouts in sections 4.3 and 7.2 of the RFC."""
+        swap = ct.SwapWitness(ct.EX_SWAP, 1, b"", (S,)).encode()
+        cases = [(swap, 33, (0, 3, 255)), (swap, 66, (0, 3, 255)), (swap, 107, (3, 255))]
+        for w in PAYOUT_WITNESSES:
+            cases += [(w.encode(), 1, (3, 255)), (w.encode(), 2, (0, 3, 255))]
+        for data, at, values in cases:
+            self.assertEqual(decode(data).encode(), data)
+            for value in values:
+                with self.assertRaises(ct.Invalid):
+                    decode(data[:at] + bytes([value]) + data[at + 1 :])
+
     def test_one_encoding_for_each_witness(self):
         """A changed head either fails to decode or decodes to exactly its bytes."""
         samples = [
@@ -337,6 +451,9 @@ class Encoding(unittest.TestCase):
             bad = [good + (S,)]
             if count:
                 bad += [good[1:], good[1:] + (S[1:],), good[1:] + (S + b"\x99",)]
+            if count == 2:  # each signature has its own length, not only the last or the sum
+                long = S + b"\x99"
+                bad += [(S[1:], S), (long, S), (S[1:], long), (long, S[1:])]
             for signatures in bad:
                 for use in (unlock, lambda w: w.encode()):
                     with self.assertRaises(ct.Invalid):
@@ -377,21 +494,29 @@ class PayoutRules(unittest.TestCase):
             return w.unlock(lock, height, tx_outputs=list(outputs), **kw)
 
         self.assertEqual(run(0), [])
-        self.assertEqual(run(2, 200_000, (), inputs=3), [p.sweep_key])
+        self.assertEqual(run(2, 200_000, inputs=3), [p.sweep_key])
         empty = p._replace(outputs=ct.outputs_digest([])).digest()
         self.assertEqual(run(1, lock=empty, inputs=5), [])
+        self.assertEqual(run(1, lock=empty, inputs=1024, outputs=(out,) * 1024), [])
         two = [out, out[:-1] + b"\xcd"]
         pair = p._replace(outputs=ct.outputs_digest(two)).digest()
         self.assertEqual(run(0, outputs=two, lock=pair), [])
         for bad in (
             lambda: run(0, outputs=two[::-1], lock=pair),
             lambda: run(0, inputs=2),
+            lambda: run(1, lock=empty, inputs=0),
+            lambda: run(1, lock=empty, inputs=1025),
+            lambda: run(2, 200_000, inputs=0),
+            lambda: run(2, 200_000, inputs=1025),
             lambda: run(0, min_spend_height=1),
             lambda: run(0, min_age=1),
             lambda: run(0, outputs=(out, out)),
             lambda: run(1),
             lambda: run(2, 199_999),
             lambda: run(3),
+            lambda: run(0, outputs=(), lock=empty),
+            lambda: run(1, outputs=(out,) * 1025, lock=empty),
+            lambda: run(1, outputs=(), lock=empty),
         ):
             with self.assertRaises(ct.Invalid):
                 bad()
