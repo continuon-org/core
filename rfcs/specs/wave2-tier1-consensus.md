@@ -360,8 +360,8 @@ Genesis randomness mixes two independent future sources. The genesis is unpredic
 
    This is the only deadline for the Bitcoin input. A header timestamp never aborts the launch by itself. No "too early" check is needed, because the timestamp of `H_btc` is always `≥ BTC_THRESHOLD`.
 
-   After the abort, a new release manifest under step 1 pins a new `(GENESIS_TIMESTAMP′, R_launch′)`, and `BTC_THRESHOLD′` follows from it. Its `T_freeze′` is not before the deadline that passed. The notice, from `T_freeze′` to `GENESIS_TIMESTAMP′`, depends on the listed files:
-   - **`≥ 48 h`** if no listed file has changed: the `SPEC-MANIFEST.sha256` of the new launch commit is byte for byte that of the aborted launch.
+   After the abort, a new release manifest under step 1 pins a new `(GENESIS_TIMESTAMP′, R_launch′)`, and `BTC_THRESHOLD′` follows from it. Its `T_freeze′` is not before the deadline that passed. The notice, from `T_freeze′` to `GENESIS_TIMESTAMP′`, depends on what has changed since the aborted launch:
+   - **`≥ 48 h`** if neither a listed file nor `GENESIS_NBITS` has changed: the `SPEC-MANIFEST.sha256` of the new launch commit is byte for byte that of the aborted launch, and both release manifests give the same `GENESIS_NBITS`. A starting difficulty that is too low can't be repaired after the launch, so a new one gets the longer notice.
    - **`≥ 7 days`** otherwise, as in step 1.
 6. Because height 0 fixes `nonce = [0u8; 32]` and `outputs = []`, every participant computes the same genesis block and `expected_genesis_id = block_id(genesis)`, which is pinned into `NetworkConfig::MAINNET`. There is no height-0 nonce race.
 7. **Head-start bound:** before `GENESIS_TIMESTAMP`, nobody can know the genesis unless they can predict **both** inputs.

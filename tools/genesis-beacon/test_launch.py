@@ -594,52 +594,63 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
         #   48 h = 172800 s: 1713583254 + 172800 = 1713756054 = A + 176400, and 176400 = 3 * 58800,
         #   so round 6925430 + 58800 = 6984230 gives exactly the earliest possible restart.
         aborted, freeze, genesis = 1713579654, 1713583254, 1713756054
-        plan = ["plan", "--genesis-n-bits", "537919488", "--genesis-time"]
-        restart = ["--aborted-genesis-time", str(aborted)]
-        code, stdout, stderr = self._run_cli([*plan, str(genesis), "--freeze-time", str(freeze), *restart])
-        self.assertEqual(code, 0, msg=stderr)
-        manifest = json.loads(stdout)
-        self.assertEqual(manifest["aborted_genesis_time"], aborted)
-        self.assertEqual(manifest["r_launch"], 6984230)
-
-        for name, args, reason in (
-            # The same dates without an aborted launch still need 7 days.
-            ("first launch", [str(genesis), "--freeze-time", str(freeze)], "604800"),
-            # 1 s short of 48 h. The next round is 3 s later, so there the freeze_time moves too.
-            ("short notice", [str(genesis + 3), "--freeze-time", str(freeze + 4), *restart], "172799"),
-            # Published 1 s before the deadline: the launch has not aborted yet.
-            ("before the abort", [str(genesis), "--freeze-time", str(freeze - 1), *restart], str(freeze)),
-            # No drand round matches this time, so no launch can have been planned for it.
-            ("no such launch", [str(genesis), "--freeze-time", str(freeze), "--aborted-genesis-time",
-                                str(aborted - 1)], "does not match any drand quicknet round"),
-        ):
-            with self.subTest(name):
-                code, stdout, stderr = self._run_cli([*plan, *args])
-                self.assertEqual((code, stdout), (1, ""))
-                self.assertIn(reason, stderr)
-                self.assertNotIn("Traceback", stderr)
-
+        n_bits, other_n_bits = 537919488, 537395200  # 0x20100000 and 0x20080000
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            path = self._write_json(folder, "restart.json", manifest)
-            code, stdout, stderr = self._run_cli(["plan", "--manifest", path])
+
+            def plan(g: int, n: int, t: int, *more: str) -> tuple[int, str, str]:
+                return self._run_cli(
+                    ["plan", "--genesis-time", str(g), "--genesis-n-bits", str(n), "--freeze-time", str(t), *more]
+                )
+
+            code, stdout, stderr = plan(aborted, n_bits, 1712974854)
+            self.assertEqual(code, 0, msg=stderr)
+            old = ["--aborted-manifest", self._write_json(folder, "old.json", json.loads(stdout))]
+
+            code, stdout, stderr = plan(genesis, n_bits, freeze, *old)
+            self.assertEqual(code, 0, msg=stderr)
+            manifest = json.loads(stdout)
+            self.assertEqual(manifest["aborted_genesis_time"], aborted)
+            self.assertEqual(manifest["r_launch"], 6984230)
+
+            for name, args, reason in (
+                # The same dates without an aborted launch still need 7 days.
+                ("first launch", (genesis, n_bits, freeze), "604800"),
+                # 1 s short of 48 h. The next round is 3 s later, so the freeze_time moves too.
+                ("short notice", (genesis + 3, n_bits, freeze + 4, *old), "172799"),
+                # Published 1 s before the deadline: the launch has not aborted yet.
+                ("before the abort", (genesis, n_bits, freeze - 1, *old), str(freeze)),
+                # Another starting difficulty needs 7 days.
+                ("new difficulty", (genesis, other_n_bits, freeze, *old), "genesis_n_bits"),
+            ):
+                with self.subTest(name):
+                    code, stdout, stderr = plan(*args)
+                    self.assertEqual((code, stdout), (1, ""))
+                    self.assertIn(reason, stderr)
+                    self.assertNotIn("Traceback", stderr)
+
+            def verify(content: dict[str, object], *more: str) -> tuple[int, str, str]:
+                return self._run_cli(["plan", "--manifest", self._write_json(folder, "new.json", content), *more])
+
+            code, stdout, stderr = verify(manifest, *old)
             self.assertEqual(code, 0, msg=stderr)
             self.assertEqual(json.loads(stdout), manifest)
-            code, _, stderr = self._run_cli(["plan", "--manifest", path, *restart])
-            self.assertEqual(code, 1)
-            self.assertIn("cannot be combined", stderr)
 
             first = {key: val for key, val in manifest.items() if key != "aborted_genesis_time"}
-            for name, bad, reason in (
-                ("first launch", first, "freeze_time"),
-                ("short notice", {**manifest, "freeze_time": freeze + 1}, "freeze_time"),
-                ("before the abort", {**manifest, "freeze_time": freeze - 1}, "freeze_time"),
-                ("no such launch", {**manifest, "aborted_genesis_time": aborted - 1}, "aborted_genesis_time"),
-                ("null", {**manifest, "aborted_genesis_time": None}, "aborted_genesis_time"),
+            week = {**first, "freeze_time": genesis - 604800}
+            for name, content, more, reason in (
+                ("first launch", first, [], "604800"),
+                ("short notice", {**manifest, "freeze_time": freeze + 1}, old, "172799"),
+                ("before the abort", {**manifest, "freeze_time": freeze - 1}, old, str(freeze)),
+                ("new difficulty", {**manifest, "genesis_n_bits": other_n_bits}, old, "genesis_n_bits"),
+                ("another launch", {**manifest, "aborted_genesis_time": aborted - 3}, old, "aborted_genesis_time"),
+                ("no such round", {**manifest, "aborted_genesis_time": aborted - 1}, old, "aborted_genesis_time"),
+                ("null", {**manifest, "aborted_genesis_time": None}, old, "aborted_genesis_time"),
+                ("old manifest missing", manifest, [], "--aborted-manifest"),
+                ("not a restart", week, old, "--aborted-manifest"),
             ):
                 with self.subTest(manifest=name):
-                    path = self._write_json(folder, "bad.json", bad)
-                    code, stdout, stderr = self._run_cli(["plan", "--manifest", path])
+                    code, stdout, stderr = verify(content, *more)
                     self.assertEqual((code, stdout), (1, ""))
                     self.assertIn(reason, stderr)
                     self.assertNotIn("Traceback", stderr)

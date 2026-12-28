@@ -5,8 +5,8 @@ Implements the launch-manifest planning, the dual-beacon readiness checks and th
 genesis block ID specified in `rfcs/specs/wave2-tier1-consensus.md` Section 6.1
 (Steps 1-6) using only the Python 3 standard library and `tools/genesis-beacon/drand.py`:
 
-- `launch.py plan --genesis-time G --genesis-n-bits N --freeze-time T [--aborted-genesis-time A]`
-- `launch.py plan --manifest m.json`
+- `launch.py plan --genesis-time G --genesis-n-bits N --freeze-time T [--aborted-manifest old.json]`
+- `launch.py plan --manifest m.json [--aborted-manifest old.json]`
 - `launch.py check --manifest m.json --node a.json --node b.json --node c.json [--drand round.json] --now N`
 
 Offline and deterministic: opens no network connections, uses exact integer
@@ -41,7 +41,7 @@ class LaunchError(ValueError):
 BTC_LEAD_SECS = 21_600  # §6.1 Step 1: BTC_THRESHOLD = GENESIS_TIMESTAMP - 21,600 (6 h)
 K_BTC = 6  # §6.1 Steps 1 & 3: required Bitcoin confirmations
 MIN_FREEZE_LEAD_SECS = 604_800  # §6.1 Step 1: T_freeze >= 7 days (604,800 s) before launch
-MIN_RESTART_LEAD_SECS = 172_800  # §6.1 Step 5: >= 48 h after an abort, if no listed file changed
+MIN_RESTART_LEAD_SECS = 172_800  # §6.1 Step 5: >= 48 h after an abort, if nothing relevant changed
 MAX_BEACON_WAIT_SECS = 3_600  # §6.1 Step 5: outage_deadline = GENESIS_TIMESTAMP + 3,600
 MAX_CONSENSUS_TIMESTAMP = 1 << 40  # §§3.1-3.2: height-0 header timestamp <= 2^40
 MAX_UINT64 = (1 << 64) - 1
@@ -289,8 +289,9 @@ def _check_freeze_time(genesis_time: int, freeze_time: int, aborted_genesis_time
     """Require 7 days from `freeze_time` to `genesis_time`, or 48 h after a Step 5 abort.
 
     `aborted_genesis_time` is the `genesis_time` of the launch that aborted, whose deadline must have
-    passed by `freeze_time`. The tool cannot see whether that launch did abort, nor whether a listed
-    file changed since, which makes it 7 days again. The operators check both (LAUNCH.md).
+    passed by `freeze_time`. `_check_restart` compares the two manifests. The tool cannot see whether
+    that launch did abort, nor whether a listed file changed since, which makes it 7 days again. The
+    operators check both (LAUNCH.md).
     """
     if isinstance(freeze_time, bool) or not isinstance(freeze_time, int):
         raise LaunchError("freeze_time must be an integer")
@@ -338,15 +339,44 @@ def _check_genesis_n_bits(n_bits: int) -> None:
         )
 
 
+def _check_restart(
+    genesis_n_bits: int, aborted_genesis_time: int | None, aborted: dict[str, int | str] | None
+) -> None:
+    """Compare a manifest with that of the aborted launch it names (§6.1 Step 5)."""
+    if aborted_genesis_time is None:
+        if aborted is not None:
+            raise LaunchError(
+                f"the manifest has no {ABORTED_FIELD}, so --aborted-manifest does not apply to it"
+            )
+        return
+    if aborted is None:
+        raise LaunchError(
+            f"the manifest claims the 48 hours of a restart ({ABORTED_FIELD}); checking that needs "
+            "--aborted-manifest FILE"
+        )
+    if aborted_genesis_time != aborted["genesis_time"]:
+        raise LaunchError(
+            f"{ABORTED_FIELD} {aborted_genesis_time} is not the genesis_time of the aborted "
+            f"manifest ({aborted['genesis_time']})"
+        )
+    if genesis_n_bits != aborted["genesis_n_bits"]:
+        raise LaunchError(
+            f"genesis_n_bits {genesis_n_bits} differs from the aborted launch's "
+            f"{aborted['genesis_n_bits']}, so this launch needs 7 days, without --aborted-manifest"
+        )
+
+
 def build_plan(
     genesis_time: int,
     genesis_n_bits: int,
     freeze_time: int,
-    aborted_genesis_time: int | None = None,
+    aborted: dict[str, int | str] | None = None,
 ) -> dict[str, int | str]:
-    """Build a launch manifest. `aborted_genesis_time` is only for a restart after a Step 5 abort."""
+    """Build a launch manifest. `aborted` is the manifest of a launch that ended in a Step 5 abort."""
+    aborted_genesis_time = None if aborted is None else int(aborted["genesis_time"])
     derived = derive_from_genesis_time(genesis_time)
     _check_genesis_n_bits(genesis_n_bits)
+    _check_restart(genesis_n_bits, aborted_genesis_time, aborted)
     _check_freeze_time(genesis_time, freeze_time, aborted_genesis_time)
     plan: dict[str, int | str] = {
         "genesis_time": genesis_time,
@@ -908,15 +938,17 @@ def _build_parser() -> _CleanArgumentParser:
         dest="freeze_time_str",
         metavar="T",
         default=None,
-        help="Release manifest T_freeze in Unix seconds (>= 604,800 s before G)",
+        help="Release manifest T_freeze in Unix seconds (>= 604,800 s before G, "
+        "or less with --aborted-manifest)",
     )
     plan_parser.add_argument(
-        "--aborted-genesis-time",
-        dest="aborted_genesis_time_str",
+        "--aborted-manifest",
+        dest="aborted_manifest_path",
         default=None,
-        metavar="A",
-        help="Only after a Section 6.1 Step 5 abort with no listed file changed: G of the aborted "
-        "launch. T must be >= A + 3,600 and may be as little as 172,800 s (48 h) before G",
+        metavar="FILE",
+        help="Only after a Section 6.1 Step 5 abort, if neither a listed file nor N changed: the "
+        "manifest of the aborted launch. T must be at or after its outage_deadline and may be as "
+        "little as 172,800 s (48 h) before G",
     )
     plan_parser.add_argument(
         "--manifest",
@@ -972,15 +1004,18 @@ def main(argv: list[str] | None = None) -> int:
             has_g = args.genesis_time_str is not None
             has_n = args.genesis_n_bits_str is not None
             has_t = args.freeze_time_str is not None
-            has_a = args.aborted_genesis_time_str is not None
+            aborted: dict[str, int | str] | None = None
+            if args.aborted_manifest_path is not None:
+                aborted = load_and_verify_manifest(args.aborted_manifest_path)
 
             if has_manifest:
-                if has_g or has_n or has_t or has_a:
+                if has_g or has_n or has_t:
                     raise LaunchError(
                         "plan --manifest cannot be combined with --genesis-time, "
-                        "--genesis-n-bits, --freeze-time or --aborted-genesis-time"
+                        "--genesis-n-bits or --freeze-time"
                     )
                 result: dict[str, Any] = load_and_verify_manifest(args.manifest_path)
+                _check_restart(result["genesis_n_bits"], result.get(ABORTED_FIELD), aborted)
             else:
                 if not (has_g and has_n and has_t):
                     raise LaunchError(
@@ -996,12 +1031,7 @@ def main(argv: list[str] | None = None) -> int:
                 t_val = _parse_cli_nonneg_int(
                     args.freeze_time_str, "--freeze-time", MAX_CONSENSUS_TIMESTAMP
                 )
-                a_val = None
-                if has_a:
-                    a_val = _parse_cli_nonneg_int(
-                        args.aborted_genesis_time_str, "--aborted-genesis-time", MAX_CONSENSUS_TIMESTAMP
-                    )
-                result = build_plan(g_val, n_val, t_val, a_val)
+                result = build_plan(g_val, n_val, t_val, aborted)
         elif args.subcommand == "check":
             now_val = _parse_cli_nonneg_int(args.now_str, "--now", MAX_UINT64)
             result = check_launch(
