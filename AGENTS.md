@@ -1,7 +1,7 @@
 # AGENTS.md — Autonomous Agent & Multi-Account Contribution Rules
 
 **Repository:** `continuon-org/core`  
-**Mission:** Post-Quantum, AI-Safe, Censorship-Resistant Decentralized Store of Value  
+**Mission:** A post-quantum store of value that nobody controls: launched once with rules that lock, its upkeep handed over to AI step by step, as each job becomes safe to hand over  
 **Canonical Values:** [`CONSTITUTION.md`](./CONSTITUTION.md)  
 **Working Architecture Baseline:** [`ARCHITECTURE.md`](./ARCHITECTURE.md)  
 **Incentives & Anti-Slop Policy:** [`INCENTIVES.md`](./INCENTIVES.md)  
