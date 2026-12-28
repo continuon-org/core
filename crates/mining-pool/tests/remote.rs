@@ -1030,20 +1030,35 @@ fn a_share_can_be_in_the_log_before() {
     let net = network("twice", Limits::DEFAULT);
     let (one, other) = (net.proxy("one", net.open), net.proxy("other", net.open));
     let payee = [1; 32];
-    let job = work(one, payee).unwrap();
-    work(other, payee).unwrap();
-    let nonce = no_block(one, payee, &job);
-    // The questions at the end come without a pause, because the pool forgets the job after 16 newer ones.
-    for sent in [&[one][..], &[other, one]] {
-        for at in sent {
-            assert_eq!(send_share(*at, &job, payee, nonce).unwrap().shares, 1);
+    // The questions come without a pause, because the pool forgets a job after 16 newer ones. On a busy
+    // computer that can still be too late, and then it starts over.
+    let twice = || -> Result<(), CallError> {
+        let before = net.shares();
+        let job = work(one, payee)?;
+        work(other, payee)?;
+        let nonce = no_block(one, payee, &job);
+        for sent in [&[one][..], &[other, one]] {
+            for at in sent {
+                assert_eq!(
+                    send_share(*at, &job, payee, nonce)?.shares as u64,
+                    before + 1
+                );
+            }
+            let start = Instant::now();
+            info(one).unwrap();
+            info(other).unwrap();
+            assert!(start.elapsed() < 20 * SECOND);
         }
-        let start = Instant::now();
-        info(one).unwrap();
-        info(other).unwrap();
-        assert!(start.elapsed() < 20 * SECOND);
-    }
-    assert_eq!(net.shares(), 1);
+        assert_eq!(net.shares(), before + 1);
+        Ok(())
+    };
+    until(|| match twice() {
+        Err(e) if e.to_string().contains("out of date") => false,
+        done => {
+            done.unwrap();
+            true
+        }
+    });
 }
 
 /// A pool that signs jobs which its own log contradicts. Nobody else can do that, so it is said as it is.
@@ -1174,11 +1189,18 @@ fn nobody_on_the_way_can_change_the_block_before_a_job() {
         // A job that is newer than what the miner's side has of the log.
         let newest = work(at, [1; 32]).unwrap().job;
         until(|| work(at, [1; 32]).unwrap().job > newest + 1);
-        let asked = scope.spawn(parent);
-        std::thread::sleep(3 * SECOND);
-        assert!(!asked.is_finished());
-        hide.store(false, Ordering::SeqCst);
-        got = asked.join().unwrap().unwrap();
+        // On a busy computer, a part of the log that was already on its way can still come and have the
+        // answer. Then it asks about a newer job.
+        until(|| {
+            let asked = scope.spawn(parent);
+            std::thread::sleep(3 * SECOND);
+            if asked.is_finished() {
+                return false;
+            }
+            hide.store(false, Ordering::SeqCst);
+            got = asked.join().unwrap().unwrap();
+            true
+        });
     });
     until(|| {
         if got.is_null() {

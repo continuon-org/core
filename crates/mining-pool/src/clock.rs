@@ -33,6 +33,7 @@ struct State {
     away: bool,
     /// The miner's own node is asked just now.
     asking: bool,
+    stops: u32,
 }
 
 impl State {
@@ -56,6 +57,7 @@ impl Default for Clock {
             solved: false,
             away: false,
             asking: false,
+            stops: 0,
         })))
     }
 }
@@ -77,7 +79,9 @@ impl Clock {
 
     /// Whether the miner was told not to work.
     pub fn pause(&self, paused: bool) {
-        self.state().paused = paused;
+        let mut state = self.state();
+        state.stops += u32::from(paused && !state.paused);
+        state.paused = paused;
     }
 
     /// Whether there is a solved block that the miner's own node does not have yet. No pool can give a job
@@ -92,7 +96,14 @@ impl Clock {
     }
 
     pub fn set_away(&self, away: bool) {
-        self.state().away = away;
+        let mut state = self.state();
+        state.stops += u32::from(away && !state.away);
+        state.away = away;
+    }
+
+    /// How many pauses there were, and how often the miner's own node was away.
+    pub fn stops(&self) -> u32 {
+        self.state().stops
     }
 
     /// For a call to the miner's own node.
