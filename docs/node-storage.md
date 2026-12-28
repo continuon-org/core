@@ -29,7 +29,7 @@ The archive consists of files of 128 MiB, `blk00000.dat` and so on. When every b
 - **Only checked blocks lose them.** A block that is not in the active chain at that moment stays whole inside the new file, because this node may never have checked it. So a missing signature always means that this node has accepted the block.
 - **Nothing else changes.** Each block keeps its position, so the database and everything that refers to the archive stay as they are.
 
-A full file of 71 blocks shrinks from 133 MB to 2.9 MB in about 2 seconds `[measured]`.
+A full file of 71 blocks shrinks from 133 MB to 2.9 MB in about 2 seconds `[measured]`. The node does nothing else with its blocks meanwhile. A file of nearly empty blocks takes longer, about 12 seconds `[measured]`, but it holds the blocks of a year and a half.
 
 **How old.** The node program will keep the signatures of the last 10,800 blocks, or 15 days. A node that offers `RECENT_BLOCKS` promises the last 10,080 ([peer protocol](./p2p-wire.md)), and the difference leaves room for a branch that overtakes. In the code the number is a parameter.
 
