@@ -267,6 +267,31 @@ fn concurrent_connections() {
     }
 }
 
+/// These have their answers, but the server does not know yet that they have read them. A program that
+/// makes one call after the other can meet such ends of its own calls on a busy computer.
+#[test]
+fn a_call_waits_for_the_ends_of_others() {
+    let address = start();
+    let body = call("echo", json!({ "text": "ab" })).to_string();
+    let request = post(body.as_bytes());
+    let ends: Vec<_> = (0..MAX_CONNECTIONS)
+        .map(|_| {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(&request).unwrap();
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).unwrap();
+            assert!(answer.starts_with(b"HTTP/1.1 200"));
+            stream
+        })
+        .collect();
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(ends);
+    });
+    assert_eq!(send(address, &request).0, 200);
+    later.join().unwrap();
+}
+
 #[test]
 fn id_length() {
     let ask = |id: Value| {

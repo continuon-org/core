@@ -41,7 +41,7 @@ Each limit on size or number is tested at its value and one past it (item T9). T
 | First line and headers | 8,192 bytes | HTTP 431 |
 | Calls in a batch | 16 | One error `-32600`, and none of them runs |
 | Response body | 8,396,800 bytes: two full blocks | Error `-32001` in place of each result that does not fit |
-| Requests at the same time | 8 | HTTP 503 |
+| Requests at the same time | 8 | HTTP 503, if none of them ends within 2 seconds |
 | Characters in an `id` | 64 | Error `-32600` |
 | Time to receive a request, and again to send the response | 30 seconds each | HTTP 408, or the connection is closed |
 

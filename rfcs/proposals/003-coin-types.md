@@ -111,7 +111,7 @@ Checks 2, 3 and 4 and the rules for `params` need only the witness, so they belo
 
 The message does not name the other signers. A signer approves the payment and the branch, not the group. If three people sign a "2 of 3" payment, any two of the signatures are enough. Whoever relays a transaction can thus replace the witness by another valid one, but `txid` does not cover the witness and does not change.
 
-**What 40 branches can express.** "Any 4 of 8 now, or any 3 of 8 after a year" takes 2 branches. A *two-group rule*, "any `a` of these keys and any `b` of those", takes one branch for every choice of `a` keys from the first group and `b` from the second, and no shorter list says the same. "Any 3 of 5 owners and any 2 of 3 checkers" takes 30. With at most 8 keys there are 110 such rules, counted by group sizes and thresholds. 20 of them need more than 16 branches, and none needs more than 40. Only "any 3 of 6 and any 1 of 2" needs all 40, so it leaves no room for a recovery branch. Every other one leaves at least 4.
+**What 40 branches can express.** "Any 4 of 8 now, or any 3 of 8 after a year" takes 2 branches. A *two-group rule*, "any `a` of these keys and any `b` of those", has two groups without a common key, and each threshold is between 1 and the size of its group. It takes one branch for every choice of `a` keys from the first group and `b` from the second, and no shorter list says the same. "Any 3 of 5 owners and any 2 of 3 checkers" takes 30. With at most 8 keys there are 110 such rules, counted by group sizes and thresholds. 20 of them need more than 16 branches, and none needs more than 40. Only "any 3 of 6 and any 1 of 2" needs all 40, so it leaves no room for a recovery branch. Every other one leaves at least 4.
 
 ### 4.3 `0x03` swap
 
@@ -159,7 +159,7 @@ salt = SHAKE256("CTN-WALLET-SALT-V1" ‖ salt_secret ‖ network ‖ branch ‖ 
 ```
 
 - `salt_secret` is 32 random bytes that belong to the policy. Every device of the policy stores it. Whoever learns it can link the addresses if they also know the policy, but cannot spend.
-- `network` (1 byte), `branch` (1 byte, `0x00` receive or `0x01` change) and `index` (4 bytes, little-endian) have the values of `docs/wallet-format.md`.
+- `network` (1 byte), `branch` (1 byte, `0x00` receive or `0x01` change) and `index` (4 bytes, little-endian) have the values of `docs/wallet-format.md`. A device refuses any other value.
 - Recovery searches both branches from index 0 to 9,999, and does not stop early at unused addresses as the search for single keys does. An address takes two hashes and no new key, so all 20,000 take well under a second on a computer. A wallet for `0x01`, which does not exist yet, must test two cases: a single used address at index 20, and one at index 9,999.
 - A device refuses an index above 9,999. So the search finds every coin at an address that a device accepted, even if a dishonest computer skipped ahead. A policy that has used them all gets a new salt secret, and the devices compare the policy again.
 
@@ -251,8 +251,10 @@ The digests are computed. The keys are filler bytes, not real public keys.
 2. **Refuse useless branches.** A branch is useless if every group of keys that can use it can also use some other branch with an equal or shorter wait. With 8 keys there are 255 groups, so a device can check them all. Comparing branches in pairs is not enough: "2 of A, B, C" is useless next to the branches A+B, A+C and B+C, though no single one of them covers it.
 3. **Show every branch in words**, with its keys, families and wait, and name the weakest one. A device marks its own keys and warns if fewer devices than signatures can use a branch, because one of them holds several of its keys. Up to 40 branches cannot be read one by one, so a device follows these rules:
    - It shows all the branches of a two-group rule (§4.2) with one wait as **one sentence**, such as "any 3 of these 5 keys and any 2 of those 3, at once". Any other branch is a sentence of its own.
-   - Before it shows anything, it rebuilds the branches from its sentences, puts them in order and compares them **byte for byte** with those of the policy. It refuses the policy if one byte differs. So it does not matter who found the sentences, and one changed branch cannot hide behind a sentence that is almost right.
-   - It refuses a policy that takes more than 16 sentences, even if the policy is valid for nodes.
+   - Before it shows anything, it rebuilds the branches from its sentences, puts them in order without dropping repeats, and compares them **byte for byte** with those of the policy. So every branch comes from exactly one sentence, and a wallet must not write sentences that overlap. It refuses the policy if one byte differs, and any sentence that is not a single branch or a two-group rule as §4.2 defines them. So it does not matter who found the sentences, and one changed branch cannot hide behind a sentence that is almost right.
+   - It refuses a policy with more than 16 sentences, even if the policy is valid for nodes.
+   - **A wallet writes the branches from the sentences, not the other way round,** and passes the sentences on with the policy. One rule can have several branch lists, and the shortest is not always the easiest to read. "Any two of: the chair, one of two auditors, two of five directors" fits in 22 branches that need 21 sentences, but also in 32 branches that need two. If a device relied only on its own search, a replacement device could refuse a policy that already holds coins.
+   - **A device also searches for sentences itself** and shows the shorter list, its own if both are equally long. Otherwise a dishonest computer could split two sentences into 15 true ones and bury the dangerous one among them. The limit of 16 applies to the list it shows. It refuses the policy if the sentences it got are wrong.
    - The warning about one device with several keys looks at every branch behind a sentence.
 4. **Compare the policy once, in full.** The screens of all devices show the same 256-bit code, as 64 hexadecimal digits. A shorter code is weaker: whoever passes the keys between devices can search for two policies with the same code, and 64 bits fall to about 2³² tries. The code covers the salt secret, the network, the keys and the branches (`params` after the salt). Without the network, devices set to different networks would show the same code but different addresses:
 
@@ -261,7 +263,7 @@ The digests are computed. The keys are filler bytes, not real public keys.
    ```
 5. **Say what a wait does not do.** It starts when the coin is created. It does not stop a thief who holds a branch without a wait.
 6. **Derive the salt on the device,** from the stored salt secret and an address number (§4.4). Refuse an address with any other salt, whoever asks. This holds for receive addresses and for change.
-7. **Back up the whole policy.** Every backup holds the keys, the branches and the salt secret. A seed alone does not recover the coins.
+7. **Back up the whole policy.** Every backup holds the keys, the branches, their sentences and the salt secret. The sentences are not needed to spend. A seed alone does not recover the coins.
 
 ### 6.2 Swaps
 
@@ -398,7 +400,7 @@ This RFC makes none of these changes. They come in one re-lock. The whole-block 
 | `SpendSpec.lean` | `authorized`, `InputRules` and the key-binding statement cover several signers, waits, heights and the secret. `Env` gains SHA-256 |
 | `WeightSpec.lean` | One entry in `schemes` per signature, not per input, and the new limit |
 | `ValidBlockSpec.lean` | `txMeasure` and `encodedWeight` read one scheme from each witness. They need one per signature. `BlockLimitsStmt` counts witnesses, one per input, so its 264 stays. Its comment calls them signatures, whose limit becomes 265 and needs a statement of its own |
-| `docs/wallet-format.md` | A backup format that holds the policy and its `salt_secret` (§4.4) |
+| `docs/wallet-format.md` | A backup format that holds the policy, its sentences (§6.1) and its `salt_secret` (§4.4) |
 | `crates/core-types`, `crates/node`, wallet | Decoder, rules and signing. The stored coin entry already holds what is needed |
 | `verification/rules-aeneas`, [`docs/rust-rule-coverage.md`](../../docs/rust-rule-coverage.md) | Proofs that the new Rust rule code matches the locked specs, for every input (`ARCHITECTURE.md` §8) |
 | **Only if `0x04` is kept or tried** | An input without a signature breaks four stated facts: the limit of 264 inputs, the limit of 4,049 new `Spendable` outputs (`SpendableBoundStmt`, `BlockLimitsStmt`; with three open inputs such a block can create 4,095), "every `Spend` has at least one signed input" (wave 2 §4.2), and "at most `80 B` of burn payload per signature" (wave 2 §4.2). `BurnBytesStmt` itself still holds, because it counts witnesses, but its comment and its figure of 21,120 bytes per block do not. The open path also needs the `0x25` digest of an empty list. `CodecSpec.lean` allows that digest only for 1 to 1,024 outputs, so either `HashInput.outputs` allows 0 outputs, which also changes `IdentifiersStmt` and wave 2 §4.4.1, or the empty list gets a tag of its own, which also changes `HashInputStmt` and wave 2 §2.3. `HashLayoutStmt` must state the bytes in both cases |
@@ -416,7 +418,7 @@ This RFC makes none of these changes. They come in one re-lock. The whole-block 
 ## 10. Verification Artifacts
 
 - [`scripts/coin_types.py`](../../scripts/coin_types.py) is a small reference model of the layouts and conditions, with signature checks left abstract. It computes the digests, sizes and weights.
-- [`scripts/test_coin_types.py`](../../scripts/test_coin_types.py) runs in CI. It requires the table rows and sentences that hold those values to be in this text word for word. It builds the three address digests from bytes written out by hand, tests the reject cases that need no real signature, and tries every mask and threshold of 1- and 2-branch policies over three keys, with waits of 0 and 5 blocks, just before the second wait ends and when it ends. Signatures in the wrong order, or moved to another branch or coin, need real signatures, so the model cannot reject them. Other numbers here, such as the branch counts in §4.2 and §5, are not checked by CI.
+- [`scripts/test_coin_types.py`](../../scripts/test_coin_types.py) runs in CI. It requires the table rows and sentences that hold those values to be in this text word for word. It builds the four address digests from bytes written out by hand, tests the reject cases that need no real signature, and tries every mask and threshold of 1- and 2-branch policies over three keys, with waits of 0 and 5 blocks, just before the second wait ends and when it ends. Signatures in the wrong order, or moved to another branch or coin, need real signatures, so the model cannot reject them. Other numbers here, such as the branch counts in §4.2 and §5, are not checked by CI.
 - [`scripts/coin_swap_search.py`](../../scripts/coin_swap_search.py) is the search behind §6.2 rule 3. The same tests run it.
 
 **These are tests, not proofs.** The draft Lean model mentioned in §5 covered an earlier form that listed exact groups of signers and had no joint path. It does not cover this version. There is no Rust code yet.

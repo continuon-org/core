@@ -69,7 +69,7 @@ On a device that is no graphics card, and in CI or an AI provider's sandbox, it 
 **In a pool** it makes the same checks as the test miner `continuon-pool mine`, with the same code and [limits](./mining-pool.md#7-checking-the-pool):
 
 - Your node checks each job in full before the card works on it.
-- It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time.
+- It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time. With two minutes between blocks, a run of a day allows only about 9% of the shares and of the time.
 - At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory, as `continuon-mine` does with `~/.continuon-mine`. If you start a new pool of your own on the same port, delete this file. Otherwise the miner takes the new log for a false one. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away.
 - A call to the pool ends after 40 seconds, however slowly the answer comes. The card stops at once when you stop the miner, but the program ends after such a call (shares that still wait are then left), and after the last check of the log, which can take ten minutes with a very slow pool, and twice that if the check of every six hours is under way.
 
@@ -79,7 +79,7 @@ Five things differ, because it runs for days and works on while an answer is on 
 - A share that could not be sent is sent again while its job is on the tip. Afterwards it counts as refused. If the miner ends first, it does not count.
 - A share that is still in the queue when a new block comes is not sent. It counts as refused if it waited for more than two seconds, because then the pool was slow.
 - A slow answer with a good job counts too, if the card had no work for more than two seconds. A pool could otherwise leave the card idle most of the time without a fault. It can still cost up to two seconds at each new block.
-- Time in which your own node is away or slow does not count against the pool. The time in which it checks a block of the pool does count, because the pool chose the block. So a node that hangs for long just then can make the miner leave an honest pool.
+- Time in which your own node is away, is slow to answer or has not yet taken a block that you solved does not count against the pool, and neither does a pause. The time in which it checks a job's block does count, because the pool chose the block. So a node that hangs for long just then can make the miner leave an honest pool. That your node was slow while the card had work excuses no later wait. Each pause, and each time that your node does not answer, can hide one slow answer of the pool.
 
 It picks the [level](./mining-pool.md#2-counting-work) of its shares so that it finds about one in ten seconds, as far as the pool allows.
 

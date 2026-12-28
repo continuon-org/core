@@ -4,6 +4,7 @@
 //! hashes, so it is of no use as a real one (`AGENTS.md` §3 item 5). `crates/gpu-miner` searches on a
 //! graphics card and uses the rest: [`Miner::try_job`] and [`Miner::send_share`].
 
+use crate::clock::{Clock, Time};
 use crate::job::{read_coinbase, Checked, Work};
 use crate::journal::parse;
 use crate::ledger::{Entry, HeaderRest};
@@ -29,6 +30,12 @@ use std::time::{Duration, Instant};
 /// the local network blocks come so fast that an honest pool's jobs are often behind for a moment.
 const PATIENCE: Duration = Duration::from_secs(5);
 
+/// With blocks as rare as on a real network, the miner has less patience: this, and so much for each block
+/// that its node has got since the start. An honest pool needs a moment for each new block, and now and then
+/// it is away for some minutes. Of two minutes for a block, this is a twelfth.
+const PATIENCE_SLOW: Duration = Duration::from_secs(600);
+const PATIENCE_BLOCK: Duration = Duration::from_secs(10);
+
 /// A wait for a job that is longer than this is the pool's fault, also if the job is good.
 const SLOW: Duration = Duration::from_secs(2);
 
@@ -42,8 +49,9 @@ pub const NOT_ON_TIP: &str = "the pool's jobs are too often not on the tip of yo
 /// Between two questions for a better job.
 const PAUSE: Duration = Duration::from_millis(5);
 
-/// How many shares a pool can refuse as too late: this many, and one in five of all. A pool that waits
-/// for the next block with its answers, to refuse more, loses its miners.
+/// How many shares a pool can refuse as too late: this many, and one in five of all. With rare blocks it is
+/// the part of the time that [`PATIENCE_SLOW`] and [`PATIENCE_BLOCK`] allow, if that is less. A pool that
+/// waits for the next block with its answers, to refuse more, loses its miners.
 const LATE: usize = 5;
 const LATE_PART: usize = 5;
 
@@ -211,6 +219,8 @@ pub struct Miner {
     pub machine: [u8; 7],
     /// How long a call to the pool can take.
     pub answer_time: Duration,
+    /// Measures the waiting. Whoever pauses the miner has to stop it.
+    pub clock: Clock,
     /// The block that the last job was on.
     pub parent: Hash32,
     counter: u64,
@@ -220,16 +230,20 @@ pub struct Miner {
     kept: Option<(Hash32, Hash32)>,
     /// The last job that the miner's node accepted.
     good: Option<(HeaderRest, Block)>,
-    started: Option<Instant>,
+    started: Option<Time>,
+    /// The highest block of the miner's node, and how many have come since the start. Those that came
+    /// while the clock stood still are left out.
+    height: Option<u64>,
+    blocks: u32,
+    /// How often the clock had stopped when `height` was right.
+    stops: u32,
     /// Until when the time without a job on the tip is counted, if there is none now.
-    without: Option<Instant>,
+    without: Option<Time>,
     /// The time without a job on the tip, and all other time that the pool took to answer.
     idle: Duration,
     answers: Duration,
     /// How much of `idle` came before the last job.
     before: Duration,
-    /// What the miner's own node took since then, or was away.
-    own: Duration,
     /// Shares that were sent, and those that the pool called too late.
     pub sent: usize,
     pub late: usize,
@@ -248,17 +262,20 @@ impl Miner {
             level,
             machine,
             answer_time: ANSWER_TIME,
+            clock: Clock::default(),
             parent: [0; 32],
             counter: 0,
             log: None,
             kept: None,
             good: None,
             started: None,
+            height: None,
+            blocks: 0,
+            stops: 0,
             without: None,
             idle: Duration::ZERO,
             answers: Duration::ZERO,
             before: Duration::ZERO,
-            own: Duration::ZERO,
             sent: 0,
             late: 0,
             refused: Vec::new(),
@@ -339,14 +356,15 @@ impl Miner {
     }
 
     /// Whether the refusal looks right from here. To call when the pool has just refused a share as too
-    /// late.
-    pub fn refused_as_late(&mut self, job: &Job, nonce: Hash32) -> Result<(), Problem> {
+    /// late. Without a node, nobody can say no.
+    pub fn refused_as_late(&mut self, job: &Job, nonce: Hash32) -> Result<bool, Problem> {
         if let Some(node) = self.node {
             if self.node_info(node)?.tip.0 == job.checked.header.prev_hash {
                 self.remember_refused(job, nonce, true);
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Once for each share, also if it is sent again.
@@ -367,7 +385,30 @@ impl Miner {
 
     /// Whether the pool refused so many shares as too late that it is no accident.
     pub fn too_many_late(&self) -> bool {
-        self.late > LATE + self.sent / LATE_PART
+        let run = self.run();
+        let part = self
+            .rare_blocks()
+            .map_or(1.0, |most| most.as_secs_f64() / run.as_secs_f64().max(1.0));
+        self.late > LATE + (self.sent / LATE_PART).min((self.sent as f64 * part) as usize)
+    }
+
+    fn run(&self) -> Duration {
+        let now = self.clock.now();
+        let started = self.started.unwrap_or(now);
+        now.run.saturating_sub(started.run)
+    }
+
+    /// How long the miner can be without a job on the tip.
+    fn patience(&self) -> Duration {
+        let most = PATIENCE + self.run() / 2;
+        self.rare_blocks().map_or(most, |rare| most.min(rare))
+    }
+
+    /// The same for a network with rare blocks. Only the miner's own node can say how rare they are. A pool
+    /// could name any number.
+    fn rare_blocks(&self) -> Option<Duration> {
+        self.node?;
+        Some(PATIENCE_SLOW + PATIENCE_BLOCK.saturating_mul(self.blocks))
     }
 
     /// How long this miner has waited for the pool. Not a fault by itself: a real miner goes on
@@ -378,7 +419,7 @@ impl Miner {
 
     /// A job to work on. The miner asks again for a while if there is none on the tip of its node.
     fn job(&mut self) -> Result<Job, String> {
-        self.started.get_or_insert_with(Instant::now);
+        self.started.get_or_insert(self.clock.now());
         loop {
             if let Some(job) = self.try_job().map_err(|e| e.to_string())? {
                 return Ok(job);
@@ -394,37 +435,32 @@ impl Miner {
     /// reached. Too much of it is an error: a pool could otherwise waste the miner's time by not
     /// answering, instead of with old jobs.
     pub fn try_job(&mut self) -> Result<Option<Job>, Problem> {
-        let (asked, answers, own) = (Instant::now(), self.answers, self.own);
-        let job = self.ask_job();
+        let (asked, answers) = (self.clock.now(), self.answers);
+        let mut job = self.ask_job();
+        if let (Err(Problem::Away(_)), Some(node), true) = (&job, self.node, self.clock.away()) {
+            // The pool failed first, so nobody has looked whether the node is back.
+            if let Err(e) = self.node_info(node) {
+                job = Err(e);
+            }
+        }
         let from = self.without.take().unwrap_or(asked);
-        if matches!(job, Err(Problem::NodeAway(_))) {
-            // As if the miner had not run in this time.
-            let now = Instant::now();
-            let time = now.duration_since(from);
-            self.answers = answers;
-            self.own = own + time;
-            self.started = self.started.and_then(|at| at.checked_add(time));
-            self.without = self.started.map(|_| now);
+        if matches!(job, Ok(Some(_)) | Err(Problem::NodeAway(_))) {
+            // The rest is a fault only if the card had no work meanwhile: see [`Miner::had_no_work`].
+            self.idle += asked.pools.saturating_sub(from.pools);
             return job;
         }
-        if let Ok(Some(_)) = job {
-            self.idle += asked.duration_since(from);
+        if self.started.is_none() {
             return job;
         }
-        let Some(started) = self.started else {
-            return job;
-        };
         // All of it, also the answers.
         self.answers = answers;
-        let now = Instant::now();
-        // What the miner's own node took is not the pool's fault, also if the job is then too old.
-        let nodes = self.own.saturating_sub(own);
-        self.idle += now.duration_since(from).saturating_sub(nodes);
+        let now = self.clock.now();
+        self.idle += now.pools.saturating_sub(from.pools);
         self.without = Some(now);
         if matches!(job, Err(Problem::Wrong(_))) {
             return job;
         }
-        if self.idle > PATIENCE + now.duration_since(started) / 2 {
+        if self.idle > self.patience() {
             return Err(match job {
                 Err(e) => Problem::Wrong(format!("the pool was away for too long: {e}")),
                 Ok(_) => NOT_ON_TIP.into(),
@@ -434,18 +470,19 @@ impl Miner {
     }
 
     /// To call with each new job by a miner that works on while an answer is on its way: how long it had
-    /// no work before this job. A pool can also cause that by a slow answer with a good job. Too much of
+    /// no work before this job, in [`Time::pools`]. A pool can also cause that by a slow answer with a good job. Too much of
     /// it is an error, but short waits come with every new block and do not count.
     pub fn had_no_work(&mut self, time: Duration) -> Result<(), Problem> {
-        let run = self.started.map_or(Duration::ZERO, |at| at.elapsed());
+        let now = self.clock.now();
+        let started = self.started.unwrap_or(now);
         // Before its first answer, the pool may still have been starting.
-        let time = time.saturating_sub(std::mem::take(&mut self.own)).min(run);
+        let time = time.min(now.pools.saturating_sub(started.pools));
         let counted = self.idle.saturating_sub(self.before);
         if time > SLOW {
             self.idle += time.saturating_sub(counted);
         }
         self.before = self.idle;
-        if self.idle > PATIENCE + run / 2 {
+        if self.idle > self.patience() {
             return Err("the pool too often leaves this miner without work".into());
         }
         Ok(())
@@ -461,12 +498,6 @@ impl Miner {
         !self.jobs.is_empty()
     }
 
-    /// Leaves out a time in which the miner did not want to work. Its last job is too old then.
-    pub fn paused(&mut self, time: Duration) {
-        self.started = self.started.and_then(|at| at.checked_add(time));
-        self.without = None;
-    }
-
     /// Asks the pool. Until the call ends, nobody looks at the limits for a pool, so it has to end soon.
     fn ask_pool<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T, CallError> {
         call_within(self.pool, method, params, self.answer_time)
@@ -479,10 +510,11 @@ impl Miner {
         method: &str,
         params: Value,
     ) -> Result<T, Problem> {
-        let asked = Instant::now();
-        let answer = call(node, method, params);
-        self.own += asked.elapsed();
-        answer.map_err(Problem::of_node)
+        let answer = self.clock.ask(|| call(node, method, params));
+        let answer = answer.map_err(Problem::of_node);
+        self.clock
+            .set_away(matches!(answer, Err(Problem::NodeAway(_))));
+        answer
     }
 
     /// Like [`Miner::ask_node`], with a block that the pool chose. That can be why the node fails or takes
@@ -504,14 +536,25 @@ impl Miner {
     }
 
     fn node_info(&mut self, node: SocketAddr) -> Result<ChainInfo, Problem> {
-        self.ask_node(node, "getchaininfo", json!({}))
+        let info: ChainInfo = self.ask_node(node, "getchaininfo", json!({}))?;
+        let stops = self.clock.stops();
+        if std::mem::replace(&mut self.stops, stops) != stops {
+            self.height = None;
+        }
+        let height = self.height.map_or(info.height, |h| h.max(info.height));
+        let new = height - self.height.unwrap_or(height);
+        self.blocks = self
+            .blocks
+            .saturating_add(new.try_into().unwrap_or(u32::MAX));
+        self.height = Some(height);
+        Ok(info)
     }
 
     fn ask_job(&mut self) -> Result<Option<Job>, Problem> {
-        let asked = Instant::now();
+        let (asked, start) = (Instant::now(), self.clock.now());
         let work = self.work()?;
         self.answers += asked.elapsed();
-        self.started.get_or_insert(asked);
+        self.started.get_or_insert(start);
         let checked = work
             .check()
             .map_err(|e| Problem::Wrong(format!("the pool's job is wrong: {e}")))?;
@@ -760,34 +803,53 @@ mod tests {
         // It may still be starting.
         assert!(away(&mut miner) && miner.idle.is_zero());
 
-        let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
-        (miner.started, miner.without) = (ago(20), ago(14));
+        let pass = |miner: &Miner, seconds| miner.clock.pass(Duration::from_secs(seconds));
+        miner.started = Some(miner.clock.now());
+        pass(&miner, 6);
+        miner.without = Some(miner.clock.now());
+        pass(&miner, 14);
         assert!(away(&mut miner), "14 of 20 seconds: 15 are allowed");
         assert!(miner.idle >= Duration::from_secs(14));
-        miner.without = ago(2);
-        assert!(matches!(miner.try_job(), Err(Problem::Wrong(_))));
-
-        let mut miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
-        (miner.started, miner.without) = (ago(60), ago(50));
-        miner.paused(Duration::from_secs(50));
+        // Ten more are no fault while the miner is paused.
+        miner.clock.pause(true);
+        pass(&miner, 10);
+        miner.clock.pause(false);
         assert!(away(&mut miner));
+        pass(&miner, 4);
+        assert!(matches!(miner.try_job(), Err(Problem::Wrong(_))));
+    }
+
+    /// Nobody listens at either port. When the own node was away and the pool fails first, the miner looks
+    /// whether the node is back.
+    #[test]
+    fn a_pool_that_is_away_too_is_not_blamed_while_the_own_node_is_away() {
+        let mut miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
+        miner.node = Some(([127, 0, 0, 1], 1).into());
+        miner.started = Some(miner.clock.now());
+        assert!(matches!(miner.try_job(), Err(Problem::Away(_))));
+        let node = miner.node.unwrap();
+        assert!(miner.node_info(node).is_err() && miner.clock.away());
+        for _ in 0..3 {
+            miner.clock.pass(Duration::from_secs(60));
+            assert!(matches!(miner.try_job(), Err(Problem::NodeAway(_))));
+        }
         assert!(miner.idle < Duration::from_secs(1));
-        let run = miner.started.map(|at| at.elapsed());
-        assert!(run.is_some_and(|run| run < Duration::from_secs(15)));
     }
 
     /// The card waits, and the job is good when it comes.
     #[test]
-    fn long_waits_for_good_jobs_count_unless_the_own_node_was_slow() {
+    fn long_waits_for_good_jobs_count() {
         let seconds = Duration::from_secs;
         let mut miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
-        miner.started = Instant::now().checked_sub(seconds(20));
-        // At every new block.
-        assert!((0..100).all(|_| miner.had_no_work(seconds(1)).is_ok()));
+        // Before the pool's first answer.
+        miner.clock.pass(seconds(30));
+        assert!(miner.had_no_work(seconds(30)).is_ok());
         assert_eq!(miner.idle, Duration::ZERO);
 
-        miner.own = seconds(10);
-        assert!(miner.had_no_work(seconds(11)).is_ok());
+        miner.started = Some(miner.clock.now());
+        miner.clock.pass(seconds(20));
+        // At every new block.
+        assert!((0..100).all(|_| miner.had_no_work(seconds(1)).is_ok()));
         assert_eq!(miner.idle, Duration::ZERO);
 
         assert!(miner.had_no_work(seconds(9)).is_ok(), "15 are allowed");
@@ -796,5 +858,81 @@ mod tests {
         assert!(miner.had_no_work(seconds(4)).is_ok());
         assert_eq!(miner.idle, seconds(13));
         assert!(miner.had_no_work(seconds(4)).is_err());
+    }
+
+    /// A run of two hours with 60 blocks: 10 minutes and 10 seconds for each make 20, a sixth of the
+    /// time. The limits for the local network allow an hour, and a fifth of the shares.
+    #[test]
+    fn rare_blocks_need_less_patience() {
+        let (seconds, nobody) = (Duration::from_secs, SocketAddr::from(([127, 0, 0, 1], 1)));
+        let mut miner = Miner::new(nobody, [1; 32], 3, [0; 7]);
+        (miner.started, miner.blocks) = (Some(miner.clock.now()), 60);
+        miner.clock.pass(seconds(7_200));
+        let limits = |miner: &Miner, idle, late| {
+            let mut miner = miner.clone();
+            (miner.sent, miner.late, miner.idle) = (1_000, late, seconds(idle));
+            (
+                miner.had_no_work(Duration::ZERO).is_ok(),
+                !miner.too_many_late(),
+            )
+        };
+        // Without a node, nobody says how many blocks there were.
+        assert_eq!(limits(&miner, 3_604, 205), (true, true));
+        assert_eq!(limits(&miner, 3_700, 206), (false, false));
+
+        miner.node = Some(nobody);
+        assert_eq!(limits(&miner, 1_199, 171), (true, true));
+        assert_eq!(limits(&miner, 1_202, 172), (false, false));
+
+        // Many blocks never allow more than before.
+        miner.blocks = 10_000;
+        assert_eq!(limits(&miner, 3_604, 205), (true, true));
+        assert_eq!(limits(&miner, 3_700, 206), (false, false));
+        // Nor does a short run.
+        (miner.started, miner.blocks) = (Some(miner.clock.now()), 0);
+        miner.clock.pass(seconds(20));
+        assert_eq!(limits(&miner, 14, 205), (true, true));
+        assert_eq!(limits(&miner, 16, 206), (false, false));
+    }
+
+    /// A node whose height is what the test says.
+    struct At(std::sync::atomic::AtomicU64);
+
+    impl node_rpc::jsonrpc::Service for At {
+        fn call(
+            &self,
+            _: &str,
+            _: node_rpc::jsonrpc::Params<'_>,
+        ) -> Result<Box<serde_json::value::RawValue>, RpcError> {
+            let height = self.0.load(std::sync::atomic::Ordering::SeqCst);
+            node_rpc::jsonrpc::result(&json!({ "height": height, "tip": Hex([0u8; 32]) }))
+        }
+    }
+
+    #[test]
+    fn the_own_node_says_how_many_blocks_have_come() {
+        let server = node_rpc::server::Server::bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let node = server.address().unwrap();
+        let at = std::sync::Arc::new(At(0.into()));
+        let service = at.clone();
+        std::thread::spawn(move || server.serve(service));
+        let mut miner = Miner::new(node, [1; 32], 3, [0; 7]);
+        let mut blocks = |height, stop: Option<fn(&Clock, bool)>| {
+            at.0.store(height, std::sync::atomic::Ordering::SeqCst);
+            if let Some(stop) = stop {
+                stop(&miner.clock, true);
+                stop(&miner.clock, false);
+            }
+            miner.node_info(node).unwrap();
+            miner.blocks
+        };
+        assert_eq!(blocks(1_000, None), 0, "those before the start");
+        assert_eq!(blocks(1_003, None), 3);
+        // A reorganization brings no new ones until the chain is longer than before.
+        assert_eq!(blocks(1_001, None), 3);
+        assert_eq!(blocks(1_004, None), 4);
+        assert_eq!(blocks(1_050, Some(Clock::pause)), 4, "those of a pause");
+        assert_eq!(blocks(1_060, Some(Clock::set_away)), 4, "the node was away");
+        assert_eq!(blocks(1_061, None), 5);
     }
 }

@@ -638,10 +638,12 @@ impl Pool {
     /// Sends found blocks that the node has not answered for.
     fn send_blocks(&self) -> Result<(), PoolError> {
         loop {
+            // First, because another thread may be sending the block just now.
+            let choosing = self.choose()?;
             let Some(block) = self.state()?.unsent.first().cloned() else {
                 return Ok(());
             };
-            self.send_block(&block)?;
+            self.send_chosen(&block, choosing)?;
         }
     }
 
@@ -650,7 +652,14 @@ impl Pool {
     /// If somebody else's block came first at the same height, the pool works on its own one all the
     /// same. If both are the pool's, it stays with the first.
     fn send_block(&self, block: &[u8]) -> Result<String, PoolError> {
-        let _choosing = self.choose()?;
+        self.send_chosen(block, self.choose()?)
+    }
+
+    fn send_chosen(
+        &self,
+        block: &[u8],
+        _choosing: MutexGuard<'_, ()>,
+    ) -> Result<String, PoolError> {
         let params = json!({ "block": Hex(block) });
         let mut submitted: Submitted = call(self.node, "submitblock", params)?;
         if submitted.status == "side_branch" && !self.own_tip()? {

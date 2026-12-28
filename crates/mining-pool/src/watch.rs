@@ -71,13 +71,18 @@ pub fn warnings(report: &Report) -> Vec<String> {
             report.too_new
         ));
     }
-    if let Some((height, part)) = report.cheap.filter(|(_, part)| *part >= 0.01) {
+    if let Some(cheap) = report.cheap.filter(|cheap| cheap.part >= 0.01) {
         warnings.push(format!(
-            "{:.0}% of the work that the pool's block {height} pays for was less than half as hard as \
+            "{:.0}% of the work that the pool's block {} pays for was less than half as hard as \
              that block. In an honest pool, the difficulty has more than doubled in the meantime. But \
              an operator can also begin a log with cheap work on old blocks, and be paid for it like \
-             for work of today.",
-            100.0 * part
+             for work of today. This was the work of {:.1} blocks. It found {}, and {} of these are in \
+             the chain. If there are far fewer, somebody did the work later than it seems.",
+            100.0 * cheap.part,
+            cheap.height,
+            cheap.worth,
+            cheap.blocks,
+            cheap.active
         ));
     }
     warnings
