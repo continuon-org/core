@@ -21,8 +21,8 @@ Claims
 
 ASSUMPTIONS
 - An honest pool's job is on the own node's tip, except when that tip changed during the question or the own node
-  does not have the card's solved block yet. In truth, a block can reach one of the two nodes much later. If that
-  lasts long enough, the miner leaves an honest pool.
+  does not have the card's solved block yet. In truth, a block can reach one of the two nodes much later, and two
+  blocks can be tied. If that lasts long enough, the miner leaves an honest pool.
 - An honest pool answers at once, and the own node needs one tick to check its block after each new tip. That
   tick counts against the pool, because the pool chose the block. So a node that hangs just then can make the
   miner leave an honest pool, as the document says.
@@ -30,9 +30,10 @@ ASSUMPTIONS
 
 Left out: the lower limit for rare blocks (`Miner::rare_blocks`). It only blames a pool earlier, so the claim about a
 dishonest pool still holds. Whether an honest pool keeps it depends on delays that this model takes to be none, and
-`docs/mining-pool.md` §7 has a simulation of that. Also slow answers to shares; the time in which a pool cannot know that the own node is back; refused shares;
-that the miner does not count the wait before the pool's first answer;
-the check of the log; the limit of ten minutes without a job; the way in which a stop ends. -/
+`docs/mining-pool.md` §7 has a simulation of that. Also slow answers to shares; the time in which a pool cannot know
+that the own node is back; refused shares; that the miner does not count the wait before the pool's first answer; that
+the card drops work which nobody has confirmed for a minute, and that a solved block is given up after 30 tries; the
+check of the log; the limit of ten minutes without a job; the way in which a stop ends. -/
 
 veil module Blame
 
