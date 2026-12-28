@@ -245,6 +245,15 @@ def _discover_segments(directory: Path) -> list[tuple[int, str, Path]]:
             continue
 
         match = _SEGMENT_NAME_RE.fullmatch(name)
+        if match is None and re.fullmatch(r"thin[0-9]{5,10}\.dat", name):
+            raise ArchiveCheckFailure(
+                ArchiveProblem(
+                    file=name,
+                    offset=0,
+                    reason="this segment has lost its old signatures, and this tool reads only whole ones",
+                    interrupted_last_write=False,
+                )
+            )
         if match is None:
             raise ArchiveCheckFailure(
                 ArchiveProblem(

@@ -9,6 +9,9 @@
 //! its parent, changed by its own transactions. It has its own copy of the spending rules. Only the
 //! signature check is not the real one, because signing this many payments would take too long.
 //! `tests/spending.rs` tests that one.
+//!
+//! The second store drops signatures all the time, sometimes up to its tip. It must still agree with
+//! the first one, which keeps them.
 
 mod common;
 
@@ -19,16 +22,19 @@ use core_types::chainwork::{block_work, ChainWork};
 use core_types::codec::{self, *};
 use core_types::emission::subsidy_at_height;
 use core_types::Hash32;
+use node::archive::{BlockArchive, Position};
 use node::chain::{Added, ChainStore};
 use node::index::{IndexContents, MemoryIndex, OutPoint, UtxoIndex};
 use node::rules::{blake3, sha3, Rules};
 use node::spending::Spending;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// The target `2^249`, which about every 128th nonce meets. Slow blocks ease it up to `2^252`.
 const N_BITS: u32 = 0x2002_0000;
 const CACHE_BYTES: usize = 1 << 22;
+/// Small, so that signatures are often dropped.
+const SEGMENT_BYTES: u64 = 1 << 15;
 const PUBKEY: [u8; 32] = [7; 32];
 const SCHEME: SchemeId = SchemeId::Sha2_128s;
 /// Blocks that every branch has, so that the first coinbases can be spent soon after.
@@ -164,6 +170,8 @@ struct Model {
     genesis: Vec<u8>,
     owner: Hash32,
     blocks: Vec<Known>,
+    /// The bytes of the same blocks.
+    mined: Vec<Vec<u8>>,
     /// Payments of any branch, to be offered again on others.
     payments: Vec<Payment>,
     refusals: BTreeMap<Refusal, usize>,
@@ -206,6 +214,7 @@ impl Model {
         let genesis = block([0; 32], 0, N_BITS, vec![coinbase(0, vec![])]);
         Model {
             genesis: genesis.encode(),
+            mined: vec![genesis.encode()],
             owner: single_sig_locking_digest(&sha3, SCHEME, &PUBKEY),
             blocks: vec![Known {
                 id: block_id(&sha3, &genesis.header),
@@ -234,7 +243,7 @@ impl Model {
         };
         ChainStore::open(
             disk.clone(),
-            1 << 20,
+            SEGMENT_BYTES,
             index,
             rules,
             genesis_id,
@@ -428,6 +437,7 @@ impl Model {
             work: before.work.checked_add(&own_work).unwrap(),
             coins: valid.then(|| Rc::new(state)),
         });
+        self.mined.push(block.encode());
         block.encode()
     }
 
@@ -444,7 +454,7 @@ impl Model {
 
 #[test]
 fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
-    let mut random = 64;
+    let (mut random, mut drops) = (64, 1);
     let mut model = Model::new();
     let (disk_a, disk_b) = (SimDisk::new(Fault::Never), SimDisk::new(Fault::Never));
     let mut memory = model.open(&disk_a, MemoryIndex::default());
@@ -456,6 +466,7 @@ fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
     }
 
     let (mut switches, mut shorter, mut deepest, mut failed_switches) = (0, 0, 0, 0);
+    let mut dropped = BTreeSet::new();
     let mut parent = TRUNK as usize;
     for n in 0..400 {
         let known = model.blocks.len();
@@ -500,6 +511,15 @@ fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
         // The store refuses a block after an invalid one at once, without a switch.
         let on = model.blocks[known].parent;
         failed_switches += usize::from(added == Added::Invalid && on != old && is_valid(on));
+        let keep = [0, 0, 5, 30][next(&mut drops, 4)];
+        while redb.drop_signatures(keep).unwrap() {}
+        let mut on = new;
+        for _ in 0..keep {
+            assert!(redb.block(&model.blocks[on].id).unwrap().is_some() || dropped.contains(&on));
+            on = model.blocks[on].parent;
+        }
+        let is_gone = |i: &usize| redb.block(&model.blocks[*i].id).unwrap().is_none();
+        dropped.extend((known.saturating_sub(60)..=known).filter(is_gone));
         if n % 50 == 0 {
             // Both forget which blocks were refused. The first is also built again from its archive.
             memory = model.open(&disk_a, MemoryIndex::default());
@@ -513,7 +533,38 @@ fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
     let rebuilt = model.open(&disk_b.after_kill(Fault::Never), MemoryIndex::default());
     assert!(rebuilt.index().contents().unwrap() == contents);
 
+    // Only blocks that were accepted lack their signatures. The rest are complete.
+    let mut without = 0;
+    for block in &model.blocks {
+        let (kept, whole) = (redb.block(&block.id), memory.block(&block.id).unwrap());
+        assert_eq!(
+            redb.block_size(&block.id).unwrap().is_some(),
+            kept.as_ref().unwrap().is_some()
+        );
+        if let (None, Some(whole)) = (kept.as_ref().unwrap(), &whole) {
+            assert!(block.coins.is_some());
+            without += 1;
+            let mut header = [0; HEADER_BYTES];
+            redb.read_part(&block.id, 0, &mut header).unwrap();
+            assert_eq!(header, whole[..HEADER_BYTES]);
+            let mut all = vec![0; whole.len()];
+            assert!(redb.read_part(&block.id, 0, &mut all).is_err());
+        } else {
+            assert!(kept.unwrap() == whole);
+        }
+    }
+
     // Enough of everything to mean something.
+    let size = |disk: &SimDisk| -> usize {
+        let files = disk.contents().into_iter();
+        files
+            .filter(|(name, _)| name.ends_with(".dat"))
+            .map(|(_, bytes)| bytes.len())
+            .sum()
+    };
+    let sizes = (size(&disk_a), size(&disk_b));
+    println!("{without} without signatures, {sizes:?} bytes");
+    assert!(without >= 50);
     let (moved, refusals) = (model.moved, &model.refusals);
     assert!(
         switches >= 25 && shorter >= 1 && deepest >= 10 && failed_switches >= 8 && moved >= 75,
@@ -522,4 +573,95 @@ fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
     );
     // Every reason to refuse a block was met on a valid chain.
     assert_eq!(refusals.len(), 7, "{refusals:?}");
+}
+
+/// Leaves a branch whose signatures are gone, and comes back to it, also after a restart. The other
+/// branch keeps its signatures, and a block there with a bad one is refused although it is old.
+#[test]
+fn returns_to_a_branch_without_signatures() {
+    let mut random = 5;
+    let mut model = Model::new();
+    let disk = SimDisk::new(Fault::Never);
+    let mut store = model.open(&disk, MemoryIndex::default());
+    for parent in 0..TRUNK as usize {
+        let block = model.mine(&mut random, parent, 120);
+        assert_eq!(store.add_block(&block).unwrap(), Added::Active);
+    }
+    let mut branches = [TRUNK as usize; 2];
+    let (mut returned, mut refused, mut undone) = (0, 0, 0);
+    for round in 0..8 {
+        // Overtakes the other branch by some blocks.
+        let side = round % 2;
+        let old = model.best();
+        let target = model.blocks[old].height + 6;
+        let mut offered = Vec::new();
+        while model.blocks[branches[side]].height < target {
+            let known = model.blocks.len();
+            offered.push((known, model.mine(&mut random, branches[side], 120)));
+            if model.blocks[known].coins.is_some() {
+                branches[side] = known;
+            }
+        }
+        for (i, block) in offered {
+            let before = store.tip();
+            let added = store.add_block(&block).unwrap();
+            if model.blocks[i].coins.is_none() && added == Added::Invalid {
+                refused += 1;
+                assert_eq!(store.tip(), before);
+            }
+            // While the other branch is still the best one, its signatures go as well.
+            while store.drop_signatures(0).unwrap() {}
+        }
+        let mut on = model.best();
+        assert_eq!(store.tip(), model.blocks[on].id);
+        model.check(
+            store.tip(),
+            &store.index().contents().unwrap(),
+            "after a switch",
+        );
+        undone = undone.max(model.undone(old, on));
+        while model.blocks[on].height > model.blocks[old].height - 6 {
+            on = model.blocks[on].parent;
+        }
+        while model.blocks[on].height > TRUNK {
+            returned += usize::from(store.block(&model.blocks[on].id).unwrap().is_none());
+            on = model.blocks[on].parent;
+        }
+        if round % 3 == 2 {
+            let contents = store.index().contents().unwrap();
+            store = model.open(&disk, MemoryIndex::default());
+            assert!(store.index().contents().unwrap() == contents);
+        }
+    }
+
+    // Exactly the signatures are gone: a block decodes, and has zeros there and the rest as before.
+    let genesis_id = model.blocks[0].id;
+    let archive = BlockArchive::open(disk.clone(), genesis_id, SEGMENT_BYTES, None).unwrap();
+    let (mut at, mut offered) = (Position::START, model.mined.iter());
+    while let Some(record) = archive.read(at).unwrap() {
+        at = record.mark.end;
+        let id = block_id(&sha3, &Block::decode(&record.block).unwrap().header);
+        let mut whole = loop {
+            let block = Block::decode(offered.next().unwrap()).unwrap();
+            if block_id(&sha3, &block.header) == id {
+                break block;
+            }
+        };
+        if !record.is_whole {
+            let txs = whole.txs.as_slice().iter().map(|tx| {
+                let unsigned = |witness: &InputWitness| InputWitness {
+                    signature: Box::new([0; SIGNATURE_BYTES]),
+                    ..witness.clone()
+                };
+                let witness = tx.witness().as_slice().iter().map(unsigned).collect();
+                let witness = BoundedVec::new(witness).unwrap();
+                Transaction::new(tx.base().clone(), witness).unwrap()
+            });
+            whole.txs = BoundedVec::new(txs.collect()).unwrap();
+        }
+        assert!(record.block == whole.encode());
+    }
+
+    println!("{returned} returned, {refused} refused, {undone} undone at most");
+    assert!(returned >= 40 && refused >= 5 && undone >= 40);
 }

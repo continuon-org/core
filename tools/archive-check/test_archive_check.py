@@ -343,6 +343,17 @@ class FormatRulesAndEdgeCasesTests(unittest.TestCase):
             self.assertEqual(ctx.exception.problem.file, "blk00001.dat")
             self.assertEqual(ctx.exception.problem.exit_code, 1)
 
+        # A segment without its old signatures is named as such.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "thin00000.dat").write_bytes(b"PQRBTHIN")
+            (root / "blk00001.dat").write_bytes(FIXED_BLK00001)
+            with self.assertRaises(archive_check.ArchiveCheckFailure) as ctx:
+                archive_check.check_archive(root)
+            self.assertEqual(ctx.exception.problem.file, "thin00000.dat")
+            self.assertEqual(ctx.exception.problem.exit_code, 1)
+            self.assertIn("signatures", ctx.exception.problem.reason)
+
         # Malformed or unexpected filenames in directory.
         for bad_name in ("blk0001.dat", "blk000000.dat", "blk00001.dat.tmp", "stray.txt",
                          "blk00001.dat\n", "blk0000\uff11.dat", "blk4294967296.dat"):

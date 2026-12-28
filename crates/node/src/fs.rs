@@ -19,6 +19,8 @@ pub trait ArchiveFs {
     fn create(&mut self, name: &str) -> io::Result<()>;
     fn write_at(&mut self, name: &str, offset: u64, data: &[u8]) -> io::Result<()>;
     fn set_len(&mut self, name: &str, len: u64) -> io::Result<()>;
+    /// Removes a file. After a power cut it may be there again.
+    fn remove(&mut self, name: &str) -> io::Result<()>;
     fn sync_file(&mut self, name: &str) -> io::Result<()>;
     fn sync_dir(&mut self) -> io::Result<()>;
 }
@@ -133,6 +135,11 @@ impl ArchiveFs for DirFs {
 
     fn set_len(&mut self, name: &str, len: u64) -> io::Result<()> {
         self.writer(name)?.set_len(len)
+    }
+
+    fn remove(&mut self, name: &str) -> io::Result<()> {
+        self.writing.take_if(|(open, _)| open == name);
+        fs::remove_file(self.dir.join(name))
     }
 
     fn sync_file(&mut self, name: &str) -> io::Result<()> {

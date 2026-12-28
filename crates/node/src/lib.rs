@@ -31,3 +31,4 @@ pub mod rules;
 pub mod saved;
 pub mod spending;
 pub mod template;
+pub mod thin;

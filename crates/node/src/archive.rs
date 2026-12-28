@@ -51,10 +51,18 @@
 //!
 //! The records are in arrival order and may belong to competing branches. The order says nothing
 //! about which chain is best.
+//!
+//! # Without old signatures
+//!
+//! [`BlockArchive::thin_out`] replaces a segment by a smaller file without the signatures that the
+//! node has checked, see [`crate::thin`]. Its blocks keep their positions and marks. While both files
+//! are there, the whole one counts: the other may be unfinished.
 
 use crate::crc32c::crc32c;
 use crate::error::StoreError;
 use crate::fs::ArchiveFs;
+use crate::thin;
+use std::collections::BTreeSet;
 use std::fmt;
 
 /// Longest block the archive stores: the Testnet v0 `B_MAX`, which bounds a valid block's wire
@@ -112,6 +120,8 @@ pub struct Record {
     /// Its start differs from the position asked for when that was the end of a segment.
     pub mark: RecordMark,
     pub block: Vec<u8>,
+    /// Whether nothing was left out of the block. If something was, there are zeros instead.
+    pub is_whole: bool,
 }
 
 /// Why the bytes at some offset are not a complete record.
@@ -123,10 +133,10 @@ struct Damage {
 
 /// What a segment's header repeats of the segment before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct SegmentEnd {
-    len: u32,
+pub(crate) struct SegmentEnd {
+    pub len: u32,
     /// The last 4 bytes.
-    checksum: u32,
+    pub checksum: u32,
 }
 
 impl SegmentEnd {
@@ -151,6 +161,8 @@ pub struct BlockArchive<F> {
     end: Position,
     /// The checksum in the 4 bytes before `end`.
     last_checksum: u32,
+    /// The segments that are there only as thin ones.
+    thin: BTreeSet<u32>,
     needs_reopen: bool,
 }
 
@@ -176,6 +188,7 @@ impl<F: ArchiveFs> BlockArchive<F> {
             segment_bytes,
             end: Position::START,
             last_checksum: 0,
+            thin: BTreeSet::new(),
             needs_reopen: false,
         };
         let count = archive.count_segments()?;
@@ -193,6 +206,10 @@ impl<F: ArchiveFs> BlockArchive<F> {
         let durable_end = durable.map(|record| record.end);
         for segment in 0..last {
             archive.check_segment_header(segment)?;
+        }
+        if archive.thin.contains(&last) {
+            let at = Position::first_in(last);
+            return Err(corrupt(at, "the segments after this one are missing"));
         }
         // A durable position in the last segment proves that its creation finished.
         let created = durable_end.is_some_and(|end| end.segment == last);
@@ -259,6 +276,9 @@ impl<F: ArchiveFs> BlockArchive<F> {
                 at = Position::first_in(at.segment + 1);
                 continue;
             }
+            if self.thin.contains(&at.segment) {
+                return self.read_thin(at).map(Some);
+            }
             return match self.parse_record(at, len)? {
                 Ok(record) => Ok(Some(record)),
                 Err(damage) => Err(corrupt(at, damage.reason)),
@@ -273,35 +293,116 @@ impl<F: ArchiveFs> BlockArchive<F> {
 
     /// Fills `part` with the bytes of a block from `offset` on. `start` must be the start of its
     /// record, and [`BlockArchive::read`] must have checked that record. This does not check it
-    /// again.
+    /// again. It fails if some of the bytes were left out.
     pub fn read_part(
         &self,
         start: Position,
         offset: u64,
         part: &mut [u8],
     ) -> Result<(), StoreError> {
+        if self.thin.contains(&start.segment) {
+            return thin::read_part(&self.fs, start, offset, part);
+        }
         let from = start.offset + RECORD_HEADER as u64 + offset;
         let name = segment_name(start.segment);
         Ok(self.fs.read_at(&name, from, part)?)
     }
 
-    /// Length of a segment, ignoring anything a failed append left behind the end.
+    /// The first segment before `limit` that is still whole. The last segment never counts.
+    pub fn first_whole(&self, limit: u32) -> Option<u32> {
+        let limit = limit.min(self.end.segment);
+        (0..limit).find(|segment| !self.thin.contains(segment))
+    }
+
+    /// Replaces a whole segment by a thin one. `cuts` says for each block where the places start that
+    /// are left out, each of `cut_bytes`.
+    ///
+    /// The whole file goes only after the thin one is durable. So after an error, or if the process
+    /// stops, every block is still there, and the caller may try again.
+    pub fn thin_out(
+        &mut self,
+        segment: u32,
+        cut_bytes: u32,
+        cuts: impl FnMut(&Record) -> Result<Vec<u32>, StoreError>,
+    ) -> Result<(), StoreError> {
+        if segment >= self.end.segment || self.thin.contains(&segment) {
+            let at = Position::first_in(segment);
+            return Err(corrupt(
+                at,
+                "only a whole segment before the last one can go",
+            ));
+        }
+        let written = self.write_thin(segment, cut_bytes, cuts);
+        if written.is_err() {
+            // The disk may be full. What stays does no harm.
+            let _ = self.fs.remove(&thin::name(segment));
+        }
+        written?;
+        // Both files are good now, and this one is good whether or not the other can be removed.
+        self.thin.insert(segment);
+        Ok(self.fs.remove(&segment_name(segment))?)
+    }
+
+    fn write_thin(
+        &mut self,
+        segment: u32,
+        cut_bytes: u32,
+        mut cuts: impl FnMut(&Record) -> Result<Vec<u32>, StoreError>,
+    ) -> Result<(), StoreError> {
+        let previous = self.end_before(segment)?;
+        let end = self.end_before(segment + 1)?;
+        let mut writer = thin::Writer::create(&mut self.fs, segment, cut_bytes)?;
+        let mut at = Position::first_in(segment);
+        while at.offset < end.len.into() {
+            let record = self.read(at)?;
+            let record = record.ok_or(corrupt(at, "the segment has no end"))?;
+            let cuts = cuts(&record)?;
+            // The segment's length has 32 bits, so this has too.
+            let offset = at.offset as u32;
+            let checksum = record.mark.checksum;
+            writer.add(&mut self.fs, offset, checksum, &record.block, &cuts)?;
+            at = record.mark.end;
+        }
+        writer.finish(&mut self.fs, self.genesis_id, previous, end)
+    }
+
+    fn read_thin(&self, start: Position) -> Result<Record, StoreError> {
+        let entry = thin::read(&self.fs, start)?;
+        let bytes = (RECORD_HEADER + entry.block.len() + CHECKSUM) as u64;
+        let end = Position {
+            offset: start.offset + bytes,
+            ..start
+        };
+        Ok(Record {
+            mark: RecordMark {
+                start,
+                end,
+                checksum: entry.checksum,
+            },
+            block: entry.block,
+            is_whole: entry.is_whole,
+        })
+    }
+
+    /// Length of a segment, ignoring anything a failed append left behind the end. That of a thin one
+    /// is the length that it had.
     fn segment_len(&self, segment: u32) -> Result<u64, StoreError> {
         if segment == self.end.segment {
             Ok(self.end.offset)
+        } else if self.thin.contains(&segment) {
+            Ok(thin::Header::read(&self.fs, segment)?.end.len.into())
         } else {
             Ok(self.fs.len(&segment_name(segment))?)
         }
     }
 
-    fn count_segments(&self) -> Result<u32, StoreError> {
-        let mut found: Vec<u32> = self
-            .fs
-            .list()?
-            .iter()
-            .filter_map(|name| parse_segment_name(name))
-            .collect();
-        found.sort_unstable();
+    /// Finds out which segments are there and which of them are thin.
+    fn count_segments(&mut self) -> Result<u32, StoreError> {
+        let names = self.fs.list()?;
+        let mut found: BTreeSet<u32> = names.iter().filter_map(|n| parse_segment_name(n)).collect();
+        let thin = names.iter().filter_map(|name| thin::parse_name(name));
+        self.thin = thin.filter(|segment| !found.contains(segment)).collect();
+        found.extend(&self.thin);
         let mut count = 0;
         for segment in found {
             if segment != count {
@@ -383,7 +484,7 @@ impl<F: ArchiveFs> BlockArchive<F> {
         let mut newest = None;
         while self.end.offset < len {
             match self.parse_record(self.end, len)? {
-                Ok(Record { mark, block }) => {
+                Ok(Record { mark, block, .. }) => {
                     let (data, _) = encode_record(mark.start, self.last_checksum, &block);
                     newest = Some((mark.start, data));
                     self.end = mark.end;
@@ -413,6 +514,13 @@ impl<F: ArchiveFs> BlockArchive<F> {
     /// Fails unless an archive whose last segment is `last` holds exactly this record.
     fn check_durable(&self, mark: &RecordMark, last: u32) -> Result<(), StoreError> {
         let RecordMark { start, end, .. } = *mark;
+        if self.thin.contains(&start.segment) {
+            // This happens only with an old copy of the index.
+            return match self.read_thin(start)?.mark == *mark {
+                true => Ok(()),
+                false => Err(StoreError::IndexCorrupt("it belongs to another archive")),
+            };
+        }
         let in_range = start.segment == end.segment
             && end.segment <= last
             && self.fs.len(&segment_name(end.segment))? >= end.offset;
@@ -440,6 +548,9 @@ impl<F: ArchiveFs> BlockArchive<F> {
         let Some(segment) = segment.checked_sub(1) else {
             return Ok(SegmentEnd::NONE);
         };
+        if self.thin.contains(&segment) {
+            return Ok(thin::Header::read(&self.fs, segment)?.end);
+        }
         let offset = self.fs.len(&segment_name(segment))?;
         let end = Position { segment, offset };
         SegmentEnd::new(end, self.checksum_before(end)?)
@@ -475,25 +586,29 @@ impl<F: ArchiveFs> BlockArchive<F> {
 
     fn check_segment_header(&self, segment: u32) -> Result<(), StoreError> {
         let at = Position { segment, offset: 0 };
-        let header = self
-            .read_segment_header(segment)?
-            .ok_or(corrupt(at, "the segment header is damaged"))?;
-        let version = read_u32(&header, 8);
-        if version != FORMAT_VERSION {
-            return Err(StoreError::UnsupportedVersion { at, version });
-        }
-        if read_u32(&header, 12) != segment {
-            return Err(corrupt(at, "the file holds another segment"));
-        }
-        if header[16..48] != self.genesis_id {
-            let mut found = [0; 32];
-            found.copy_from_slice(&header[16..48]);
-            return Err(StoreError::WrongNetwork { found });
-        }
-        let previous = SegmentEnd {
-            len: read_u32(&header, 48),
-            checksum: read_u32(&header, 52),
+        let (genesis_id, previous) = if self.thin.contains(&segment) {
+            let header = thin::Header::read(&self.fs, segment)?;
+            (header.genesis_id, header.previous)
+        } else {
+            let header = self
+                .read_segment_header(segment)?
+                .ok_or(corrupt(at, "the segment header is damaged"))?;
+            let version = read_u32(&header, 8);
+            if version != FORMAT_VERSION {
+                return Err(StoreError::UnsupportedVersion { at, version });
+            }
+            if read_u32(&header, 12) != segment {
+                return Err(corrupt(at, "the file holds another segment"));
+            }
+            let previous = SegmentEnd {
+                len: read_u32(&header, 48),
+                checksum: read_u32(&header, 52),
+            };
+            (std::array::from_fn(|i| header[16 + i]), previous)
         };
+        if genesis_id != self.genesis_id {
+            return Err(StoreError::WrongNetwork { found: genesis_id });
+        }
         if previous != self.end_before(segment)? {
             return Err(corrupt(at, "the segment before this one has changed"));
         }
@@ -555,7 +670,11 @@ impl<F: ArchiveFs> BlockArchive<F> {
             end,
             checksum,
         };
-        Ok(Ok(Record { mark, block }))
+        Ok(Ok(Record {
+            mark,
+            block,
+            is_whole: true,
+        }))
     }
 
     /// Whether a good record header starts anywhere in the `left` bytes after `at`.
@@ -568,7 +687,7 @@ impl<F: ArchiveFs> BlockArchive<F> {
     }
 }
 
-fn corrupt(at: Position, reason: &'static str) -> StoreError {
+pub(crate) fn corrupt(at: Position, reason: &'static str) -> StoreError {
     StoreError::Corrupt { at, reason }
 }
 
@@ -585,7 +704,7 @@ fn parse_segment_name(name: &str) -> Option<u32> {
     (segment_name(segment) == name).then_some(segment)
 }
 
-fn read_u32(bytes: &[u8], at: usize) -> u32 {
+pub(crate) fn read_u32(bytes: &[u8], at: usize) -> u32 {
     let mut value = [0; 4];
     value.copy_from_slice(&bytes[at..at + 4]);
     u32::from_le_bytes(value)

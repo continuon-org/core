@@ -52,6 +52,7 @@ With `--list`, a `"blocks"` array is added with each block's 0-based `index`, `f
 
 ### What this tool does not check
 
+- Segments without their old signatures (`thin*.dat`, see [`docs/node-storage.md`](../../docs/node-storage.md)). It names the first one and exits with `1`.
 - Consensus validity of the block bytes inside records or which competing branch has the most work.
 - Whether a damaged last record was already durable before an external index recorded it (without an external durable `RecordMark`, damage to the very last record is indistinguishable from an interrupted write).
 

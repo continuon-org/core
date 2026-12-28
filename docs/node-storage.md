@@ -1,0 +1,84 @@
+# What a node stores, and what it can drop
+
+- **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86) slice N2). Pre-launch: no coin exists yet.
+- **Scope:** how a node can drop old signatures and keep the rest of every block, what it can still do afterwards, and why nodes do not share an archive among them yet. None of this is a consensus rule. No block becomes valid or invalid by it, and every node can choose differently.
+- **Code:** [`crates/node/src/thin.rs`](../crates/node/src/thin.rs) describes the file format, [`archive.rs`](../crates/node/src/archive.rs) replaces the files, and `ChainStore::drop_signatures` in [`chain.rs`](../crates/node/src/chain.rs) decides which signatures go. The program [`continuon-node`](./running-a-node.md) does not use it yet. Section 7 lists what is left.
+
+## 1. Where the space goes
+
+Continuon uses hash-based signatures, which are safe against quantum computers but large: 7,856 bytes each. A block full of payments with one input and two outputs holds 233 of them, or 98% of its bytes. A node needs a signature once, to check it. After that it needs the rest of the block, to rebuild its list of unspent coins, and the signature only to pass the block on.
+
+One year of such full blocks, from the [calculator](../tools/node-costs/README.md):
+
+| Part | Now | Without old signatures | |
+| --- | --- | --- | --- |
+| Blocks | 492 GB | 10.8 GB | `[computed]` |
+| The newest 10,800 blocks, still whole | in the line above | 20.2 GB, once and not each year | `[computed]` |
+| Undo data, to take blocks back | 10.3 GB | 10.3 GB | `[computed]`, before the overhead of the database |
+| Unspent coins | 5.2 GB | 5.2 GB | `[computed]`, before the overhead of the database |
+
+The database takes about 2.2 times the bytes in it `[measured]`, so the last two lines come to about 34 GB on disk. They are then the largest part, and undo data can be dropped too (section 7).
+
+Dropping signatures does not help against blocks that hold few of them. The worst ones only split coins: 50 GB of blocks and up to 283 GB of database in a year. The weight of an output is what limits those.
+
+## 2. How signatures are dropped
+
+The archive consists of files of 128 MiB, `blk00000.dat` and so on. When every block of the active chain in a file is old enough, the node writes `thin00000.dat` with the same blocks but without the signatures, makes it durable, and only then deletes the old file. If the power fails in between, both files are there and the old one counts.
+
+- **Only signatures go.** The header, every transaction, and the kind and public key of each signature stay.
+- **Only checked blocks lose them.** A block that is not in the active chain at that moment stays whole inside the new file, because this node may never have checked it. So a missing signature always means that this node has accepted the block.
+- **Nothing else changes.** Each block keeps its position, so the database and everything that refers to the archive stay as they are.
+
+A full file of 71 blocks shrinks from 133 MB to 2.9 MB in about 2 seconds `[measured]`.
+
+**How old.** The node program will keep the signatures of the last 10,800 blocks, or 15 days. A node that offers `RECENT_BLOCKS` promises the last 10,080 ([peer protocol](./p2p-wire.md)), and the difference leaves room for a branch that overtakes. In the code the number is a parameter.
+
+## 3. When the chain reorganizes
+
+A reorganization works at any depth, in both directions.
+
+- **Away from blocks without signatures.** Taking a block back needs undo data, not signatures.
+- **To another branch.** Its blocks are whole, and each is checked in full.
+- **Back again.** The node had accepted the blocks without signatures, and that answer still holds: the ID of a block fixes every block before it, and so every coin that it spends. The node checks all other rules again.
+
+## 4. When the database is rebuilt
+
+The database can always be made again from the archive. For a block without signatures the node checks the proof of work, that the transactions are the ones the header names, amounts, locks and every other rule. It cannot check the signatures again, nor that the header commits to them.
+
+So it trusts its own disk for that, as it trusts its own database today. Two limits follow:
+
+- **Do not copy such an archive from someone else.** Whoever made it could have left out signatures that were never valid. Someone who copies whole files has them checked when the database is rebuilt.
+- **A fault in the signature check cannot be looked for later** in blocks whose signatures are gone. It needs a node that kept them.
+
+## 5. What other nodes notice
+
+A node answers `notfound` for a block without signatures, as for one that it does not have. It never sends an incomplete block. A node that has dropped signatures must therefore not offer `FULL_HISTORY`. It offers `RECENT_BLOCKS` instead.
+
+**A new node still checks everything itself,** as the [Constitution](../CONSTITUTION.md) demands. It downloads whole blocks from nodes with `FULL_HISTORY` and checks every signature before it drops any. For that, some nodes must keep everything. Dropping is therefore a choice of the operator, and the default is to keep.
+
+If no node kept the old signatures, new nodes could no longer check them, and nobody could bring them back. A shorter proof of the past could replace them one day. That is a separate question.
+
+## 6. Sharing the archive: not before the testnet
+
+The idea: each node keeps the signatures of a few parts of the past, so that together they hold everything. **This is a poor trade today.**
+
+**It needs many nodes.** Suppose the past has S parts and each node keeps k of them, chosen at random. A part is lost with probability (1 − k/S)^N when N nodes take part. For a chance of at most one in a million that any part is lost `[computed]`:
+
+| Each node keeps | Space for a year of full blocks | Nodes needed |
+| --- | --- | --- |
+| 1 part of 10 | 48 GB | 153 |
+| 5 parts of 100 | 24 GB | 360 |
+| 1 part of 100 | 5 GB | 1,833 |
+
+These nodes must be online, independent and honest. With 20 nodes that keep one part of 10, each part is missing with probability 12%, so on average one of the ten is lost.
+
+**Nobody can count the copies.** A hostile node cannot forge a block, because the header commits to the signatures. But it can run many nodes that claim a part and never send it. An honest node sees that only when it asks. The network could then believe in many copies and have none.
+
+**It slows down new nodes.** Each part comes from fewer nodes, and a node sends at most 2 MiB each second to one peer.
+
+**Waiting costs nothing.** A year of full blocks takes 0.5 TB, which a few operators can keep in full. A part list can be added later without a new protocol version: 62 bits for what a node offers are unused, and nodes ignore those they do not know. The testnet should show how many nodes stay online, how full blocks are, and how many operators keep everything. If fewer than five independent operators do (a rule of thumb, not a calculation), this question comes back.
+
+## 7. What is left
+
+1. The option in `continuon-node`, with `RECENT_BLOCKS` in place of `FULL_HISTORY`. A node must then ask only peers with `FULL_HISTORY` for old blocks. The interface for wallets must say when signatures are missing, because a wallet that searches old blocks checks today that they are complete.
+2. Dropping old undo data. It can be made again from the archive, but a reorganization deeper than that then needs a rebuild.
