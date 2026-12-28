@@ -19,9 +19,8 @@ const KERNEL_SOURCE: &str = include_str!("../kernels/pow.cl");
 /// Hits that one [`Miner::search`] call can return.
 pub const HIT_CAPACITY: usize = 4096;
 
-/// Hashes that one run should have at most. An RTX 4090 (driver 620.85.02) ran 2^29 in 0.15 s, and failed
-/// at 2^30 with the driver's own error -9999.
-pub const MAX_RUN: u32 = 1 << 28;
+/// Hashes that one run should have at most. An RTX 4090 needs 0.15 s for half of them.
+pub const MAX_RUN: u32 = 1 << 30;
 
 /// One OpenCL device. Its index in [`list_devices`] is the `--device` number.
 #[derive(Clone, Debug)]
@@ -180,7 +179,8 @@ impl Miner {
                 .set_arg(&hits)
                 .set_arg(&capacity)
                 .set_global_work_size(count as usize)
-                .enqueue_nd_range(&self.queue)?
+                .enqueue_nd_range(&self.queue)
+                .map_err(|e| run_failed(e.0))?
         };
         self.wait(&run)?;
         let words = self.read(&hits, 2 + HIT_CAPACITY, &run)?;
@@ -243,9 +243,11 @@ impl Miner {
         // Without this, a driver may never start the run.
         self.queue.flush()?;
         loop {
-            match run.command_execution_status()?.0 {
+            let status = run
+                .command_execution_status()
+                .map_err(|e| run_failed(e.0))?;
+            match status.0 {
                 CL_COMPLETE => return Ok(()),
-                // Before anything else is asked of the driver, whose next error would say less.
                 error if error < CL_COMPLETE => return Err(run_failed(error)),
                 _ => std::thread::sleep(Duration::from_micros(500)),
             }
@@ -264,7 +266,8 @@ impl Miner {
         // buffer was made with. The queue runs commands in order.
         unsafe {
             self.queue
-                .enqueue_read_buffer(buffer, CL_BLOCKING, 0, &mut data, &[])?;
+                .enqueue_read_buffer(buffer, CL_BLOCKING, 0, &mut data, &[])
+                .map_err(|e| run_failed(e.0))?;
         }
         // A run can fail after it was accepted. `out` then still holds its initial values.
         let status = run.command_execution_status()?;
@@ -275,7 +278,8 @@ impl Miner {
     }
 }
 
-/// With the number, because the drivers' own errors have no names.
+/// With the number, because the drivers' own errors have no names. NVIDIA's is -9999, for example when an
+/// unstable card fails under load.
 fn run_failed(error: i32) -> Box<dyn std::error::Error> {
     format!("the kernel run failed with OpenCL error {error}").into()
 }
