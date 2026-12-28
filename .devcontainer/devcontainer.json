@@ -1,8 +1,8 @@
 {
   "name": "Continuon (Rust + Lean 4 + cargo-deny)",
-  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/rust:2.1.7-1-bookworm@sha256:99196945fec17043ebd2d802b01c9700a68e51722a009612fbc3ab31c1cf325d",
   "features": {
-    "ghcr.io/devcontainers/features/github-cli:1": {}
+    "ghcr.io/devcontainers/features/github-cli@sha256:bd7ab48a832228f633239277552c30b353867fef2e5b037e064b4e64f0b843f2": {}
   },
   "postCreateCommand": "bash .devcontainer/post-create.sh",
   "customizations": {

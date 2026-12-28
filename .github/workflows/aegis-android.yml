@@ -102,7 +102,7 @@ jobs:
       - name: Install Rust with the Android targets
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
+          toolchain: 1.100.1 # as in aegis/android/release-toolchain.env
           targets: aarch64-linux-android,x86_64-linux-android
 
       - name: JNI smoke test (host .so, desktop JVM)

@@ -115,7 +115,7 @@ class G3bKaniSkipStep(unittest.TestCase):
     def test_the_kani_step_uses_the_decision_and_a_fixed_version(self) -> None:
         kani = g3b_job().split("- name: Run Kani proof harnesses\n", 1)[1]
         self.assertIn("if: steps.inputs.outputs.run == 'true'\n", kani)
-        self.assertRegex(kani, r'kani-version: "\d+\.\d+\.\d+"\n')
+        self.assertRegex(kani, r'install --locked kani-verifier --version "=\d+\.\d+\.\d+"\n')
         self.assertIn("id: inputs\n", g3b_job())
 
     def test_core_types_has_no_source_outside_the_crate(self) -> None:
