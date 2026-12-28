@@ -15,7 +15,7 @@ It is the GPU part of [#95](https://github.com/continuon-org/core/issues/95), li
 
 ## Measure a card
 
-Run this on a machine you own or control, never on a hosted one ([`AGENTS.md`](../../AGENTS.md) §3, item 5):
+Run this on a machine that you own, or have rented from a provider whose terms allow mining. Never run it in GitHub Actions, Codespaces or an AI provider's sandbox ([`AGENTS.md`](../../AGENTS.md) §3, item 5). [`card-test.sh`](../../crates/gpu-miner/card-test.sh) does this and more in one go, for example on a rented card.
 
 ```bash
 cargo run --release -p pow-gpu -- bench
