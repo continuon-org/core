@@ -6,7 +6,7 @@
   "rule": "Never rely on debug_assert! for consensus bounds; enforce runtime checks or canonicalization in release builds.",
   "checks": [
     "L001",
-    "crates/core-types/tests/redteam_t4_core_types.rs"
+    "crates/core-types/tests/break_002.rs"
   ],
   "coverage": "every",
   "replay": {

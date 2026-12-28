@@ -1,0 +1,9 @@
+{
+  "number": 1,
+  "date": "2026-12-09",
+  "flaw": "The Merkle check accepted an inner node of the tree as if it were a leaf, and the root with an empty proof.",
+  "reported": "#46",
+  "fixed": "#53",
+  "test": "crates/core-types/tests/break_001.rs",
+  "name": null
+}

@@ -25,7 +25,7 @@ use core_types::merkle::{
 
 /// Deterministic, non-cryptographic `H(tag || data)` stand-in for tests only
 /// (4 lanes of std SipHash over `lane || tag || data`, same construction as the
-/// `h32` in `redteam_t4_core_types.rs`). The tag is absorbed as input prefix,
+/// `h32` in `break_001.rs`). The tag is absorbed as input prefix,
 /// so leaf/node/padding digests are domain-separated; no tag cancellation.
 fn h32(tag: u8, data: &[u8]) -> [u8; 32] {
     use std::hash::{DefaultHasher, Hasher};

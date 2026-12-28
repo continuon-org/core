@@ -29,7 +29,7 @@
 | `tools/packages` | Builds the packages for crates.io and PyPI. A changed one reaches everyone who installs it | Covered: §4 (P7) |
 | `tools/genesis-beacon` | Values of the first block, of a launch and of a test network | Covered: §4 (P8) |
 | `.github`, `scripts` | CI gates, review counting, release builds | Covered: §2 to §5 (A6, P7) |
-| `lean`, `verification`, `vectors` | Locked rules, proofs and test vectors | Covered: §3 and §5 (A6) |
+| `lean`, `verification`, `vectors`, `breaks` | Locked rules, proofs, test vectors and records of fixed flaws | Covered: §3 and §5 (A6) |
 | `crates/crypto-diff`, `crates/decoder-fuzz`, `crates/work-harness`, `crates/aegis-trezor-emulator` | Tests of other code. | Covered: §4 (A6) |
 | `crates/adversary-sim`, `crates/pq-bench`, `crates/slh-verify` | Simulations, benchmarks and a trial verifier | Out of scope: offline, and used at most by tests |
 | `hardware/gpu`, `hardware/fpga` | Open mining designs | Out of scope: the node checks every result. See the first chips in §4 |
