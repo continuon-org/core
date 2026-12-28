@@ -244,7 +244,9 @@ class RustRuleCoverageTests(unittest.TestCase):
         self.assertIn("empty or missing cell", self.edited(DOC, "| `block::measure` | — |", "| `block::measure` | |"))
         self.assertIn("no row for the rule", self.edited(RULES, "| 5 | Subsidy and", "| 5 | A new rule | `x` | y |\n| 5 | Subsidy and"))
         self.assertIn("fn_new", self.edited(NODE + "rules.rs", "\nfn chain<", "\nfn fn_new() {}\nfn chain<"))
-        self.assertIn("the page should say that 6 of the", self.edited(DOC, "** 6 of the", "** 7 of the"))
+        [proved] = re.findall(r"\*\* (\d+) of the", self.files[DOC])
+        self.assertIn(f"the page should say that {proved} of the",
+                      self.edited(DOC, f"** {proved} of the", f"** {int(proved) + 1} of the"))
         # A claim that the script cannot read is an error, not a missing row.
         with self.assertRaises(ValueError):
             self.edited(AXIOMS, "def claims : List Claim := [\n", "def claims : List Claim := [\n  extra,\n")
