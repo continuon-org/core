@@ -340,14 +340,15 @@ impl Miner {
     }
 
     /// Whether the refusal looks right from here. To call when the pool has just refused a share as too
-    /// late.
-    pub fn refused_as_late(&mut self, job: &Job, nonce: Hash32) -> Result<(), Problem> {
+    /// late. Without a node, nobody can say no.
+    pub fn refused_as_late(&mut self, job: &Job, nonce: Hash32) -> Result<bool, Problem> {
         if let Some(node) = self.node {
             if self.node_info(node)?.tip.0 == job.checked.header.prev_hash {
                 self.remember_refused(job, nonce, true);
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Once for each share, also if it is sent again.

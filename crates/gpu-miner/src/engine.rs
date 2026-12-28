@@ -263,6 +263,14 @@ impl State {
         }
     }
 
+    /// The miner's node has another tip than `parent`.
+    fn leave(&mut self, parent: Hash32) {
+        self.left = Some(parent);
+        if self.work.as_ref().is_some_and(|w| w.parent == parent) {
+            self.drop_work();
+        }
+    }
+
     fn resume(&mut self) {
         if self.paused {
             self.paused = false;
@@ -272,9 +280,11 @@ impl State {
         }
     }
 
-    /// The miner's node has the block that was first in the queue, or will not get it.
-    fn block_sent(&self) {
-        self.clock.solved(!self.blocks.is_empty());
+    /// To call when a block joins or leaves the queue, and when the card gets work. A card that works does
+    /// not wait for the miner's node to take a block.
+    fn look_at_blocks(&self) {
+        let waits = self.work.is_none() && !self.blocks.is_empty();
+        self.clock.solved(waits);
     }
 
     /// The time without work that this did not give before, as far as it is the pool's. Zero while there is some. `None` in a pause:
@@ -531,7 +541,6 @@ fn keep(shared: &Shared, work: &Arc<Work>, found: Vec<(Hash32, bool)>, hashes: u
     if let Some((nonce, _)) = found.iter().find(|(_, solves)| *solves) {
         // The other hits of this run would be too late: a pool has a new tip after this one.
         state.blocks.push_back((work.clone(), *nonce));
-        state.clock.solved(true);
         if work.pool.is_some() {
             state.shares.push_back(found_now(*nonce, true));
         }
@@ -540,6 +549,7 @@ fn keep(shared: &Shared, work: &Arc<Work>, found: Vec<(Hash32, bool)>, hashes: u
         if state.work.as_ref().is_some_and(|w| w.parent == work.parent) {
             state.drop_work();
         }
+        state.look_at_blocks();
     } else {
         let shares = found.into_iter().map(|(nonce, _)| found_now(nonce, false));
         state.shares.extend(shares);
@@ -576,7 +586,7 @@ fn serve_node(shared: &Shared, settings: &Settings, say: &(dyn Fn(Event) + Sync)
         if let Some((work, nonce)) = state.blocks.pop_front() {
             drop(state);
             send_block(shared, settings, &work, &nonce, say);
-            shared.lock().block_sent();
+            shared.lock().look_at_blocks();
             continue;
         }
         if state.done {
@@ -598,8 +608,7 @@ fn serve_node(shared: &Shared, settings: &Settings, say: &(dyn Fn(Event) + Sync)
         if info.is_ok_and(|info| info.tip.0 != work.parent) {
             shared.change(|state| {
                 if state.has(&work) {
-                    state.left = Some(work.parent);
-                    state.drop_work();
+                    state.leave(work.parent);
                 }
             });
         }
@@ -815,6 +824,7 @@ impl State {
         // Between two blocks at one height, the pool can choose the first one again.
         self.left = self.left.filter(|left| *left != work.parent);
         self.work = Some(Arc::new(work));
+        self.look_at_blocks();
     }
 }
 
@@ -856,7 +866,10 @@ fn send_share(
                 });
                 return Ok(());
             }
-            Sent::Refused(reason) => {
+            Sent::Refused { reason, old } => {
+                if old {
+                    shared.change(|state| state.leave(share.work.parent));
+                }
                 say(Event::Share {
                     accepted: false,
                     reason: Some(reason),
@@ -869,9 +882,7 @@ fn send_share(
         let clock = shared.lock().clock.clone();
         let info: Result<ChainInfo, _> =
             clock.ask(|| call(settings.node, "getchaininfo", json!({})));
-        if info.is_ok() {
-            clock.set_away(false);
-        }
+        clock.set_away(info.is_err());
         let old = info.is_ok_and(|info| info.tip.0 != share.work.parent);
         let mut state = shared.lock();
         let ends = state.stop || state.done;
@@ -1060,6 +1071,7 @@ mod tests {
         // What the miner's node took while the card had work is no part of its next wait.
         state.work = Some(Arc::new(empty_work()));
         clock.ask(|| pass(9));
+        pass(9);
         assert_eq!(count(&mut state), Some(0));
         state.drop_work();
         clock.ask(|| pass(9));
@@ -1085,10 +1097,21 @@ mod tests {
         while shared.lock().blocks.pop_front().is_some() {
             pass();
             assert_eq!(clock.now().pools.as_secs(), 10);
-            shared.lock().block_sent();
+            shared.lock().look_at_blocks();
         }
         pass();
         assert_eq!(clock.now().pools.as_secs(), 20);
+
+        // The card already works on the next block, while its node still has not answered for this one.
+        keep(&shared, &work, vec![([3; 32], true)], 1);
+        pass();
+        assert_eq!(clock.now().pools.as_secs(), 20);
+        shared.lock().take_work(Work {
+            parent: [1; 32],
+            ..empty_work()
+        });
+        pass();
+        assert_eq!(clock.now().pools.as_secs(), 30);
     }
 
     #[test]

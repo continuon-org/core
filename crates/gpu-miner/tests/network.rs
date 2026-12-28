@@ -147,14 +147,30 @@ fn node(name: &str) -> SocketAddr {
     serve(Arc::new(Node::new("regtest", GENESIS_ID, store, ticking)))
 }
 
-/// A pool that makes a job at each new tip, like the program.
+/// Tells the threads of a test that it has ended.
+struct Ended(Arc<AtomicBool>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+thread_local! {
+    /// Each test has a thread of its own, which drops this at its end.
+    static ENDED: Ended = Ended(Arc::default());
+}
+
+/// A pool that makes a job at each new tip, like the program. It stops with the test: it would open hundreds
+/// of connections a second for as long as the other tests run, until the system has no room for more.
 fn pool(name: &str, node: SocketAddr) -> Arc<Pool> {
     let pool = Arc::new(Pool::open(&place(name), node, Rules::DEFAULT).unwrap());
-    let maker = Arc::downgrade(&pool);
+    let maker = pool.clone();
+    let ended = ENDED.with(|ended| ended.0.clone());
     std::thread::spawn(move || {
-        while let Some(pool) = maker.upgrade() {
-            if !pool.up_to_date().unwrap_or(true) {
-                let _ = pool.refresh();
+        while !ended.load(Ordering::SeqCst) {
+            if !maker.up_to_date().unwrap_or(true) {
+                let _ = maker.refresh();
             }
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -706,7 +722,7 @@ fn a_pool_that_refuses_two_shares_for_no_reason_is_found_out() {
             let sent = source
                 .send_share(&work, nonce_at(&goal.header, at))
                 .unwrap();
-            assert!(matches!(sent, Sent::Refused(_)));
+            assert!(matches!(sent, Sent::Refused { .. }));
         }
         let checked = check_pool(&source.record().unwrap());
         if count == 1 {
@@ -968,7 +984,12 @@ fn checking(name: &str, log_check: Duration) -> (Arc<Mutex<&'static str>>, Runni
         ..settings(node)
     };
     let source = work(source::pool(odd, node, &address()));
-    let miner = Running::start(source, Cpu::new(), settings);
+    // Each check asks for every block, so there should not be many.
+    let cpu = Cpu {
+        time: Duration::from_millis(200),
+        ..Cpu::new()
+    };
+    let miner = Running::start(source, cpu, settings);
     let waits = "has to wait: your node";
     miner.wait_for(|event| warned(std::slice::from_ref(event), waits));
     (state, miner)
@@ -1374,6 +1395,51 @@ fn a_pause_during_a_call_that_fails_does_not_count() {
     miner.shared.control(Control::Stop);
     let (clean, events) = miner.end();
     assert!(clean, "{events:?}");
+}
+
+/// The pool and the miner's own node are away together, and somebody else finds a block meanwhile. Then all
+/// shares that waited are too late, and that is not the pool's fault.
+#[test]
+fn shares_that_waited_for_the_own_node_too_do_not_count() {
+    let away = Arc::new(AtomicBool::new(false));
+    let between = |to| {
+        let flag = away.clone();
+        let change = move |_: &str| {
+            let away = flag.load(Ordering::SeqCst);
+            away.then(|| refusal(NOT_READY, "it starts")).flatten()
+        };
+        serve(Arc::new(Between { pool: to, change }))
+    };
+    let (node, pool, _) = odd_pool("both-away", |_| None);
+    let own = between(node);
+    let source = work(source::pool(between(serve(pool)), own, &address()));
+    let cpu = Cpu {
+        time: Duration::from_millis(200),
+        no_blocks: true,
+        ..Cpu::new()
+    };
+    let slow = Settings {
+        speed: 0.0,
+        ..settings(own)
+    };
+    let miner = Running::start(source, cpu, slow);
+    miner.wait_for(|event| matches!(event, Event::Share { accepted: true, .. }));
+    away.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(6));
+    let other = Settings {
+        count: Some(1),
+        ..settings(node)
+    };
+    let solo = work(source::solo(node, &address()));
+    assert!(Running::start(solo, Cpu::new(), other).end().0);
+    away.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(4));
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+    let late = "a new block came before it was sent";
+    let is_late = |event: &&Event| matches!(event, Event::Share { reason: Some(reason), .. } if reason == late);
+    assert!(events.iter().filter(is_late).count() > 5, "{events:?}");
 }
 
 /// All nodes need three seconds for each solved block. Until the miner's own node has it, no pool can give

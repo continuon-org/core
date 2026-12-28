@@ -2859,6 +2859,25 @@ fn a_slow_node_does_not_count_without_a_job() {
     );
 }
 
+/// The clock stands still while the own node is away, and goes on afterwards. Otherwise no pool could be
+/// blamed any more.
+#[test]
+fn the_time_goes_on_when_the_own_node_is_back() {
+    let net = network("node-back");
+    let node = Arc::new(Troubled::of(net.node, "getchaininfo"));
+    let mut miner = net.miner([1; 32], 3);
+    miner.node = Some(serve(node.clone()));
+    for away in [false, true, true, false] {
+        node.dead.store(away, Ordering::SeqCst);
+        let job = miner.try_job();
+        assert_eq!(matches!(job, Err(Problem::NodeAway(_))), away);
+        let before = miner.clock.now().pools;
+        miner.clock.pass(Duration::from_secs(9));
+        let passed = miner.clock.now().pools - before;
+        assert_eq!(passed < Duration::from_secs(9), away, "{passed:?}");
+    }
+}
+
 /// The miner's own node takes long while the card still works on an older job. That excuses nothing later:
 /// a pool could otherwise leave the card idle again and again.
 #[test]

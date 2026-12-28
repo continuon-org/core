@@ -83,7 +83,11 @@ struct Spec {
 /// What became of a share.
 pub enum Sent {
     Accepted,
-    Refused(String),
+    Refused {
+        reason: String,
+        /// The miner's node has a new tip, so all shares of the old one are too late.
+        old: bool,
+    },
     /// The pool was not reached. It can be sent again.
     Away,
 }
@@ -182,12 +186,14 @@ impl Source {
         match miner.send_share(job, nonce) {
             Ok(_) => Ok(Sent::Accepted),
             Err(e) if miner.late > late => {
-                match miner.refused_as_late(job, nonce) {
+                let old = match miner.refused_as_late(job, nonce) {
+                    Ok(old) => old,
                     // Then nobody can say, and that is not the pool's fault.
-                    Ok(()) | Err(Problem::NodeAway(_)) => {}
+                    Err(Problem::NodeAway(_)) => false,
                     Err(problem) => return Err(problem),
-                }
-                late_share(miner).map(|()| Sent::Refused(e.to_string()))
+                };
+                let reason = e.to_string();
+                late_share(miner).map(|()| Sent::Refused { reason, old })
             }
             Err(e) => match Problem::from(e) {
                 Problem::Away(_) => Ok(Sent::Away),
