@@ -102,6 +102,24 @@ impl TestNetwork {
         Ok(network)
     }
 
+    /// Whether it is still the public one that the program `node` knows. A new round needs a new yes, and
+    /// the node of the old one is gone.
+    pub fn check_round(&self, node: &Path) -> Result<()> {
+        if self.kind != Kind::Public {
+            return Ok(());
+        }
+        let now = Self::find(&Choice::Public, node)?;
+        if now.genesis_id == self.genesis_id {
+            return Ok(());
+        }
+        let message = format!(
+            "the permission is for {} ({}), and this program is for {} ({}). For the new one, the owner \
+             has to run this again in their own terminal: continuon-mine allow",
+            self.name, self.genesis_id, now.name, now.genesis_id
+        );
+        Err(Failure::new("permission_unusable", message))
+    }
+
     pub fn is_local(&self) -> bool {
         self.kind == Kind::Local
     }

@@ -180,11 +180,17 @@ fn a_test_network_from_a_file() {
     // Somebody has put another network's file there.
     file(&its.join("network.json"), 1_796_083_201);
     let setup = place.setup(MINER);
-    let failure = run(&setup, std::io::sink(), &AtomicBool::new(false)).unwrap_err();
-    assert!(
-        ["wrong_network", "node_failed"].contains(&failure.code),
-        "{failure}"
-    );
+    let code = || {
+        let ended = run(&setup, std::io::sink(), &AtomicBool::new(false));
+        ended.unwrap_err().code
+    };
+    // The node does not open the data of the first network.
+    assert_eq!(code(), "node_failed");
+    // Without them it runs, and then the permission decides.
+    std::fs::remove_dir_all(its.join("node")).unwrap();
+    assert_eq!(code(), "wrong_network");
+    let now = std::fs::read_to_string(its.join("told")).unwrap();
+    assert_eq!(now.lines().collect::<Vec<_>>(), told);
 }
 
 /// Before that, every block would be too early, and the owner's hours would be used up for nothing.

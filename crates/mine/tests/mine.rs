@@ -472,15 +472,32 @@ fn each_network_needs_its_own_yes() {
     assert!(local.network.takes_blocks(0));
 
     // A node of the local network is not the one that the owner has allowed.
-    let node = self::node(&place);
+    let local = self::node(&place);
     place
         .allow(&place.computer(), &wish(Choice::Public), "yes\n")
         .0
         .unwrap();
-    let setup = place.setup(node.port(), place.script(OBEDIENT));
+    let setup = Setup {
+        node: node.clone(),
+        ..place.setup(local.port(), place.script(OBEDIENT))
+    };
     let failure = run(&setup, Printed::default(), &AtomicBool::new(false)).unwrap_err();
     assert_eq!(failure.code, "wrong_network");
     assert_eq!(place.told(), None);
+    let status = || status::status(&place.dir(), &place.computer(), &node).unwrap();
+    assert_eq!(status()["next"], "continuon-mine start");
+
+    // With the programs of the next round, only the owner can go on.
+    let mut next = good.clone();
+    (next["name"], next["genesis_id"]) = (json!("testnet-2"), json!("cd".repeat(32)));
+    says(&next.to_string(), 0);
+    let failure = run(&setup, Printed::default(), &AtomicBool::new(false)).unwrap_err();
+    assert!(failure.needs_owner(), "{failure}");
+    assert!(failure.message.contains("testnet-1") && failure.message.contains("testnet-2"));
+    assert_eq!(place.told(), None);
+    let status = status();
+    assert_eq!(status["allowed"], false);
+    assert_eq!(status["next"], failure.message);
 }
 
 /// A block takes milliseconds there, so a run without an end would only fill the disk.
@@ -540,7 +557,7 @@ fn pause_resume_and_stop() {
     place.put("mine/request", "stop");
     let (done, _) = during(&place, OBEDIENT, |_| {
         wait("mining", || state(&place).0 == "mining");
-        let now = status::status(&dir, &computer).unwrap();
+        let now = status::status(&dir, &computer, &place.0.join("no-such-node")).unwrap();
         assert_eq!(
             (&now["running"], &now["allowed"]),
             (&json!(true), &json!(true))
@@ -885,6 +902,17 @@ fn a_miner_that_closes_its_output_is_ended() {
     assert_eq!(done.unwrap_err().code, "miner_failed");
     assert!(took < Duration::from_secs(10), "{took:?}");
     assert!(!is_alive(&place));
+}
+
+#[test]
+fn what_the_miner_says_about_the_network_is_kept() {
+    let place = Place::new();
+    place.allowed();
+    let node = self::node(&place);
+    let miner = r#"echo '{"event":"error","code":"wrong_network","message":"another network"}'"#;
+    let setup = place.setup(node.port(), place.script(miner));
+    let failure = run(&setup, Printed::default(), &AtomicBool::new(false)).unwrap_err();
+    assert_eq!(failure.code, "wrong_network");
 }
 
 #[test]

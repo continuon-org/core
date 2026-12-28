@@ -133,7 +133,7 @@ fn command(args: &[String]) -> Result<()> {
         }
         "status" => {
             none(&mut args)?;
-            status::status(&dir, &computer)?
+            status::status(&dir, &computer, &beside("continuon-node")?)?
         }
         "revoke" => {
             none(&mut args)?;

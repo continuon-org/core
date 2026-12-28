@@ -55,7 +55,7 @@ The owner chooses the network in `allow`, and `start` has no option to change it
 | `--network <file>` | The one in a [network file](../../docs/testnet.md#3-the-network-file), for a rehearsal |
 | neither | The public test network that `continuon-node` knows. Today it stops, because none is open |
 
-- **The permission is for one genesis ID.** `allow` shows it, so compare it with the announcement. A new round needs a new yes.
+- **The permission is for one genesis ID.** `allow` shows it, so compare it with the announcement. The program for graphics cards compares it with your node again before each new job, and stops if another network's node has taken the port. A new round needs a new yes: `start` and `status` then say so.
 - **Mining goes on until it is stopped,** or has as many blocks as `--blocks` says. Such a network has a real difficulty, so one card can search for hours or days without a block. `--practice` works only with `--local`.
 - **Before the opening it waits,** and uses up none of the owner's hours. It begins 15 minutes before, when nodes start to take blocks.
 - **Each network has its own place,** `network-<genesis ID>` in the program's directory, with its wallet and its node's data. The hours are counted together.
@@ -64,7 +64,7 @@ The owner chooses the network in `allow`, and `start` has no option to change it
 
 ## What the owner can rely on
 
-- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. The program for graphics cards checks the permission, the address and the load itself too, also when somebody starts it directly. Two things get past the owner then: short tests need no permission, however many follow each other, and nobody counts the hours if another program controls it. The practice miner does not ask at all when somebody starts it directly.
+- Before the owner has said yes, `start` starts no miner, and it refuses in a sandbox. A test checks this for each reason to refuse. The program for graphics cards checks the permission, the network, the address and the load itself too, also when somebody starts it directly. Two things get past the owner then: short tests need no permission, however many follow each other, and nobody counts the hours if another program controls it. The practice miner does not ask at all when somebody starts it directly.
 - **Hours:** counted over the last 24 hours and the hour that has begun, also after a restart.
 - **Watts:** a limit on the average. The card works only part of the time: 150 of 300 watts means half. The program does not measure the draw, so this rests on the number that the owner gave. The card still draws up to its full power for moments, and some while it rests. For a fixed ceiling, set the limit of the card itself, for example with `nvidia-smi -pl`.
 - **Stopping:** `continuon-mine stop`, Ctrl-C or closing the terminal. The card stops at once. With a slow pool the program can then take up to 25 minutes to check the pool's log. If the program is killed, the miner stops too, but a node that it started goes on. The node does not mine, and the next `start` uses it.

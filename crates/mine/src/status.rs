@@ -20,10 +20,13 @@ fn last_status(dir: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&text).unwrap_or_default())
 }
 
-/// Everything an agent needs to know before its next step.
-pub fn status(dir: &Path, computer: &Computer) -> Result<Value> {
+/// Everything an agent needs to know before its next step. `node` is the program `continuon-node`.
+pub fn status(dir: &Path, computer: &Computer, node: &Path) -> Result<Value> {
     let running = is_running(dir)?;
-    let permit = permit::check(dir, computer);
+    let permit = permit::check(dir, computer).and_then(|permit| {
+        permit.network.check_round(node)?;
+        Ok(permit)
+    });
     let next = match (&permit, running) {
         (Err(failure), _) => failure.message.clone(),
         (Ok(_), true) => "continuon-mine stop, pause or resume".into(),

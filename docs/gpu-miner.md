@@ -127,6 +127,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | `tests_only`, `use_continuon_mine` | Only a short test is allowed here, or without `continuon-mine` (section 1) |
 | `permission_missing`, `permission_unusable`, `mining_forbidden_here` | There is no permission that is good for this computer |
 | `beyond_permission` | Another address or a higher load than the owner allows |
+| `wrong_network` | Your node now belongs to another network than the one that the owner allows |
 | `node`, `block_refused` | Your node gives answers that make no sense, or refuses a block that it had approved |
 | `pool`, `pool_log` | The pool breaks its promises, or its log could not be checked |
 | `target`, `internal` | A fault of this program |

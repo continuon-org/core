@@ -227,6 +227,7 @@ impl End {
 /// started before the permission has been checked.
 pub fn run(setup: &Setup, out: impl Write + Send + 'static, stop: &AtomicBool) -> Result<()> {
     let permit = permit::check(&setup.dir, &setup.computer)?;
+    permit.network.check_round(&setup.node)?;
     let count = if permit.network.is_local() {
         Some(setup.count.unwrap_or(10))
     } else {
@@ -564,7 +565,11 @@ impl Watch<'_> {
             "stopped" => self.hashes = event.get("hashes").cloned().unwrap_or_default(),
             "error" => {
                 let message = format!("{} ({})", text("message"), text("code"));
-                return Err(Failure::new("miner_failed", message));
+                let code = match text("code") {
+                    "wrong_network" => "wrong_network",
+                    _ => "miner_failed",
+                };
+                return Err(Failure::new(code, message));
             }
             _ => {}
         }
@@ -640,7 +645,9 @@ fn right_network(genesis: [u8; 32], allowed: &TestNetwork) -> Result<()> {
     if allowed.genesis() == Some(genesis) {
         return Ok(());
     }
-    let message = "the node on this port belongs to another network than the permission";
+    let message =
+        "the node on this port belongs to another network than the permission. Stop that node, \
+                   or use another --node-port";
     Err(Failure::new("wrong_network", message))
 }
 

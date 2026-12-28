@@ -70,10 +70,14 @@ const LOG_RETRY: Duration = Duration::from_secs(5);
 /// How often a solved block is sent to a node that does not answer, a second apart.
 const BLOCK_TRIES: u32 = 30;
 
+const WRONG_NETWORK: &str = "wrong_network";
+
 type Fault = (&'static str, String);
 
 pub struct Settings {
     pub node: SocketAddr,
+    /// The genesis ID of the only network that the owner allows. A short test has none.
+    pub network: Option<Hash32>,
     /// Hashes a second, as a guess until the first run of full size. It decides how good a share must be.
     pub speed: f64,
     /// Percent of the time in which the card works.
@@ -152,6 +156,7 @@ pub struct Shared {
 
 #[derive(Deserialize)]
 struct ChainInfo {
+    genesis_id: Hex<Hash32>,
     tip: Hex<Hash32>,
 }
 
@@ -384,6 +389,8 @@ pub fn run(
     let mut fault = shared.lock().fault.take();
     match pool {
         Ok(None) => {}
+        // Another network's node can say nothing about the log.
+        Ok(Some(_)) if matches!(fault, Some((WRONG_NETWORK, _))) => {}
         // Also after a fault: a pool that hides a job could answer with an error.
         Ok(Some(record)) => match check_pool(&record) {
             Ok(warnings) => {
@@ -721,7 +728,18 @@ fn serve_source<'scope>(
         }
         drop(state);
 
-        let next = source.latest();
+        let mut next = source.latest();
+        // After the work was made, so that the card never gets any of another network.
+        match on_the_network(shared, settings) {
+            Ok(true) => {}
+            Ok(false) => {
+                let message = "your node now belongs to another network than the owner has allowed";
+                shared.fail(WRONG_NETWORK, message.into());
+                continue;
+            }
+            // Then nobody can say whose work it is.
+            Err(problem) => next = next.and(Err(problem)),
+        }
         asked = Some(Instant::now());
         wait = match &next {
             Ok(Some(_)) => SHORT_WAIT,
@@ -756,6 +774,19 @@ fn serve_source<'scope>(
             }
         }
     }
+}
+
+/// Whether the miner's node is on the network that the owner allows. Another program can have taken its
+/// port since the start.
+fn on_the_network(shared: &Shared, settings: &Settings) -> Result<bool, Problem> {
+    let Some(allowed) = settings.network else {
+        return Ok(true);
+    };
+    let clock = shared.lock().clock.clone();
+    let info: Result<ChainInfo, _> = clock.ask(|| call(settings.node, "getchaininfo", json!({})));
+    let info = info.map_err(Problem::of_node);
+    clock.set_away(matches!(info, Err(Problem::NodeAway(_))));
+    Ok(info?.genesis_id.0 == allowed)
 }
 
 /// Checks the pool's log while the miner works. If the miner's node is away, this waits for it. A pool can
@@ -958,6 +989,7 @@ mod tests {
     fn settings() -> Settings {
         Settings {
             node: ([127, 0, 0, 1], 1).into(),
+            network: None,
             speed: 1.0,
             load: 100,
             most_load: 100,

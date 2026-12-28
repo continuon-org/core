@@ -92,8 +92,9 @@ pub fn check(dir: &Path, computer: &Computer) -> Result<Permit> {
     };
     let text = files::read(&dir.join(files::PERMIT))?.ok_or_else(|| {
         let message = "the owner of this computer has not allowed mining. They have to run this \
-                       in their own terminal: continuon-mine allow --card-watts <W> --max-watts \
-                       <W> --hours <1-24> --price <for one kWh>";
+                       in their own terminal: continuon-mine allow --local --card-watts <W> \
+                       --max-watts <W> --hours <1-24> --price <for one kWh>. --local is the test \
+                       network of this computer. Without it, it is the public one, once that is open";
         Failure::new("permission_missing", message)
     })?;
     let permit: Permit =
