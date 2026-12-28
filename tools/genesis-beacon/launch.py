@@ -5,7 +5,7 @@ Implements the launch-manifest planning, the dual-beacon readiness checks and th
 genesis block ID specified in `rfcs/specs/wave2-tier1-consensus.md` Section 6.1
 (Steps 1-6) using only the Python 3 standard library and `tools/genesis-beacon/drand.py`:
 
-- `launch.py plan --genesis-time G --genesis-n-bits N --freeze-time T`
+- `launch.py plan --genesis-time G --genesis-n-bits N --freeze-time T [--aborted-genesis-time A]`
 - `launch.py plan --manifest m.json`
 - `launch.py check --manifest m.json --node a.json --node b.json --node c.json [--drand round.json] --now N`
 
@@ -41,6 +41,7 @@ class LaunchError(ValueError):
 BTC_LEAD_SECS = 21_600  # §6.1 Step 1: BTC_THRESHOLD = GENESIS_TIMESTAMP - 21,600 (6 h)
 K_BTC = 6  # §6.1 Steps 1 & 3: required Bitcoin confirmations
 MIN_FREEZE_LEAD_SECS = 604_800  # §6.1 Step 1: T_freeze >= 7 days (604,800 s) before launch
+MIN_RESTART_LEAD_SECS = 172_800  # §6.1 Step 5: >= 48 h after an abort, if no listed file changed
 MAX_BEACON_WAIT_SECS = 3_600  # §6.1 Step 5: outage_deadline = GENESIS_TIMESTAMP + 3,600
 MAX_CONSENSUS_TIMESTAMP = 1 << 40  # §§3.1-3.2: height-0 header timestamp <= 2^40
 MAX_UINT64 = (1 << 64) - 1
@@ -69,6 +70,8 @@ MANIFEST_FIELDS: tuple[str, ...] = (
     "outage_deadline",
     "chain_hash",
 )
+# Only in the manifest of a launch that follows a Step 5 abort: `genesis_time` of the aborted one.
+ABORTED_FIELD = "aborted_genesis_time"
 NODE_FIELDS: tuple[str, ...] = ("start_height", "tip_height", "headers")
 DRAND_FIELDS: tuple[str, ...] = ("round", "signature", "randomness")
 
@@ -123,6 +126,7 @@ def _load_strict_json_object(
     expected_fields: tuple[str, ...],
     label: str,
     max_bytes: int = MAX_FILE_BYTES,
+    optional_fields: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Read an untrusted JSON object file with size, duplicate-key, and no-float checks."""
     path = Path(path_str)
@@ -207,7 +211,7 @@ def _load_strict_json_object(
     expected_set = set(expected_fields)
     actual_set = set(parsed.keys())
     missing = [f for f in expected_fields if f not in actual_set]
-    unknown = sorted(actual_set - expected_set)
+    unknown = sorted(actual_set - expected_set - set(optional_fields))
     problems: list[str] = []
     if missing:
         problems.append("missing field(s): " + ", ".join(missing))
@@ -281,16 +285,33 @@ def derive_from_genesis_time(genesis_time: int) -> dict[str, int | str]:
     }
 
 
-def _check_freeze_time(genesis_time: int, freeze_time: int) -> None:
-    """Require `0 <= freeze_time` and `genesis_time - freeze_time >= 604,800` (7 days)."""
+def _check_freeze_time(genesis_time: int, freeze_time: int, aborted_genesis_time: int | None) -> None:
+    """Require 7 days from `freeze_time` to `genesis_time`, or 48 h after a Step 5 abort.
+
+    `aborted_genesis_time` is the `genesis_time` of the launch that aborted, whose deadline must have
+    passed by `freeze_time`. The tool cannot see whether that launch did abort, nor whether a listed
+    file changed since, which makes it 7 days again. The operators check both (LAUNCH.md).
+    """
     if isinstance(freeze_time, bool) or not isinstance(freeze_time, int):
         raise LaunchError("freeze_time must be an integer")
     if freeze_time < 0:
         raise LaunchError(f"freeze_time must not be negative, got {freeze_time}")
+    min_lead, name = MIN_FREEZE_LEAD_SECS, "7 days"
+    if aborted_genesis_time is not None:
+        try:
+            deadline = int(derive_from_genesis_time(aborted_genesis_time)["outage_deadline"])
+        except LaunchError as exc:
+            raise LaunchError(f"{ABORTED_FIELD}: {exc}") from exc
+        if freeze_time < deadline:
+            raise LaunchError(
+                f"freeze_time {freeze_time} is before {deadline}, when the launch of "
+                f"{ABORTED_FIELD} {aborted_genesis_time} aborts"
+            )
+        min_lead, name = MIN_RESTART_LEAD_SECS, "48 hours"
     lead = genesis_time - freeze_time
-    if lead < MIN_FREEZE_LEAD_SECS:
+    if lead < min_lead:
         raise LaunchError(
-            f"freeze_time {freeze_time} must be at least {MIN_FREEZE_LEAD_SECS} seconds (7 days) "
+            f"freeze_time {freeze_time} must be at least {min_lead} seconds ({name}) "
             f"before genesis_time {genesis_time} (got lead of {lead} seconds)"
         )
 
@@ -317,12 +338,17 @@ def _check_genesis_n_bits(n_bits: int) -> None:
         )
 
 
-def build_plan(genesis_time: int, genesis_n_bits: int, freeze_time: int) -> dict[str, int | str]:
-    """Build a launch manifest from `genesis_time`, `genesis_n_bits` and `freeze_time`."""
+def build_plan(
+    genesis_time: int,
+    genesis_n_bits: int,
+    freeze_time: int,
+    aborted_genesis_time: int | None = None,
+) -> dict[str, int | str]:
+    """Build a launch manifest. `aborted_genesis_time` is only for a restart after a Step 5 abort."""
     derived = derive_from_genesis_time(genesis_time)
     _check_genesis_n_bits(genesis_n_bits)
-    _check_freeze_time(genesis_time, freeze_time)
-    return {
+    _check_freeze_time(genesis_time, freeze_time, aborted_genesis_time)
+    plan: dict[str, int | str] = {
         "genesis_time": genesis_time,
         "genesis_n_bits": genesis_n_bits,
         "freeze_time": freeze_time,
@@ -332,12 +358,17 @@ def build_plan(genesis_time: int, genesis_n_bits: int, freeze_time: int) -> dict
         "outage_deadline": derived["outage_deadline"],
         "chain_hash": derived["chain_hash"],
     }
+    if aborted_genesis_time is not None:
+        plan[ABORTED_FIELD] = aborted_genesis_time
+    return plan
 
 
 def load_and_verify_manifest(manifest_path: str) -> dict[str, int | str]:
     """Load `m.json`, re-derive every field from `genesis_time`, and name all mismatches."""
     src = f"manifest {manifest_path!r}"
-    raw = _load_strict_json_object(manifest_path, MANIFEST_FIELDS, "manifest")
+    raw = _load_strict_json_object(
+        manifest_path, MANIFEST_FIELDS, "manifest", optional_fields=(ABORTED_FIELD,)
+    )
 
     genesis_time = _require_json_int(raw, "genesis_time", src)
     genesis_n_bits = _require_json_int(raw, "genesis_n_bits", src)
@@ -347,6 +378,7 @@ def load_and_verify_manifest(manifest_path: str) -> dict[str, int | str]:
     r_launch = _require_json_int(raw, "r_launch", src)
     outage_deadline = _require_json_int(raw, "outage_deadline", src)
     chain_hash = _require_json_str(raw, "chain_hash", src)
+    aborted = _require_json_int(raw, ABORTED_FIELD, src) if ABORTED_FIELD in raw else None
 
     derived = derive_from_genesis_time(genesis_time)
 
@@ -356,11 +388,10 @@ def load_and_verify_manifest(manifest_path: str) -> dict[str, int | str]:
         _check_genesis_n_bits(genesis_n_bits)
     except LaunchError as exc:
         mismatches.append(str(exc))
-    if freeze_time < 0 or (genesis_time - freeze_time) < MIN_FREEZE_LEAD_SECS:
-        mismatches.append(
-            f"freeze_time (got {freeze_time}, must be in [0, {genesis_time - MIN_FREEZE_LEAD_SECS}] "
-            f"for >= {MIN_FREEZE_LEAD_SECS}s lead)"
-        )
+    try:
+        _check_freeze_time(genesis_time, freeze_time, aborted)
+    except LaunchError as exc:
+        mismatches.append(f"freeze_time (got {freeze_time}, {exc})")
     actual_derived: dict[str, int | str] = {
         "btc_threshold": btc_threshold,
         "k_btc": k_btc,
@@ -380,16 +411,8 @@ def load_and_verify_manifest(manifest_path: str) -> dict[str, int | str]:
             + "; ".join(mismatches)
         )
 
-    return {
-        "genesis_time": genesis_time,
-        "genesis_n_bits": genesis_n_bits,
-        "freeze_time": freeze_time,
-        "btc_threshold": btc_threshold,
-        "k_btc": k_btc,
-        "r_launch": r_launch,
-        "outage_deadline": outage_deadline,
-        "chain_hash": chain_hash,
-    }
+    # Every field was checked above, and a restart also names the launch that aborted.
+    return {field: raw[field] for field in (*MANIFEST_FIELDS, ABORTED_FIELD) if field in raw}
 
 
 # ---------------------------------------------------------------------------
@@ -888,6 +911,14 @@ def _build_parser() -> _CleanArgumentParser:
         help="Release manifest T_freeze in Unix seconds (>= 604,800 s before G)",
     )
     plan_parser.add_argument(
+        "--aborted-genesis-time",
+        dest="aborted_genesis_time_str",
+        default=None,
+        metavar="A",
+        help="Only after a Section 6.1 Step 5 abort with no listed file changed: G of the aborted "
+        "launch. T must be >= A + 3,600 and may be as little as 172,800 s (48 h) before G",
+    )
+    plan_parser.add_argument(
         "--manifest",
         dest="manifest_path",
         metavar="FILE",
@@ -941,12 +972,13 @@ def main(argv: list[str] | None = None) -> int:
             has_g = args.genesis_time_str is not None
             has_n = args.genesis_n_bits_str is not None
             has_t = args.freeze_time_str is not None
+            has_a = args.aborted_genesis_time_str is not None
 
             if has_manifest:
-                if has_g or has_n or has_t:
+                if has_g or has_n or has_t or has_a:
                     raise LaunchError(
                         "plan --manifest cannot be combined with --genesis-time, "
-                        "--genesis-n-bits or --freeze-time"
+                        "--genesis-n-bits, --freeze-time or --aborted-genesis-time"
                     )
                 result: dict[str, Any] = load_and_verify_manifest(args.manifest_path)
             else:
@@ -964,7 +996,12 @@ def main(argv: list[str] | None = None) -> int:
                 t_val = _parse_cli_nonneg_int(
                     args.freeze_time_str, "--freeze-time", MAX_CONSENSUS_TIMESTAMP
                 )
-                result = build_plan(g_val, n_val, t_val)
+                a_val = None
+                if has_a:
+                    a_val = _parse_cli_nonneg_int(
+                        args.aborted_genesis_time_str, "--aborted-genesis-time", MAX_CONSENSUS_TIMESTAMP
+                    )
+                result = build_plan(g_val, n_val, t_val, a_val)
         elif args.subcommand == "check":
             now_val = _parse_cli_nonneg_int(args.now_str, "--now", MAX_UINT64)
             result = check_launch(

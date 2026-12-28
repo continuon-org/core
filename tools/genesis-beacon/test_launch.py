@@ -588,6 +588,62 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
         self.assertIn("604799", stderr_bad)
         self.assertNotIn("Traceback", stderr_bad)
 
+    def test_restart_after_an_abort_needs_48_hours(self) -> None:
+        # wave2 Section 6.1 Steps 1 and 5. Hand arithmetic for an aborted launch at A = 1713579654:
+        #   its deadline passes at A + 3600 = 1713583254, so the new freeze_time is that or later.
+        #   48 h = 172800 s: 1713583254 + 172800 = 1713756054 = A + 176400, and 176400 = 3 * 58800,
+        #   so round 6925430 + 58800 = 6984230 gives exactly the earliest possible restart.
+        aborted, freeze, genesis = 1713579654, 1713583254, 1713756054
+        plan = ["plan", "--genesis-n-bits", "537919488", "--genesis-time"]
+        restart = ["--aborted-genesis-time", str(aborted)]
+        code, stdout, stderr = self._run_cli([*plan, str(genesis), "--freeze-time", str(freeze), *restart])
+        self.assertEqual(code, 0, msg=stderr)
+        manifest = json.loads(stdout)
+        self.assertEqual(manifest["aborted_genesis_time"], aborted)
+        self.assertEqual(manifest["r_launch"], 6984230)
+
+        for name, args, reason in (
+            # The same dates without an aborted launch still need 7 days.
+            ("first launch", [str(genesis), "--freeze-time", str(freeze)], "604800"),
+            # 1 s short of 48 h. The next round is 3 s later, so there the freeze_time moves too.
+            ("short notice", [str(genesis + 3), "--freeze-time", str(freeze + 4), *restart], "172799"),
+            # Published 1 s before the deadline: the launch has not aborted yet.
+            ("before the abort", [str(genesis), "--freeze-time", str(freeze - 1), *restart], str(freeze)),
+            # No drand round matches this time, so no launch can have been planned for it.
+            ("no such launch", [str(genesis), "--freeze-time", str(freeze), "--aborted-genesis-time",
+                                str(aborted - 1)], "does not match any drand quicknet round"),
+        ):
+            with self.subTest(name):
+                code, stdout, stderr = self._run_cli([*plan, *args])
+                self.assertEqual((code, stdout), (1, ""))
+                self.assertIn(reason, stderr)
+                self.assertNotIn("Traceback", stderr)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = self._write_json(folder, "restart.json", manifest)
+            code, stdout, stderr = self._run_cli(["plan", "--manifest", path])
+            self.assertEqual(code, 0, msg=stderr)
+            self.assertEqual(json.loads(stdout), manifest)
+            code, _, stderr = self._run_cli(["plan", "--manifest", path, *restart])
+            self.assertEqual(code, 1)
+            self.assertIn("cannot be combined", stderr)
+
+            first = {key: val for key, val in manifest.items() if key != "aborted_genesis_time"}
+            for name, bad, reason in (
+                ("first launch", first, "freeze_time"),
+                ("short notice", {**manifest, "freeze_time": freeze + 1}, "freeze_time"),
+                ("before the abort", {**manifest, "freeze_time": freeze - 1}, "freeze_time"),
+                ("no such launch", {**manifest, "aborted_genesis_time": aborted - 1}, "aborted_genesis_time"),
+                ("null", {**manifest, "aborted_genesis_time": None}, "aborted_genesis_time"),
+            ):
+                with self.subTest(manifest=name):
+                    path = self._write_json(folder, "bad.json", bad)
+                    code, stdout, stderr = self._run_cli(["plan", "--manifest", path])
+                    self.assertEqual((code, stdout), (1, ""))
+                    self.assertIn(reason, stderr)
+                    self.assertNotIn("Traceback", stderr)
+
     def test_genesis_time_round_alignment_and_consensus_ceiling(self) -> None:
         # Valid round G = 1713579654 (R = 6,925,430); 1713579653 (-1 s) and 1713579655 (+1 s)
         # are each 1 second off a quicknet round. 1692803366 is 1 second before round 1.
