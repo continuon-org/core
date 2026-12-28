@@ -8,6 +8,7 @@ use crate::event::{Activity, Event};
 use crate::hasher::{hash_at, nonce_at, probe, Hasher};
 use crate::source::{check_pool, Nonces, Sent, Source, Work};
 use core_types::Hash32;
+use mining_pool::clock::Clock;
 use mining_pool::miner::Problem;
 use mining_pool::share::chance;
 use node_rpc::client::call;
@@ -77,6 +78,8 @@ pub struct Settings {
     pub speed: f64,
     /// Percent of the time in which the card works.
     pub load: u8,
+    /// What the owner of the computer allows. [`Control::Load`] cannot go above it.
+    pub most_load: u8,
     /// Whether it waits for the first [`Control::Resume`].
     pub paused: bool,
     /// Stops after so many blocks, or shares in a pool.
@@ -103,15 +106,20 @@ struct Found {
     nonce: Hash32,
     /// Whether it is a block too.
     solves: bool,
-    at: Instant,
+    /// When it was found, in [`Time::pools`](mining_pool::clock::Time::pools).
+    at: Duration,
 }
 
 struct State {
     work: Option<Arc<Work>>,
-    /// Since when there is none.
+    /// Since when there is none, for the reports.
     without: Instant,
-    /// Until when that time was counted against the pool.
-    counted: Instant,
+    /// Stands still while no pool could give work.
+    clock: Clock,
+    /// Since when there is no work, and until when that time was counted against the pool, both in
+    /// [`Time::pools`](mining_pool::clock::Time::pools).
+    waits: Duration,
+    counted: Duration,
     reason: Option<String>,
     /// The block after this one is solved, so more work on it would be for nothing.
     solved: Option<Hash32>,
@@ -121,9 +129,8 @@ struct State {
     shares: VecDeque<Found>,
     load: u8,
     paused: bool,
-    /// When that began, and all earlier pauses that the source of the work was not told of.
-    paused_at: Instant,
-    pauses: Duration,
+    /// There was a pause that the source of the work was not told of.
+    resumed: bool,
     stop: bool,
     /// The card has stopped for good.
     done: bool,
@@ -138,6 +145,7 @@ struct State {
 pub struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    most_load: u8,
     /// Set by a signal, which cannot do more than that.
     interrupted: Arc<AtomicBool>,
 }
@@ -154,11 +162,15 @@ struct Submitted {
 
 impl Shared {
     pub fn new(settings: &Settings, interrupted: Arc<AtomicBool>) -> Self {
+        let clock = Clock::default();
+        clock.pause(settings.paused);
         Shared {
             state: Mutex::new(State {
                 work: None,
                 without: Instant::now(),
-                counted: Instant::now(),
+                clock,
+                waits: Duration::ZERO,
+                counted: Duration::ZERO,
                 reason: None,
                 solved: None,
                 left: None,
@@ -166,8 +178,7 @@ impl Shared {
                 shares: VecDeque::new(),
                 load: settings.load,
                 paused: settings.paused,
-                paused_at: Instant::now(),
-                pauses: Duration::ZERO,
+                resumed: false,
                 stop: false,
                 done: false,
                 searching: false,
@@ -177,6 +188,7 @@ impl Shared {
                 found_shares: 0,
             }),
             changed: Condvar::new(),
+            most_load: settings.most_load,
             interrupted,
         }
     }
@@ -186,14 +198,12 @@ impl Shared {
         match control {
             Control::Resume => state.resume(),
             Control::Pause => {
-                if !state.paused {
-                    state.paused_at = Instant::now();
-                }
                 state.paused = true;
+                state.clock.pause(true);
                 // It will be old when the miner goes on.
                 state.drop_work();
             }
-            Control::Load(load) => state.load = load,
+            Control::Load(load) => state.load = load.min(self.most_load),
             Control::Stop => state.stop = true,
         }
         drop(state);
@@ -249,21 +259,35 @@ impl State {
     fn drop_work(&mut self) {
         if self.work.take().is_some() {
             self.without = Instant::now();
+            self.waits = self.clock.now().pools;
         }
     }
 
-    /// Leaves the pause out of the time without work, whatever the other threads did meanwhile.
+    /// The miner's node has another tip than `parent`.
+    fn leave(&mut self, parent: Hash32) {
+        self.left = Some(parent);
+        if self.work.as_ref().is_some_and(|w| w.parent == parent) {
+            self.drop_work();
+        }
+    }
+
     fn resume(&mut self) {
         if self.paused {
             self.paused = false;
-            let time = self.paused_at.elapsed();
-            self.pauses += time;
-            self.without += time;
-            self.counted += time;
+            self.clock.pause(false);
+            self.resumed = true;
+            self.without = Instant::now();
         }
     }
 
-    /// The time without work that this did not give before. Zero while there is some. `None` in a pause:
+    /// To call when a block joins or leaves the queue, and when the card gets work. A card that works does
+    /// not wait for the miner's node to take a block.
+    fn look_at_blocks(&self) {
+        let waits = self.work.is_none() && !self.blocks.is_empty();
+        self.clock.solved(waits);
+    }
+
+    /// The time without work that this did not give before, as far as it is the pool's. Zero while there is some. `None` in a pause:
     /// what came before it is counted with the next job.
     fn count_without_work(&mut self) -> Option<Duration> {
         if self.paused {
@@ -272,9 +296,9 @@ impl State {
         if self.work.is_some() {
             return Some(Duration::ZERO);
         }
-        let from = self.without.max(self.counted);
-        self.counted = Instant::now();
-        Some(self.counted.saturating_duration_since(from))
+        let from = self.waits.max(self.counted);
+        self.counted = self.clock.now().pools;
+        Some(self.counted.saturating_sub(from))
     }
 
     fn has(&self, work: &Arc<Work>) -> bool {
@@ -283,7 +307,7 @@ impl State {
 }
 
 /// Tries to reach the node and the pool until they answer, and reports meanwhile, also while a try hangs.
-/// `None` when the miner was stopped first.
+/// `None` when the miner was stopped first. It says so at once, because a try can take long to end.
 pub fn connect<T>(
     shared: &Shared,
     say: &(dyn Fn(Event) + Sync),
@@ -291,10 +315,19 @@ pub fn connect<T>(
 ) -> Result<Option<T>, String> {
     let over = AtomicBool::new(false);
     std::thread::scope(|scope| {
-        scope.spawn(|| report(shared, &over, say));
+        scope.spawn(|| {
+            report(shared, &over, true, say);
+            if shared.stopped() {
+                say(Event::Stopping);
+            }
+        });
         let _over = Over(shared, &over);
         loop {
-            match source() {
+            let reached = source();
+            if shared.stopped() {
+                return Ok(None);
+            }
+            match reached {
                 Ok(source) => return Ok(Some(source)),
                 Err(Problem::Wrong(message)) => return Err(message),
                 Err(Problem::Away(reason) | Problem::NodeAway(reason)) => {
@@ -327,15 +360,16 @@ impl Drop for Over<'_> {
 /// whether there was no fault.
 pub fn run(
     hasher: &mut dyn Hasher,
-    source: Source,
+    mut source: Source,
     nonces: &Nonces,
     settings: &Settings,
     shared: &Shared,
     say: &(dyn Fn(Event) + Sync),
 ) -> bool {
     let over = AtomicBool::new(false);
+    source.measure_with(&shared.lock().clock);
     let pool = std::thread::scope(|scope| {
-        scope.spawn(|| report(shared, &over, say));
+        scope.spawn(|| report(shared, &over, false, say));
         scope.spawn(|| serve_node(shared, settings, say));
         let source = scope.spawn(|| serve_source(scope, shared, source, settings, say));
         // The other threads end when this is dropped, also if the search panics.
@@ -495,13 +529,14 @@ fn next_work(shared: &Shared) -> Option<Arc<Work>> {
 
 /// Hands on what a run has found. Returns the load.
 fn keep(shared: &Shared, work: &Arc<Work>, found: Vec<(Hash32, bool)>, hashes: u64) -> u8 {
+    let mut state = shared.lock();
+    let at = state.clock.now().pools;
     let found_now = |nonce, solves| Found {
         work: work.clone(),
         nonce,
         solves,
-        at: Instant::now(),
+        at,
     };
-    let mut state = shared.lock();
     state.hashes += hashes;
     if let Some((nonce, _)) = found.iter().find(|(_, solves)| *solves) {
         // The other hits of this run would be too late: a pool has a new tip after this one.
@@ -514,6 +549,7 @@ fn keep(shared: &Shared, work: &Arc<Work>, found: Vec<(Hash32, bool)>, hashes: u
         if state.work.as_ref().is_some_and(|w| w.parent == work.parent) {
             state.drop_work();
         }
+        state.look_at_blocks();
     } else {
         let shares = found.into_iter().map(|(nonce, _)| found_now(nonce, false));
         state.shares.extend(shares);
@@ -550,6 +586,7 @@ fn serve_node(shared: &Shared, settings: &Settings, say: &(dyn Fn(Event) + Sync)
         if let Some((work, nonce)) = state.blocks.pop_front() {
             drop(state);
             send_block(shared, settings, &work, &nonce, say);
+            shared.lock().look_at_blocks();
             continue;
         }
         if state.done {
@@ -571,8 +608,7 @@ fn serve_node(shared: &Shared, settings: &Settings, say: &(dyn Fn(Event) + Sync)
         if info.is_ok_and(|info| info.tip.0 != work.parent) {
             shared.change(|state| {
                 if state.has(&work) {
-                    state.left = Some(work.parent);
-                    state.drop_work();
+                    state.leave(work.parent);
                 }
             });
         }
@@ -653,9 +689,10 @@ fn serve_source<'scope>(
         let mut state = shared.lock();
         if let Some(share) = state.shares.pop_front() {
             let old = [state.solved, state.left].contains(&Some(share.work.parent));
+            let clock = state.clock.clone();
             drop(state);
             let sent = if old && !share.solves {
-                skip_share(&mut source, &share, say)
+                skip_share(&clock, &mut source, &share, say)
             } else {
                 send_share(shared, settings, &mut source, &share, say)
             };
@@ -672,9 +709,8 @@ fn serve_source<'scope>(
             drop(shared.wait(state, STATUS_TIME));
             continue;
         }
-        let pauses = std::mem::take(&mut state.pauses);
-        if !pauses.is_zero() {
-            source.paused(pauses);
+        if std::mem::take(&mut state.resumed) {
+            source.paused();
             asked = None;
         }
         let due = if state.work.is_some() { refresh } else { wait };
@@ -730,7 +766,8 @@ fn check_meanwhile(
     longest: Duration,
     say: &(dyn Fn(Event) + Sync),
 ) {
-    let mut away: Option<Instant> = None;
+    let clock = shared.lock().clock.clone();
+    let mut away: Option<Duration> = None;
     let mut told = false;
     loop {
         let reason = match check_pool(record) {
@@ -744,9 +781,11 @@ fn check_meanwhile(
                 away = None;
                 reason
             }
-            Err(Problem::Away(reason))
-                if away.get_or_insert_with(Instant::now).elapsed() <= longest =>
-            {
+            Err(Problem::Away(reason)) => {
+                let now = clock.now().pools;
+                if now.saturating_sub(*away.get_or_insert(now)) > longest {
+                    return shared.fail("pool_log", reason);
+                }
                 reason
             }
             Err(problem) => return shared.fail("pool_log", problem.to_string()),
@@ -785,11 +824,13 @@ impl State {
         // Between two blocks at one height, the pool can choose the first one again.
         self.left = self.left.filter(|left| *left != work.parent);
         self.work = Some(Arc::new(work));
+        self.look_at_blocks();
     }
 }
 
 /// Leaves out a share whose block is over, because the pool would refuse it.
 fn skip_share(
+    clock: &Clock,
     source: &mut Source,
     share: &Found,
     say: &(dyn Fn(Event) + Sync),
@@ -798,7 +839,7 @@ fn skip_share(
         accepted: false,
         reason: Some("a new block came before it was sent".into()),
     });
-    if share.at.elapsed() > SHARE_WAIT {
+    if clock.now().pools.saturating_sub(share.at) > SHARE_WAIT {
         return source.give_up_share();
     }
     Ok(())
@@ -825,7 +866,10 @@ fn send_share(
                 });
                 return Ok(());
             }
-            Sent::Refused(reason) => {
+            Sent::Refused { reason, old } => {
+                if old {
+                    shared.change(|state| state.leave(share.work.parent));
+                }
                 say(Event::Share {
                     accepted: false,
                     reason: Some(reason),
@@ -835,7 +879,10 @@ fn send_share(
             Sent::Away => {}
         }
         // The pool cannot be reached. The share counts as long as its tip is the latest.
-        let info: Result<ChainInfo, _> = call(settings.node, "getchaininfo", json!({}));
+        let clock = shared.lock().clock.clone();
+        let info: Result<ChainInfo, _> =
+            clock.ask(|| call(settings.node, "getchaininfo", json!({})));
+        clock.set_away(info.is_err());
         let old = info.is_ok_and(|info| info.tip.0 != share.work.parent);
         let mut state = shared.lock();
         let ends = state.stop || state.done;
@@ -860,8 +907,9 @@ fn send_share(
     }
 }
 
-/// Reports every few seconds, and when the miner starts to work, waits or is paused.
-fn report(shared: &Shared, over: &AtomicBool, say: &(dyn Fn(Event) + Sync)) {
+/// Reports every few seconds, and when the miner starts to work, waits or is paused. If there is no `run`
+/// yet, a stop ends the reports.
+fn report(shared: &Shared, over: &AtomicBool, connecting: bool, say: &(dyn Fn(Event) + Sync)) {
     let mut last: Option<(Activity, Instant, u64)> = None;
     loop {
         let mut state = shared.lock();
@@ -869,7 +917,7 @@ fn report(shared: &Shared, over: &AtomicBool, say: &(dyn Fn(Event) + Sync)) {
             state.stop = true;
             shared.changed.notify_all();
         }
-        if state.done || over.load(Ordering::Relaxed) {
+        if state.done || (connecting && state.stop) || over.load(Ordering::Relaxed) {
             return;
         }
         let now = if state.paused && !state.searching {
@@ -907,6 +955,46 @@ mod tests {
     use core_types::u256::U256;
     use mining_pool::miner::Miner;
 
+    fn settings() -> Settings {
+        Settings {
+            node: ([127, 0, 0, 1], 1).into(),
+            speed: 1.0,
+            load: 100,
+            most_load: 100,
+            paused: false,
+            count: None,
+            max_hashes: None,
+            log_check: LOG_CHECK,
+            log_wait: LONGEST_WAIT,
+        }
+    }
+
+    fn empty_work() -> Work {
+        Work {
+            height: 1,
+            parent: [0; 32],
+            target: U256::ZERO,
+            block: Vec::new(),
+            header: [0; 144],
+            pool: None,
+        }
+    }
+
+    #[test]
+    fn the_load_stays_within_what_the_owner_allows() {
+        let settings = Settings {
+            load: 20,
+            most_load: 37,
+            ..settings()
+        };
+        let shared = Shared::new(&settings, Arc::new(AtomicBool::new(false)));
+        assert_eq!(shared.lock().load, 20);
+        for (told, load) in [(37, 37), (5, 5), (38, 37), (100, 37)] {
+            shared.control(Control::Load(told));
+            assert_eq!(shared.lock().load, load);
+        }
+    }
+
     #[test]
     fn runs_stay_short_and_have_few_hits() {
         // The easiest target, 2^252: one hash in 16.
@@ -926,15 +1014,9 @@ mod tests {
     /// A new block makes shares late, and so does a pool that does not take them.
     #[test]
     fn a_share_that_waited_long_counts_as_refused() {
-        let work = Arc::new(Work {
-            height: 1,
-            parent: [0; 32],
-            target: U256::ZERO,
-            block: Vec::new(),
-            header: [0; 144],
-            pool: None,
-        });
-        for (waited, late) in [(0, 0), (1, 0), (3, 1)] {
+        let work = Arc::new(empty_work());
+        let seconds = Duration::from_secs;
+        for (waited, own, late) in [(0, 0, 0), (1, 0, 0), (3, 0, 1), (1, 9, 0)] {
             let miner = Miner::new(([127, 0, 0, 1], 1).into(), [1; 32], 3, [0; 7]);
             let mut source = Source::Pool {
                 miner: Box::new(miner),
@@ -944,60 +1026,107 @@ mod tests {
                 work: work.clone(),
                 nonce: [0; 32],
                 solves: false,
-                at: Instant::now()
-                    .checked_sub(Duration::from_secs(waited))
-                    .unwrap(),
+                at: Duration::ZERO,
             };
-            skip_share(&mut source, &share, &|_| ()).unwrap();
-            assert_eq!(source.record().unwrap().late, late, "{waited} seconds");
+            let clock = Clock::default();
+            clock.pass(seconds(waited));
+            // Meanwhile the thread that sends the shares waited for the miner's own node.
+            clock.ask(|| clock.pass(seconds(own)));
+            skip_share(&clock, &mut source, &share, &|_| ()).unwrap();
+            assert_eq!(
+                source.record().unwrap().late,
+                late,
+                "{waited} and {own} seconds"
+            );
         }
     }
 
     /// Each second without work counts once, and none of a pause.
     #[test]
     fn time_without_work_counts_once() {
-        let settings = Settings {
-            node: ([127, 0, 0, 1], 1).into(),
-            speed: 1.0,
-            load: 100,
-            paused: false,
-            count: None,
-            max_hashes: None,
-            log_check: LOG_CHECK,
-            log_wait: LONGEST_WAIT,
-        };
-        let shared = Shared::new(&settings, Arc::default());
-        let ago = |seconds| {
-            Instant::now()
-                .checked_sub(Duration::from_secs(seconds))
-                .unwrap()
-        };
-        shared.control(Control::Pause);
-        let first = shared.lock().paused_at;
-        sleep(Duration::from_millis(5));
-        shared.control(Control::Pause);
-        assert_eq!(shared.lock().paused_at, first, "it is one pause");
-        shared.lock().paused = false;
-
-        let count = |state: &mut State| state.count_without_work().map(|time| time.as_secs());
+        let shared = Shared::new(&settings(), Arc::default());
         let mut state = shared.lock();
-        (state.without, state.counted) = (ago(30), ago(100));
+        let clock = state.clock.clone();
+        let pass = |seconds| clock.pass(Duration::from_secs(seconds));
+        let count = |state: &mut State| state.count_without_work().map(|time| time.as_secs());
+        pass(30);
         assert_eq!(count(&mut state), Some(30));
         assert_eq!(count(&mut state), Some(0));
-
-        // 30 seconds, of which the last 20 are a pause.
-        (state.without, state.counted) = (ago(30), ago(100));
-        (state.paused, state.paused_at) = (true, ago(20));
-        assert_eq!(count(&mut state), None);
-        state.resume();
-        assert_eq!(count(&mut state), Some(10));
-        assert_eq!(state.pauses.as_secs(), 20);
-
-        // The same, but the first five seconds were counted before.
-        (state.without, state.counted) = (ago(30), ago(25));
-        (state.paused, state.paused_at) = (true, ago(20));
-        state.resume();
+        pass(5);
         assert_eq!(count(&mut state), Some(5));
+
+        // Ten seconds before a pause, and one after it.
+        pass(10);
+        drop(state);
+        shared.control(Control::Pause);
+        shared.control(Control::Pause);
+        pass(20);
+        assert_eq!(count(&mut shared.lock()), None);
+        shared.control(Control::Resume);
+        pass(1);
+        let mut state = shared.lock();
+        assert!(state.resumed);
+        assert_eq!(count(&mut state), Some(11));
+
+        // What the miner's node took while the card had work is no part of its next wait.
+        state.work = Some(Arc::new(empty_work()));
+        clock.ask(|| pass(9));
+        pass(9);
+        assert_eq!(count(&mut state), Some(0));
+        state.drop_work();
+        clock.ask(|| pass(9));
+        pass(3);
+        assert_eq!(count(&mut state), Some(3));
+    }
+
+    /// Nobody can give new work before the miner's node has the solved block.
+    #[test]
+    fn a_solved_block_on_its_way_to_the_own_node_stops_the_clock() {
+        let shared = Shared::new(&settings(), Arc::default());
+        let work = Arc::new(empty_work());
+        shared.lock().work = Some(work.clone());
+        let clock = shared.lock().clock.clone();
+        let pass = || clock.pass(Duration::from_secs(10));
+        keep(&shared, &work, vec![([1; 32], false)], 1);
+        pass();
+        assert_eq!(clock.now().pools.as_secs(), 10);
+        for nonce in [[1; 32], [2; 32]] {
+            keep(&shared, &work, vec![(nonce, true)], 1);
+        }
+        // They are sent one after the other.
+        while shared.lock().blocks.pop_front().is_some() {
+            pass();
+            assert_eq!(clock.now().pools.as_secs(), 10);
+            shared.lock().look_at_blocks();
+        }
+        pass();
+        assert_eq!(clock.now().pools.as_secs(), 20);
+
+        // The card already works on the next block, while its node still has not answered for this one.
+        keep(&shared, &work, vec![([3; 32], true)], 1);
+        pass();
+        assert_eq!(clock.now().pools.as_secs(), 20);
+        shared.lock().take_work(Work {
+            parent: [1; 32],
+            ..empty_work()
+        });
+        pass();
+        assert_eq!(clock.now().pools.as_secs(), 30);
+    }
+
+    #[test]
+    fn a_miner_that_starts_paused_does_not_wait() {
+        let settings = Settings {
+            paused: true,
+            ..settings()
+        };
+        let shared = Shared::new(&settings, Arc::default());
+        let clock = shared.lock().clock.clone();
+        clock.pass(Duration::from_secs(10));
+        assert_eq!(clock.now().pools.as_secs(), 0);
+        shared.control(Control::Resume);
+        clock.pass(Duration::from_secs(10));
+        assert_eq!(clock.now().pools.as_secs(), 10);
     }
 
     #[test]

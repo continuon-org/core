@@ -24,6 +24,7 @@
 
 pub mod audit;
 pub mod book;
+pub mod clock;
 pub mod job;
 pub mod journal;
 pub mod ledger;

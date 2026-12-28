@@ -71,6 +71,15 @@ pub fn warnings(report: &Report) -> Vec<String> {
             report.too_new
         ));
     }
+    if let Some((height, part)) = report.cheap.filter(|(_, part)| *part >= 0.01) {
+        warnings.push(format!(
+            "{:.0}% of the work that the pool's block {height} pays for was less than half as hard as \
+             that block. In an honest pool, the difficulty has more than doubled in the meantime. But \
+             an operator can also begin a log with cheap work on old blocks, and be paid for it like \
+             for work of today.",
+            100.0 * part
+        ));
+    }
     warnings
 }
 

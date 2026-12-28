@@ -13,7 +13,7 @@
 | Release | none |
 | First nodes | none |
 
-When a round is open, `continuon-node network` prints the same values from the program itself. If they differ from this page, do not use that program.
+When a round is open, `continuon-node network` prints the same values from the program itself. If they differ from this page, do not use that program. If something looks wrong, see the [emergency plan](./testnet-emergency.md).
 
 ## 2. What keeps it apart from the real launch
 
@@ -83,7 +83,7 @@ In this order. The maintainer decides on the last step.
 2. The graphics card miner has run on a real card, and its speed is measured.
 3. A rehearsal has run for a week on real computers, with moving difficulty.
 4. At least five first nodes promise to stay, run by five different operators, in different address groups and with different network numbers ([peer protocol §10](./p2p-wire.md#10-finding-peers)).
-5. The emergency plan is approved (roadmap item [T8](./roadmap.md#testnet-work-list)).
+5. The [emergency plan](./testnet-emergency.md) is approved, and its [list of things to do before the opening](./testnet-emergency.md#before-the-testnet-opens) is done (roadmap item [T8](./roadmap.md#testnet-work-list)).
 6. A pull request adds the file as `crates/node-cli/testnet.json`, names it in [`testnet.rs`](../crates/node-cli/src/testnet.rs), raises the version, and fills in the table in section 1. A test fails while the file lacks one of: a numbered name, a start at least ten times too hard for the speed in the file, a dated list of first nodes, an opening in the eight weeks after that date, or the first nodes of step 4. The test cannot know whether the speed is the measured one, or whether both dates have the same wrong year. So a person compares the output of `continuon-node network` with the announcement.
 7. Two people build the release and get the same bytes ([reproducible builds](./reproducible-builds.md)).
 8. The maintainer publishes the release and announces the opening, at least 48 hours ahead.

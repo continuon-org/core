@@ -638,10 +638,12 @@ impl Pool {
     /// Sends found blocks that the node has not answered for.
     fn send_blocks(&self) -> Result<(), PoolError> {
         loop {
+            // First, because another thread may be sending the block just now.
+            let choosing = self.choose()?;
             let Some(block) = self.state()?.unsent.first().cloned() else {
                 return Ok(());
             };
-            self.send_block(&block)?;
+            self.send_chosen(&block, choosing)?;
         }
     }
 
@@ -650,7 +652,14 @@ impl Pool {
     /// If somebody else's block came first at the same height, the pool works on its own one all the
     /// same. If both are the pool's, it stays with the first.
     fn send_block(&self, block: &[u8]) -> Result<String, PoolError> {
-        let _choosing = self.choose()?;
+        self.send_chosen(block, self.choose()?)
+    }
+
+    fn send_chosen(
+        &self,
+        block: &[u8],
+        _choosing: MutexGuard<'_, ()>,
+    ) -> Result<String, PoolError> {
         let params = json!({ "block": Hex(block) });
         let mut submitted: Submitted = call(self.node, "submitblock", params)?;
         if submitted.status == "side_branch" && !self.own_tip()? {
@@ -855,6 +864,8 @@ impl Pool {
         let tail: Tail = std::array::from_fn(|i| nonce[16 + i]);
         let (shares, block) = {
             let mut state = self.state()?;
+            // A share that the disk did not take is in the ledger all the same, and does not count.
+            state.usable()?;
             let known = state.adopted.remove(&(job, *nonce));
             if known || state.ledger.has_share(job, nonce) {
                 let accepted = Accepted {
@@ -1030,7 +1041,10 @@ mod tests {
         let mut miner = Miner::new(node, payee, 0, [0; 7]);
         let nonce = miner.search(&checked.header, &checked.target).unwrap();
         pool.state().unwrap().journal.full = true;
-        assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        // Also when the miner sends it again: the share is in no log.
+        for _ in 0..2 {
+            assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        }
         let folder = directory.join(crate::unsent::UNSENT_NAME);
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
         let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();

@@ -12,12 +12,15 @@ Signature checks are abstract: a "signature" here is only its 7,856 bytes, and
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import itertools
 from typing import NamedTuple
 
 SIG = 7856
 MAX_KEYS = 8
-MAX_BRANCHES = 16
+MAX_BRANCHES = 40
+MAX_SENTENCES = 16  # what a signing device shows; not a consensus limit
 U32, U64 = 2**32 - 1, 2**64 - 1
 W_MAX = 2_097_152
 SPENDABLE = 41 + 471  # wire bytes plus surcharge of one Spendable output
@@ -173,6 +176,69 @@ def useless_branches(branches: tuple[Branch, ...], keys: int) -> list[int]:
     ]
 
 
+class Sentence(NamedTuple):
+    """One line on a signing device: "any `threshold` of these keys", for a
+    two-group rule also "and any `threshold2` of those", after this wait."""
+
+    mask: int
+    threshold: int
+    mask2: int  # 0 if the line is a single branch
+    threshold2: int
+    wait: int
+
+    def branches(self) -> list[Branch]:
+        """The branches that say exactly this."""
+        if not self.mask2:
+            return [Branch(self.mask, self.threshold, self.wait)]
+        both = self.threshold + self.threshold2
+        pairs = itertools.product(groups(self.mask, self.threshold), groups(self.mask2, self.threshold2))
+        return [Branch(a | b, both, self.wait) for a, b in pairs]
+
+
+def groups(mask: int, size: int) -> list[int]:
+    """Every group of `size` keys out of `mask`."""
+    bits = [1 << i for i in range(MAX_KEYS) if mask >> i & 1]
+    return [sum(c) for c in itertools.combinations(bits, size)]
+
+
+@functools.lru_cache(maxsize=None)
+def two_group_rules(keys: int) -> list[tuple[Sentence, frozenset[Branch]]]:
+    """Every two-group rule of more than one branch, without a wait, longest list first."""
+    rules = []
+    for a, b in itertools.product(range(1, 1 << keys), repeat=2):
+        if a < b and not a & b:
+            for t, u in itertools.product(range(1, a.bit_count() + 1), range(1, b.bit_count() + 1)):
+                rule = Sentence(a, t, b, u, 0)
+                rules.append((rule, frozenset(rule.branches())))
+    return sorted((r for r in rules if len(r[1]) > 1), key=lambda r: (-len(r[1]), r[0]))
+
+
+def sentences(policy: Custody) -> list[Sentence]:
+    """What a signing device shows (RFC §6.1). Raises `Invalid` if it must refuse.
+
+    How the sentences are found does not matter. What counts is the comparison
+    at the end: they must rebuild the branches of the policy, byte for byte.
+    """
+    policy.check()
+    shown: list[Sentence] = []
+    for wait in sorted({b.wait for b in policy.branches}):
+        left = {b._replace(wait=0) for b in policy.branches if b.wait == wait}
+        for rule, needed in two_group_rules(len(policy.keys)):
+            if needed <= left:
+                left -= needed
+                shown.append(rule._replace(wait=wait))
+        shown += [Sentence(b.mask, b.threshold, 0, 0, wait) for b in sorted(left)]
+    check_sentences(policy, shown)
+    return shown
+
+
+def check_sentences(policy: Custody, shown: list[Sentence]) -> None:
+    rebuilt = tuple(sorted(b for s in shown for b in s.branches()))
+    same = policy._replace(branches=rebuilt)
+    need(same.params() == policy.params(), "sentences say something else")
+    need(len(shown) <= MAX_SENTENCES, "too long to read")
+
+
 # --- 0x03 swap ---------------------------------------------------------------
 
 CLAIM, REFUND, JOINT = 0, 1, 2
@@ -296,6 +362,8 @@ class PayoutWitness(NamedTuple):
     ) -> list[bytes]:
         """Keys that must have signed. Only an unfold is limited to one input."""
         self.check()
+        need(1 <= inputs <= 1024, "number of inputs")
+        need(1 <= len(tx_outputs) <= 1024, "number of outputs")
         committed = self.swept_outputs
         if self.path == UNFOLD:
             need(inputs == 1 and min_spend_height == 0 and min_age == 0, "unfold shape")
@@ -379,16 +447,26 @@ def spendables_with_open_inputs() -> int:
 # --- wallet rules, not consensus ---------------------------------------------
 
 
+SALT_LABEL = "CTN-WALLET-SALT-V1"
+NETWORKS = (0, 1, 2)  # docs/wallet-format.md
+POLICY_LABEL = "CTN-WALLET-POLICY-V1"
+
+
 def wallet_salt(salt_secret: bytes, network: int, branch: int, index: int) -> bytes:
     """The salt that every device derives itself (RFC §4.4)."""
+    need(len(salt_secret) == 32, "salt secret")
+    need(network in NETWORKS, "network")
+    need(branch in (0, 1) and 0 <= index <= 9_999, "address path")
     path = bytes([network, branch]) + index.to_bytes(4, "little")
-    return hashlib.shake_256(b"PQR-WALLET-SALT-V1" + salt_secret + path).digest(32)
+    return hashlib.shake_256(SALT_LABEL.encode() + salt_secret + path).digest(32)
 
 
 def policy_code(salt_secret: bytes, network: int, policy: Custody) -> bytes:
     """What the screens of all devices must show alike (RFC §6.1)."""
+    need(len(salt_secret) == 32, "salt secret")
+    need(network in NETWORKS, "network")
     rest = policy.params()[32:]  # keys and branches, without the salt
-    return hashlib.shake_256(b"PQR-WALLET-POLICY-V1" + salt_secret + bytes([network]) + rest).digest(32)
+    return hashlib.shake_256(POLICY_LABEL.encode() + salt_secret + bytes([network]) + rest).digest(32)
 
 
 # --- worked examples of the RFC ----------------------------------------------
@@ -408,6 +486,13 @@ EX_CUSTODY = Custody(
         Branch(0b1001, 2, 0),
         Branch(0b1010, 1, 262_980),
     ),
+)
+# Any 3 of 6 owners and any 1 of 2 checkers: the only two-group rule with 40 branches.
+EX_TWO_GROUPS = Sentence(0b0011_1111, 3, 0b1100_0000, 1, 0)
+EX_LONGEST = Custody(
+    salt=b"\x5a" * 32,
+    keys=tuple(key(1, i) for i in range(0xA1, 0xA7)) + (key(2, 0xB1), key(2, 0xB2)),
+    branches=tuple(sorted(EX_TWO_GROUPS.branches())),
 )
 EX_SECRET = b"\x07" * 32
 EX_SWAP = Swap(hashlib.sha256(EX_SECRET).digest(), key(1, 0xC1), key(2, 0xD1), 100_000)
@@ -449,14 +534,20 @@ def quotes() -> list[str]:
         row("`0x03`, joint", JOINT_WITNESS),
         f"A custody witness is `{custody_witness_len(0, 0, 0)} + 33n + 6m + "
         f"{n(SIG)} × threshold` bytes",
-        f"The largest `0x01` hash input is {preimage} bytes",
+        f"The largest `0x01` hash input is {preimage} bytes, or {preimage // 136 + 1} Keccak permutations",
+        f"0 or {MAX_BRANCHES + 1} branches",
+        f"more than {MAX_KEYS} keys or {MAX_BRANCHES} branches",
+        f"more than {MAX_SENTENCES} sentences",
         f"a block can hold at most {checks} signature checks",
         f"Weight. At most {checks} checks",
         f"Raise the limit from 264 to {checks} signature checks",
         f"whose limit becomes {checks} and needs a statement of its own",
         f"`locking_digest = {EX_CUSTODY.digest().hex()}`",
+        f"`locking_digest = {EX_LONGEST.digest().hex()}`",
         f"`hash_lock = {EX_SWAP.hash_lock.hex()}`",
         f"`locking_digest = {EX_SWAP.digest().hex()}`",
+        f'salt = SHAKE256("{SALT_LABEL}" ‖ salt_secret ‖ network ‖ branch ‖ index), 32 bytes',
+        f'policy_code = SHAKE256("{POLICY_LABEL}" ‖ salt_secret ‖ network ‖ n ‖ keys ‖ m ‖ branches)',
         f"`salt = {wallet_salt(EX_SALT_SECRET, 1, 0, 7).hex()}`",
         f"`policy_code = {policy_code(EX_SALT_SECRET, 1, EX_CUSTODY).hex()}`",
         f"`params` is {32 + 33 + 8} bytes",

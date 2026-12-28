@@ -126,7 +126,7 @@ pub struct Job {
     pub context: Hash32,
     /// What a block for this job pays. The header fixes it.
     pub paid: Vec<(Miner, u64)>,
-    target: U256,
+    pub target: U256,
     /// The nonces that were counted.
     seen: BTreeSet<Hash32>,
 }
