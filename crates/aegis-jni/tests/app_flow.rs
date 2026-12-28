@@ -2586,6 +2586,37 @@ fn only_the_payment_just_checked_can_be_sent() {
     assert_eq!(sends(&started(&m, 40 * DAY)), None);
 }
 
+/// Two payments are released: only the one checked last can be sent, only under
+/// its own name, and only while it is released.
+#[test]
+fn a_payment_is_sent_only_under_its_own_name() {
+    let k = |n: u32| k256::Scalar::from(n);
+    let (_, mut m) = enrolled();
+    let mut app = started(&m, 0);
+    app.tick(40 * DAY);
+    let mut c = history(NOW, &[], &[]);
+    c.began = Some(("one".into(), 40 * DAY));
+    let paid = [(0, 50_000, [k(5), k(6)]), (10, 40_000, [k(7), k(8)])].map(|(pad, pay, k)| {
+        let (id, signed, _) = pay_and_sign(&mut app, &mut m, &c, pad, pay, k, NOW);
+        (id, signed.serialize())
+    });
+    for e in &mut app.extras {
+        e.built = true;
+    }
+    for (checked, other) in [(0, 1), (1, 0)] {
+        let (id, raw) = &paid[checked];
+        assert_eq!(app.check_signed(&mut m, id, raw, Some(&c), NOW)["decision"], "MATCH");
+        assert_eq!(app.to_send(id).ok().map(|(_, t)| t).as_ref(), Some(raw));
+        assert!(app.to_send(&paid[other].0).is_err(), "the other payment, which is released too");
+    }
+    // A sync after the check can end the payment.
+    let (id, _) = &paid[1];
+    for a in &mut app.state.approvals {
+        a.status = Status::Voided;
+    }
+    assert!(app.to_send(id).is_err(), "another payment spent its coins");
+}
+
 /// Two payments in one sitting, before any sync shows the first.
 #[test]
 fn a_nonce_repeated_from_a_payment_this_phone_checked_is_withheld() {

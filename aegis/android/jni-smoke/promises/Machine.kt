@@ -708,18 +708,42 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         tx?.let { if (r.nextInt(3) > 0) sent(it) }
     }
 
+    /** Nothing is ready to be sent: the core answers so before it uses the link. */
+    private fun unready(): Boolean {
+        var used = false
+        val link = object : Native.Link {
+            override fun read(max: Int): ByteArray? = null.also { used = true }
+            override fun write(b: ByteArray): Boolean = false.also { used = true }
+            override fun save(store: ByteArray): Boolean = false.also { used = true }
+        }
+        val a = JSONObject(Native.chainBroadcast(Aegis.syncJob(true).server.json().toString(), link))
+        return !used && a.optString("code") == "unsent"
+    }
+
     private fun sent(t: Tx) {
         val built = model.payments.getValue(t.txid).built
         val before = t.txid in w.txs
-        val q = LinkedBlockingQueue<JSONObject>()
-        ChainSync.send(t.txid, here) { q.put(it) }
-        val a = q.poll(30, TimeUnit.SECONDS)!!
+        fun send(): JSONObject {
+            val q = LinkedBlockingQueue<JSONObject>()
+            ChainSync.send(t.txid, here) { q.put(it) }
+            return q.poll(30, TimeUnit.SECONDS)!!.also { log("  sent by the phone: $it") }
+        }
+        var a = send()
+        // The app syncs and checks the result once more first. Then nothing is in the way.
+        val ready = built && a.optString("result") != "ok" && w.lies.honest && sync() && Aegis.checkSigned(t.txid, t.full).getString("decision") == "MATCH"
+        if (ready) a = send()
         val ok = a.optString("result") == "ok"
-        log("  sent by the phone: $a")
         must(5, built || (a.optString("code") == "unsent" && (before || t.txid !in w.txs))) { "the phone sends a payment that it did not build" }
         must(5, w.txs[t.txid]?.first?.full?.contentEquals(t.full) != false) { "the phone sends another transaction than it checked" }
         // A wallet sends its own. And the owner can take the phone's elsewhere.
-        if (!ok) log("  sent: ${w.send(t)}")
+        if (ok) {
+            // One request sends one payment, and a refused one leaves none ready.
+            must(5, unready()) { "the phone sends a payment once more than it was asked to" }
+            check(Aegis.prepareSend(t.txid) == null && Aegis.prepareSend("00".repeat(32)) != null) { "the payment again, and no unknown one" }
+            must(5, unready()) { "a request that was refused leaves another payment ready to be sent" }
+        }
+        val taken = ok || w.send(t).also { log("  sent: $it") }
+        check(ok || !ready || !taken) { "the phone does not send a payment that it built and has just checked: $a" }
         saw(if (ok) "sent by the phone" else "sent")
     }
 
