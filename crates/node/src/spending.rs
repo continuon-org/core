@@ -41,6 +41,13 @@ impl Spending {
         cores: None,
     };
 
+    /// The rules for transactions whose signatures are checked elsewhere, or were checked before.
+    const ANY_SIGNATURE: Spending = Spending {
+        verify: |_, _, _, _| true,
+        // There is nothing to check, so no thread should start.
+        cores: Some(NonZeroUsize::MIN),
+    };
+
     /// The rules with another signature check. **For tests only**, whose many payments would take
     /// too long to sign.
     pub const fn with_test_signatures(verify: Verify) -> Spending {
@@ -100,8 +107,17 @@ impl SpendRules for Spending {
         tx: &Transaction,
         coins: &mut Coins<'_>,
     ) -> Result<Option<u64>, StoreError> {
-        let any_signature = Spending::with_test_signatures(|_, _, _, _| true);
-        any_signature.spend(genesis_id, height, tx, coins)
+        Spending::ANY_SIGNATURE.spend(genesis_id, height, tx, coins)
+    }
+
+    fn connect_unsigned(
+        &self,
+        genesis_id: &Hash32,
+        height: u64,
+        block: &[u8],
+        coins: &mut Coins<'_>,
+    ) -> Result<bool, StoreError> {
+        Spending::ANY_SIGNATURE.connect(genesis_id, height, block, coins)
     }
 
     fn connect(

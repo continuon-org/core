@@ -32,3 +32,4 @@ pub mod saved;
 mod signatures;
 pub mod spending;
 pub mod template;
+pub mod thin;

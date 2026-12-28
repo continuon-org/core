@@ -108,7 +108,7 @@ The date is a plan, not a promise. It moves if a step below is late, and the fin
 
 ### What the round needs
 
-1. **A node that checks signatures on several cores.** On one core of a cloud server the worst 4 MB block took about 0.8 s, by scaling up a measurement at 2 MB. The limit is 0.5 s.
+1. **A node that checks signatures on several cores.** Built (#834). On one core of a cloud server the worst 4 MB block took about 0.8 s, by scaling up a measurement at 2 MB. The limit is 0.5 s. With twice today's ordinary signatures, two cores were 1.9 times and four about 3 times as fast as one. A worst block of 4 MB has not been tried, and neither has a home computer.
 2. **Programs of its own.** The limit is a constant in the program, and its proofs hold for 2 MB. So the round gets a branch and a release of its own, for the node, the pool, the miner and the wallet. The branch is never merged, and the release says that its size limit is not proved.
 3. **A network file that names the size.** Today the file says nothing about it, so a 2 MB program would join and then split off at the first larger block. With a new field for the size, older programs refuse the file, and a newer one stops if the size is not its own.
 4. **Larger memory limits,** which are fixed numbers today:
