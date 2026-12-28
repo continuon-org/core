@@ -20,6 +20,7 @@ use mining_pool::ledger::{Entry, Fault, Ledger, Mark};
 use mining_pool::miner::{Miner, Problem};
 use mining_pool::pool::{AccountInfo, LogPage, Pool, PoolInfo, LOG_NAME, NOT_READY, SHARE_REFUSED};
 use mining_pool::share::{miner_id, nonce, share_target, tail, Tail};
+use mining_pool::watch::warnings;
 use node::rules::sha3;
 use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
@@ -1084,6 +1085,36 @@ fn easy_work_does_not_count() {
     });
     let old = format!("job {}: it is for an old block", jobs[1]);
     assert_eq!(forged.audit(net.node).faults, [old]);
+}
+
+/// The same clock. Eight shares are blocks while a block is easy. Others find 1,600 more, and then one is
+/// 2^(1600/1440) = 2.2 times as hard. An operator who begins a log with old blocks gives it the same
+/// lines. All that the next block pays for is cheap work, and this is no fault.
+#[test]
+fn the_audit_names_cheap_work() {
+    let net = network_with("cheap", || 1);
+    let mut miner = net.miner(OPERATOR, 0);
+    for _ in 0..8 {
+        miner.step().unwrap();
+        net.pool.refresh().unwrap();
+    }
+    let before = net.audit();
+    assert_eq!((before.cheap, warnings(&before).len()), (None, 0));
+    while net.height() < 1_608 {
+        mine_and_send(net.node);
+    }
+    net.pool.refresh().unwrap();
+    let report = net.audit();
+    assert_eq!(report.faults, [""; 0]);
+    assert_eq!(report.cheap, Some((1_609, 1.0)));
+    let said = warnings(&report);
+    assert!(
+        said.len() == 1 && said[0].starts_with("100% of the work that the pool's block 1609"),
+        "{said:?}"
+    );
+    // Work of today does not change what that block paid for.
+    net.miner([1; 32], 0).step().unwrap();
+    assert_eq!(net.audit().cheap, Some((1_609, 1.0)));
 }
 
 fn mine_and_send(node: SocketAddr) {
