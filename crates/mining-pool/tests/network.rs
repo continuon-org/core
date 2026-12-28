@@ -12,7 +12,7 @@ use core_types::u256::U256;
 use core_types::weight::W_MAX;
 use core_types::Hash32;
 use devnet::genesis::GENESIS_ID;
-use mining_pool::audit::{audit, chain_height, copy_log, Report, Seen};
+use mining_pool::audit::{audit, chain_height, copy_log, Cheap, Report, Seen};
 use mining_pool::book::Rules;
 use mining_pool::job::{coinbase_weight, read_coinbase, with_payments, Work};
 use mining_pool::journal::parse;
@@ -1063,17 +1063,30 @@ fn easy_work_does_not_count() {
     assert_eq!(forged.audit(net.node).faults, [old]);
 }
 
-/// The same clock. Eight shares are blocks while a block is easy. Others find 1,600 more, and then one is
-/// 2^(1600/1440) = 2.2 times as hard. An operator who begins a log with old blocks gives it the same
-/// lines. All that the next block pays for is cheap work, and this is no fault.
+/// The same clock. Four shares of half a block each come while a block is easy, and four of a quarter
+/// when one is 1.5 times as hard. Then others find blocks until one is 2^(1600/1440) = 2.2 times as hard
+/// as the first. The next block pays for three blocks' worth, and only the first two are cheap. This is no
+/// fault.
+///
+/// An operator who does the first two later can write the same log. But blocks from then are too late for
+/// the chain.
 #[test]
 fn the_audit_names_cheap_work() {
+    let work = |net: &Network, level| {
+        let mut miner = net.miner(OPERATOR, level);
+        for _ in 0..4 {
+            miner.step().unwrap();
+            net.pool.refresh().unwrap();
+        }
+    };
     let net = network_with("cheap", || 1);
-    let mut miner = net.miner(OPERATOR, 0);
-    for _ in 0..8 {
-        miner.step().unwrap();
-        net.pool.refresh().unwrap();
+    work(&net, 1);
+    let early = net.audit().blocks_found;
+    while net.height() < 850 {
+        mine_and_send(net.node);
     }
+    net.pool.refresh().unwrap();
+    work(&net, 2);
     let before = net.audit();
     assert_eq!((before.cheap, warnings(&before).len()), (None, 0));
     while net.height() < 1_608 {
@@ -1082,15 +1095,48 @@ fn the_audit_names_cheap_work() {
     net.pool.refresh().unwrap();
     let report = net.audit();
     assert_eq!(report.faults, [""; 0]);
-    assert_eq!(report.cheap, Some((1_609, 1.0)));
+    let cheap = Cheap {
+        height: 1_609,
+        part: 2.0 / 3.0,
+        worth: 2.0,
+        blocks: early,
+        active: early,
+    };
+    assert_eq!(report.cheap, Some(cheap));
     let said = warnings(&report);
+    let end = format!("It found {early}, and {early} of these are in the chain.");
     assert!(
-        said.len() == 1 && said[0].starts_with("100% of the work that the pool's block 1609"),
+        said.len() == 1
+            && said[0].starts_with("67% of the work that the pool's block 1609")
+            && said[0].contains(&end),
         "{said:?}"
     );
     // Work of today does not change what that block paid for.
     net.miner([1; 32], 0).step().unwrap();
-    assert_eq!(net.audit().cheap, Some((1_609, 1.0)));
+    assert_eq!(net.audit().cheap, Some(cheap));
+
+    // This one knows the whole chain when it begins.
+    let late = network_with("cheap-late", || 1);
+    let mut miner = late.miner(OPERATOR, 0);
+    for _ in 0..4 {
+        miner.step().unwrap();
+        late.pool.refresh().unwrap();
+    }
+    for height in 1..=1_608 {
+        let params = json!({ "block": Hex(net.block(height).encode()) });
+        let _: Value = call(late.node, "submitblock", params).unwrap();
+    }
+    late.pool.refresh().unwrap();
+    let report = late.audit();
+    assert_eq!(report.faults, [""; 0]);
+    let cheap = Cheap {
+        height: 1_609,
+        part: 1.0,
+        worth: 4.0,
+        blocks: 4,
+        active: 0,
+    };
+    assert_eq!(report.cheap, Some(cheap));
 }
 
 fn mine_and_send(node: SocketAddr) {

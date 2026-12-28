@@ -89,9 +89,8 @@ pub struct Report {
     pub not_in_log: Vec<u64>,
     /// Heights of blocks for jobs of this log that are not in it, but may only be too new.
     pub too_new: Vec<u64>,
-    /// The height of the job that pays for the most cheap work, and how much of its window that is.
-    /// Cheap work was less than half as hard as the block that pays for it.
-    pub cheap: Option<(u64, f64)>,
+    /// The job that pays for the most cheap work.
+    pub cheap: Option<Cheap>,
     /// Payee, and credit or negative advance, without the zeros.
     pub balances: Vec<(Hash32, i64)>,
     pub faults: Vec<String>,
@@ -101,6 +100,20 @@ pub struct Report {
     pub chain_height: u64,
     /// The digest after each line. Empty if the log does not replay.
     pub heads: Vec<Hash32>,
+}
+
+/// Work that was less than half as hard as the block of a job that pays for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cheap {
+    /// The height of the job.
+    pub height: u64,
+    /// How much of the job's window is cheap work, and how many blocks' worth that is.
+    pub part: f64,
+    pub worth: f64,
+    /// Blocks that this work found, and those of them in the auditor's chain. Work that was done later
+    /// than it seems finds blocks too, but they are too late for the chain.
+    pub blocks: usize,
+    pub active: usize,
 }
 
 impl Report {
@@ -248,11 +261,15 @@ pub fn audit(
     for (number, line) in (1..).zip(lines.lines()) {
         let fault = match parse(line) {
             Ok(entry) => {
+                let blocks = ledger.book().found().len();
                 let fault = ledger.apply(&entry).err();
                 if let (None, LogEntry::Share(job, _, tail)) = (fault, &entry) {
                     *shares_of.entry(*job).or_default() += 1;
-                    let target = ledger.jobs()[*job as usize].target;
-                    work.push((units(level(&tail.0)), target));
+                    work.push(Past {
+                        units: units(level(&tail.0)),
+                        target: ledger.jobs()[*job as usize].target,
+                        block: Some(blocks).filter(|at| ledger.book().found().len() > *at),
+                    });
                 }
                 fault.map(|e| e.to_string())
             }
@@ -328,19 +345,24 @@ pub fn audit(
         }
     }
 
-    for job in ledger.jobs() {
-        let part = cheap_part(&rules, &work[..job.shares], &job.target);
-        if part > report.cheap.map_or(0.0, |(_, most)| most) {
-            report.cheap = Some((job.height, part));
-        }
-    }
-
     let mut active = Vec::new();
     for found in book.found() {
         let at = chain.block(found.height)?;
         active.push(at.is_some_and(|block| block.id == found.id));
     }
     report.blocks_active = active.iter().filter(|active| **active).count();
+    for job in ledger.jobs() {
+        let (part, worth, blocks) = cheap_part(&rules, &work[..job.shares], &job.target);
+        if part > report.cheap.map_or(0.0, |most| most.part) {
+            report.cheap = Some(Cheap {
+                height: job.height,
+                part,
+                worth,
+                blocks: blocks.len(),
+                active: blocks.iter().filter(|at| active[**at]).count(),
+            });
+        }
+    }
     // Every job, not only those that became blocks. A job that pays something else and wins would
     // not be in the log.
     for (number, job) in ledger.jobs().iter().enumerate() {
@@ -358,24 +380,36 @@ pub fn audit(
     Ok(report)
 }
 
-/// How much of the window of a job with this `target` is work that was less than half as hard. Nothing
+/// A share as the log has it.
+struct Past {
+    units: u64,
+    /// Of its job.
+    target: U256,
+    /// Which of the pool's blocks it is.
+    block: Option<usize>,
+}
+
+/// How much of the window of a job with this `target` is work that was less than half as hard, how many
+/// blocks' worth that is, and the blocks that it found. Nothing
 /// shows when work was done. An operator can begin a log with old blocks that were easy, and have
 /// today's blocks pay for it. In an honest pool it takes a difficulty that doubles while the window
 /// lasts.
-fn cheap_part(rules: &Rules, work: &[(u64, U256)], target: &U256) -> f64 {
+fn cheap_part(rules: &Rules, work: &[Past], target: &U256) -> (f64, f64, Vec<usize>) {
     let size = rules.window_blocks * BLOCK_UNITS;
-    let (mut newer, mut cheap) = (0, 0);
-    for (units, of) in work.iter().rev() {
-        let units = (*units).min(size - newer);
+    let (mut newer, mut cheap, mut blocks) = (0, 0, Vec::new());
+    for share in work.iter().rev() {
+        let units = share.units.min(size - newer);
         if units == 0 {
             break;
         }
         newer += units;
-        if of.shr(1) > *target {
+        if share.target.shr(1) > *target {
             cheap += units;
+            blocks.extend(share.block);
         }
     }
-    cheap as f64 / newer.max(1) as f64
+    let worth = cheap as f64 / BLOCK_UNITS as f64;
+    (cheap as f64 / newer.max(1) as f64, worth, blocks)
 }
 
 /// Whether `job` pays what the log before it says. If its parent is not `known`, only the sum can
@@ -425,18 +459,23 @@ mod tests {
             ..Rules::DEFAULT
         };
         let now = U256([1_000, 0, 0, 0]);
-        let share = |level, target| (units(level), U256([target, 0, 0, 0]));
+        let share = |level, target, block| Past {
+            units: units(level),
+            target: U256([target, 0, 0, 0]),
+            block,
+        };
         let work = [
-            share(0, 9_000),
-            share(0, 2_002),
-            share(0, 2_000),
-            share(1, 1_000),
+            share(0, 9_000, Some(0)),
+            share(0, 2_002, Some(1)),
+            share(0, 2_000, Some(2)),
+            share(1, 1_000, None),
         ];
-        assert_eq!(cheap_part(&rules, &work, &now), 0.25);
+        assert_eq!(cheap_part(&rules, &work, &now), (0.25, 0.5, vec![1]));
+        let nothing = (0.0, 0.0, Vec::new());
         // Harder work is not cheap, and without any work nothing is.
-        assert_eq!(cheap_part(&rules, &[share(0, 1)], &now), 0.0);
-        assert_eq!(cheap_part(&rules, &[], &now), 0.0);
+        assert_eq!(cheap_part(&rules, &[share(0, 1, Some(0))], &now), nothing);
+        assert_eq!(cheap_part(&rules, &[], &now), nothing);
         // A window that is not full yet.
-        assert_eq!(cheap_part(&rules, &work[1..2], &now), 1.0);
+        assert_eq!(cheap_part(&rules, &work[1..2], &now), (1.0, 1.0, vec![1]));
     }
 }
