@@ -262,23 +262,22 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ Chain sync (§5.5)
 
     /**
-     * Run [then] once the chain data is at most [maxAge] seconds old. If the
-     * sync fails, [then] still runs on the older data unless [must] is set:
+     * Run [then] once the chain data is new enough for [need], or after a sync
+     * in any case if that is null. If the sync fails, [then] still runs on the older data unless [must] is set:
      * the checker itself HOLDs when the data is too old. Without a server
      * nothing is synced, so [must] then stops, except on regtest in the debug build
-     * (imports).
-     * With [must] the age is not read from the phone clock, which anyone
-     * holding the phone can set.
+     * (imports). Rust says how new the data is, and refuses older data itself:
+     * this only saves the owner the refusal.
      */
-    internal fun synced(maxAge: Long, must: Boolean, startOver: Boolean = false, then: () -> Unit) {
-        if (!startOver && (if (must) Aegis.chainUptime() else Aegis.chainAge()) <= maxAge) return then()
+    internal fun synced(need: Aegis.Need?, must: Boolean, startOver: Boolean = false, then: () -> Unit) {
+        if (!startOver && need != null && Aegis.chainFits(need)) return then()
         if (Aegis.server() == null) {
             // Never set, or the stored settings no longer open.
             if (must && !regtestImport()) toast("Set the Electrum server first, on the Chain and server screen.")
             else then()
             return
         }
-        val undone = if (must && maxAge >= 0) "\nNothing was done: this needs a new chain sync." else ""
+        val undone = if (must && need != null) "\nNothing was done: this needs a new chain sync." else ""
         go {
             page {
                 title("Syncing the chain")
@@ -293,7 +292,7 @@ class MainActivity : Activity() {
             }
         }
         val at = epoch
-        ChainSync.start(if (must) -1 else maxAge, mainExecutor, startOver) { r ->
+        ChainSync.start(need.takeIf { !must }, mainExecutor, startOver) { r ->
             if (isDestroyed || epoch != at) return@start
             stack.removeLast()
             show(stack.last())
@@ -305,9 +304,9 @@ class MainActivity : Activity() {
     /** Keep the home screen's chain data fresh. After a failure, wait a
      * minute before trying again by itself. */
     private fun syncHome() {
-        if (ChainSync.busy || !Aegis.ready() || Aegis.server() == null || Aegis.chainAge() <= FRESH) return
+        if (ChainSync.busy || !Aegis.ready() || Aegis.server() == null || Aegis.chainFits(Aegis.Need.CHECK)) return
         if (ChainSync.lastError != null && Aegis.now() - ChainSync.lastAttempt in 0..60) return
-        ChainSync.start(FRESH, mainExecutor) { if (!isDestroyed && epoch == homeEpoch) resetHome() }
+        ChainSync.start(Aegis.Need.CHECK, mainExecutor) { if (!isDestroyed && epoch == homeEpoch) resetHome() }
     }
 
     // ------------------------------------------------------------ Authentication (§4.2)
@@ -578,14 +577,14 @@ class MainActivity : Activity() {
                     when (purpose) {
                         is Purpose.Psbt -> if (r.getString("kind") == "psbt") {
                             stack.removeLast()
-                            synced(FRESH, false) { go { summary(bytes, "") } }
+                            synced(Aegis.Need.CHECK, false) { go { summary(bytes, "") } }
                         } else {
                             status.text = "That is not a PSBT. Scan the unsigned PSBT from the wallet."
                         }
                         is Purpose.Signed -> {
                             stack.removeLast()
                             // Not required: this phone's own record of nonces needs no sync.
-                            synced(FRESH, false) { go { signedResult(purpose.txid, bytes) } }
+                            synced(Aegis.Need.CHECK, false) { go { signedResult(purpose.txid, bytes) } }
                         }
                         else -> {}
                     }
@@ -620,7 +619,7 @@ class MainActivity : Activity() {
             Native.scannerFree(s)
             if (r.optString("state") == "complete" && r.getString("kind") == "psbt") {
                 val psbt = unhex(r.getString("hex"))
-                synced(FRESH, false) { go { summary(psbt, "") } }
+                synced(Aegis.Need.CHECK, false) { go { summary(psbt, "") } }
             } else {
                 toast("Not a PSBT: ${r.optString("error", r.optString("state"))}")
             }
@@ -658,7 +657,7 @@ class MainActivity : Activity() {
                     isDestroyed || epoch != at -> {}
                     got.isFailure -> toast("Cannot read that file.")
                     bytes == null || (code == REQ_OPEN_PSBT && PickedFile.tooLarge(bytes)) -> toast("That file is too large.")
-                    code == REQ_OPEN_PSBT -> if (psbt == null) toast("Not a PSBT file.") else synced(FRESH, false) { go { summary(psbt, "") } }
+                    code == REQ_OPEN_PSBT -> if (psbt == null) toast("Not a PSBT file.") else synced(Aegis.Need.CHECK, false) { go { summary(psbt, "") } }
                     code == REQ_OPEN_CHAIN && regtestImport() -> {
                         val err = Aegis.importChain(String(bytes))
                         toast(err ?: "Chain state imported.")
@@ -730,7 +729,7 @@ class MainActivity : Activity() {
                 i == null -> toast(why!!)
                 i != intended ->
                     toast("You changed the payee or amount. Tap \"Check against this amount\" first.")
-                else -> synced(Aegis.DATED, true) { confirm(psbt, intended, decision) }
+                else -> synced(Aegis.Need.DATE, true) { confirm(psbt, intended, decision) }
             }
         }
         if (!built) reportOffer(this@MainActivity, s)
@@ -938,7 +937,7 @@ class MainActivity : Activity() {
 
     /** The owner has just read the summary again ([review]). If the sync changed
      * the decision, show that and ask for no unlock. */
-    internal fun release(txid: String) = synced(RELEASE_FRESH, true) {
+    internal fun release(txid: String) = synced(Aegis.Need.RELEASE, true) {
         if (!releasable(Aegis.review(txid))) return@synced refreshed(txid)
         val generation = Aegis.generation()
         authenticate("Release held payment", null) {
@@ -956,7 +955,7 @@ class MainActivity : Activity() {
     }
 
     /** Recheck a previously exposed approval against current rules and chain. */
-    internal fun reshow(txid: String) = synced(FRESH, false) { showAgain(txid) }
+    internal fun reshow(txid: String) = synced(Aegis.Need.CHECK, false) { showAgain(txid) }
 
     private fun showAgain(txid: String) {
         val chain = Aegis.chainJson() ?: return toast("Sync the chain first.")
@@ -1019,7 +1018,7 @@ class MainActivity : Activity() {
         }
         gap()
         button("Add payee by scanning their QR") {
-            synced(FRESH, true) {
+            synced(Aegis.Need.CHECK, false) {
                 go {
                     scan(Purpose.Text { s ->
                         val r = Aegis.readPayee(s, "scanned")
@@ -1029,7 +1028,7 @@ class MainActivity : Activity() {
             }
         }
         button("Add payee by typing") {
-            synced(FRESH, true) {
+            synced(Aegis.Need.CHECK, false) {
                 val typed = Typed()
                 go { typePayee(typed) }
             }
@@ -1074,11 +1073,14 @@ class MainActivity : Activity() {
             if (confirm != null && !confirm.isChecked) return@button toast("Confirm the address with the payee first.")
             val h = (hours.text.toString().toLongOrNull() ?: 0L).coerceAtLeast(24L)
             val n = name.text.toString()
-            unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
-                if (r.optString("result") == "ok") {
-                    Reminders.scheduleAll(this)
-                    reset { payees() }
-                } else toast(errorText(r))
+            // Comparing the address with the payee can take longer than an hour.
+            synced(Aegis.Need.DATE, true) {
+                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
+                    if (r.optString("result") == "ok") {
+                        Reminders.scheduleAll(this)
+                        reset { payees() }
+                    } else toast(errorText(r))
+                }
             }
         }
     }
@@ -1119,7 +1121,7 @@ class MainActivity : Activity() {
      * the page it was set on, drawn again with the new value, on the activity
      * on screen then: the phone may be turned during the unlock. */
     internal fun setRule(setting: JSONObject, back: MainActivity.() -> Unit = { rules() }) {
-        if (Aegis.loosens(setting)) synced(Aegis.DATED, true) { saveRule(setting, back) } else saveRule(setting, back)
+        if (Aegis.loosens(setting)) synced(Aegis.Need.DATE, true) { saveRule(setting, back) } else saveRule(setting, back)
     }
 
     private fun saveRule(setting: JSONObject, back: MainActivity.() -> Unit) {
@@ -1180,7 +1182,7 @@ class MainActivity : Activity() {
     }
 
     /** Always syncs, also while frozen: recovery needs a sync made since. */
-    private fun syncNow(startOver: Boolean = false) = synced(-1, true, startOver) {
+    private fun syncNow(startOver: Boolean = false) = synced(null, true, startOver) {
         toast("Synced.")
         // Home is where recovery continues; otherwise stay on this screen.
         if (!Aegis.ready()) resetHome()
@@ -1273,11 +1275,6 @@ class MainActivity : Activity() {
             "month_cap" to "30-day cap (sats)",
         )
         private val CHECKPOINT = Regex("[0-9]{1,9}:[0-9a-f]{64}")
-        /** Sync again before a check when the data is older than this (§5.5
-         * allows an hour for locktimes and a day otherwise). */
-        internal const val FRESH = 600L
-        /** §5.6: a release checks against a chain synced for it. */
-        internal const val RELEASE_FRESH = 60L
         private const val REQ_CAMERA = 1
         private const val REQ_NOTIFY = 2
         private const val REQ_OPEN_PSBT = 3

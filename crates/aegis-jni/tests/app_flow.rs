@@ -3943,6 +3943,179 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert_eq!((&r["synced_at"], &r["sync_note"]), (&Value::Null, &json!(aegis_jni::describe::DAY_OLD_SYNC)), "{r}");
 }
 
+/// A stored sync that began at `began` in this start of the phone. `window` is
+/// how far past the last used address it looked on both chains.
+fn stored(app: &App, date: u64, began: u64, window: u32) -> String {
+    let mut v: Value = serde_json::from_str(&chain_json(date, "[]", "[]", "[]")).unwrap();
+    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
+    v["origin"] = json!({"account": account, "window": {"external": window, "internal": window}});
+    v["unconfirmed"] = json!([]);
+    aegis_jni::codec::chain_store(&v.to_string(), date, "one", began).unwrap()
+}
+
+const OLD_SYNC: &str = "sync from the last hour";
+
+/// §3.1: only a sync from the last hour dates a record, whatever the phone
+/// clock says and whatever the app asked before.
+#[test]
+fn only_a_sync_from_the_last_hour_dates_a_record() {
+    let (mut app, mut m) = phone();
+    let up = 41 * DAY;
+    app.tick(up);
+    let looser = || setting(r#"{"kind": "fee_cap", "value": 60000}"#);
+    let tighter = || setting(r#"{"kind": "fee_cap", "value": 1000}"#);
+    // The phone clock reads the time of the sync in every case.
+    for (began, boot, dates) in [
+        (up - 3600, "one", true),
+        (up - 3601, "one", false),
+        (up + 1, "one", false),
+        (up, "two", false),
+    ] {
+        let raw = stored(&app, NOW, began, 20).replace(r#""boot":"one""#, &format!(r#""boot":"{boot}""#));
+        let case = format!("{began} {boot}");
+        assert_eq!(app.dated_chain(&raw, NOW).err().is_none_or(|e| !e.contains(OLD_SYNC)), dates, "{case}");
+        // A tightening waits for nothing. A loosening does, and the phone forgets it again.
+        assert_eq!(app.change_rule(&mut m, tighter(), &raw, NOW)["result"], "ok", "{case}");
+        let r = app.change_rule(&mut m, looser(), &raw, NOW);
+        assert_eq!(r["result"] == "ok", dates, "{case}: {r}");
+        assert!(dates || r["error"].as_str().unwrap().contains(OLD_SYNC), "{r}");
+        assert_eq!(app.view(NOW, NOW)["pending"].as_array().unwrap().len(), usize::from(dates), "{case}");
+    }
+    // Without a sync nothing is dated either.
+    assert!(app.dated_chain("", NOW).unwrap_err().contains(OLD_SYNC));
+    assert!(app.change_rule(&mut m, looser(), "", NOW)["error"].as_str().unwrap().contains(OLD_SYNC));
+    assert_eq!(app.change_rule(&mut m, tighter(), "", NOW)["result"], "ok");
+}
+
+/// F-12: after the owner widens the window, the last sync may have missed
+/// payments to addresses it did not look at. It dates nothing, and the app is
+/// told to sync again.
+#[test]
+fn a_sync_for_a_narrower_window_is_no_new_one() {
+    let (mut app, mut m) = phone();
+    let up = 41 * DAY;
+    app.tick(up);
+    let narrow = stored(&app, NOW, up, 20);
+    let status = |app: &App, raw: &str| app.chain_status(&aegis_jni::codec::ChainHead::text(raw).unwrap(), NOW, up);
+    assert!(app.dated_chain(&narrow, NOW).is_ok());
+    assert_eq!(status(&app, &narrow)["check"], true);
+    app.state.window.external = 25;
+    assert!(app.dated_chain(&narrow, NOW).unwrap_err().contains(OLD_SYNC));
+    let looser = setting(r#"{"kind": "fee_cap", "value": 60000}"#);
+    assert!(app.change_rule(&mut m, looser, &narrow, NOW)["error"].as_str().unwrap().contains(OLD_SYNC));
+    assert_eq!(app.change_rule(&mut m, setting(r#"{"kind": "fee_cap", "value": 1000}"#), &narrow, NOW)["result"], "ok");
+    let s = status(&app, &narrow);
+    assert_eq!((&s["check"], &s["date"], &s["release"]), (&json!(false), &json!(false), &json!(false)), "{s}");
+    assert_eq!(s["summary"], "Chain data out of date. Sync again.");
+    let wide = stored(&app, NOW, up, 25);
+    assert!(app.dated_chain(&wide, NOW).is_ok());
+    assert_eq!(status(&app, &wide)["release"], true);
+}
+
+/// What the app asks before it syncs by itself.
+#[test]
+fn the_app_is_told_when_to_sync() {
+    let (app, _) = phone();
+    let began = 41 * DAY;
+    let head = |raw: &str| aegis_jni::codec::ChainHead::text(raw).unwrap();
+    let raw = stored(&app, NOW, began, 20);
+    // (phone clock, running time) after the sync began: new enough for a release, a check, a date.
+    for (clock, ran, release, check, date) in [
+        (0, 0, true, true, true),
+        (60, 60, true, true, true),
+        (61, 61, false, true, true),
+        (600, 600, false, true, true),
+        (601, 601, false, false, true),
+        (3600, 3600, false, false, true),
+        (3601, 3601, false, false, false),
+        // The phone clock set back, and set forward: the later of the two counts.
+        (0, 3601, false, false, false),
+        (3601, 0, false, false, false),
+        (3600, 0, false, false, true),
+    ] {
+        let s = app.chain_status(&head(&raw), NOW + clock, began + ran);
+        let want = json!({"release": release, "check": check, "date": date});
+        for k in ["release", "check", "date"] {
+            assert_eq!(s[k], want[k], "{clock} {ran} {k}: {s}");
+        }
+        // The core refuses by the same rule.
+        let (mut app, _) = phone();
+        app.tick(began + ran);
+        assert_eq!(app.dated_chain(&raw, NOW + clock).is_ok(), date, "{clock} {ran}");
+    }
+    assert_eq!(app.chain_status(&head(&raw), NOW, began + 1800)["summary"], "Tip 200, synced 30 min ago");
+    // Another start of the phone, another account, a snapshot from a build that did
+    // not record unconfirmed payments, and none at all.
+    let other = raw.replace(r#""boot":"one""#, r#""boot":"two""#);
+    let mut v: Value = serde_json::from_str(&raw).unwrap();
+    v["origin"]["account"] = json!("00");
+    let mut before: Value = serde_json::from_str(&raw).unwrap();
+    before.as_object_mut().unwrap().remove("unconfirmed");
+    for h in [head(&other), head(&v.to_string()), head(&before.to_string()), String::new()] {
+        let s = app.chain_status(&h, NOW, began);
+        assert_eq!((&s["check"], &s["date"], &s["release"]), (&json!(false), &json!(false), &json!(false)), "{s}");
+        assert_eq!(s["summary"], "Chain data out of date. Sync again.");
+    }
+}
+
+/// §4.4: an address that stays on the screen gets its warning when the sync is a
+/// day old, by the later of the two clocks.
+#[test]
+fn a_shown_address_says_how_long_its_sync_is_new() {
+    let began = 41 * DAY;
+    // (phone clock, running time) after the sync began.
+    for (clock, ran, left) in [(0, 0, DAY), (36_000, 36_000, 50_400), (0, 36_000, 50_400), (36_000, 0, 50_400), (0, DAY, 0), (DAY + 1, 0, 0)] {
+        let (mut app, mut m) = phone();
+        app.tick(began + ran);
+        let raw = stored(&app, NOW, began, 20);
+        let c = app.receive_chain(&raw, NOW + clock).unwrap();
+        let r = app.receive(&mut m, c.as_ref(), NOW + clock);
+        assert_eq!(r["fresh_for"], left, "{clock} {ran}: {r}");
+    }
+    let (mut app, mut m) = phone();
+    assert_eq!(app.receive(&mut m, None, NOW)["fresh_for"], 0);
+}
+
+/// §5.6: recovery needs a sync from the last hour by both clocks, in this start of
+/// the phone, that covers the restored window (F-12). The restored file can hold a
+/// wider one than the app knew when it synced.
+#[test]
+fn an_old_or_narrower_sync_proves_no_recovery() {
+    let began = 41 * DAY;
+    let recovers = |raw: &str, now: u64, up: u64, window: u32| {
+        let (mut app, mut m) = phone();
+        app.state.window.external = window;
+        app.tick(up);
+        app.recover(&mut m, raw, now)["result"] == "ok"
+    };
+    let raw = stored(&phone().0, NOW, began, 20);
+    assert!(recovers(&raw, NOW + 3600, began + 3600, 20));
+    for (now, up, window) in [(NOW + 3601, began + 3600, 20), (NOW - 1, began, 20), (NOW, began + 3601, 20), (NOW, began - 1, 20), (NOW, began, 21)] {
+        assert!(!recovers(&raw, now, up, window), "{now} {up} {window}");
+    }
+    assert!(recovers(&stored(&phone().0, NOW, began, 21), NOW, began, 21));
+    assert!(!recovers(&raw.replace(r#""boot":"one""#, r#""boot":"two""#), NOW, began, 20));
+    for bad in ["{}", ""] {
+        assert!(!recovers(bad, NOW, began, 20));
+    }
+    // Another account's, and one without a block time or with one of the future.
+    let mut v: Value = serde_json::from_str(&raw).unwrap();
+    v["origin"]["account"] = json!("00");
+    assert!(!recovers(&v.to_string(), NOW, began, 20));
+    for (mtp, proves) in [(0, false), (1, true), (NOW, true), (NOW + 1, false)] {
+        let mut v: Value = serde_json::from_str(&raw).unwrap();
+        v["mtp"] = mtp.into();
+        for later in [0, 60] {
+            assert_eq!(recovers(&v.to_string(), NOW + later, began, 20), proves, "{mtp} {later}");
+        }
+    }
+    // A sync time after the phone clock is not stored at all.
+    assert!(aegis_jni::codec::chain_store(&raw, NOW - 1, "one", 1_000).unwrap_err().contains("in the future"));
+    // Nor one whose account or window cannot be read.
+    let bad = raw.replace(r#""account":"#, r#""owner":"#);
+    assert!(aegis_jni::codec::chain_store(&bad, NOW, "one", 1_000).is_err());
+}
+
 /// The timer alone ends no wait either, as long as the clocks are at most 26 hours
 /// behind it. Further off, the date itself was wrong (#631).
 #[test]

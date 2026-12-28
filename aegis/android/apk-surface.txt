@@ -205,7 +205,6 @@ class javax.net.ssl.SSLSocketFactory
 class javax.net.ssl.TrustManager
 class javax.net.ssl.X509TrustManager
 class org.json.JSONArray
-class org.json.JSONException
 class org.json.JSONObject
 method android.app.Activity.<init>
 method android.app.Activity.dispatchTouchEvent
@@ -550,7 +549,6 @@ uses org.continuon.aegis javax.net.ssl.SSLSocketFactory
 uses org.continuon.aegis javax.net.ssl.TrustManager
 uses org.continuon.aegis javax.net.ssl.X509TrustManager
 uses org.continuon.aegis org.json.JSONArray
-uses org.continuon.aegis org.json.JSONException
 uses org.continuon.aegis org.json.JSONObject
 native lib/arm64-v8a/libaegis_jni.so __cxa_atexit
 native lib/arm64-v8a/libaegis_jni.so __cxa_finalize
