@@ -2800,6 +2800,33 @@ fn a_slow_node_does_not_count_without_a_job() {
     );
 }
 
+/// The miner's own node takes long while the card still works on an older job. That excuses nothing later:
+/// a pool could otherwise leave the card idle again and again.
+#[test]
+fn a_slow_node_does_not_excuse_a_later_wait() {
+    let split = Split::new("slow-before");
+    mine_and_send(split.other);
+    let mut miner = split.miner(split.net.at);
+    let time = Duration::from_millis(2500);
+    let slow = |node, method| {
+        serve(Arc::new(Troubled {
+            time,
+            ..Troubled::of(node, method)
+        }))
+    };
+    miner.node = Some(slow(split.other, "getchaininfo"));
+    assert!(miner.try_job().unwrap().is_none());
+
+    // The card has no work from here on, and a good job comes late.
+    miner.node = Some(split.net.node);
+    miner.pool = slow(split.net.at, "getwork");
+    let start = miner.clock.now().pools;
+    assert!(miner.try_job().unwrap().is_some());
+    let idle = miner.clock.now().pools - start;
+    miner.had_no_work(idle).unwrap();
+    assert!(miner.waited() > time.mul_f32(0.9), "{:?}", miner.waited());
+}
+
 /// The miner can have a newer job when the answer to a share comes, and it can send a share again.
 #[test]
 fn a_refusal_is_compared_with_the_shares_own_job() {

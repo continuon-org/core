@@ -1342,3 +1342,58 @@ fn pause_while_away(name: &str, fails: fn(&str) -> bool) {
     let (clean, events) = miner.end();
     assert!(clean, "{events:?}");
 }
+
+/// A call to the pool takes two seconds and fails. A long pause in the middle of it is not the pool's.
+#[test]
+fn a_pause_during_a_call_that_fails_does_not_count() {
+    let hangs = Arc::new(AtomicBool::new(false));
+    let flag = hangs.clone();
+    let (node, _pool, source) = odd_pool("pause-call", move |method| {
+        if method == "getwork" && flag.swap(false, Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_secs(16));
+            return refusal(NOT_READY, "no node");
+        }
+        None
+    });
+    let cpu = Cpu {
+        time: Duration::from_millis(200),
+        search_lie: |_| Vec::new(),
+        ..Cpu::new()
+    };
+    let miner = Running::start(source, cpu, settings(node));
+    miner.wait_for(|event| is_state(event, Activity::Mining));
+    hangs.store(true, Ordering::SeqCst);
+    while hangs.load(Ordering::SeqCst) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    miner.shared.control(Control::Pause);
+    std::thread::sleep(Duration::from_secs(14));
+    miner.shared.control(Control::Resume);
+    std::thread::sleep(Duration::from_secs(3));
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+}
+
+/// All nodes need three seconds for each solved block. Until the miner's own node has it, no pool can give
+/// a job that this node accepts.
+#[test]
+fn the_pool_is_not_blamed_while_the_own_node_takes_a_solved_block() {
+    let (node, _, _) = odd_pool("slow-blocks", |_| None);
+    let change = |method: &str| {
+        if method == "submitblock" {
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        None
+    };
+    let slow = serve(Arc::new(Between { pool: node, change }));
+    let pool = serve(pool("slow-blocks-pool", slow));
+    let source = work(source::pool(pool, slow, &address()));
+    let miner = Running::start(source, Cpu::new(), settings(slow));
+    std::thread::sleep(Duration::from_secs(30));
+    miner.shared.control(Control::Stop);
+    let (clean, events) = miner.end();
+    assert!(clean, "{events:?}");
+    assert!(height(node) >= 3, "{events:?}");
+}

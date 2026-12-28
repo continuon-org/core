@@ -5,6 +5,7 @@ use core_types::codec::{tx_merkle_root, txid, BaseTx, Block, TxOut, Wire, HEADER
 use core_types::emission::subsidy_at_height;
 use core_types::u256::U256;
 use core_types::Hash32;
+use mining_pool::clock::Clock;
 use mining_pool::miner::{Job, Miner, Problem, ANSWER_TIME};
 use mining_pool::pool::PoolInfo;
 use mining_pool::share::{level_for, nonce, share_target, tail};
@@ -15,7 +16,7 @@ use node_rpc::hex::Hex;
 use serde::Deserialize;
 use serde_json::json;
 use std::net::SocketAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// Wanted time between two shares of this miner. Fewer shares make its pay less even, more make the
 /// pool's log longer.
@@ -49,7 +50,8 @@ pub enum Source {
     },
     Pool {
         miner: Box<Miner>,
-        without: Option<Instant>,
+        /// Since when there is no job, in [`Time::pools`](mining_pool::clock::Time::pools).
+        without: Option<Duration>,
     },
 }
 
@@ -127,6 +129,13 @@ pub fn pool(
 }
 
 impl Source {
+    /// To call before the first job: from now on, this clock measures how long the miner waits.
+    pub fn measure_with(&mut self, clock: &Clock) {
+        if let Source::Pool { miner, .. } = self {
+            miner.clock = clock.clone();
+        }
+    }
+
     /// The latest work, or `None` if there is none on the tip of the miner's node.
     pub fn latest(&mut self) -> Result<Option<Work>, Problem> {
         match self {
@@ -142,8 +151,9 @@ impl Source {
                     return job?.map(Work::of_pool).transpose();
                 }
                 // A pool that was never there is not a fault: it may still be starting.
-                let since = *without.get_or_insert_with(Instant::now);
-                if miner.has_begun() && since.elapsed() > LONGEST_WAIT {
+                let now = miner.clock.now().pools;
+                let since = *without.get_or_insert(now);
+                if miner.has_begun() && now.saturating_sub(since) > LONGEST_WAIT {
                     let why = job.err().map_or(String::new(), |e| format!(": {e}"));
                     let minutes = LONGEST_WAIT.as_secs() / 60;
                     let message = format!("the pool gave no job for {minutes} minutes{why}");
@@ -197,10 +207,9 @@ impl Source {
         late_share(miner)
     }
 
-    /// Leaves out a time in which the miner was told not to work.
-    pub fn paused(&mut self, time: Duration) {
-        if let Source::Pool { miner, without } = self {
-            miner.paused(time);
+    /// After a pause, the ten minutes for a pool that is away start again.
+    pub fn paused(&mut self) {
+        if let Source::Pool { without, .. } = self {
             *without = None;
         }
     }
