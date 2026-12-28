@@ -29,6 +29,11 @@ class PinnedTools(unittest.TestCase):
         self.assertEqual({x for x in found if not re.fullmatch(r"\d+\.\d+\.\d+", x[1])}, set())
 
     def test_tests_use_the_compiler_of_the_released_programs(self) -> None:
+        rust = version("scripts/release-toolchain.env")
+        for name in ("ci-gates.yml", "arm64-tests.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            named = re.findall(r"(?:^ *toolchain: |cargo \+|toolchain install )([\d.]+|stable|nightly)\b", text, re.M)
+            self.assertEqual(set(named), {rust}, name)
         jobs = (ROOT / ".github/workflows/ci-gates.yml").read_text()
         g3 = jobs.split("\n  g3-rust-tests:\n", 1)[1].split("\n  g3d-public-api:\n", 1)[0]
         # RUSTUP_TOOLCHAIN wins over the installed default, so both must name it.
