@@ -1,0 +1,443 @@
+name: Aegis comprehensive software verification
+# A single exact-source replay of the four software suites; existing CI gates
+# and the release/physical-device requirements remain independent.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'aegis/**'
+      - 'crates/aegis-*/**'
+      - 'crates/Cargo.toml'
+      - 'lean/aegis-checker/**'
+      - 'lean/CoreLemmas/**'
+      - 'verification/aegis-aeneas/**'
+      - 'verification/rules-aeneas/install.sh'
+      - 'vectors/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'deny.toml'
+      - '.cargo'
+      - '**/.cargo/**'
+      - '**/rust-toolchain*'
+      - '**/.gitattributes'
+      - 'scripts/install_lean.sh'
+      - 'scripts/lean_check.py'
+      - 'scripts/lean_export.lean'
+      - 'scripts/release-toolchain.env'
+      - 'scripts/check_gradle_licences.py'
+      - '.github/workflows/aegis-*.yml'
+      - '.github/workflows/ci-gates.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aegis-verification-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: Pin source and enumerate Lake packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      packages: ${{ steps.plan.outputs.packages }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - id: plan
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "$EXPECTED_SHA"
+          packages=$(find lean -mindepth 2 -maxdepth 2 \( -name 'lakefile.lean' -o -name 'lakefile.toml' \) -printf '%h\n' | sed 's|^lean/||' | sort -u | jq -R . | jq -cs .)
+          jq -e 'length > 0 and index("aegis-checker") != null and index("CoreLemmas") != null' <<< "$packages" >/dev/null
+          printf 'sha=%s\npackages=%s\n' "$sha" "$packages" >> "$GITHUB_OUTPUT"
+          printf 'Tested commit: `%s`\n\nLake packages: `%s`\n' "$sha" "$packages" >> "$GITHUB_STEP_SUMMARY"
+
+  cargo:
+    name: Full Cargo workspace (${{ matrix.profile }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"
+      CARGO_TERM_COLOR: never
+      PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Record tested source
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          {
+            git rev-parse HEAD
+            printf 'run=%s attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } | tee "$RUNNER_TEMP/evidence/commit.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - name: Run all locked workspace tests
+        run: |
+          set -euo pipefail
+          flags=(--workspace --locked)
+          case "$PROFILE" in
+            debug) ;;
+            release) flags+=(--release) ;;
+            *) exit 1 ;;
+          esac
+          rustc -Vv | tee "$RUNNER_TEMP/evidence/rustc.txt"
+          cargo test "${flags[@]}" 2>&1 | tee "$RUNNER_TEMP/evidence/cargo.log"
+          # Same completion guard as G3: a successful process exit is not enough.
+          started=$({ grep -aoE ' {3}(Running|Doc-tests) ' "$RUNNER_TEMP/evidence/cargo.log" || true; } | wc -l)
+          finished=$({ grep -aoE 'test result: ok\. [0-9]+ passed; 0 failed' "$RUNNER_TEMP/evidence/cargo.log" || true; } | wc -l)
+          test "$started" -gt 0 && test "$started" -eq "$finished" || {
+            echo "::error::$started test programs started and $finished reported a result."
+            exit 1
+          }
+      - name: Keep verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-${{ matrix.profile }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  lean:
+    name: Lean paranoid replay (${{ matrix.package }})
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.packages) }}
+    env:
+      PKG: lean/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Record tested source
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          {
+            git rev-parse HEAD
+            printf 'run=%s attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } | tee "$RUNNER_TEMP/evidence/commit.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the pinned Lean release & Bubblewrap
+        run: |
+          set -euo pipefail
+          scripts/install_lean.sh "$RUNNER_TEMP/lean"
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+          command -v bwrap || { sudo apt-get update -q && sudo apt-get install -y -q bubblewrap; }
+          bwrap --unshare-all --ro-bind / / true
+
+      - name: Build in a sandbox
+        run: |
+          set -euo pipefail
+          # Build from source only: a checked-out .lake (directory or symlink) or any other
+          # .olean could be counted as built by `lean_check.py` and replayed by `lake check`.
+          find lean \( -name .lake -o -name '*.olean' \) -prune -exec rm -rf {} +
+          # Elaborating a proof file can run any code. Here it can write only to the .lake
+          # directories, so it cannot replace the checker or Lean before the next step runs them.
+          # It sees only what the build needs, not the whole disk read-only: a program can still
+          # connect to a socket there, and through Docker's it could write anywhere as root.
+          lean=$(realpath "$(dirname "$(command -v lake)")/..")
+          writable=()
+          for dir in lean/*/; do
+            mkdir "$dir.lake"
+            writable+=(--bind "$PWD/$dir.lake" "$PWD/$dir.lake")
+          done
+          bwrap --unshare-all --die-with-parent --dev /dev --proc /proc --tmpfs /tmp \
+            --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+            --ro-bind "$lean" "$lean" --ro-bind "$PWD" "$PWD" "${writable[@]}" \
+            --chdir "$PWD/$PKG" lake build
+          # Lake would load these compiled lakefiles outside the sandbox.
+          rm -rf lean/*/.lake/config
+
+      - name: Check default-target coverage, run lake check --paranoid, compare vectors
+        run: |
+          set -euo pipefail
+          {
+            echo "| package | default-target coverage | lake check --paranoid | wall | peak RSS |"
+            echo "|---|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/lean_check.py "$PKG" --paranoid 2>&1 | tee "$RUNNER_TEMP/evidence/lean.log" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-lean-${{ matrix.package }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  limits-proof:
+    name: Aegis limits correspondence proof
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Record tested source
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          {
+            git rev-parse HEAD
+            printf 'run=%s attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } | tee "$RUNNER_TEMP/evidence/commit.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install the pinned tools
+        run: bash verification/rules-aeneas/install.sh "$RUNNER_TEMP/tools"
+      - name: Translate Rust and check the Lean proofs from source
+        run: |
+          set -euo pipefail
+          find lean verification \( -name .lake -o -name '*.olean' \) -prune -exec rm -rf {} +
+          PATH="$RUNNER_TEMP/tools/bin:$PATH" bash verification/aegis-aeneas/check.sh 2>&1 | tee "$RUNNER_TEMP/evidence/limits.log"
+      - name: Keep verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-limits-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  payment-proof:
+    name: Aegis payment arithmetic replay (default libraries)
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Record tested source
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          {
+            git rev-parse HEAD
+            printf 'run=%s attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } | tee "$RUNNER_TEMP/evidence/commit.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Rebuild and replay pinned payment arithmetic proofs
+        env:
+          AEGIS_PROOFLIB: "0"
+        run: |
+          set -euo pipefail
+          bash aegis/payments/pilot/replay.sh 2>&1 | tee "$RUNNER_TEMP/evidence/payment.log"
+      - name: Keep verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-payment-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  jni:
+    name: JNI smoke and Promise Machine
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Record tested source
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          {
+            git rev-parse HEAD
+            printf 'run=%s attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } | tee "$RUNNER_TEMP/evidence/commit.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Install JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+      - name: Run the existing host JVM and Promise Machine suites
+        run: |
+          set -euo pipefail
+          test -s aegis/android/jni-smoke/run.sh && test -x aegis/android/jni-smoke/run.sh && test ! -L aegis/android/jni-smoke/run.sh
+          aegis/android/jni-smoke/run.sh 2>&1 | tee "$RUNNER_TEMP/evidence/jni-promises.log"
+          test -s aegis/android/jni-smoke/build/shipped-components.txt
+      - name: Keep verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-jni-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 14
+
+  android:
+    name: Android instrumentation (restart probe on disposable emulator)
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: ${{ needs.plan.outputs.sha }}
+      - name: Record tested source
+        env:
+          EXPECTED_SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          {
+            git rev-parse HEAD
+            printf 'run=%s attempt=%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          } | tee "$RUNNER_TEMP/evidence/commit.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Enable hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          # --settle waits until udev has applied the rule. Without it the test
+          # below could run first and fail on a runner that has /dev/kvm.
+          sudo timeout 30 udevadm trigger --settle --name-match=kvm || true
+          ls -l /dev/kvm || true
+          test -w /dev/kvm || { echo "::error::/dev/kvm is missing or not writable on this runner."; exit 1; }
+
+      - name: Install JDK 17
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1
+          targets: x86_64-linux-android
+      - name: Run the existing Android restart probe
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          for script in aegis/android/restart-test/{build,run,ci}.sh; do
+            test -f "$script" && test -s "$script" && test -x "$script" && test ! -L "$script"
+          done
+          aegis/android/restart-test/ci.sh 2>&1 | tee "$RUNNER_TEMP/probe.log"
+      - name: Check that the probe was built and every step passed
+        # A script that exits 0 early must not turn the job green. The scripts
+        # live outside this G1-locked file, so edits to them are left to review.
+        run: |
+          test -s aegis/android/restart-test/build/probe.apk || { echo "::error::probe.apk was not built."; exit 1; }
+          pids=""
+          for step in init missing cancel release again rollback recover final; do
+            line=$(grep -m1 -E "^PASS $step pid=[0-9]+ " "$RUNNER_TEMP/probe.log" || true)
+            [ -n "$line" ] || { echo "::error::No PASS for step $step."; exit 1; }
+            pid=$(echo "$line" | sed -E 's/^PASS [a-z]+ pid=([0-9]+) .*/\1/')
+            pids="$pids $pid"
+          done
+          # Each step ran in its own process.
+          [ "$(echo $pids | tr ' ' '\n' | sort -u | wc -l)" -eq 8 ] || { echo "::error::Steps shared a process: $pids"; exit 1; }
+          grep -qx "Restart probe: all steps passed." "$RUNNER_TEMP/probe.log" || { echo "::error::run.sh did not report completion."; exit 1; }
+
+      - name: Record probe APK digest
+        run: sha256sum aegis/android/restart-test/build/probe.apk | tee "$RUNNER_TEMP/evidence/probe-sha256.txt"
+      - name: Keep verification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-android-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/evidence/
+            ${{ runner.temp }}/probe.log
+            aegis/android/restart-test/build/emulator.log
+            aegis/android/restart-test/build/sdk.log
+            aegis/android/restart-test/build/logcat.log
+          if-no-files-found: error
+          retention-days: 14
+
+  report:
+    name: Four-suite verification summary
+    needs: [plan, cargo, lean, limits-proof, payment-proof, jni, android]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Summarize job outcomes (missing, cancelled and skipped are not passes)
+        env:
+          TESTED_SHA: ${{ needs.plan.outputs.sha }}
+          PLAN: ${{ needs.plan.result }}
+          CARGO: ${{ needs.cargo.result }}
+          LEAN: ${{ needs.lean.result }}
+          LIMITS: ${{ needs.limits-proof.result }}
+          PAYMENT: ${{ needs.payment-proof.result }}
+          JNI: ${{ needs.jni.result }}
+          ANDROID: ${{ needs.android.result }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/report"
+          {
+            printf '## Aegis software verification\n\nCommit: `%s`\n\n' "$TESTED_SHA"
+            printf '| Suite | Result |\n|---|---|\n'
+            printf '| Full Cargo workspace (debug + release) | %s |\n' "$CARGO"
+            printf '| All Lake packages (kernel, axioms, vectors, paranoid replay) | %s |\n' "$LEAN"
+            printf '| Aegis limits correspondence proof | %s |\n' "$LIMITS"
+            printf '| Payment arithmetic proof (default library) | %s |\n' "$PAYMENT"
+            printf '| JNI smoke + Promise Machine | %s |\n' "$JNI"
+            printf '| Android emulator restart probe | %s |\n' "$ANDROID"
+            printf '| Physical Android + Safe 3 | NOT RUN |\n\n'
+            printf 'Source plan: %s. This is software evidence, not APK release clearance or hardware validation.\n' "$PLAN"
+          } | tee "$RUNNER_TEMP/report/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          test -n "$TESTED_SHA"
+          for result in "$PLAN" "$CARGO" "$LEAN" "$LIMITS" "$PAYMENT" "$JNI" "$ANDROID"; do
+            test "$result" = success || exit 1
+          done
+      - name: Upload verification summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verification-summary-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/report/
+          if-no-files-found: error
+          retention-days: 14
