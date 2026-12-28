@@ -4,7 +4,9 @@
 # releases (#99, #71). It follows aegis/android/build.sh release, which already
 # builds the Aegis APK reproducibly (#217).
 #
-# Usage: scripts/repro_build.sh [package] [binary]     (default: wallet continuon-wallet)
+# Usage: scripts/repro_build.sh [package] [binary] [folder]     (default: wallet continuon-wallet)
+#
+# With a folder, it also puts the program there once both builds are the same.
 #
 # The compiler and target come from scripts/release-toolchain.env, which this
 # script reads as text and never runs. The result is
@@ -15,13 +17,14 @@
 # (not Alpine). It downloads the crates anew on every run.
 #
 # Exit 0 when both builds are byte-identical, 1 when they differ, 2 on an error.
-# It changes nothing in the working tree; the copies live under a temporary
+# It changes no tracked file; the copies live under a temporary
 # directory. The hash holds only for these settings; a plain
 # `cargo build --release` gives a different binary.
 set -euo pipefail
 
 pkg="${1:-wallet}"
 bin="${2:-continuon-wallet}"
+keep_in="${3:-}"
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 
 die() {
@@ -49,11 +52,13 @@ export GIT_NO_REPLACE_OBJECTS=1
 # The copy comes from HEAD's tracked files, so a dirty tree would not match the commit it is labelled with.
 dirty="$(git -C "$root" status --porcelain --untracked-files=no)" || die "git cannot read $root"
 [ -z "$dirty" ] || die "commit or stash local changes first: the build copies tracked files at HEAD"
-tree="$(git -C "$root" rev-parse 'HEAD^{tree}')" || die "no commit to build"
+# HEAD can move while the builds run, so read it once.
+head="$(git -C "$root" rev-parse --verify HEAD)" || die "no commit to build"
+tree="$(git -C "$root" rev-parse "$head^{tree}")" || die "no commit to build"
 # This script and the compiler's version are read from the working tree, where git can hide a change:
 # assume-unchanged, or a filter that an untracked .gitattributes names. So compare their raw bytes.
 for file in scripts/repro_build.sh scripts/release-toolchain.env; do
-  [ "$(git -C "$root" hash-object --no-filters "$file")" = "$(git -C "$root" rev-parse "HEAD:$file")" ] \
+  [ "$(git -C "$root" hash-object --no-filters "$file")" = "$(git -C "$root" rev-parse "$head:$file")" ] \
     || die "$file differs from the commit's: look for git settings that hide or make local changes"
 done
 # Read as text, because as shell code any line could change what is built below. check.sh in verification/rules-aeneas
@@ -72,15 +77,17 @@ release_settings || exit 2
 RUST_VERSION="$RUST_VERSION-$RUST_HOST"
 
 # Fixed epoch: the commit's timestamp, so build scripts that read it agree.
-SOURCE_DATE_EPOCH="$(git -C "$root" -c log.showSignature=false log -1 --format=%ct)" || die "no commit to build"
+SOURCE_DATE_EPOCH="$(git -C "$root" -c log.showSignature=false log -1 --format=%ct "$head")" || die "no commit to build"
 export SOURCE_DATE_EPOCH LC_ALL=C TZ=UTC
 
 rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update --target "$RUST_TARGET" >&2 \
   || die "cannot install Rust $RUST_VERSION for $RUST_TARGET"
 
-sysroot="$(rustc "+$RUST_VERSION" --print sysroot)" || die "rustc does not run"
-# cargo runs the first rustc in PATH, which may be a wrapper that adds flags. Name the toolchain's own.
-export RUSTC="$sysroot/bin/rustc"
+# The first rustc or cargo in PATH may be a wrapper that adds flags. Use the toolchain's own programs.
+RUSTC="$(rustup which --toolchain "$RUST_VERSION" rustc)" || die "cannot find Rust $RUST_VERSION"
+cargo="$(rustup which --toolchain "$RUST_VERSION" cargo)" || die "cannot find Rust $RUST_VERSION"
+export RUSTC
+sysroot="$("$RUSTC" --print sysroot)" || die "rustc does not run"
 commit="$("$RUSTC" -vV | sed -n 's/^commit-hash: //p')" || die "rustc does not run"
 
 work="$(mktemp -d)" || die "cannot create a temporary folder"
@@ -107,7 +114,7 @@ build() {
   local src="$work/$1/src" out="$work/$1/target" copied sum
   mkdir -p "$src" || die "cannot create $src"
   # Tracked files at HEAD only, so untracked local files cannot change the result.
-  git -C "$root" -c core.autocrlf=false archive HEAD | tar -xf - -C "$src" >&2 || die "cannot copy the source"
+  git -C "$root" -c core.autocrlf=false archive "$head" | tar -xf - -C "$src" >&2 || die "cannot copy the source"
   # git archive leaves out or rewrites files as attributes and filters say, also those in the machine's
   # own git settings. So hash the copy with a git that has none: it must be the commit's own tree. Its
   # info/attributes outranks every other attributes file, so that git add hashes the bytes as they are.
@@ -133,7 +140,7 @@ build() {
   (
     cd "$src" || exit
     CARGO_ENCODED_RUSTFLAGS="$(IFS=$'\x1f'; printf '%s' "${flags[*]}")" \
-      cargo "+$RUST_VERSION" build --locked --release --target "$RUST_TARGET" \
+      "$cargo" build --locked --release --target "$RUST_TARGET" \
       -p "$pkg" --bin "$bin" --target-dir "$out"
   ) >&2 || die "the build failed"
   sum="$(sha256sum "$out/$RUST_TARGET/release/$bin")" || die "the build left no $bin"
@@ -142,11 +149,14 @@ build() {
 
 a="$(build a)" || exit 2
 b="$(build b/deeper)" || exit 2
-echo "commit:    $(git -C "$root" rev-parse HEAD)"
+echo "commit:    $head"
 echo "toolchain: $("$RUSTC" --version) for $RUST_TARGET"
 echo "build a:   $a"
 echo "build b:   $b"
 if [ "$a" = "$b" ]; then
+  if [ -n "$keep_in" ]; then
+    install -m 755 "$work/a/target/$RUST_TARGET/release/$bin" "$keep_in/$bin" || die "cannot write to $keep_in"
+  fi
   echo "identical"
 else
   echo "DIFFERENT" >&2

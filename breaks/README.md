@@ -6,7 +6,7 @@ This folder has one numbered record per flaw: what was wrong, where it was repor
 
 ## What counts
 
-- A flaw in the rules, their proofs, the node, the wallet, the launch code or the checks of this repository, on `main`. Drafts that never became part of `main` do not count, and neither do attempts.
+- A flaw in the rules, their proofs, the node, the wallet, the mining pool and miners, the launch code or the checks of this repository, on `main`. Drafts that never became part of `main` do not count, and neither do attempts.
 - The first report of a flaw counts. Flaws with one cause are one flaw. The maintainer decides close calls.
 - We reproduced it and fixed it before launch.
 - Flaws that maintainers or our own review tools find get a normal test and no record here. Aegis is not covered.
@@ -16,13 +16,14 @@ This folder has one numbered record per flaw: what was wrong, where it was repor
 ## What protects a test
 
 1. **A lock.** Gate G1 refuses a pull request that adds, changes or deletes a file here or a `break_*.rs` test, unless a maintainer has added the `spec-lock-approved` label.
-2. **A check.** [`repo_lint.py`](../scripts/repo_lint.py) fails if a record is deleted, if its test is missing, or if the test is marked to be skipped or takes code from another file.
-3. **A run.** Gate G3 runs the tests in debug and release builds before every merge.
+2. **A check.** [`repo_lint.py`](../scripts/repo_lint.py) fails if a record is deleted, if its test is missing, or if the test is marked to be skipped or takes code from another file in one of the usual ways.
+3. **A run.** Gate G3 runs each test by its name, in debug and release builds, before every merge. [`run_breaks.py`](../scripts/run_breaks.py) fails unless as many tests passed as the file has.
 4. **Proof that it works.** A new test is accepted only after it has failed with the fix taken out. The pull request shows the output.
 
 ## What this cannot do
 
 - **It binds our versions only.** Anyone may copy the code and delete the tests.
+- **A test runs together with the code it tests.** A change that is written to deceive the test can do so. Only a reviewer notices that.
 - **A maintainer can still approve a weaker test.** The change is public.
 - **A test guards the code it calls.** If our programs stop using that code, the test still passes and guards nothing. So a new test calls the same functions as the program does, where that is possible, and a reviewer checks this when the code moves. No program of ours uses the code of break 2 today.
 - **A test ends with the thing it tests.** If we remove a feature, the test goes. The record stays, and its `retired` field says why.
@@ -37,7 +38,7 @@ Anyone can have their name changed or removed without giving a reason: open an I
 
 ## Adding a record
 
-1. Put the whole test into one new file, `crates/<crate>/tests/break_<number>.rs`. It asserts the fixed behaviour, and its expected values do not come from the code under test.
+1. Put the whole test into one new file, `crates/<crate>/tests/break_<number>.rs`. Write each `#[test]` on a line of its own. The test asserts the fixed behaviour, and its expected values do not come from the code under test.
 2. Take the fix out, run the test and keep the output. It must fail. Put the fix back.
 3. Add `breaks/<number>.json` with the next free number and the fields of [`001.json`](./001.json). The first flaw that a Rust test cannot cover, such as one in a Lean proof, needs an extension of the check in `repo_lint.py`.
 4. Do not write the finder's name in the test, the commit message or the pull request.

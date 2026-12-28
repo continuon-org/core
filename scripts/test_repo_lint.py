@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1403,6 +1404,7 @@ class RepoLintTests(unittest.TestCase):
                         "coverage": "judgment",
                     },
                 )
+            shutil.copy2(REPO_ROOT / "Cargo.toml", files_root / "Cargo.toml")
             for path in (*REPO_ROOT.glob("breaks/*.json"), *REPO_ROOT.glob("crates/*/tests/break_*.rs")):
                 target = files_root / path.relative_to(REPO_ROOT)
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -2013,6 +2015,7 @@ class Breaks(unittest.TestCase):
             (root / "breaks").mkdir(parents=True)
             (root / self.TEST).parent.mkdir(parents=True)
             (root / self.TEST).write_text(self.CODE, encoding="utf-8")
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/core-types"]\n', encoding="utf-8")
             self.record(root)
 
     def record(self, root, **changes):
@@ -2035,11 +2038,18 @@ class Breaks(unittest.TestCase):
 
     def test_refuses_a_test_that_is_gone_or_does_not_run(self):
         for code, text in (
-            (self.CODE.replace("#[test]", "#[test]\n#[ignore]"), "break_001.rs: '#[ignore'"),
+            (self.CODE.replace("#[test]", "#[test]\n#[ignore]"), "break_001.rs: 'ignore'"),
             (self.CODE.replace("#[test]", "#[test]\n# [ ignore = \"slow\" ]"), "is not allowed"),
             ("#![cfg(any())]\n" + self.CODE, "'cfg' is not allowed"),
-            (self.CODE.replace("#[test]", "#[cfg_attr(all(), ignore)]\n#[test]"), "'cfg_attr' is not allowed"),
-            (self.CODE + "include!(\"x.rs\");\n", "'include!' is not allowed"),
+            (self.CODE.replace("#[test]", "#[cfg_attr(all(), test)]\n#[test]"), "'cfg_attr' is not allowed"),
+            (self.CODE + "include!(\"x.rs\");\n", "'include' is not allowed"),
+            (self.CODE + "use std::include_str as x;\n", "'include_str' is not allowed"),
+            (self.CODE + "const X: &[u8] = include_bytes!(\"x\");\n", "'include_bytes' is not allowed"),
+            (self.CODE + "#[path = \"x.rs\"]\nmod x { }\n", "'#[path' is not allowed"),
+            (self.CODE + "mod r#x;\n", "x;' is not allowed"),
+            (self.CODE + "macro_rules! t { () => {} }\n", "'macro_rules' is not allowed"),
+            (self.CODE.replace("#[test]", "#[test]\n#[should_panic]"), "'should_panic' is not allowed"),
+            (self.CODE + "fn b() {\n    #[test]\n    fn c() {}\n}\n", "on a line of its own"),
             (self.CODE + "mod helper;\n", "'mod helper;' is not allowed"),
             (self.CODE.replace("#[test]", "// #[test]"), "no #[test]"),
         ):
@@ -2048,6 +2058,19 @@ class Breaks(unittest.TestCase):
                 self.assert_refused(text)
         (self.root / self.TEST).unlink()
         self.assert_refused("is missing")
+
+    def test_refuses_a_crate_that_g3_does_not_test(self):
+        for manifest in ('[workspace]\nmembers = ["crates/core"]\n', "[package]\n"):
+            with self.subTest(manifest=manifest):
+                (self.root / "Cargo.toml").write_text(manifest, encoding="utf-8")
+                self.assert_refused("not listed in the workspace")
+
+    def test_a_short_name_may_be_part_of_a_word(self):
+        self.record(self.root, name="@Al")
+        (self.root / self.TEST).write_text(self.CODE + "// canonical\n", encoding="utf-8")
+        self.assertEqual(self.lint(), [])
+        (self.root / self.TEST).write_text(self.CODE + "// thanks, @al\n", encoding="utf-8")
+        self.assert_refused("belongs in the record only")
 
     def test_a_record_is_never_deleted(self):
         (self.root / "breaks/001.json").unlink()
@@ -2066,7 +2089,7 @@ class Breaks(unittest.TestCase):
     def test_refuses_a_wrong_record(self):
         for changes, text in (
             ({"number": 2}, "'number'"), ({"number": True}, "'number'"), ({"date": "today"}, "'date'"),
-            ({"flaw": " "}, "'flaw'"), ({"name": ""}, "'name'"), ({"email": "a"}, "exactly the fields"),
+            ({"flaw": " "}, "'flaw'"), ({"reported": ""}, "'reported'"), ({"fixed": None}, "'fixed'"), ({"name": ""}, "'name'"), ({"email": "a"}, "exactly the fields"),
             ({"test": "crates/core-types/tests/../src/break_001.rs"}, "'test' must be"),
         ):
             with self.subTest(changes=changes):
@@ -2078,8 +2101,27 @@ class Breaks(unittest.TestCase):
         (self.root / self.TEST).write_text(self.CODE + "// found by someone\n", encoding="utf-8")
         self.assert_refused("belongs in the record only")
         self.record(self.root)
-        (self.root / "crates/core-types/tests/break_002.rs").write_text(self.CODE, encoding="utf-8")
-        self.assert_refused("no record")
+        for name in ("break_002.rs", "break_1.rs"):
+            path = self.root / "crates/core-types/tests" / name
+            path.write_text(self.CODE, encoding="utf-8")
+            self.assert_refused("no record")
+            path.unlink()
+
+    def test_refuses_other_files_and_a_broken_record(self):
+        (self.root / "breaks/1.json").write_text("{}", encoding="utf-8")
+        self.assert_refused("belong here")
+        (self.root / "breaks/1.json").unlink()
+        (self.root / "breaks/001.json").write_text("{", encoding="utf-8")
+        self.assert_refused("Invalid JSON")
+
+    def test_the_program_compares_with_its_own_records(self):
+        # As in CI: main's copy judges another tree.
+        shutil.rmtree(self.root / "breaks")
+        (self.root / "breaks").mkdir()
+        result = subprocess.run([sys.executable, "-I", str(REPO_ROOT / "scripts/repo_lint.py"), "--files", str(self.root)],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[BREAKS] breaks/001.json — A record is never deleted.", result.stderr)
 
     def test_refuses_a_missing_folder_and_a_link(self):
         (self.root / self.TEST).unlink()

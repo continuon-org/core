@@ -3918,7 +3918,10 @@ def check_threat_model(files_root: Path) -> list[LintFinding]:
 
 BREAK_FIELDS = {"number", "date", "flaw", "reported", "fixed", "test", "name"}
 # What would keep a break's test from running, or move its content into a file that is not locked.
-BREAK_TEST_OFF_RE = re.compile(r"#\s*\[\s*(?:ignore|path)\b|\bcfg(?:_attr)?\b|\binclude(?:_str|_bytes)?\s*!|\bmod\s+\w+\s*;")
+BREAK_TEST_OFF_RE = re.compile(
+    r"\b(?:ignore|should_panic|cfg|cfg_attr|include|include_str|include_bytes|macro_rules)\b"
+    r"|#\s*\[\s*path\b|\bmod\s+\w+\s*;"
+)
 
 
 def check_breaks(files_root: Path, code_root: Path = CODE_ROOT) -> list[LintFinding]:
@@ -3938,6 +3941,10 @@ def check_breaks(files_root: Path, code_root: Path = CODE_ROOT) -> list[LintFind
         if not dir_findings:
             finding("breaks", "Missing breaks/ directory.")
         return findings
+    manifest, toml_findings = _load_contained_toml(root, root / "Cargo.toml")
+    findings.extend(toml_findings)
+    listed = _toml_table(_toml_table(manifest).get("workspace")).get("members")
+    members = listed if isinstance(listed, list) else []
     numbers: set[str] = set()
     for path in sorted((root / "breaks").iterdir()):
         rel = f"breaks/{path.name}"
@@ -3986,13 +3993,18 @@ def check_breaks(files_root: Path, code_root: Path = CODE_ROOT) -> list[LintFind
             if read_finding is None:
                 finding(rel, f"The test '{data['test']}' is missing.")
             continue
+        if data["test"].split("/tests/")[0] not in members:
+            finding(rel, f"The crate of '{data['test']}' is not listed in the workspace, so Gate G3 does not run the test.")
         code = _strip_rust_comments_and_literals(test)
-        if not re.search(r"#\s*\[\s*test\s*\]", code):
+        marks = re.findall(r"#\s*\[\s*test\s*\]", code)
+        if not marks:
             finding(data["test"], "The file has no #[test].")
+        elif len(marks) != len(re.findall(r"(?m)^#\[test\]$", test)):  # scripts/run_breaks.py counts these lines
+            finding(data["test"], "Write each #[test] on a line of its own, without a space before it.")
         for match in BREAK_TEST_OFF_RE.finditer(code):
             findings.append(LintFinding("BREAKS", data["test"], _line_number_at(code, match.start()),
-                                        f"'{match.group()}' is not allowed: the whole test is in this file, and it always runs."))
-        if name is not None and name.lstrip("@").lower() in test.lower():
+                                        f"'{match.group()}' is not allowed: the whole test is in this file, and it always runs and passes."))
+        if name is not None and re.search(rf"(?i)(?<!\w){re.escape(name.lstrip('@'))}(?!\w)", test):
             finding(data["test"], "The finder's name belongs in the record only, so that it can be removed on request.")
     for test_path in sorted(root.glob("crates/*/tests/break_*")):
         match = re.fullmatch(r"break_([0-9]{3})\.rs", test_path.name)

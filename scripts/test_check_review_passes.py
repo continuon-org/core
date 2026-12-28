@@ -742,6 +742,12 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         self.assertLessEqual({script, "scripts/release-toolchain.env"}, named)
         for path in named:
             self.assertTrue(check_review_passes.matches(path, check_review_passes.G1_GLOBS), path)
+        # What puts them into one folder after that.
+        script = "scripts/release_build.sh"
+        named = self.files_named_in((REPO_ROOT / script).read_text(encoding="utf-8"))
+        self.assertLessEqual({script, "scripts/repro_build.sh", "scripts/release_licences.py"}, named)
+        for path in named | {"scripts/musl-1.2.5-COPYRIGHT"}:
+            self.assertTrue(check_review_passes.matches(path, check_review_passes.G1_GLOBS), path)
 
     def test_files_named_in_finds_every_spelling(self) -> None:
         for line, path in (

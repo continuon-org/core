@@ -44,7 +44,7 @@ After Mainnet, a repair to Layer 1 must also meet [`CONSTITUTION.md`](./CONSTITU
 
 ## A permanent test for every flaw we fix
 
-If you are the first to report a flaw in code or rules on `main`, and we reproduce and fix it before launch, we keep a test for it. Every version we release after that has to pass your test, whether a person or an AI wrote it. [`breaks/`](./breaks/README.md) lists these tests and says what protects them and what does not.
+If you are the first to report a flaw in Continuon's rules, their proofs or our code on `main`, and we reproduce and fix it before launch, we keep a test for it. This does not cover Aegis, or flaws that maintainers find ([what counts](./breaks/README.md#what-counts)). Every version we release after that has to pass your test, whether a person or an AI wrote it. [`breaks/`](./breaks/README.md) lists these tests and says what protects them and what does not.
 
 - **You choose whether you are named.** Add a line to your report: `Name me as: <name>` or `Do not name me`. Without that line, we do not name you. A pseudonym is fine. For an AI agent, we name the person or organization that ran it.
 - **A name can be removed later,** without a reason. Read [what we cannot remove](./breaks/README.md#names) before you choose.

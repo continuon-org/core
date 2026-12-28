@@ -85,7 +85,7 @@ In this order. The maintainer decides on the last step.
 4. At least five first nodes promise to stay, run by five different operators, in different address groups and with different network numbers ([peer protocol §10](./p2p-wire.md#10-finding-peers)).
 5. The [emergency plan](./testnet-emergency.md) is approved, and its [list of things to do before the opening](./testnet-emergency.md#before-the-testnet-opens) is done (roadmap item [T8](./roadmap.md#testnet-work-list)).
 6. A pull request adds the file as `crates/node-cli/testnet.json`, names it in [`testnet.rs`](../crates/node-cli/src/testnet.rs), raises the version, and fills in the table in section 1. A test fails while the file lacks one of: a numbered name, a start at least ten times too hard for the speed in the file, a dated list of first nodes, an opening in the eight weeks after that date, or the first nodes of step 4. The test cannot know whether the speed is the measured one, or whether both dates have the same wrong year. So a person compares the output of `continuon-node network` with the announcement.
-7. Two people build the release and get the same bytes ([reproducible builds](./reproducible-builds.md)).
+7. Two people build the release with `scripts/release_build.sh` and get the same bytes ([reproducible builds](./reproducible-builds.md)).
 8. The maintainer publishes the release and announces the opening, at least 48 hours ahead.
 
 *Assisted-by: Claude Code (Claude Opus 5.6)*
