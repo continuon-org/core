@@ -125,9 +125,11 @@ class Repository(unittest.TestCase):
 
     def test_the_workflow_starts_for_every_described_document(self) -> None:
         workflow = (ROOT / ".github/workflows/protocol-models.yml").read_text(encoding="utf-8")
+        triggers = workflow.split("\njobs:", 1)[0]
         for entry in self.config["models"].values():
             for place in entry["sections"]:
-                self.assertIn(f"      - '{place.split(' ', 1)[0]}'\n", workflow)
+                folder = place.split(" ", 1)[0].split("/", 1)[0]
+                self.assertIn(f"      - '{folder}/**'\n", triggers)
 
 
 if __name__ == "__main__":
