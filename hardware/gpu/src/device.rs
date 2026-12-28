@@ -19,8 +19,9 @@ const KERNEL_SOURCE: &str = include_str!("../kernels/pow.cl");
 /// Hits that one [`Miner::search`] call can return.
 pub const HIT_CAPACITY: usize = 4096;
 
-/// Hashes that one run should have at most. An RTX 4090 needs 0.15 s for half of them.
-pub const MAX_RUN: u32 = 1 << 30;
+/// Hashes that one run should have at most. An RTX 4090 needs 0.08 s for them. No card has finished a run
+/// of 2^30 yet.
+pub const MAX_RUN: u32 = 1 << 28;
 
 /// One OpenCL device. Its index in [`list_devices`] is the `--device` number.
 #[derive(Clone, Debug)]
@@ -241,7 +242,7 @@ impl Miner {
     /// Waits for a run without keeping a processor core busy. Some drivers do that in a blocking call.
     fn wait(&self, run: &Event) -> Result<()> {
         // Without this, a driver may never start the run.
-        self.queue.flush()?;
+        self.queue.flush().map_err(|e| run_failed(e.0))?;
         loop {
             let status = run
                 .command_execution_status()

@@ -121,7 +121,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | `code` | Meaning |
 | --- | --- |
 | `usage`, `start` | A wrong option or address |
-| `no_device`, `card` | No graphics card, or one that fails or computes wrongly. With OpenCL error -9999 under load, the card may be unstable: an overclocked RTX 4090 failed so within a second each time, and worked with rests between the runs |
+| `no_device`, `card` | No graphics card, or one that fails or computes wrongly. With OpenCL error -9999 under load, the card may be unstable: an overclocked RTX 4090 (driver 620.85.02) failed so within a second each time, and worked with rests between the runs |
 | `tests_only`, `use_continuon_mine` | Only a short test is allowed here, or without `continuon-mine` (section 1) |
 | `permission_missing`, `permission_unusable`, `mining_forbidden_here` | There is no permission that is good for this computer |
 | `beyond_permission` | Another address or a higher load than the owner allows |
