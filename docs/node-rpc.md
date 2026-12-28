@@ -132,6 +132,8 @@ Only `continuon-node` has this method. It says how the node stands with [other n
 
 | Field | Meaning |
 | --- | --- |
+| `version` | The release of the program |
+| `network_name` | `local`, `rehearsed launch`, or the name of a [test network](./testnet.md), such as `testnet-1` |
 | `listening` | The address that accepts connections, or `null` |
 | `connections` | How many connections there are |
 | `first_sync_done` | Whether the node has looked for the best chain and caught up with it |

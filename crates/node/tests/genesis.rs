@@ -8,7 +8,9 @@ mod common;
 use common::{Fault, SimDisk};
 use core_types::codec::CodecError;
 use core_types::Hash32;
-use node::genesis::{GenesisError, LaunchBeacon, NetworkConfig, OpenError};
+use node::genesis::{
+    FirstText, GenesisError, LaunchBeacon, NetworkConfig, OpenError, TestnetName, LAUNCH_TAG_PREFIX,
+};
 use node::index::MemoryIndex;
 use node::spending::Spending;
 
@@ -34,7 +36,7 @@ fn launches() -> Vec<(NetworkConfig, Vec<u8>)> {
                     NetworkConfig {
                         genesis_time: time.parse().unwrap(),
                         genesis_n_bits: n_bits.parse().unwrap(),
-                        beacon: Some(LaunchBeacon {
+                        first_text: FirstText::Launch(LaunchBeacon {
                             btc_hash: hash(btc),
                             drand_randomness: hash(drand),
                         }),
@@ -54,7 +56,7 @@ fn g0() -> NetworkConfig {
     NetworkConfig {
         genesis_time: 0,
         genesis_n_bits: 0x2010_0000,
-        beacon: None,
+        first_text: FirstText::Empty,
         expected_genesis_id: hash(
             "1ce1c3569331b2e18dc02c15bc65163edba6048f3d095e7894cf938d50560ad3",
         ),
@@ -67,7 +69,7 @@ fn published_networks() {
 
     // G-2, whose ID is written here from the specification and not from the fixture.
     let g2 = NetworkConfig {
-        beacon: Some(LaunchBeacon {
+        first_text: FirstText::Launch(LaunchBeacon {
             btc_hash: std::array::from_fn(|i| i as u8),
             drand_randomness: std::array::from_fn(|i| 0xa0 + i as u8),
         }),
@@ -131,26 +133,28 @@ fn the_latest_possible_time() {
 #[test]
 fn a_node_does_not_start_on_a_mismatch() {
     let (good, block) = launches().swap_remove(1);
-    let beacon = good.beacon.unwrap();
+    let FirstText::Launch(beacon) = good.first_text else {
+        panic!("no launch");
+    };
     let mut wrong = vec![
         NetworkConfig {
             genesis_time: good.genesis_time ^ 1,
-            ..good
+            ..good.clone()
         },
         NetworkConfig {
             genesis_n_bits: good.genesis_n_bits ^ 1,
-            ..good
+            ..good.clone()
         },
         NetworkConfig {
-            beacon: None,
-            ..good
+            first_text: FirstText::Empty,
+            ..good.clone()
         },
         NetworkConfig {
-            beacon: Some(LaunchBeacon {
+            first_text: FirstText::Launch(LaunchBeacon {
                 btc_hash: beacon.drand_randomness,
                 drand_randomness: beacon.btc_hash,
             }),
-            ..good
+            ..good.clone()
         },
     ];
     for byte in 0..32 {
@@ -169,20 +173,20 @@ fn a_node_does_not_start_on_a_mismatch() {
             },
         ];
         wrong.extend(beacons.map(|beacon| NetworkConfig {
-            beacon: Some(beacon),
-            ..good
+            first_text: FirstText::Launch(beacon),
+            ..good.clone()
         }));
         wrong.push(NetworkConfig {
             expected_genesis_id: flipped(good.expected_genesis_id),
-            ..good
+            ..good.clone()
         });
     }
     // Bitcoin's own byte order instead of the displayed one.
     let mut reversed = beacon;
     reversed.btc_hash.reverse();
     wrong.push(NetworkConfig {
-        beacon: Some(reversed),
-        ..good
+        first_text: FirstText::Launch(reversed),
+        ..good.clone()
     });
 
     let open = |network: &NetworkConfig, disk: &SimDisk| {
@@ -211,6 +215,38 @@ fn a_node_does_not_start_on_a_mismatch() {
     // The disk of one network does not serve another, though each is right in itself.
     let other = launches().swap_remove(2).0;
     assert!(matches!(open(&other, &disk), Err(OpenError::Store(_))));
+}
+
+/// The name of a test network is part of its first block, and only plain names are taken.
+#[test]
+fn testnet_names() {
+    let longest = format!("testnet-{}", "a".repeat(24));
+    for name in ["testnet-1", "testnet-rehearsal-2", &longest] {
+        let name = TestnetName::new(name).unwrap();
+        let text = name.text();
+        // Coinbase::miner_tag has at most 100 bytes.
+        assert!(text.len() <= 100, "{text}");
+        assert!(!text.as_bytes().starts_with(LAUNCH_TAG_PREFIX));
+        let network = NetworkConfig {
+            first_text: FirstText::Testnet(name),
+            ..g0()
+        };
+        let error = network.genesis_block();
+        assert!(matches!(error, Err(GenesisError::WrongId { .. })));
+    }
+    let too_long = format!("{longest}a");
+    for name in [
+        "",
+        "testnet",
+        "testnet-",
+        "mainnet-1",
+        "Testnet-1",
+        "testnet-A",
+        "testnet-1 ",
+        &too_long,
+    ] {
+        assert_eq!(TestnetName::new(name), None, "{name}");
+    }
 }
 
 #[test]

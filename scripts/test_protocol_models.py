@@ -21,7 +21,7 @@ DOC = "# A\n\n## 1. One\n\nfirst\n\n```\n## not a heading\n```\n\n### 1.1 Sub\n\
 MODEL = ("module\n\npublic import Veil\n\nimmutable individual bad : Bool\nimmutable individual worse : Bool\n"
          "safety [kept] true\nassumption [no_mistake] ¬ bad\n#check_invariants\n"
          "#model_check interpreted { n := Fin 2 } { bad := false, worse := false }\nend M\n")
-ENTRY = {"claims": ["kept"], "mistakes": {"bad": "x", "worse": "x"}}
+ENTRY = {"claims": ["kept"], "mistakes": {"bad": "kept", "worse": "kept"}}
 RESULT = "  kept ... ✅\nNo violation (explored 5 states)\nCHECKED 4 theorems, axioms: [propext, Quot.sound]"
 
 
@@ -55,7 +55,8 @@ class Models(unittest.TestCase):
 
     def test_every_mistake_in_a_file_must_be_run(self) -> None:
         self.assertEqual(len(check.jobs("M", MODEL, ENTRY)), 3)
-        for mistakes in ({"bad": "x"}, {"bad": "x", "worse": ""}, {"bad": "x", "worse": "x", "other": "x"}):
+        for mistakes in ({"bad": "kept"}, {"bad": "kept", "worse": ""}, {"bad": "kept", "worse": "helper"},
+                         {"bad": "kept", "worse": "kept", "other": "kept"}):
             with self.assertRaises(ValueError):
                 check.jobs("M", MODEL, {**ENTRY, "mistakes": mistakes})
 
@@ -64,6 +65,17 @@ class Models(unittest.TestCase):
                          ("#model_check", "-- #model_check"), ("#model_check interpreted", "#model_check")):
             with self.subTest(new), self.assertRaises(ValueError):
                 check.jobs("M", MODEL.replace(old, new), ENTRY)
+
+    def test_a_mistake_is_planted_in_every_search(self) -> None:
+        line = next(line for line in MODEL.splitlines(True) if line.startswith("#model_check"))
+        two = MODEL.replace(line, line + line)
+        self.assertEqual(check.with_mistake(two, "bad").count("bad := true"), 2)
+        with self.assertRaises(ValueError):
+            check.jobs("M", MODEL.replace(line, line + line.replace("bad := false, ", "")), ENTRY)
+        self.assertIsNotNone(check.problem(two, None, 0, RESULT))
+        self.assertIsNone(check.problem(two, None, 0, RESULT + "\nNo violation (explored 7 states)"))
+        found = "No violation (explored 5 states)\nViolation: safety_failure (violates: kept)"
+        self.assertIsNone(check.problem(two, "kept", 1, found))
 
     def test_a_claim_cannot_disappear(self) -> None:
         for claims in (["kept", "gone"], []):

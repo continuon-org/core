@@ -855,6 +855,8 @@ impl Pool {
         let tail: Tail = std::array::from_fn(|i| nonce[16 + i]);
         let (shares, block) = {
             let mut state = self.state()?;
+            // A share that the disk did not take is in the ledger all the same, and does not count.
+            state.usable()?;
             let known = state.adopted.remove(&(job, *nonce));
             if known || state.ledger.has_share(job, nonce) {
                 let accepted = Accepted {
@@ -1030,7 +1032,10 @@ mod tests {
         let mut miner = Miner::new(node, payee, 0, [0; 7]);
         let nonce = miner.search(&checked.header, &checked.target).unwrap();
         pool.state().unwrap().journal.full = true;
-        assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        // Also when the miner sends it again: the share is in no log.
+        for _ in 0..2 {
+            assert!(pool.submit(work.job, &payee, &nonce).is_err());
+        }
         let folder = directory.join(crate::unsent::UNSENT_NAME);
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
         let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();

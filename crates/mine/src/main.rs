@@ -86,10 +86,7 @@ fn command(args: &[String]) -> Result<()> {
     }
     let dir = match args.option("--dir").map_err(usage)? {
         Some(dir) => PathBuf::from(dir),
-        None => {
-            let home = std::env::home_dir().ok_or_else(|| usage("--dir is missing"))?;
-            home.join(".continuon-mine")
-        }
+        None => files::default_dir().ok_or_else(|| usage("--dir is missing"))?,
     };
     let computer = Computer::this();
     let none = |args: &mut Args| args.files([]).map(drop).map_err(usage);
@@ -207,7 +204,9 @@ fn practice_miner(args: &mut Args) -> Result<()> {
     let node = port(args, "--node")?;
     let count = number(args, "--count")?;
     // The rest of the interface of `continuon-gpu-miner`.
-    let (_, _) = (args.option("--load"), args.option("--device"));
+    for name in ["--load", "--device", "--permission"] {
+        let _ = args.option(name);
+    }
     let _ = [
         args.flag("--solo"),
         args.flag("--json"),

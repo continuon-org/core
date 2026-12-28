@@ -34,8 +34,9 @@ const TELL_EVERY: Duration = Duration::from_secs(10);
 const OBEY: Duration = Duration::from_secs(10);
 /// It writes a status every 5 seconds.
 const SILENCE: Duration = Duration::from_secs(30);
-/// For its check of a pool's log after it has stopped hashing.
-const LAST_CHECK: Duration = Duration::from_secs(300);
+/// For its check of a pool's log after it has stopped hashing. A copy can take 10 minutes with a
+/// slow pool, and there are two if the one of every six hours is under way.
+pub(crate) const LAST_CHECK: Duration = Duration::from_secs(1500);
 /// From the end of its output to the end of the miner.
 const LAST_MOMENT: Duration = Duration::from_secs(2);
 /// For a new node to answer.
@@ -143,8 +144,11 @@ impl Miner {
             .ok_or_else(|| failed("it has no name".into()))?;
         let log = setup.dir.join("miner.log");
         let log = File::create(&log).map_err(|e| failed(format!("{}: {e}", log.display())))?;
+        // The miner works in the directory, so that it finds what it remembers of a pool's log.
+        let dir = std::path::absolute(&setup.dir).map_err(|e| failed(e.to_string()))?;
         let mut command = Command::new(program);
         command.args(first).args(["mine", "--to", &permit.address]);
+        command.arg("--permission").arg(&dir).current_dir(&dir);
         match setup.pool {
             Some(port) => command.args(["--pool", &port.to_string()]),
             None => command.arg("--solo"),
@@ -382,7 +386,7 @@ impl Watch<'_> {
         let child = Command::new(program)
             .arg("run")
             .arg(self.setup.dir.join("node"))
-            .args(["--rpc-port", &self.setup.node_port.to_string()])
+            .args(["--local", "--rpc-port", &self.setup.node_port.to_string()])
             .stdin(Stdio::null())
             .stdout(log)
             .stderr(errors)
@@ -408,15 +412,20 @@ impl Watch<'_> {
         let mut allowed = false;
         // The time that is written down as used ends here.
         let mut paid_until = Instant::now();
+        // Until it has said that it rests.
         let mut paused_by = None;
+        // Since when it may not mine, also if it says something else in between.
+        let mut told_to_rest = Instant::now();
         let mut heard = Instant::now();
         loop {
             match miner.events.recv_timeout(TICK) {
                 Ok(event) => {
                     heard = Instant::now();
                     match self.event(event, allowed)? {
-                        Said::Mines if !allowed => {
-                            paused_by.get_or_insert_with(|| Instant::now() + OBEY);
+                        // One can still be on its way when it is told to pause.
+                        Said::Mines if !allowed && told_to_rest.elapsed() > OBEY => {
+                            let message = "the miner mined in a pause, so it was ended";
+                            return Err(Failure::new("miner_failed", message));
                         }
                         Said::Rests => paused_by = None,
                         _ => {}
@@ -470,7 +479,8 @@ impl Watch<'_> {
                 }
                 Some(_) if allowed => {
                     allowed = false;
-                    paused_by = Some(Instant::now() + OBEY);
+                    told_to_rest = Instant::now();
+                    paused_by = Some(told_to_rest + OBEY);
                     miner.tell("pause");
                 }
                 _ => {}
@@ -516,11 +526,12 @@ impl Watch<'_> {
                 return Ok(Said::Mines);
             }
             "block" => {
-                self.blocks += 1;
+                // Another block can have been faster.
+                self.blocks += u64::from(text("status") == "active");
                 self.output.say(&event);
             }
             "share" => {
-                self.shares += 1;
+                self.shares += u64::from(event.get("accepted") == Some(&Value::Bool(true)));
                 self.output.say(&event);
             }
             "warning" => self.output.say(&event),
@@ -528,6 +539,7 @@ impl Watch<'_> {
                 self.stopping.get_or_insert_with(Instant::now);
                 self.change("stopping", None);
             }
+            "stopped" => self.hashes = event.get("hashes").cloned().unwrap_or_default(),
             "error" => {
                 let message = format!("{} ({})", text("message"), text("code"));
                 return Err(Failure::new("miner_failed", message));

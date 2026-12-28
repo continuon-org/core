@@ -22,7 +22,7 @@
     "PushCross.lean": {
       "sections": {
         "docs/p2p-wire.md ## 5. Messages": "1ded0e861f950e0d2152c912efc7d391101799def7f98ba8a1a30822ae3e7c22",
-        "docs/p2p-wire.md ### 8.1 Compact blocks": "0efda698edc478366eb8d4c4ada78d99e63c3bd9abe0f2c5335eb2b6e3b82a5b"
+        "docs/p2p-wire.md ### 8.1 Compact blocks": "a5c9980d2d1d889cea6ff949b24f03821bb973c40551fcf40d63dc5289b42a9d"
       },
       "claims": [
         "honest_peer_is_kept",
@@ -33,7 +33,7 @@
     "PushRun.lean": {
       "sections": {
         "docs/p2p-wire.md ## 5. Messages": "1ded0e861f950e0d2152c912efc7d391101799def7f98ba8a1a30822ae3e7c22",
-        "docs/p2p-wire.md ### 8.1 Compact blocks": "0efda698edc478366eb8d4c4ada78d99e63c3bd9abe0f2c5335eb2b6e3b82a5b"
+        "docs/p2p-wire.md ### 8.1 Compact blocks": "a5c9980d2d1d889cea6ff949b24f03821bb973c40551fcf40d63dc5289b42a9d"
       },
       "claims": [
         "honest_peer_is_kept",
@@ -45,6 +45,20 @@
         "askWhilePush": "push_and_answer_are_told_apart",
         "onWhileAsk": "push_and_answer_are_told_apart",
         "sentOnly": "push_and_answer_are_told_apart"
+      }
+    },
+    "SyncRun.lean": {
+      "sections": {
+        "docs/p2p-wire.md ## 8. Blocks": "115bd2f20b42ebdec9948277a529613f7120dcb3daa49f58be73a7269b547614"
+      },
+      "claims": [
+        "never_stuck"
+      ],
+      "mistakes": {
+        "noStall": "never_stuck",
+        "silentStay": "never_stuck",
+        "noSecond": "never_stuck",
+        "anySecond": "never_stuck"
       }
     }
   }

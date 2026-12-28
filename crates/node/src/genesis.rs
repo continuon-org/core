@@ -35,15 +35,52 @@ pub struct LaunchBeacon {
     pub drand_randomness: Hash32,
 }
 
+/// The name of a public test network or of a rehearsal for one, such as `testnet-1`. It is part of
+/// the genesis block, so a network that starts anew under another name has another ID.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestnetName(String);
+
+impl TestnetName {
+    /// The longest name, in bytes.
+    pub const MAX: usize = 32;
+
+    /// `None` unless the name is `testnet-` and then lower-case letters, digits or hyphens.
+    pub fn new(name: &str) -> Option<Self> {
+        let rest = name.strip_prefix("testnet-")?;
+        let is_plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-';
+        let is_good = !rest.is_empty() && name.len() <= Self::MAX && rest.bytes().all(is_plain);
+        is_good.then(|| TestnetName(name.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The `miner_tag` of the genesis block. It never starts like that of a launched network.
+    pub fn text(&self) -> String {
+        format!("Continuon {}: test coins without value", self.0)
+    }
+}
+
+/// What the `miner_tag` of the genesis block says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirstText {
+    /// Nothing: a local test network.
+    Empty,
+    /// The text of [`TestnetName::text`].
+    Testnet(TestnetName),
+    /// A launched network, or a rehearsal of a launch.
+    Launch(LaunchBeacon),
+}
+
 /// What fixes the genesis block of a network, and with it the network.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NetworkConfig {
     /// `GENESIS_TIMESTAMP`, in Unix seconds.
     pub genesis_time: u64,
     /// `GENESIS_NBITS`.
     pub genesis_n_bits: u32,
-    /// `None` for a local test network, whose `miner_tag` is empty.
-    pub beacon: Option<LaunchBeacon>,
+    pub first_text: FirstText,
     pub expected_genesis_id: Hash32,
 }
 
@@ -98,14 +135,15 @@ impl NetworkConfig {
     }
 
     fn derive(&self) -> Result<Block, CodecError> {
-        let miner_tag = match &self.beacon {
-            Some(beacon) => [
+        let miner_tag = match &self.first_text {
+            FirstText::Launch(beacon) => [
                 LAUNCH_TAG_PREFIX.as_slice(),
                 &beacon.btc_hash,
                 &beacon.drand_randomness,
             ]
             .concat(),
-            None => Vec::new(),
+            FirstText::Testnet(name) => name.text().into_bytes(),
+            FirstText::Empty => Vec::new(),
         };
         let coinbase = Coinbase::new(0, BoundedVec::new(miner_tag)?, BoundedVec::new(vec![])?)?;
         let tx = Transaction::new(BaseTx::Coinbase(coinbase), BoundedVec::new(vec![])?)?;
