@@ -1603,8 +1603,9 @@ fn a_miner_remembers_the_log() {
     assert!(said.contains("Every share is real work"), "{said}");
     assert!(!good && fault.contains("another log"), "{fault}");
     // It does not get used to the new one.
-    let (good, _, fault) = run_miner(at, net.node, &net.place.0);
+    let (good, said, fault) = run_miner(at, net.node, &net.place.0);
     assert!(!good && fault.contains("another log"), "{fault}");
+    assert!(!said.contains("compare"), "no mark of a false log: {said}");
     // Somebody who sees it for the first time finds nothing.
     let elsewhere = net.place.0.join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
@@ -1660,8 +1661,11 @@ fn miners_compare_their_logs() {
     *swapped.pool.lock().unwrap() = other.clone();
     let (good, _, fault) = compare(&second);
     assert!(!good && fault.contains("says nothing yet"), "{fault}");
-    let (good, _, fault) = compare(&first);
+    let (good, said, fault) = compare(&first);
     assert!(good, "{fault}");
+    assert!(said.contains("in which you mine"), "{said}");
+    let (good, said, _) = pool_program(&["compare", &first], at, net.node, &home);
+    assert!(good && !said.contains("in which you mine"), "{said}");
 
     // The pool goes on in another way than the other miner saw.
     let mut miner = Miner::new(serve(other), [2; 32], 3, [9; 7]);
