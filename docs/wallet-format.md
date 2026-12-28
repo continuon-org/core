@@ -12,7 +12,7 @@ Integers are little-endian. `‖` joins bytes. The transaction encoding, the dom
 | --- | --- | --- |
 | Default signature scheme | `SLH-DSA-SHAKE-128s` | Every address already depends on Keccak, so such a coin depends on one hash family instead of two. The price is speed: on a computer with SHA-256 instructions, `SLH-DSA-SHA2-128s` was about 7 times faster. The testnet should measure signing times on phones and small computers before Mainnet wallets settle this |
 | Prefixes `tctn` and `rctn` | Test networks only | Mainnet will use `ctn`. No program accepts it yet |
-| Salt in each address | None | Undecided, see section 3 |
+| Salt in each address | None | Decided for shared custody (`0x01`), see section 3 |
 | Wallet file | Not encrypted | Test coins have no value. Mainnet wallets need encryption |
 
 ## 2. Keys
@@ -51,7 +51,7 @@ Addresses and seeds are [Bech32m](https://github.com/bitcoin/bips/blob/master/bi
 
 A reader accepts lower case or upper case, but no mixture. It refuses a wrong checksum, an unknown prefix, another network, another version, another length and a spare last bit that is not 0. The checksum finds every error in up to 4 characters, and misses other errors about once in a billion.
 
-A **salt** would let one key stand behind several addresses that nobody can link. It would come with a new coin type, whose locking digest covers the salt. An address would still be a 32-byte digest, so this format would not change, and a wallet could take the salt from bytes 48 onwards of the same `SHAKE256` output, so existing seeds would still recover everything.
+A **salt** would let one key stand behind several addresses that nobody can link. It would come with a new coin type, whose locking digest covers the salt. An address would still be a 32-byte digest, so this format would not change. The [draft RFC for coin types](../rfcs/proposals/003-coin-types.md) proposes that type (`0x01`) and one derivation for the salt in its §4.4. That derivation also holds for a policy with one key. Such a coin needs more than the recovery text of §5: the backup must also hold the policy and the salt secret.
 
 ## 4. Signing requests
 
@@ -85,7 +85,7 @@ A computing error during signing can produce a signature that lets others forge 
 
 ## 5. Recovery
 
-The recovery text and the genesis ID are enough to find every coin.
+The recovery text and the genesis ID are enough to find every coin of today's single-key type.
 
 A program that restores a wallet searches the chain for the keys of both schemes on both branches. It starts with the indexes 0 to 19 of each and always keeps 20 unused indexes after the last used one. "Used" means that an output with its locking digest was ever on the chain, spent or not. A wallet therefore never gives out an address with 20 or more unused ones before it.
 
@@ -127,7 +127,7 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 - **Payments that wait** for a block count as if they were in the next one. The wallet does not choose their coins again, and does not spend their change before they are in a block.
 - **A payment that does not arrive** may be lost, for example because the node keeps waiting payments in memory only. Submit its file again. If the node refuses it because of a low fee, raise the fee as in the next point.
 - **Paying anew can pay twice.** A signed payment never expires. Even if the node refuses it and no block contains it, it can go through later, when somebody who has seen it sends it again. A new payment may use other coins, and then both go through. So use `send --instead-of` with the file of the old one. This also raises the fee of a payment that still waits. It refuses if the new payment would cancel another one of this wallet that waits for a block, for example because the old one never arrived and the other one took its coin. It also refuses if one of the old coins cannot be spent now, for example because a block has spent it.
-- **"Not paid"** means that a block spends a coin of this payment in another one, so this one cannot go through unless a reorganization removes that block. The message names the other payment. If both were meant to pay the same thing, the other one has paid it, so do not pay anew. This happens when one was sent instead of the other, directly or over several steps, and either of them can be the one that went through. Otherwise it is safe to pay anew when some more blocks have followed. A payment that spends the change of a payment that was not paid cannot go through either, but the wallet does not say so. If the payment before it can still go through, submit that one first.
+- **"Not paid"** means that a block spends a coin of this payment in another one, so this one cannot go through unless a reorganization removes that block. The message names the other payment. If both were meant to pay the same thing, the other one has paid it, so do not pay anew. This happens when one was sent instead of the other, directly or over several steps, and either of them can be the one that went through. Otherwise it is safe to pay anew when the wallet says "Not paid" of every payment that was signed for the same thing, and some more blocks have followed each block that it names. A replacement can spend more coins than the payment before it, so when a block takes one of those, the first payment can still go through. Then submit that one, or, if its address or amount was wrong, use `send --instead-of` with its file. A payment that spends the change of a payment that was not paid cannot go through either, but the wallet does not say so. If the payment before it can still go through, submit that one first.
 - **Fee.** As in section 6. `--within <blocks>` changes the 3 blocks, and `--fee` names an amount. The wallet does not take more than 100 times the lowest rate from the node, because a lying node could ask for anything. A payment with a [higher rate](./mempool.md#3-the-order) is mined first.
 - **`--gap`** searches further than 20 unused addresses, for the two cases in section 5. Then send the coins to the address that `receive` prints, because every search reaches that one.
 

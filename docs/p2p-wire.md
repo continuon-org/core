@@ -235,13 +235,13 @@ A node replaces an outbound peer that sets `FULL_HISTORY` and answers `notfound`
 
 The deadline alone is too weak: a peer that holds 16 blocks may take 1,054 s `[computed]`, and the window cannot move past the lowest missing block. So when G7, and not merely G6, prevents the next request, the node:
 
-1. asks another peer for the lowest missing block at once, even if this exceeds G6 by one. `notfound` counts as an answer: the node asks elsewhere, and steps 2 and 3 do not apply;
+1. asks another peer for the lowest missing block at once, even if this exceeds G6 by one. It takes an outbound peer before an inbound one, then the peer that owes the fewest blocks, then the one that has been connected longest. Otherwise silent peers that come back could be asked each time before an honest one, and the sync might never end. `notfound` counts as an answer: the node asks elsewhere, and steps 2 and 3 do not apply;
 2. gives the peer that held it only one block at a time, until it has delivered everything it owes;
 3. disconnects that peer if it delivers no requested block within the stall time.
 
-The same steps apply when nothing is left to request but blocks are still missing, which is the end of every sync.
+The same steps apply when nothing is left to request but blocks are still missing, which is the end of every sync. They also apply when a peer owes nothing and only other peers have what is left to request. An inbound peer counts here only if no outbound one has any missing block, because an inbound one has nothing to do in a healthy sync. Without this, a silent peer could hold the first missing block for as long as it shows more blocks than every honest peer, until C13 ends its connection after 1,054 s. To stay ahead that long, it has to keep back blocks that it mined.
 
-The stall time starts at 2 s, doubles with each such disconnect up to 64 s, and falls by 15% with each connected block, down to 2 s. It is never less than twice the block time, and never less than 20 s when nothing is left to request. Slow but honest peers therefore get more time when the whole connection is slow. A block that has arrived from any peer no longer counts in G6. The rule does not start when only G6 is full, because that is normal in a healthy sync.
+The stall time starts at 2 s, doubles with each such disconnect up to 64 s, and falls by 15% with each connected block, down to 2 s. It is never less than twice the block time, and never less than 20 s when nothing is left to request. If the rule started only because a peer has nothing to do, it is 94 s, the C3 deadline for a full block, so that a slow honest peer does not have to go because another one shows few blocks. Slow but honest peers therefore get more time when the whole connection is slow. A block that has arrived from any peer no longer counts in G6. The rule does not start when only G6 is full, because that is normal in a healthy sync.
 
 In a model with ten peers that upload 20 Mbit/s each and a 100 Mbit/s link `[estimate]`:
 
@@ -285,7 +285,7 @@ The receiver:
 
 A sender answers `getblocktxn` for its last 10 blocks, which it keeps in memory (G26). They include a block that it has pushed and not yet validated. For any other block it sends `notfound` of kind `2`. The limit stops a small request from causing a large disk read.
 
-**Pushing.** `setrelay` with mode `1` asks a peer to push `cmpctblock` for each new block without announcing it first. Mode `0`, the state of a new connection, undoes it, and a push that crosses with it is still accepted for 60 s. A push that arrives later counts as an unrequested block, so the node disconnects that peer. While a peer may push, a node sends it no `getblock` with form `1`, and while such a request is outstanding, no `setrelay` with mode `1`. Otherwise a push that crosses with the request could not be told from its answer. It asks with form `0` instead.
+**Pushing.** `setrelay` with mode `1` asks a peer to push `cmpctblock` for each new block without announcing it first. Mode `0`, the state of a new connection, undoes it, and a push that crosses with it is still accepted for 60 s. A push that arrives later counts as an unrequested block, so the node disconnects that peer. The 60 s are shorter than the 94 s that C3 allows for a full block. So a slow peer that was still sending one when it pushed can be disconnected although it broke no rule. While a peer may push, a node sends it no `getblock` with form `1`, and while such a request is outstanding, no `setrelay` with mode `1`. The peer counts as one that may push as soon as such a `setrelay` waits to be sent. Otherwise a push that crosses with the request could not be told from its answer. It asks with form `0` instead.
 
 The receiver:
 
@@ -344,8 +344,8 @@ The receiver checks in this order, so that the expensive step comes last: size, 
 | Result | Action |
 | --- | --- |
 | Does not decode, or a signature is invalid | Disconnect |
-| Input unknown, valid only in one of the two blocks after the next, or too much connected to it for now | Keep in the orphan pool within its limits |
-| Input already spent, a wrong key, below the fee floor, valid only later than that, or over a policy limit | Drop. A wrong key costs the node one hash, and the sender the bytes (C21) |
+| Input unknown or spent by a block, which a node cannot tell apart, valid only in one of the two blocks after the next, or too much connected to it for now | Keep in the orphan pool within its limits |
+| A wrong key, below the fee floor, valid only later than that, or over a policy limit | Drop. A wrong key costs the node one hash, and the sender the bytes (C21) |
 | A verification budget is used up | Keep it waiting (G15), and request nothing more from this peer until it is checked. A budget is used up when nothing is left in it, so one transaction can take it below zero |
 
 Two transactions can share a `txid` and differ in their signatures. The mempool holds one per `txid`, so a node must not treat a second `wtxid` as proof of misbehaviour.

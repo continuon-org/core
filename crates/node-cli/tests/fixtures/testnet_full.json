@@ -1,0 +1,36 @@
+{
+  "name": "testnet-1",
+  "genesis_time": 1800460800,
+  "hashrate": 3400000000,
+  "safety": 10,
+  "genesis_n_bits": 457506092,
+  "genesis_id": "699aadfceb552c2b2525c0319cd0ec69cbca4e790005da02a87daf2e3beefcac",
+  "seeds_as_of": "2027-01-13",
+  "seeds": [
+    {
+      "address": "192.0.2.1:19333",
+      "operator": "ann",
+      "asn": 64500
+    },
+    {
+      "address": "192.0.2.2:19333",
+      "operator": "bob",
+      "asn": 64501
+    },
+    {
+      "address": "198.51.100.1:19333",
+      "operator": "cleo",
+      "asn": 64502
+    },
+    {
+      "address": "203.0.113.1:19333",
+      "operator": "dan",
+      "asn": 64503
+    },
+    {
+      "address": "[2001:db8::1]:19333",
+      "operator": "eve",
+      "asn": 64504
+    }
+  ]
+}

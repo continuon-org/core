@@ -6,7 +6,7 @@ Layer-1 consensus nodes (`crates/node`) contain no Bitcoin header or BLS12-381 v
 
 1. Derive and verify the `T_freeze` beacon parameters from `GENESIS_TIMESTAMP` (`plan`).
 2. Cross-check at least three independent Bitcoin node header slices for proof of work, parent linkage, median-time-past selection of `H_btc` (`mtp_btc >= GENESIS_TIMESTAMP - 21,600`), `K_BTC = 6` confirmations, and multi-node agreement (`check`).
-3. Verify the League of Entropy `quicknet` round `R_launch` BLS12-381 signature and `randomness` via [`drand.py`](./DRAND.md), evaluate the Step 5 outage deadline, and assemble the 79-byte `Coinbase.miner_tag` (`b"PQR-MAINNET-V1:" || btc_hash_be(H_btc) || drand_randomness_32B`) once ready.
+3. Verify the League of Entropy `quicknet` round `R_launch` BLS12-381 signature and `randomness` via [`drand.py`](./DRAND.md), evaluate the Step 5 outage deadline, and assemble the 68-byte `Coinbase.miner_tag` (`b"CTN1" || btc_hash_be(H_btc) || drand_randomness_32B`) once ready.
 4. Encode the genesis block from the time, the difficulty and the `miner_tag`, and give `expected_genesis_id`, its block ID.
 
 ## Commands
@@ -78,7 +78,7 @@ python3 tools/genesis-beacon/launch.py check \
 
 Section 6.1 Step 5 aborts the launch window if either beacon input is still missing within `MAX_BEACON_WAIT_SECS = 3,600` after `GENESIS_TIMESTAMP`. `launch.py` sets `outage_deadline = genesis_time + 3,600` and **treats the deadline second itself (`N == outage_deadline`) as passed** (reading "within 3,600 s" as `N < genesis_time + 3,600`):
 
-- **`"status": "ready"` (exit `0`):** Every node file passes validation, all agree on `H_btc` and its hash, every node has at least `k_btc` (`6`) confirmations (`tip_height >= H_btc + k_btc - 1`), and the drand round verifies. Only `"ready"` includes `"miner_tag"` (158 lowercase hex characters = 79 bytes: `b"PQR-MAINNET-V1:"` followed by the 32-byte big-endian Bitcoin RPC display hash and 32-byte `drand_randomness_32B`) and `"genesis"`, which holds the inputs of the genesis block and its `expected_genesis_id`.
+- **`"status": "ready"` (exit `0`):** Every node file passes validation, all agree on `H_btc` and its hash, every node has at least `k_btc` (`6`) confirmations (`tip_height >= H_btc + k_btc - 1`), and the drand round verifies. Only `"ready"` includes `"miner_tag"` (136 lowercase hex characters = 68 bytes: `b"CTN1"` followed by the 32-byte big-endian Bitcoin RPC display hash and 32-byte `drand_randomness_32B`) and `"genesis"`, which holds the inputs of the genesis block and its `expected_genesis_id`.
 - **`"status": "wait"` (exit `0`):** All supplied files are valid and consistent, `N < outage_deadline`, and something is still missing (`H_btc` not yet reached, `< 6` confirmations on at least one node, or `--drand` not yet provided). Lists every missing item in `"reasons"`.
 - **`"status": "abort"` (exit `0`):** All supplied files are valid and consistent, `N >= outage_deadline` (including `N == outage_deadline`), and something is still missing. Lists every missing item plus the passed deadline in `"reasons"`.
 - **Error / refusal (exit `1` on `stderr`, no traceback):** Invalid CLI flags, file larger than `1,048,576` bytes, more than `2,016` headers per file, malformed UTF-8 or JSON, duplicate JSON keys, floats, booleans, negative or out-of-range integers, missing or unknown fields, invalid manifest values, fewer than 3 `--node` files, bad PoW or broken `prev_hash` link, `headers start too late` at `start_height + 10`, a timestamp that does not exceed its parent's median time past, disagreeing nodes, wrong drand round, failed BLS12-381 verification, or mismatched drand `randomness`.
@@ -101,6 +101,10 @@ cargo run --release -p devnet -- rehearse ready.json ./rehearsal-data
 ```
 
 It stops with both IDs if the inputs and `expected_genesis_id` do not fit together. [`node_vectors.py`](./node_vectors.py) writes the blocks that the node's tests must derive too.
+
+## A Test Network
+
+[`testnet.py`](./testnet.py) makes the file of a public test network or of a rehearsal. It uses this tool's encoder, but no beacon and another text in the first block. [`docs/testnet.md`](../../docs/testnet.md) explains it.
 
 ## Running Tests
 

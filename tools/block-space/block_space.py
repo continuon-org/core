@@ -1469,11 +1469,11 @@ def solve_question_4() -> dict[str, Any]:
     assert HEADER_BYTES + compact_size_len(2 + max_payments) + tx_weight(cb0) + (max_payments + 1) * pay_weight > W_MAX
     share_0out = Fraction(block_witness_wire_bytes(blk_0out_cb), len(raw_0out))
 
-    # Variant B: 1-output 79B-tag Coinbase (§6.1 Mainnet miner_tag width; still fits 233)
-    cb79 = make_coinbase_tx(block_height=1, spendable_count=1, miner_tag=b"M" * 79)
-    blk_79_cb = make_block_with_roots((cb79,) + payments)
-    raw_79 = encode_block(blk_79_cb)
-    share_79 = Fraction(block_witness_wire_bytes(blk_79_cb), len(raw_79))
+    # Variant B: 1-output 68B-tag Coinbase (§6.1 Mainnet miner_tag width; still fits 233)
+    cb68 = make_coinbase_tx(block_height=1, spendable_count=1, miner_tag=b"M" * 68)
+    blk_68_cb = make_block_with_roots((cb68,) + payments)
+    raw_68 = encode_block(blk_68_cb)
+    share_68 = Fraction(block_witness_wire_bytes(blk_68_cb), len(raw_68))
 
     return {
         "payment_tx_bytes": pay_bytes,
@@ -1506,11 +1506,11 @@ def solve_question_4() -> dict[str, Any]:
             "tx_witness_bytes": block_witness_wire_bytes(blk_0out_cb),
             "witness_share_percent": format_percent_exact(share_0out, 6),
         },
-        "with_1out_79b_tag_coinbase": {
-            "bytes": len(raw_79),
-            "weight": block_weight(blk_79_cb),
-            "tx_witness_bytes": block_witness_wire_bytes(blk_79_cb),
-            "witness_share_percent": format_percent_exact(share_79, 6),
+        "with_1out_68b_tag_coinbase": {
+            "bytes": len(raw_68),
+            "weight": block_weight(blk_68_cb),
+            "tx_witness_bytes": block_witness_wire_bytes(blk_68_cb),
+            "witness_share_percent": format_percent_exact(share_68, 6),
         },
         "rule": (
             "wave2 §4.1, §4.2 & §4.5: each `1`-in/`2`-`Spendable`-out `Spend` has `137 B` `BaseTx` + "
@@ -2088,9 +2088,9 @@ def format_report(res: dict[str, Any]) -> str:
         f"  (With 0-output empty-tag Coinbase: {q4['with_0out_empty_tag_coinbase']['bytes']:,} B, "
         f"{q4['with_0out_empty_tag_coinbase']['weight']:,} weight, TxWitness share "
         f"{q4['with_0out_empty_tag_coinbase']['witness_share_percent']}; "
-        f"with 1-output 79 B-tag Coinbase: {q4['with_1out_79b_tag_coinbase']['bytes']:,} B, "
-        f"{q4['with_1out_79b_tag_coinbase']['weight']:,} weight, TxWitness share "
-        f"{q4['with_1out_79b_tag_coinbase']['witness_share_percent']}.)"
+        f"with 1-output 68 B-tag Coinbase: {q4['with_1out_68b_tag_coinbase']['bytes']:,} B, "
+        f"{q4['with_1out_68b_tag_coinbase']['weight']:,} weight, TxWitness share "
+        f"{q4['with_1out_68b_tag_coinbase']['witness_share_percent']}.)"
     )
     lines.append(f"- Rule: {q4['rule']}")
     lines.append("")

@@ -1,9 +1,6 @@
 //! `continuon-pool`: a mining pool for the local test network, a miner for it, and its auditor.
 #![forbid(unsafe_code)]
 
-use mining_pool::audit::{
-    audit, chain_height, copy_log, Seen, MISSING, MOST_LOG_BYTES, MOST_LOG_TIME,
-};
 use mining_pool::book::Rules;
 use mining_pool::miner::{Miner, NOT_ON_TIP};
 use mining_pool::pool::{AccountInfo, Pool, PoolInfo};
@@ -11,15 +8,13 @@ use mining_pool::proxy::Proxy;
 use mining_pool::remote::{Limits, Remote};
 use mining_pool::share::BLOCK_UNITS;
 use mining_pool::sign::PoolKey;
+use mining_pool::watch::{digest_on, warnings, Copied, Doubtful, Proven};
 use mining_pool::wire::clean;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
 use node_rpc::server::Server;
-use serde::Deserialize;
 use serde_json::json;
 use std::error::Error;
-use std::fs::File;
-use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::ExitCode;
@@ -194,46 +189,8 @@ fn keep_up_to_date(pool: &Pool) {
 
 fn digest_of(address: &str, port: u16) -> Result<[u8; 32]> {
     let info: PoolInfo = call(local(port), "getpoolinfo", json!({}))?;
-    digest_on(&info.network, address)
+    Ok(digest_on(&info.network, address)?)
 }
-
-fn digest_on(network: &str, address: &str) -> Result<[u8; 32]> {
-    let network = match network {
-        "regtest" => Network::Regtest,
-        "testnet" => Network::Testnet,
-        other => return Err(format!("the pool is on the unknown network {other}").into()),
-    };
-    let address = Address::parse_for(network, address).map_err(|e| format!("{address}: {e}"))?;
-    Ok(address.locking_digest)
-}
-
-#[derive(Deserialize)]
-struct ChainInfo {
-    tip: Hex<[u8; 32]>,
-}
-
-/// A problem that a missing or a changed answer can cause.
-#[derive(Debug)]
-struct Doubtful(String);
-
-/// A problem in what the pool has signed. The log is part of that.
-#[derive(Debug)]
-struct Proven(String);
-
-impl std::fmt::Display for Doubtful {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::fmt::Display for Proven {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for Doubtful {}
-impl std::error::Error for Proven {}
 
 /// Nobody can change a pool's jobs or its log on the way, but they can change its other answers, and hold
 /// back all of them. So this says who can have caused a problem with a pool on another computer.
@@ -273,7 +230,6 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
     let mut miner = Miner::new(local(port), payee, Rules::DEFAULT.max_level, machine);
     miner.node = Some(local(node));
     let (mut shares, mut blocks, mut problem) = (0, 0, None);
-    let mut refused = 0;
     for _ in 0..count {
         let late = miner.late;
         match miner.step() {
@@ -283,8 +239,6 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
             }
             // Another miner's block came first. Or the pool only says so, to count less work.
             Err(_) if miner.late > late => {
-                let info: ChainInfo = call(local(node), "getchaininfo", json!({}))?;
-                refused += usize::from(info.tip.0 == miner.parent);
                 if miner.too_many_late() {
                     let message = "the pool refused too many shares of this miner as out of date";
                     problem = Some(Doubtful(message.into()).into());
@@ -309,22 +263,19 @@ fn mine(to: &str, count: u16, port: u16, node: u16) -> Result<()> {
         miner.late,
         miner.waited().as_secs_f64()
     );
-    let copy = Copied::get(port, node)?;
-    let unpaid = miner.check_log(&copy.log)?;
+    let copy = Copied::get(local(port), local(node))?;
+    let refused = miner.check_log(&copy.log)?;
     println!("The pool's log has all of them, and every job.");
     // The same copy. A pool could show this miner another log than the auditors.
-    judge(&copy, port, node)?;
-    for block in &unpaid {
-        if miner.in_chain(block)? {
-            let message = "The pool refused a share as out of date, but its block is in the chain.";
-            return Err(Doubtful(message.into()).into());
-        }
+    judge(&copy)?;
+    let (doubtful, complaint) = miner.judge(&refused)?;
+    if let Some(complaint) = complaint {
+        return Err(Doubtful(complaint).into());
     }
-    if refused > 0 {
-        let message = format!(
-            "The pool refused {refused} share(s) as out of date, but your node still had the same tip."
+    if doubtful > 0 {
+        println!(
+            "{doubtful} of the refused shares did not look late from here. So few can be an accident."
         );
-        return Err(Doubtful(message).into());
     }
     problem.map_or(Ok(()), Err)
 }
@@ -346,59 +297,13 @@ fn balance(atoms: i64) -> String {
     format!("{kind}: {}", coins_text(atoms.unsigned_abs()))
 }
 
-/// A copy of the pool's log, and what was known before it was made. A block can come while the copy
-/// is checked.
-struct Copied {
-    height: u64,
-    earlier: Option<Seen>,
-    info: PoolInfo,
-    log: String,
-    /// Programs in one directory copy, check and remember the log one after the other. Otherwise the
-    /// slower one would forget what the faster one saw.
-    _turn: File,
-}
-
-impl Copied {
-    fn get(port: u16, node: u16) -> Result<Self> {
-        let turn = File::create(format!("pool-seen-{port}.lock"))?;
-        turn.lock()?;
-        let earlier = match std::fs::read(seen_file(port)) {
-            Ok(text) => Some(serde_json::from_slice(&text)?),
-            Err(e) if e.kind() == ErrorKind::NotFound => None,
-            Err(e) => return Err(e.into()),
-        };
-        let height = chain_height(local(node))?;
-        // Before it answers, the pool looks for blocks that a miner sent to the node itself.
-        let info: PoolInfo = call(local(port), "getpoolinfo", json!({}))?;
-        Ok(Self {
-            height,
-            earlier,
-            info,
-            log: copy_log(local(port), MOST_LOG_BYTES, MOST_LOG_TIME)?,
-            _turn: turn,
-        })
-    }
-}
-
-fn seen_file(port: u16) -> String {
-    format!("pool-seen-{port}.json")
-}
-
-/// Replaces the file in one step, because another miner may read it now.
-fn remember(seen: &Seen, port: u16) -> Result<()> {
-    let name = seen_file(port);
-    let new = format!("{name}.{}", std::process::id());
-    std::fs::write(&new, serde_json::to_vec(seen)?)?;
-    Ok(std::fs::rename(&new, &name)?)
-}
-
 fn check(port: u16, node: u16) -> Result<()> {
-    judge(&Copied::get(port, node)?, port, node)
+    judge(&Copied::get(local(port), local(node))?)
 }
 
-fn judge(copy: &Copied, port: u16, node: u16) -> Result<()> {
+fn judge(copy: &Copied) -> Result<()> {
     let info = &copy.info;
-    let report = audit(info.rules, &copy.log, local(node), copy.height)?;
+    let report = copy.audit()?;
     println!(
         "Rules: {:?}\n{} shares, {} of them on blocks outside the chain.\n\
          {} blocks found, {} in the chain. The shares are worth {:.1} blocks.\n\
@@ -424,21 +329,10 @@ fn judge(copy: &Copied, port: u16, node: u16) -> Result<()> {
         };
         println!("{address}  {}", balance(*atoms));
     }
-    if !report.not_in_log.is_empty() {
-        println!(
-            "WARNING: {} block(s) in the chain name this log but are not in it: {:?}. The pool \
-             hides them, or shows other people another log, or somebody else copied its tag.",
-            report.not_in_log.len(),
-            report.not_in_log
-        );
+    for warning in warnings(&report) {
+        println!("WARNING: {warning}");
     }
-    if !report.faults.is_empty() {
-        let faults = report.faults.join("\n");
-        if report.faults.iter().all(|fault| fault.ends_with(MISSING)) {
-            return Err(Doubtful(faults).into());
-        }
-        return Err(Proven(faults).into());
-    }
+    copy.faults(&report)?;
     println!(
         "Every share is real work, and every job on a block of the chain pays what the log says."
     );
@@ -450,17 +344,7 @@ fn judge(copy: &Copied, port: u16, node: u16) -> Result<()> {
         seen.lines,
         node_rpc::hex::encode(&seen.head.0)
     );
-    let earlier = copy.earlier.as_ref();
-    if let Some(earlier) = earlier.filter(|earlier| !report.continues(earlier)) {
-        let message = format!(
-            "This is another log than the one of {} lines that the pool showed before ({}). \
-             Work in that one is not paid any more.",
-            earlier.lines,
-            seen_file(port)
-        );
-        return Err(message.into());
-    }
-    remember(&seen, port)
+    copy.remember(&report)
 }
 
 #[cfg(test)]

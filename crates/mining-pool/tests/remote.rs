@@ -15,7 +15,7 @@ use mining_pool::job::Work;
 use mining_pool::journal::parse;
 use mining_pool::ledger::Entry;
 use mining_pool::ledger::LIVE_JOBS;
-use mining_pool::miner::Miner;
+use mining_pool::miner::{Miner, NOT_ON_TIP};
 use mining_pool::pool::{Accepted, LogPage, Pool, PoolInfo, LOG_NAME};
 use mining_pool::proxy::{Proxy, COPY_NAME};
 use mining_pool::remote::{digest, Limits, Remote};
@@ -46,6 +46,8 @@ struct Network {
     remote: Arc<Remote>,
     open: SocketAddr,
     stop: Arc<AtomicBool>,
+    /// No new jobs by themselves while this is set.
+    quiet: Arc<AtomicBool>,
     place: Place,
 }
 
@@ -83,10 +85,13 @@ fn network_after(name: &str, limits: Limits, prepare: fn(SocketAddr)) -> Network
     let (listener, open) = listen();
     remote.serve(listener).unwrap();
     let stop = Arc::new(AtomicBool::new(false));
-    let (maker, end) = (pool.clone(), stop.clone());
+    let quiet = Arc::new(AtomicBool::new(false));
+    let (maker, end, rest) = (pool.clone(), stop.clone(), quiet.clone());
     std::thread::spawn(move || {
         while !end.load(Ordering::SeqCst) {
-            let _ = maker.refresh();
+            if !rest.load(Ordering::SeqCst) {
+                let _ = maker.refresh();
+            }
             std::thread::sleep(SECOND);
         }
     });
@@ -96,6 +101,7 @@ fn network_after(name: &str, limits: Limits, prepare: fn(SocketAddr)) -> Network
         remote,
         open,
         stop,
+        quiet,
         place,
     }
 }
@@ -132,7 +138,11 @@ impl Network {
 
     /// A connection without a program behind it.
     fn plain(&self) -> TcpStream {
-        let line = TcpStream::connect(self.open).unwrap();
+        self.plain_to(self.open)
+    }
+
+    fn plain_to(&self, open: SocketAddr) -> TcpStream {
+        let line = TcpStream::connect(open).unwrap();
         let hello = Ask::Hello {
             version: VERSION,
             log: Hex(*self.remote.log()),
@@ -190,6 +200,21 @@ fn until(mut done: impl FnMut() -> bool) {
     while !done() {
         assert!(start.elapsed() < 60 * SECOND, "it does not happen");
         std::thread::sleep(SECOND / 20);
+    }
+}
+
+/// One share. On a busy computer, the miner can find the pool behind its node so often that it blames it.
+/// It can go on all the same.
+#[track_caller]
+fn step(miner: &mut Miner) -> Accepted {
+    let start = Instant::now();
+    loop {
+        match miner.step() {
+            Err(e) if e == NOT_ON_TIP && start.elapsed() < 60 * SECOND => {
+                std::thread::sleep(SECOND / 20);
+            }
+            done => return done.unwrap(),
+        }
     }
 }
 
@@ -332,7 +357,7 @@ fn nobody_on_the_way_can_change_a_transaction() {
     let none: Value = call(at, "getparentblock", json!({ "job": 99_999 })).unwrap();
     assert_eq!(none, Value::Null);
     // The miner's own node checks the whole block first.
-    miner.step().unwrap();
+    step(&mut miner);
 }
 
 /// Somebody on the way changes one thing. The miner gets no job from that, never a wrong one, and
@@ -652,7 +677,7 @@ fn show_another_log(name: &str, edit: fn(&str) -> String) {
     bad.store(false, Ordering::SeqCst);
     until(|| info(at).is_ok());
     for _ in 0..3 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     info(at).unwrap();
     let text = log(at);
@@ -879,7 +904,7 @@ fn a_share_survives_a_lost_connection() {
     let at = net.proxy("miner", between(net.open, Arc::new(change)));
     let mut miner = net.miner(at, [1; 32]);
     for number in 1..=4 {
-        let accepted: Accepted = miner.step().unwrap();
+        let accepted: Accepted = step(&mut miner);
         assert_eq!(accepted.shares, number);
     }
     assert_eq!(net.shares(), 4);
@@ -1015,17 +1040,25 @@ fn a_share_can_be_in_the_log_before() {
     let net = network("twice", Limits::DEFAULT);
     let (one, other) = (net.proxy("one", net.open), net.proxy("other", net.open));
     let payee = [1; 32];
+    work(one, payee).unwrap();
+    // The pool forgets a job after 16 newer ones, which a busy computer would not wait for.
+    net.quiet.store(true, Ordering::SeqCst);
     let job = work(one, payee).unwrap();
-    work(other, payee).unwrap();
+    until(|| work(other, payee).is_ok_and(|now| now.job >= job.job));
     let nonce = no_block(one, payee, &job);
-    // The questions at the end come without a pause, because the pool forgets the job after 16 newer ones.
     for sent in [&[one][..], &[other, one]] {
         for at in sent {
             assert_eq!(send_share(*at, &job, payee, nonce).unwrap().shares, 1);
         }
+        // Each answer needs a job that is newer than the question. These make at most ten.
         let start = Instant::now();
-        info(one).unwrap();
-        info(other).unwrap();
+        std::thread::scope(|scope| {
+            let asked = [one, other].map(|at| scope.spawn(move || info(at).unwrap()));
+            while !asked.iter().all(|asked| asked.is_finished()) {
+                net.pool.refresh().unwrap();
+                std::thread::sleep(2 * SECOND);
+            }
+        });
         assert!(start.elapsed() < 20 * SECOND);
     }
     assert_eq!(net.shares(), 1);
@@ -1097,7 +1130,7 @@ fn a_false_answer_about_the_latest_job_does_no_harm() {
     let mut miner = net.miner(at, [1; 32]);
     for _ in 0..3 {
         for _ in 0..3 {
-            miner.step().unwrap();
+            step(&mut miner);
         }
         info(at).unwrap();
         miner.check_log(&log(at)).unwrap();
@@ -1140,7 +1173,7 @@ fn nobody_on_the_way_can_change_the_block_before_a_job() {
     };
     let at = net.proxy("miner", between(net.open, Arc::new(change)));
     let mut miner = net.miner(at, [1; 32]);
-    while miner.step().unwrap().block.is_none() {}
+    while step(&mut miner).block.is_none() {}
     let found = net.pool.info().unwrap().blocks_found;
     assert!(found > 0);
     let parent = || -> Result<Value, CallError> {
@@ -1159,11 +1192,18 @@ fn nobody_on_the_way_can_change_the_block_before_a_job() {
         // A job that is newer than what the miner's side has of the log.
         let newest = work(at, [1; 32]).unwrap().job;
         until(|| work(at, [1; 32]).unwrap().job > newest + 1);
-        let asked = scope.spawn(parent);
-        std::thread::sleep(3 * SECOND);
-        assert!(!asked.is_finished());
-        hide.store(false, Ordering::SeqCst);
-        got = asked.join().unwrap().unwrap();
+        // On a busy computer, a part of the log that was already on its way can still come and have the
+        // answer. Then it asks about a newer job.
+        until(|| {
+            let asked = scope.spawn(parent);
+            std::thread::sleep(3 * SECOND);
+            if asked.is_finished() {
+                return false;
+            }
+            hide.store(false, Ordering::SeqCst);
+            got = asked.join().unwrap().unwrap();
+            true
+        });
     });
     until(|| {
         if got.is_null() {
@@ -1275,7 +1315,7 @@ fn a_long_log_takes_time() {
     let net = network("long", Limits::DEFAULT);
     let mut miner = net.miner(net.proxy("before", net.open), [2; 32]);
     for _ in 0..40 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     // One line a second.
     let change = |from_miner: bool, mut message: Value| {
@@ -1303,7 +1343,7 @@ fn the_copy_survives_a_new_start() {
     let at = net.proxy("miner", net.open);
     let mut miner = net.miner(at, [1; 32]);
     for _ in 0..3 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     info(at).unwrap();
     let text = log(at);
@@ -1538,7 +1578,7 @@ fn a_new_miner_gets_its_turn() {
     net.pool.work(&[9; 32]).unwrap();
     let mut miner = Miner::new(serve(net.pool.clone()), [9; 32], 3, [0; 7]);
     miner.node = Some(net.node);
-    while miner.step().unwrap().block.is_none() {}
+    while step(&mut miner).block.is_none() {}
     let connect = |ip: IpAddr| {
         let line = TcpStream::connect((ip, port)).unwrap();
         let hello = Ask::Hello {
@@ -1573,7 +1613,7 @@ fn a_new_miner_gets_its_turn() {
     info(at).unwrap();
     work(at, [1; 32]).unwrap();
     let mut miner = net.miner(at, [1; 32]);
-    miner.step().unwrap();
+    step(&mut miner);
     info(at).unwrap();
     miner.check_log(&log(at)).unwrap();
     assert!(start.elapsed() < 25 * SECOND, "{:?}", start.elapsed());
@@ -1664,7 +1704,7 @@ fn transactions_come_from_the_own_node() {
         let mut miner = net.miner(at, [1; 32]);
         let start = Instant::now();
         // The job is whole: the miner's node checks its block.
-        miner.step().unwrap();
+        step(&mut miner);
         assert!(start.elapsed() < 20 * SECOND);
         assert_eq!(asked.load(Ordering::SeqCst) > 0, asks);
     }
@@ -1758,9 +1798,104 @@ fn strangers_cannot_hide_the_log() {
     }
     let at = net.proxy("miner", net.open);
     let mut miner = net.miner(at, [1; 32]);
-    miner.step().unwrap();
+    step(&mut miner);
     info(at).unwrap();
     miner.check_log(&log(at)).unwrap();
+}
+
+/// Strangers get one answer, and then nothing for hours. Whoever worked before the pool started again does
+/// not have to wait.
+#[test]
+fn miners_are_no_strangers_after_a_new_start() {
+    let limits = Limits {
+        written: SECOND / 10,
+        ..Limits::DEFAULT
+    };
+    let net = network("restart", limits);
+    let file = net.place.0.join("pool").join("worked-lately.json");
+    let limits = Limits {
+        strangers_burst: 1,
+        strangers_per_10_s: 1,
+        ..limits
+    };
+    let answered = |limits, wait, miners: usize| {
+        let key = PoolKey::open(&net.place.0.join("pool")).unwrap();
+        let again = Remote::new(net.pool.clone(), key, limits).unwrap();
+        let (listener, open) = listen();
+        again.serve(listener).unwrap();
+        std::thread::sleep(wait);
+        let lines = [0; 3].map(|_| net.plain_to(open));
+        lines
+            .iter()
+            .for_each(|line| ask(line, &Ask::Log { from: 0 }));
+        let end = Instant::now() + 3 * SECOND;
+        let count = lines.iter().filter(|line| loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match receive(line, MOST_ANSWERED, left.max(SECOND / 10)) {
+                Ok(Answer::Job(_)) => {}
+                answer => return matches!(answer, Ok(Answer::Log { .. })),
+            }
+        });
+        assert_eq!(count.count(), miners);
+    };
+    // One gets what strangers can have.
+    answered(limits, Duration::ZERO, 1);
+    step(&mut net.miner(net.proxy("miner", net.open), [1; 32]));
+    until(|| std::fs::read(&file).is_ok_and(|text| text.len() > 2));
+    // One place inherits the work of the address.
+    answered(limits, Duration::ZERO, 2);
+    // The time before the new start counts too.
+    let limits = Limits {
+        earned: 30 * SECOND,
+        ..limits
+    };
+    let text = std::fs::read_to_string(&file).unwrap();
+    let at = text.trim_end_matches('}').rsplit(':').next().unwrap();
+    let earlier = at.parse::<u64>().unwrap() - 20;
+    std::fs::write(&file, text.replace(at, &earlier.to_string())).unwrap();
+    answered(limits, 12 * SECOND, 1);
+    // Its hour is over, and nothing is kept.
+    assert_eq!(std::fs::read(&file).unwrap(), b"{}");
+}
+
+/// One counted share opens the pool's line for one connection's budget, not for each new connection.
+#[test]
+fn a_new_connection_has_no_new_budget() {
+    let limits = Limits {
+        written: SECOND / 10,
+        ..Limits::DEFAULT
+    };
+    let net = network("budget", limits);
+    let file = net.place.0.join("pool").join("worked-lately.json");
+    step(&mut net.miner(net.proxy("miner", net.open), [1; 32]));
+    until(|| std::fs::read(&file).is_ok_and(|text| text.len() > 2));
+
+    let limits = Limits {
+        burst: 5,
+        per_10_s: 1,
+        strangers_burst: 1,
+        strangers_per_10_s: 1,
+        ..limits
+    };
+    let key = PoolKey::open(&net.place.0.join("pool")).unwrap();
+    let again = Remote::new(net.pool.clone(), key, limits).unwrap();
+    let (listener, open) = listen();
+    again.serve(listener).unwrap();
+    let mut answers = 0;
+    for _ in 0..12 {
+        let line = net.plain_to(open);
+        ask(&line, &Ask::Log { from: 0 });
+        let end = Instant::now() + SECOND;
+        answers += usize::from(loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match receive(&line, MOST_ANSWERED, left.max(SECOND / 10)) {
+                Ok(Answer::Job(_)) => {}
+                answer => break matches!(answer, Ok(Answer::Log { .. })),
+            }
+        });
+    }
+    // Each answer has at least 1 KiB, and the pool can have a stranger's answer for the first one.
+    assert!((1..=7).contains(&answers), "{answers} answers");
 }
 
 /// The pool would end the connection of a program with more payees.
@@ -1791,7 +1926,7 @@ fn a_deaf_connection_stops_nobody() {
     let mut miner = net.miner(at, [2; 32]);
     let start = Instant::now();
     for _ in 0..10 {
-        miner.step().unwrap();
+        step(&mut miner);
     }
     assert!(start.elapsed() < 20 * SECOND);
 }

@@ -4,7 +4,9 @@ use crate::book::{split, Rules};
 use crate::job::read_coinbase;
 use crate::journal::parse;
 use crate::ledger::{Entry as LogEntry, Job, Ledger};
+use crate::miner::Problem;
 use crate::pool::LogPage;
+use crate::share::{level, units, BLOCK_UNITS};
 use core_types::asert::expand;
 use core_types::block::expected_n_bits;
 use core_types::codec::{pow_context, Block, BlockHeader, Wire};
@@ -37,21 +39,24 @@ pub const MOST_LOG_TIME: Duration = Duration::from_secs(600);
 
 /// Copies the whole log of a pool that nobody needs to trust. It could send text without an end, so
 /// more than `most` bytes are an error, and so are pages that still come after the time `within`.
-pub fn copy_log(pool: SocketAddr, most: usize, within: Duration) -> Result<String, String> {
+pub fn copy_log(pool: SocketAddr, most: usize, within: Duration) -> Result<String, Problem> {
     let start = Instant::now();
     let mut log = String::new();
     loop {
         let from = log.len() as u64;
-        let page: LogPage =
-            call(pool, "getlog", json!({ "from": from })).map_err(|e| e.to_string())?;
+        let page: LogPage = call(pool, "getlog", json!({ "from": from }))?;
         if page.text.is_empty() {
             return Ok(log);
         }
         if page.text.len() > most - log.len() {
-            return Err(format!("the pool's log has more than {most} bytes"));
+            return Err(Problem::Wrong(format!(
+                "the pool's log has more than {most} bytes"
+            )));
         }
         if start.elapsed() > within {
-            return Err(format!("the pool's log did not end within {within:?}"));
+            return Err(Problem::Wrong(format!(
+                "the pool's log did not end within {within:?}"
+            )));
         }
         log.push_str(&page.text);
     }
@@ -59,6 +64,10 @@ pub fn copy_log(pool: SocketAddr, most: usize, within: Duration) -> Result<Strin
 
 /// The only fault that somebody can cause who holds back the end of a log.
 pub const MISSING: &str = "it is missing in the log";
+
+/// So many blocks must follow one before it has to be in the log. A new block takes a moment to the pool's
+/// node, and if there are two at the same height, that node can have the other one until the next.
+pub const SETTLED: u64 = 2;
 
 /// What an audit found. The pool kept its promises if `faults` is empty.
 #[derive(Debug, Default)]
@@ -78,6 +87,10 @@ pub struct Report {
     /// it shows other people another log with the same start, or somebody copied its tag. The miners
     /// who found them know, from their jobs.
     pub not_in_log: Vec<u64>,
+    /// Heights of blocks for jobs of this log that are not in it, but may only be too new.
+    pub too_new: Vec<u64>,
+    /// The job that pays for the most cheap work.
+    pub cheap: Option<Cheap>,
     /// Payee, and credit or negative advance, without the zeros.
     pub balances: Vec<(Hash32, i64)>,
     pub faults: Vec<String>,
@@ -87,6 +100,20 @@ pub struct Report {
     pub chain_height: u64,
     /// The digest after each line. Empty if the log does not replay.
     pub heads: Vec<Hash32>,
+}
+
+/// Work that was less than half as hard as the block of a job that pays for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cheap {
+    /// The height of the job.
+    pub height: u64,
+    /// How much of the job's window is cheap work, and how many blocks' worth that is.
+    pub part: f64,
+    pub worth: f64,
+    /// Blocks that this work found, and those of them in the auditor's chain. Work that was done later
+    /// than it seems finds blocks too, but they are too late for the chain.
+    pub blocks: usize,
+    pub active: usize,
 }
 
 impl Report {
@@ -230,13 +257,21 @@ pub fn audit(
     }
     let mut ledger = Ledger::new(&genesis.id, rules);
     let mut shares_of: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut work = Vec::new();
     for (number, line) in (1..).zip(lines.lines()) {
         let fault = match parse(line) {
             Ok(entry) => {
-                if let LogEntry::Share(job, ..) = &entry {
+                let blocks = ledger.book().found().len();
+                let fault = ledger.apply(&entry).err();
+                if let (None, LogEntry::Share(job, _, tail)) = (fault, &entry) {
                     *shares_of.entry(*job).or_default() += 1;
+                    work.push(Past {
+                        units: units(level(&tail.0)),
+                        target: ledger.jobs()[*job as usize].target,
+                        block: Some(blocks).filter(|at| ledger.book().found().len() > *at),
+                    });
                 }
-                ledger.apply(&entry).err().map(|e| e.to_string())
+                fault.map(|e| e.to_string())
             }
             Err(e) => Some(e.to_string()),
         };
@@ -298,8 +333,12 @@ pub fn audit(
                 continue;
             }
             if ledger.job_of(&pow_context(&sha3, &block.header)).is_some() {
-                let fault = format!("block {height}: {MISSING}");
-                report.faults.push(fault);
+                if height.saturating_add(SETTLED) > report.chain_height {
+                    report.too_new.push(height);
+                } else {
+                    let fault = format!("block {height}: {MISSING}");
+                    report.faults.push(fault);
+                }
             } else if block.log.as_ref() == ledger.id() {
                 report.not_in_log.push(height);
             }
@@ -312,6 +351,18 @@ pub fn audit(
         active.push(at.is_some_and(|block| block.id == found.id));
     }
     report.blocks_active = active.iter().filter(|active| **active).count();
+    for job in ledger.jobs() {
+        let (part, worth, blocks) = cheap_part(&rules, &work[..job.shares], &job.target);
+        if part > report.cheap.map_or(0.0, |most| most.part) {
+            report.cheap = Some(Cheap {
+                height: job.height,
+                part,
+                worth,
+                blocks: blocks.len(),
+                active: blocks.iter().filter(|at| active[**at]).count(),
+            });
+        }
+    }
     // Every job, not only those that became blocks. A job that pays something else and wins would
     // not be in the log.
     for (number, job) in ledger.jobs().iter().enumerate() {
@@ -327,6 +378,37 @@ pub fn audit(
         .filter_map(|(miner, a)| Some((*ledger.payee(miner)?, a.balance)))
         .collect();
     Ok(report)
+}
+
+/// A share as the log has it.
+struct Past {
+    units: u64,
+    /// Of its job.
+    target: U256,
+    /// Which of the pool's blocks it is.
+    block: Option<usize>,
+}
+
+/// How much of the window of a job with this `target` is work that was less than half as hard, how many
+/// blocks' worth that is, and the blocks that it found. Nothing shows when work was done. An operator can
+/// begin a log with old blocks that were easy, and have today's blocks pay for it. In an honest pool it
+/// takes a difficulty that doubles while the window lasts.
+fn cheap_part(rules: &Rules, work: &[Past], target: &U256) -> (f64, f64, Vec<usize>) {
+    let size = rules.window_blocks * BLOCK_UNITS;
+    let (mut newer, mut cheap, mut blocks) = (0, 0, Vec::new());
+    for share in work.iter().rev() {
+        let units = share.units.min(size - newer);
+        if units == 0 {
+            break;
+        }
+        newer += units;
+        if share.target.shr(1) > *target {
+            cheap += units;
+            blocks.extend(share.block);
+        }
+    }
+    let worth = cheap as f64 / BLOCK_UNITS as f64;
+    (cheap as f64 / newer.max(1) as f64, worth, blocks)
 }
 
 /// Whether `job` pays what the log before it says. If its parent is not `known`, only the sum can
@@ -360,4 +442,39 @@ fn payments_right(
         return Err("it does not pay what the log says");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window is two blocks' worth. From the newest: half a block that was as hard, one that was
+    /// exactly half as hard, one that was a little easier, of which half is in the window, and older
+    /// work outside.
+    #[test]
+    fn cheap_work_is_less_than_half_as_hard() {
+        let rules = Rules {
+            window_blocks: 2,
+            ..Rules::DEFAULT
+        };
+        let now = U256([1_000, 0, 0, 0]);
+        let share = |level, target, block| Past {
+            units: units(level),
+            target: U256([target, 0, 0, 0]),
+            block,
+        };
+        let work = [
+            share(0, 9_000, Some(0)),
+            share(0, 2_002, Some(1)),
+            share(0, 2_000, Some(2)),
+            share(1, 1_000, None),
+        ];
+        assert_eq!(cheap_part(&rules, &work, &now), (0.25, 0.5, vec![1]));
+        let nothing = (0.0, 0.0, Vec::new());
+        // Harder work is not cheap, and without any work nothing is.
+        assert_eq!(cheap_part(&rules, &[share(0, 1, Some(0))], &now), nothing);
+        assert_eq!(cheap_part(&rules, &[], &now), nothing);
+        // A window that is not full yet.
+        assert_eq!(cheap_part(&rules, &work[1..2], &now), (1.0, 1.0, vec![1]));
+    }
 }

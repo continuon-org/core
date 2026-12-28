@@ -1,7 +1,7 @@
 //! Reads the answer of `tools/genesis-beacon/launch.py check`, to rehearse a launch with it.
 
 use core_types::Hash32;
-use node::genesis::{LaunchBeacon, NetworkConfig};
+use node::genesis::{FirstText, LaunchBeacon, NetworkConfig};
 use node_rpc::hex::Hex;
 use serde::Deserialize;
 
@@ -39,7 +39,7 @@ pub fn read(answer: &str) -> Result<NetworkConfig, String> {
     Ok(NetworkConfig {
         genesis_time: genesis.genesis_time,
         genesis_n_bits: genesis.genesis_n_bits,
-        beacon: Some(LaunchBeacon {
+        first_text: FirstText::Launch(LaunchBeacon {
             btc_hash: genesis.btc_hash.0,
             drand_randomness: genesis.drand_randomness.0,
         }),

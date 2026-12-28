@@ -2,9 +2,9 @@ name: "G1 from main"
 
 # Runs the G1 spec-lock step as it stands on main, for pull requests and for the merge queue,
 # and posts the result as a commit status on the tested commit. Nothing of the pull request runs:
-# its commits are read as Git objects. If ci-gates.yml does not start, no status is posted, so a
-# rule that requires this status then keeps the pull request out. Keep the name of ci-gates.yml
-# and the one below equal. Tested by scripts/test_spec_lock_workflow.py.
+# its commits are read as Git objects. The status comes from the project's own GitHub App, which trusts
+# this file on main only. A rule that requires the status from that app keeps a commit without it out.
+# Keep the name of ci-gates.yml and the one below equal. Tested by scripts/test_spec_lock_workflow.py.
 on:
   workflow_run:
     workflows: ["CI Verification Gates (G0-G3)"]
@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      statuses: write
+      id-token: write # proves to the app that this is main's workflow; there is no key to store
     steps:
       - name: Check out main (never the pull request)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -34,9 +34,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Get the app's token, for commit statuses only
+        id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.SPEC_LOCK_APP_CLIENT_ID }}
+          permission-statuses: write
+
       - name: Run main's G1 step and post its result
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app.outputs.token }}
           EVENT: ${{ github.event.workflow_run.event }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -45,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           post() {
-            gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$1" -f description="$2" \
+            GH_TOKEN=$APP_TOKEN gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$1" -f description="$2" \
               -f context="G1: Spec-Lock (main's copy)" -f target_url="$RUN_URL" --silent
           }
           # An older success must not outlive a change that this run cannot judge.
@@ -73,7 +81,7 @@ jobs:
           yq -r '.jobs["g1-spec-lock"].steps[-1].run' .github/workflows/ci-gates.yml > "$RUNNER_TEMP/g1.sh"
           grep -q '^violations=()$' "$RUNNER_TEMP/g1.sh"
 
-          if GITHUB_EVENT_NAME="$EVENT" bash "$RUNNER_TEMP/g1.sh"; then
+          if GITHUB_EVENT_NAME="$EVENT" env -u APP_TOKEN bash "$RUNNER_TEMP/g1.sh"; then
             post success "No locked file changed, or a maintainer approved it"
           else
             post failure "A locked file changed without spec-lock-approved"

@@ -65,7 +65,7 @@ fun trezorSmoke() {
     val save = { sink: Mem -> JSONObject(s.run.save { Native.trezorSave(it, h, sink, 1_800_000_000) }!!) }
     check(save(Mem(false)).getString("result") == "error", "not stored without the owner's unlock")
     check(save(Mem(true)).getString("result") == "ok", "stored after it")
-    check(JSONObject(Native.appView(h, 1_800_000_000, 0)).getJSONObject("enroll").getString("receive0") == GROUPED, "the app holds the account")
+    check(JSONObject(Native.appView(h, 1_800_000_000, "")).getJSONObject("enroll").getString("receive0") == GROUPED, "the app holds the account")
     Native.appFree(h)
     s.run.close()
     s.run.close()

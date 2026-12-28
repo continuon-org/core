@@ -126,3 +126,25 @@ fn a_longer_payload_with_the_same_checksum_is_refused() {
     assert_eq!(header.verify(&payload), Ok(()));
     assert!(header.verify(&longer).is_err());
 }
+
+/// The seeds have one large block, whose transactions are all equal. So hashing them in another order
+/// gives the same roots, and its 4,096 transactions fill the Merkle tree.
+#[test]
+fn large_blocks_of_different_transactions_keep_every_rule() {
+    for count in [257u16, 300, 4_095, 4_096] {
+        let mut bytes = vec![0; 128];
+        bytes.extend(1_800_000_000u64.to_le_bytes());
+        bytes.extend([0, 0, 0x10, 0x20, 1, 0, 0, 0]);
+        bytes.push(0xfd);
+        bytes.extend(count.to_le_bytes());
+        // Coinbases without a tag or outputs, each at its own height.
+        for height in 1..=u64::from(count) {
+            bytes.push(0);
+            bytes.extend(height.to_le_bytes());
+            bytes.extend([0, 0, 0]);
+        }
+        let block = Block::decode(&bytes).expect("it decodes");
+        assert_eq!(block.txs.as_slice().len(), usize::from(count));
+        check(Object::Block, &bytes);
+    }
+}

@@ -6,12 +6,13 @@ use opencl3::context::Context;
 use opencl3::device::{
     get_all_devices, Device, CL_DEVICE_TYPE_ACCELERATOR, CL_DEVICE_TYPE_CPU, CL_DEVICE_TYPE_GPU,
 };
-use opencl3::event::Event;
+use opencl3::event::{Event, CL_COMPLETE};
 use opencl3::kernel::{ExecuteKernel, Kernel};
 use opencl3::memory::{Buffer, CL_MEM_COPY_HOST_PTR, CL_MEM_READ_ONLY, CL_MEM_READ_WRITE};
 use opencl3::program::Program;
 use opencl3::types::{cl_device_id, cl_mem_flags, CL_BLOCKING};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 const KERNEL_SOURCE: &str = include_str!("../kernels/pow.cl");
 
@@ -177,6 +178,7 @@ impl Miner {
                 .set_global_work_size(count as usize)
                 .enqueue_nd_range(&self.queue)?
         };
+        self.wait(&run)?;
         let words = self.read(&hits, 2 + HIT_CAPACITY, &run)?;
         if words[1 + HIT_CAPACITY] != u32::MAX {
             return Err("search wrote past the end of its hits".into());
@@ -230,6 +232,17 @@ impl Miner {
             )?
         };
         Ok(buffer)
+    }
+
+    /// Waits for a run without keeping a processor core busy. Some drivers do that in a blocking call.
+    fn wait(&self, run: &Event) -> Result<()> {
+        // Without this, a driver may never start the run.
+        self.queue.flush()?;
+        // Above CL_COMPLETE it has not ended, and below it has failed. `read` reports that.
+        while run.command_execution_status()?.0 > CL_COMPLETE {
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        Ok(())
     }
 
     /// Reads `len` elements after `run`, the kernel run that wrote them, and fails if it failed.

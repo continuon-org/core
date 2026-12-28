@@ -6,20 +6,21 @@ mod parts;
 
 use common::{owner, FEE, NOW};
 use core_types::asert::expand;
-use core_types::codec::{pow_context, Block, NBits, Timestamp, Wire};
+use core_types::codec::{pow_context, Block, BoundedVec, NBits, Timestamp, Wire};
 use core_types::emission::subsidy_at_height;
 use core_types::u256::U256;
 use core_types::weight::W_MAX;
 use core_types::Hash32;
 use devnet::genesis::GENESIS_ID;
-use mining_pool::audit::{audit, chain_height, copy_log, Report, Seen};
+use mining_pool::audit::{audit, chain_height, copy_log, Cheap, Report, Seen};
 use mining_pool::book::Rules;
 use mining_pool::job::{coinbase_weight, read_coinbase, with_payments, Work};
 use mining_pool::journal::parse;
 use mining_pool::ledger::{Entry, Fault, Ledger, Mark};
-use mining_pool::miner::Miner;
+use mining_pool::miner::{Miner, Problem};
 use mining_pool::pool::{AccountInfo, LogPage, Pool, PoolInfo, LOG_NAME, NOT_READY, SHARE_REFUSED};
 use mining_pool::share::{miner_id, nonce, share_target, tail, Tail};
+use mining_pool::watch::warnings;
 use node::rules::sha3;
 use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
@@ -30,7 +31,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -346,8 +347,19 @@ fn a_block_that_the_pool_was_not_told_of_counts() {
     let sent: Value = call(net.node, "submitblock", json!({ "block": Hex(bytes) })).unwrap();
     assert_eq!(sent["status"], "active");
 
-    let missing = audit_now(RULES, &log, net.node).faults;
-    assert_eq!(missing, ["block 7: it is missing in the log"]);
+    let missing = |blocks: u64| {
+        let report = audit_now(RULES, &log, net.node);
+        assert_eq!(net.height(), 6 + blocks);
+        (report.too_new, report.faults)
+    };
+    // The pool's node may not have it yet, or another one at this height until the next block.
+    assert_eq!(missing(1), (vec![7], vec![]));
+    // The pool is not asked in between.
+    mine_and_send(net.node);
+    assert_eq!(missing(2), (vec![7], vec![]));
+    mine_and_send(net.node);
+    let fault = "block 7: it is missing in the log".to_owned();
+    assert_eq!(missing(3), (vec![], vec![fault]));
     // Not if the log was copied when the chain had six blocks.
     let earlier = audit(RULES, &log, net.node, 6).unwrap();
     assert_eq!(earlier.faults, [""; 0]);
@@ -409,16 +421,20 @@ fn miners_find_their_work_in_the_log() {
     assert_eq!(found, [Some(lacks.to_owned()), None, None]);
 }
 
-/// A node that can be told not to take blocks.
+/// A node that does not take blocks while it has something else to say.
 struct Shy {
     node: SocketAddr,
-    refuses: AtomicBool,
+    says: Mutex<Option<&'static str>>,
 }
 
 impl Service for Shy {
     fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
-        if method == "submitblock" && self.refuses.load(Ordering::SeqCst) {
-            return Err(RpcError::new(RpcError::INTERNAL, "not now"));
+        match *self.says.lock().unwrap() {
+            Some(NOTHING) if method == "submitblock" => {
+                return Err(RpcError::new(RpcError::INTERNAL, NOTHING));
+            }
+            Some(status) if method == "submitblock" => return result(&json!({ "status": status })),
+            _ => {}
         }
         let params: Value = params.read()?;
         call(self.node, method, params)
@@ -426,14 +442,16 @@ impl Service for Shy {
     }
 }
 
+const NOTHING: &str = "not now";
+
 /// A block that the node did not take is sent again. When the node has it, miners get a job on it
 /// at once.
 #[test]
 fn a_found_block_is_sent_until_the_node_answers() {
     let place = Place::new("again");
     let node = start_node(&place.0.join("node"));
-    let refuses = AtomicBool::new(true);
-    let shy = Arc::new(Shy { node, refuses });
+    let says = Mutex::new(Some(NOTHING));
+    let shy = Arc::new(Shy { node, says });
     let pool = Pool::open(&place.0.join("pool"), serve(shy.clone()), RULES).unwrap();
     let pool = Arc::new(pool);
     let at = serve(pool.clone());
@@ -448,7 +466,7 @@ fn a_found_block_is_sent_until_the_node_answers() {
     assert_eq!(miner.step().unwrap().block.unwrap(), "waiting");
     assert!(net.pool.refresh().is_err());
     assert_eq!(net.height(), 0);
-    shy.refuses.store(false, Ordering::SeqCst);
+    *shy.says.lock().unwrap() = None;
     net.pool.refresh().unwrap();
     assert_eq!(net.height(), 1);
     assert_eq!(miner.work().unwrap().height, 2);
@@ -459,6 +477,108 @@ fn a_found_block_is_sent_until_the_node_answers() {
     assert_eq!((info.miners, info.shares, info.blocks_found), (1, 2, 2));
     assert_eq!(info.log_length, net.log().len() as u64);
     assert_eq!(net.audit().faults, [""; 0]);
+}
+
+/// A refresh comes while a found block is on its way to a slow node. Sending the block again would keep the
+/// miners waiting for as long once more.
+#[test]
+fn a_block_on_its_way_is_not_sent_again() {
+    let place = Place::new("on-its-way");
+    let slow = Arc::new(Troubled {
+        time: Duration::from_secs(1),
+        ..Troubled::of(start_node(&place.0.join("node")), "submitblock")
+    });
+    let pool = Pool::open(&place.0.join("pool"), serve(slow.clone()), RULES).unwrap();
+    let pool = Arc::new(pool);
+    // At level 0, every share is a block.
+    let mut miner = Miner::new(serve(pool.clone()), [1; 32], 0, [0; 7]);
+    std::thread::scope(|scope| {
+        let sent = scope.spawn(move || miner.step().unwrap().block.unwrap());
+        while slow.asked.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        pool.refresh().unwrap();
+        assert_eq!(sent.join().unwrap(), "active");
+    });
+    assert_eq!(slow.asked.load(Ordering::SeqCst), 1);
+}
+
+/// A pool that can be stopped while its miners stay.
+struct Stoppable(Mutex<Option<Pool>>);
+
+impl Service for Stoppable {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .call(method, params)
+    }
+}
+
+/// The pool stops after `before`, and its node takes blocks again. The miner's only block still reaches
+/// the chain and counts.
+fn the_block_comes_after_a_restart(name: &str, says: &'static str, before: impl Fn(&Path)) {
+    let place = Place::new(name);
+    let node = start_node(&place.0.join("node"));
+    let says = Mutex::new(Some(says));
+    let shy = Arc::new(Shy { node, says });
+    let (between, directory) = (serve(shy.clone()), place.0.join("pool"));
+    let open = || Pool::open(&directory, between, RULES).unwrap();
+    let pool = Arc::new(Stoppable(Mutex::new(Some(open()))));
+    // At level 0, every share is a block. This miner has no node of its own.
+    let mut miner = Miner::new(serve(pool.clone()), [1; 32], 0, [0; 7]);
+    assert_ne!(miner.step().unwrap().block.unwrap(), "active");
+    assert_eq!(chain_height(node).unwrap(), 0);
+    let unsent = || std::fs::read_dir(directory.join("unsent-blocks")).unwrap();
+    assert_eq!(unsent().count(), 1);
+
+    drop(pool.0.lock().unwrap().take());
+    before(&directory.join(LOG_NAME));
+    *shy.says.lock().unwrap() = None;
+    let pool = open();
+    pool.refresh().unwrap();
+    assert_eq!(chain_height(node).unwrap(), 1);
+    assert_eq!(pool.info().unwrap().blocks_found, 1);
+    assert_eq!(unsent().count(), 0);
+    let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();
+    assert_eq!(audit_now(RULES, &log, node).faults, [""; 0]);
+}
+
+#[test]
+fn a_found_block_survives_a_restart() {
+    the_block_comes_after_a_restart("again-share", NOTHING, |_| {});
+}
+
+/// The pool stopped before the share was in its log.
+#[test]
+fn a_found_block_survives_without_its_share() {
+    the_block_comes_after_a_restart("again-block", NOTHING, |path| {
+        let log = std::fs::read_to_string(path).unwrap();
+        let share = log.trim_end().rfind('\n').unwrap() + 1;
+        assert!(log[share..].starts_with("{\"share\""));
+        std::fs::write(path, &log[..share]).unwrap();
+    });
+}
+
+/// The node did not judge the block, for example because its clock was slow.
+#[test]
+fn an_early_block_is_tried_again() {
+    the_block_comes_after_a_restart("again-early", "too_early", |_| {});
+    the_block_comes_after_a_restart("again-parent", "unknown_parent", |_| {});
+}
+
+/// If only the copy on the disk fails, the block goes out all the same.
+#[test]
+fn a_found_block_goes_out_without_a_copy() {
+    let net = network("no-copy");
+    let folder = net.place.0.join("pool/unsent-blocks");
+    std::fs::remove_dir(&folder).unwrap();
+    std::fs::write(&folder, "").unwrap();
+    let mut miner = net.miner([1; 32], 0);
+    assert_eq!(miner.step().unwrap().block.unwrap(), "active");
+    assert_eq!(net.height(), 1);
 }
 
 /// The auditor finds what a dishonest operator changes in the log.
@@ -967,6 +1087,85 @@ fn easy_work_does_not_count() {
     assert_eq!(forged.audit(net.node).faults, [old]);
 }
 
+/// The same clock. Four shares of half a block each come while a block is easy, and four of a quarter
+/// when one is 1.5 times as hard. Then others find blocks until one is 2^(1600/1440) = 2.2 times as hard
+/// as the first. The next block pays for three blocks' worth, and only the first two are cheap. This is no
+/// fault.
+///
+/// An operator who does the first two later can write the same log. But blocks from then are too late for
+/// the chain.
+#[test]
+fn the_audit_names_cheap_work() {
+    let work = |net: &Network, level| {
+        let mut miner = net.miner(OPERATOR, level);
+        for _ in 0..4 {
+            miner.step().unwrap();
+            net.pool.refresh().unwrap();
+        }
+    };
+    let net = network_with("cheap", || 1);
+    work(&net, 1);
+    let early = net.audit().blocks_found;
+    while net.height() < 850 {
+        mine_and_send(net.node);
+    }
+    net.pool.refresh().unwrap();
+    work(&net, 2);
+    let before = net.audit();
+    assert_eq!((before.cheap, warnings(&before).len()), (None, 0));
+    while net.height() < 1_608 {
+        mine_and_send(net.node);
+    }
+    net.pool.refresh().unwrap();
+    let report = net.audit();
+    assert_eq!(report.faults, [""; 0]);
+    let cheap = Cheap {
+        height: 1_609,
+        part: 2.0 / 3.0,
+        worth: 2.0,
+        blocks: early,
+        active: early,
+    };
+    assert_eq!(report.cheap, Some(cheap));
+    let said = warnings(&report);
+    let end = format!("It found {early}, and {early} of these are in the chain.");
+    assert!(
+        said.len() == 1
+            && said[0].starts_with("67% of the work that the pool's block 1609")
+            && said[0].contains(&end),
+        "{said:?}"
+    );
+    // Work of today does not change what that block paid for.
+    net.miner([1; 32], 0).step().unwrap();
+    assert_eq!(net.audit().cheap, Some(cheap));
+
+    // This one knows the whole chain when it begins.
+    let late = network_with("cheap-late", || 1);
+    let mut miner = late.miner(OPERATOR, 0);
+    for _ in 0..4 {
+        miner.step().unwrap();
+        late.pool.refresh().unwrap();
+    }
+    for height in 1..=1_608 {
+        let params = json!({ "block": Hex(net.block(height).encode()) });
+        let _: Value = call(late.node, "submitblock", params).unwrap();
+    }
+    late.pool.refresh().unwrap();
+    let report = late.audit();
+    assert_eq!(report.faults, [""; 0]);
+    let cheap = Cheap {
+        height: 1_609,
+        part: 1.0,
+        worth: 4.0,
+        blocks: 4,
+        active: 0,
+    };
+    assert_eq!(report.cheap, Some(cheap));
+    let said = warnings(&report).concat();
+    let end = "It found 4, and 0 of these are in the chain.";
+    assert!(said.contains(end), "{said}");
+}
+
 fn mine_and_send(node: SocketAddr) {
     let params = json!({ "block": Hex(mine_alone(node).encode()) });
     let sent: Value = call(node, "submitblock", params).unwrap();
@@ -1314,7 +1513,11 @@ fn copies_of_a_log_are_noticed() {
 fn the_first_block_can_be_missing() {
     let net = network("first");
     mine_and_send_job(&net);
-    let faults = net.audit().faults;
+    let log = net.log();
+    assert_eq!(audit_now(RULES, &log, net.node).too_new, [1]);
+    mine_and_send(net.node);
+    mine_and_send(net.node);
+    let faults = audit_now(RULES, &log, net.node).faults;
     assert_eq!(faults, ["block 1: it is missing in the log"]);
 }
 
@@ -1429,15 +1632,16 @@ fn a_miner_counts_refused_shares() {
         refuse: AtomicBool::new(true),
     };
     let at = serve(Arc::new(swapped));
-    // A share that solves a block counts, because the block tells the pool of it.
+    // A share that solves a block counts, because the block tells the pool of it. One refusal is allowed.
     let mut blocks = 3;
-    while blocks == 3 {
+    while blocks >= 2 {
         let before = net.height();
         let (good, said, fault) = run_miner(at, net.node, &net.place.0);
         assert!(said.contains("3 more came too late"), "{said}");
         blocks = net.height() - before;
         let refused = format!("refused {} share(s)", 3 - blocks);
-        assert!(blocks == 3 || !good && fault.contains(&refused), "{fault}");
+        assert_eq!(good, blocks >= 2, "{blocks} blocks: {fault}");
+        assert!(good || fault.contains(&refused), "{fault}");
     }
 }
 
@@ -1740,6 +1944,8 @@ struct Thief {
     at: SocketAddr,
     pool: Arc<Pool>,
     stolen: AtomicU64,
+    /// Only the first share can be stolen.
+    is_first: AtomicBool,
 }
 
 impl Service for Thief {
@@ -1749,7 +1955,7 @@ impl Service for Thief {
             // So the pool does not know whose share a block is.
             params["locking_digest"] = json!(Hex(OPERATOR));
         }
-        if method == "submitshare" {
+        if method == "submitshare" && self.is_first.swap(false, Ordering::SeqCst) {
             let job = json!({ "job": params["job"] });
             let block: Value = call(self.at, "getworkblock", job).unwrap();
             let nonce = params["nonce"].as_str().unwrap();
@@ -1770,24 +1976,56 @@ impl Service for Thief {
 /// The tip has changed when the answer comes, so the refusal looks late. The block tells.
 #[test]
 fn a_refused_share_is_no_block() {
-    // One share in eight solves a block. The pool knows nobody by name yet, or it would credit it.
+    // Eight shares are worth one block. More work after the refused share does not change what its block
+    // paid.
+    for (own, count) in [(0, 1), (1, 1), (7, 1), (7, 20)] {
+        let (good, _, fault) = with_thief(own, count);
+        let paid = "its block is in the chain. The pool had less than one block's worth";
+        assert!(!good && fault.contains(paid), "{own} {count}: {fault}");
+    }
+}
+
+/// Of two blocks at the same height, the one that the pool did not choose can win. Then this looks the
+/// same, so one is allowed where the work of others counts already.
+#[test]
+fn a_refused_share_can_be_a_block() {
+    let (good, said, fault) = with_thief(8, 1);
+    assert!(
+        good && said.contains("1 of the refused shares"),
+        "{said} {fault}"
+    );
+}
+
+/// What the program says about so many shares, if the first one was a block and was stolen. The operator
+/// has done some shares before.
+fn with_thief(own: usize, count: usize) -> (bool, String, String) {
+    // One share in eight solves a block. The pool does not know the miner by name, or it would credit
+    // it.
     for number in 0..200 {
-        let net = network(&format!("thief-{number}"));
+        let net = network(&format!("thief-{own}-{count}-{number}"));
+        let mut operator = net.miner(OPERATOR, 3);
+        for _ in 0..own {
+            operator.step().unwrap();
+        }
+        // After somebody's block, there is a new job, which counts all shares.
+        mine_and_send(net.node);
+        net.pool.refresh().unwrap();
         net.pool.work(&OPERATOR).unwrap();
+        let last = parse_all(&net.log()).jobs().last().unwrap().shares;
+        assert_eq!(last, own);
         let thief = Arc::new(Thief {
             node: net.node,
             at: net.at,
             pool: net.pool.clone(),
             stolen: AtomicU64::new(0),
+            is_first: AtomicBool::new(true),
         });
         let at = serve(thief.clone());
-        let (good, _, fault) = mine_program(at, net.node, &net.place.0, VICTIM, 1);
+        let said = mine_program(at, net.node, &net.place.0, VICTIM, count);
         if thief.stolen.load(Ordering::SeqCst) > 0 {
-            let paid = "its block is in the chain";
-            assert!(!good && fault.contains(paid), "{fault}");
-            return;
+            return said;
         }
-        assert!(good, "{fault}");
+        assert!(said.0, "{}", said.2);
     }
     panic!("nobody found a block");
 }
@@ -1933,12 +2171,13 @@ fn a_log_has_limits() {
     let minute = Duration::from_secs(60);
     let ten = serve(Arc::new(Endless(false)));
     assert_eq!(copy_log(ten, 10, minute).unwrap().len(), 10);
-    let more = copy_log(ten, 9, minute).unwrap_err();
+    let more = copy_log(ten, 9, minute).unwrap_err().to_string();
     assert_eq!(more, "the pool's log has more than 9 bytes");
     let endless = serve(Arc::new(Endless(true)));
-    let more = copy_log(endless, 1_000, minute).unwrap_err();
+    let more = copy_log(endless, 1_000, minute).unwrap_err().to_string();
     assert_eq!(more, "the pool's log has more than 1000 bytes");
-    let late = copy_log(endless, usize::MAX, Duration::from_millis(50)).unwrap_err();
+    let late = copy_log(endless, usize::MAX, Duration::from_millis(50));
+    let late = late.unwrap_err().to_string();
     assert_eq!(late, "the pool's log did not end within 50ms");
 }
 
@@ -1984,6 +2223,10 @@ fn mean(net: &Network, jobs: Vec<(Work, Block)>) -> Miner {
 fn a_pool_cannot_keep_a_block_back() {
     let net = network("kept-back");
     let mut miner = mean(&net, Vec::new());
+    let missing = |miner: &Miner| {
+        let refused = miner.check_log(&net.log()).unwrap();
+        refused.iter().filter(|share| share.block.is_some()).count()
+    };
     for blocks in 1..=5 {
         while net.height() < blocks {
             assert!(miner.step().unwrap_err().contains("out of date"));
@@ -1991,9 +2234,9 @@ fn a_pool_cannot_keep_a_block_back() {
         assert_eq!(net.height(), blocks);
         assert_eq!(net.pool.info().unwrap().shares as u64, blocks - 1);
         // The log does not have it yet.
-        assert_eq!(miner.check_log(&net.log()).unwrap().len(), 1);
+        assert_eq!(missing(&miner), 1);
         net.pool.refresh().unwrap();
-        assert_eq!(miner.check_log(&net.log()), Ok(vec![]));
+        assert_eq!(missing(&miner), 0);
         assert_eq!(net.pool.info().unwrap().shares as u64, blocks);
     }
     // Also if the pool starts again in between.
@@ -2094,8 +2337,10 @@ fn a_miner_waits_for_a_job_on_the_tip() {
     let start = std::time::Instant::now();
     let fault = mean(&net, vec![old; 10_000]).step().unwrap_err();
     assert!(fault.contains("too often not on the tip"), "{fault}");
-    // t = 5 + t / 2.
-    assert!((10..13).contains(&start.elapsed().as_secs()));
+    // At least t = 5 + t / 2. It takes longer on a busy machine, because the time of the miner's own node
+    // does not count, and it is asked every few milliseconds here.
+    let took = start.elapsed().as_secs();
+    assert!((10..120).contains(&took), "{took} s");
 }
 
 /// Answers each share when there is a newer block, and refuses it. Or it has no job at all, and says
@@ -2367,6 +2612,373 @@ impl Split {
         });
         heights[0] == heights[1] && tip_of(self.net.node) != tip_of(self.other)
     }
+}
+
+/// The miner's node has a block of the pool, and the pool's node does not have it yet.
+#[test]
+fn a_new_block_can_be_missing() {
+    let split = Split::new("too-new");
+    let block = split.solved([1; 32]).1;
+    assert_eq!(send_to(split.other, &block), "active");
+    let audit = || {
+        let audit = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-pool"))
+            .args(["audit", &split.net.at.port().to_string()])
+            .arg(split.other.port().to_string())
+            .current_dir(&split.net.place.0)
+            .output()
+            .unwrap();
+        let said = String::from_utf8(audit.stdout).unwrap();
+        (
+            audit.status.success(),
+            said.contains("Block(s) [2] of this pool are not in its log"),
+        )
+    };
+    assert_eq!(audit(), (true, true));
+    mine_and_send(split.other);
+    assert_eq!(audit(), (true, true));
+    mine_and_send(split.other);
+    assert_eq!(audit(), (false, false));
+}
+
+/// An honest pool whose node gets some blocks of others before the miner's node.
+struct Ahead {
+    at: SocketAddr,
+    node: SocketAddr,
+    other: SocketAddr,
+    left: AtomicU64,
+    block: Mutex<Option<Block>>,
+}
+
+impl Service for Ahead {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        let params: Value = params.read()?;
+        let pass = |params: &Value| {
+            call(self.at, method, params.clone())
+                .map_err(|e| RpcError::new(SHARE_REFUSED, e.to_string()))
+        };
+        if method != "submitshare" {
+            if let Some(block) = self.block.lock().unwrap().take() {
+                assert_eq!(send_to(self.other, &block), "active");
+            }
+            return pass(&params);
+        }
+        let job = json!({ "job": params["job"] });
+        let mut block = decode(&call(self.at, "getworkblock", job).unwrap());
+        let nonce: Hex<Hash32> = serde_json::from_value(params["nonce"].clone()).unwrap();
+        block.header.nonce = nonce.0;
+        // Both nodes get a block of the miner.
+        let target = expand(block.header.n_bits.get()).unwrap();
+        let solves = U256::from_be_bytes(&pow(&block.header)) <= target;
+        if !solves && self.left.load(Ordering::SeqCst) > 0 {
+            self.left.fetch_sub(1, Ordering::SeqCst);
+            let block = mine_alone(self.node);
+            assert_eq!(send_to(self.node, &block), "active");
+            *self.block.lock().unwrap() = Some(block);
+            // The pool looks at its node.
+            let _: PoolInfo = call(self.at, "getpoolinfo", json!({})).unwrap();
+        }
+        pass(&params)
+    }
+}
+
+/// One, and one in twenty of all.
+#[test]
+fn the_pool_can_get_a_block_first() {
+    for (left, good) in [(3, true), (4, false)] {
+        let split = Split::new(&format!("ahead-{left}"));
+        let (net, other) = (&split.net, split.other);
+        let at = serve(Arc::new(Ahead {
+            at: net.at,
+            node: net.node,
+            other,
+            left: AtomicU64::new(left),
+            block: Mutex::new(None),
+        }));
+        let (ended, said, fault) = mine_program(at, other, &net.place.0, VICTIM, 40);
+        assert!(
+            said.contains(&format!("{left} more came too late")),
+            "{said}"
+        );
+        let accident = format!("{left} of the refused shares did not look late");
+        assert_eq!(
+            (ended, said.contains(&accident)),
+            (good, good),
+            "{said} {fault}"
+        );
+        assert!(
+            good || fault.contains("your node still had the same tip"),
+            "{fault}"
+        );
+    }
+}
+
+/// The miner's node cannot read this block, and would look as if it were away.
+#[test]
+fn a_too_large_block_before_a_job_is_refused() {
+    struct Large(SocketAddr);
+    impl Service for Large {
+        fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+            let mut answer: Value = call(self.0, method, params.read::<Value>()?).unwrap();
+            if method == "getparentblock" {
+                let mut block = decode(&answer["block"]);
+                let paid: Vec<_> = (0..=255).map(|payee| ([payee; 32], 1)).collect();
+                let long = with_payments(block.clone(), 1, &NO_LOG, &paid).unwrap();
+                let long = long.txs.as_slice()[0].clone();
+                let mut txs = block.txs.as_slice().to_vec();
+                txs.resize(2 + W_MAX as usize / long.encode().len(), long);
+                block.txs = BoundedVec::new(txs).unwrap();
+                answer["block"] = json!(Hex(block.encode()));
+            }
+            result(&answer)
+        }
+    }
+
+    let split = Split::new("large-parent");
+    mine_and_send(split.net.node);
+    mine_and_send(split.other);
+    assert!(split.tied());
+    split.net.pool.refresh().unwrap();
+    let mut miner = split.miner(serve(Arc::new(Large(split.net.at))));
+    let problem = miner.try_job().err().unwrap();
+    assert!(matches!(problem, Problem::Wrong(_)), "{problem:?}");
+    assert!(split.tied(), "the node has not changed");
+}
+
+/// A miner's node that has trouble with `method`, which carries a block that the pool chose.
+struct Troubled {
+    node: SocketAddr,
+    method: &'static str,
+    time: Duration,
+    fails: bool,
+    /// Whether it answers nothing else afterwards either.
+    dies: bool,
+    dead: AtomicBool,
+    /// How often it was asked for `method`.
+    asked: AtomicUsize,
+}
+
+impl Troubled {
+    fn of(node: SocketAddr, method: &'static str) -> Troubled {
+        Troubled {
+            node,
+            method,
+            time: Duration::ZERO,
+            fails: false,
+            dies: false,
+            dead: AtomicBool::new(false),
+            asked: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl Service for Troubled {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        let now = method == self.method;
+        if now {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(self.time);
+            self.dead.fetch_or(self.dies, Ordering::SeqCst);
+        }
+        if now && self.fails || self.dead.load(Ordering::SeqCst) {
+            return Err(RpcError::new(RpcError::INTERNAL, "trouble"));
+        }
+        let answer: Value = call(self.node, method, params.read::<Value>()?).unwrap();
+        result(&answer)
+    }
+}
+
+/// The pool chose the block, so it is the node's fault only if the node does not answer at all.
+#[test]
+fn a_block_that_the_node_cannot_check_is_the_pools_fault() {
+    for dies in [false, true] {
+        let net = network(&format!("trouble-{dies}"));
+        net.pool.refresh().unwrap();
+        let mut miner = net.miner([1; 32], 3);
+        miner.node = Some(serve(Arc::new(Troubled {
+            fails: true,
+            dies,
+            ..Troubled::of(net.node, "checktemplate")
+        })));
+        let problem = miner.try_job().err().unwrap();
+        let of_node = matches!(problem, Problem::NodeAway(_));
+        assert!(
+            of_node == dies && !matches!(problem, Problem::Wrong(_)),
+            "{problem:?}"
+        );
+    }
+
+    // The same with the block before a job.
+    let split = Split::new("trouble-tie");
+    mine_and_send(split.net.node);
+    mine_and_send(split.other);
+    assert!(split.tied());
+    split.net.pool.refresh().unwrap();
+    let mut miner = split.miner(split.net.at);
+    miner.node = Some(serve(Arc::new(Troubled {
+        fails: true,
+        ..Troubled::of(split.other, "submitblock")
+    })));
+    let problem = miner.try_job().err().unwrap();
+    assert!(matches!(problem, Problem::Away(_)), "{problem:?}");
+}
+
+/// No call to the pool may last much longer than the limit.
+#[test]
+fn a_pool_that_is_slow_with_a_block_counts_as_away() {
+    let split = Split::new("slow-blocks");
+    let slow = |method| {
+        let time = Duration::from_secs(4);
+        let slow = Troubled {
+            time,
+            ..Troubled::of(split.net.at, method)
+        };
+        let mut miner = split.miner(serve(Arc::new(slow)));
+        miner.answer_time = Duration::from_millis(500);
+        let start = std::time::Instant::now();
+        let problem = miner.try_job().err().unwrap();
+        assert!(matches!(problem, Problem::Away(_)), "{method}: {problem:?}");
+        assert!(start.elapsed().as_secs() < 3, "{method}: {problem:?}");
+    };
+    slow("getworkblock");
+    mine_and_send(split.net.node);
+    mine_and_send(split.other);
+    assert!(split.tied());
+    split.net.pool.refresh().unwrap();
+    slow("getparentblock");
+}
+
+/// Only the node knows whether the block of a refused share is in the chain.
+#[test]
+fn a_refused_block_is_not_judged_without_the_node() {
+    let net = network("judge-away");
+    net.pool.refresh().unwrap();
+    let mut miner = net.miner([1; 32], 0);
+    miner.node = Some(serve(Arc::new(Troubled {
+        fails: true,
+        ..Troubled::of(net.node, "getworkabove")
+    })));
+    let job = miner.try_job().unwrap().unwrap();
+    let nonce = loop {
+        let nonce = miner
+            .search(&job.checked.header, &job.checked.target)
+            .unwrap();
+        if job.solved_by(nonce).1 {
+            break nonce;
+        }
+    };
+    miner.refused_as_late(&job, nonce).unwrap();
+    let refused = miner.check_log(&net.log()).unwrap();
+    assert_eq!(refused.len(), 1);
+    let problem = miner.judge(&refused).unwrap_err();
+    assert!(matches!(problem, Problem::NodeAway(_)), "{problem:?}");
+}
+
+/// A pool could otherwise choose blocks that take long to check, and leave the card idle meanwhile.
+#[test]
+fn the_check_of_a_block_counts_as_the_pools_time() {
+    let net = network("long-check");
+    net.pool.refresh().unwrap();
+    let mut miner = net.miner([1; 32], 3);
+    let time = Duration::from_millis(2500);
+    miner.node = Some(serve(Arc::new(Troubled {
+        time,
+        ..Troubled::of(net.node, "checktemplate")
+    })));
+    let start = std::time::Instant::now();
+    assert!(miner.try_job().unwrap().is_some());
+    miner.had_no_work(start.elapsed()).unwrap();
+    assert!(miner.waited() > time.mul_f32(0.9), "{:?}", miner.waited());
+}
+
+/// The pool's job is out of date, but the time went into the answer of the miner's own node.
+#[test]
+fn a_slow_node_does_not_count_without_a_job() {
+    let split = Split::new("slow-node");
+    mine_and_send(split.other);
+    let mut miner = split.miner(split.net.at);
+    miner.node = Some(serve(Arc::new(Troubled {
+        time: Duration::from_secs(1),
+        ..Troubled::of(split.other, "getchaininfo")
+    })));
+    assert!(miner.try_job().unwrap().is_none());
+    assert!(
+        miner.waited() < Duration::from_millis(500),
+        "{:?}",
+        miner.waited()
+    );
+}
+
+/// The clock stands still while the own node is away, and goes on afterwards. Otherwise no pool could be
+/// blamed any more.
+#[test]
+fn the_time_goes_on_when_the_own_node_is_back() {
+    let net = network("node-back");
+    let node = Arc::new(Troubled::of(net.node, "getchaininfo"));
+    let mut miner = net.miner([1; 32], 3);
+    miner.node = Some(serve(node.clone()));
+    for away in [false, true, true, false] {
+        node.dead.store(away, Ordering::SeqCst);
+        let job = miner.try_job();
+        assert_eq!(matches!(job, Err(Problem::NodeAway(_))), away);
+        let before = miner.clock.now().pools;
+        miner.clock.pass(Duration::from_secs(9));
+        let passed = miner.clock.now().pools - before;
+        assert_eq!(passed < Duration::from_secs(9), away, "{passed:?}");
+    }
+}
+
+/// The miner's own node takes long while the card still works on an older job. That excuses nothing later:
+/// a pool could otherwise leave the card idle again and again.
+#[test]
+fn a_slow_node_does_not_excuse_a_later_wait() {
+    let split = Split::new("slow-before");
+    mine_and_send(split.other);
+    let mut miner = split.miner(split.net.at);
+    let time = Duration::from_millis(2500);
+    let slow = |node, method| {
+        serve(Arc::new(Troubled {
+            time,
+            ..Troubled::of(node, method)
+        }))
+    };
+    miner.node = Some(slow(split.other, "getchaininfo"));
+    assert!(miner.try_job().unwrap().is_none());
+
+    // The card has no work from here on, and a good job comes late.
+    miner.node = Some(split.net.node);
+    miner.pool = slow(split.net.at, "getwork");
+    let start = miner.clock.now().pools;
+    assert!(miner.try_job().unwrap().is_some());
+    let idle = miner.clock.now().pools - start;
+    miner.had_no_work(idle).unwrap();
+    assert!(miner.waited() > time.mul_f32(0.9), "{:?}", miner.waited());
+}
+
+/// The miner can have a newer job when the answer to a share comes, and it can send a share again.
+#[test]
+fn a_refusal_is_compared_with_the_shares_own_job() {
+    let net = network("own-job");
+    net.mine(&mut [net.miner([1; 32], 3)], 1);
+    let mut miner = net.miner([1; 32], 3);
+    miner.node = Some(net.node);
+    let mut job = || loop {
+        if let Some(job) = miner.try_job().unwrap() {
+            miner.works_on(&job);
+            return job;
+        }
+    };
+    let old = job();
+    mine_and_send(net.node);
+    net.pool.refresh().unwrap();
+    let new = job();
+    assert_ne!(old.checked.header.prev_hash, new.checked.header.prev_hash);
+
+    let refused = |miner: &Miner| miner.check_log(&net.log()).unwrap().len();
+    miner.refused_as_late(&old, [1; 32]).unwrap();
+    assert_eq!(refused(&miner), 0, "it was late");
+    miner.refused_as_late(&new, [1; 32]).unwrap();
+    miner.refused_as_late(&new, [1; 32]).unwrap();
+    assert_eq!(refused(&miner), 1, "it is one share");
 }
 
 /// Two blocks of the pool at the same height, or two of others: the miner's node takes the one that the

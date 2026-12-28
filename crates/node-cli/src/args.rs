@@ -6,23 +6,42 @@ use std::path::PathBuf;
 
 pub const USAGE: &str = "\
 continuon-node: runs a node. FOR TESTS ONLY: its coins have no value and its rules can still change.
-Pre-launch: no coin exists yet.
+Pre-launch: no coin exists yet, and the public test network is not open yet.
 
   run <directory> [options]
       Runs a node that keeps its data in the directory. Ctrl-C or SIGTERM stops it.
+      Without one of the next three options it joins the public test network.
+        --local                    the local test network, on computers of your own
+        --network <file>           the test network in this file (docs/testnet.md)
+        --launch <file>            a rehearsed launch. The file holds the answer \"ready\" of
+                                   tools/genesis-beacon/launch.py
+        --private                  with --network or --launch: the nodes have private addresses
         --listen <address:port>    accept connections from other nodes, for example 0.0.0.0:19333
         --announce <address:port>  the address at which others reach this node, to pass on
         --seed <address:port[=operator]>
-                                   a node to connect to first; can be repeated
+                                   a node to connect to first; can be repeated. These take the
+                                   place of the first nodes that the network names
         --rpc-port <port>          where programs on this computer reach the node (default 19332)
-        --launch <file>            run a rehearsed launch instead of the local test network. The
-                                   file holds the answer \"ready\" of tools/genesis-beacon/launch.py
-        --private                  with --launch: the nodes have private addresses
   status [--rpc-port <port>]
       Shows the chain and the connections of the node that runs on this computer.
+  network [file]
+      Shows the public test network, or the one in this file, and what it still needs before it can
+      be opened to the public.
+  version
 ";
 
 const RPC_PORT: u16 = 19332;
+
+/// Which network a node runs.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Choice {
+    Public,
+    Local,
+    /// The file of a test network.
+    File(PathBuf),
+    /// The answer of `launch.py`.
+    Launch(PathBuf),
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Options {
@@ -31,7 +50,8 @@ pub struct Options {
     pub announce: Option<SocketAddr>,
     pub seeds: Vec<Seed>,
     pub rpc_port: u16,
-    pub launch: Option<PathBuf>,
+    pub network: Choice,
+    /// Whether the nodes have private addresses.
     pub private: bool,
 }
 
@@ -40,6 +60,8 @@ pub enum Command {
     Help,
     Run(Options),
     Status { rpc_port: u16 },
+    Network { file: Option<PathBuf> },
+    Version,
 }
 
 pub fn parse(args: &[String]) -> Result<Command, String> {
@@ -58,12 +80,28 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             let rpc_port = rpc_port.unwrap_or(RPC_PORT);
             Ok(Command::Status { rpc_port })
         }
+        Some("network") => {
+            let file = args.next().map(PathBuf::from);
+            nothing_more("network", args)?;
+            Ok(Command::Network { file })
+        }
+        Some("version" | "--version") => {
+            nothing_more("version", args)?;
+            Ok(Command::Version)
+        }
         Some(other) => Err(format!("there is no command {other}")),
     }
 }
 
+fn nothing_more<'a>(command: &str, mut args: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    match args.next() {
+        None => Ok(()),
+        Some(more) => Err(format!("{command} does not know {more}")),
+    }
+}
+
 fn run<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Options, String> {
-    let (mut dir, mut listen, mut announce, mut rpc_port, mut launch) =
+    let (mut dir, mut listen, mut announce, mut rpc_port, mut network) =
         (None, None, None, None, None);
     let mut seeds: Vec<Seed> = Vec::new();
     let mut private = false;
@@ -73,7 +111,15 @@ fn run<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Options, String> {
             "--listen" => set(&mut listen, name, address(value(name, args.next())?)?)?,
             "--announce" => set(&mut announce, name, address(value(name, args.next())?)?)?,
             "--rpc-port" => set(&mut rpc_port, name, port(value(name, args.next())?)?)?,
-            "--launch" => set(&mut launch, name, value(name, args.next())?.into())?,
+            "--local" => choose(&mut network, Choice::Local)?,
+            "--network" => {
+                let file = value(name, args.next())?.into();
+                choose(&mut network, Choice::File(file))?;
+            }
+            "--launch" => {
+                let file = value(name, args.next())?.into();
+                choose(&mut network, Choice::Launch(file))?;
+            }
             "--seed" => {
                 let seed = seed(value(name, args.next())?)?;
                 if seeds.iter().any(|known| known.addr == seed.addr) {
@@ -95,8 +141,12 @@ fn run<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Options, String> {
             ));
         }
     }
-    if private && launch.is_none() {
-        return Err("--private is only for --launch: the local test network is private".into());
+    let network = network.unwrap_or(Choice::Public);
+    if private && matches!(network, Choice::Local | Choice::Public) {
+        return Err(
+            "--private is only for --network and --launch: the local test network is always private"
+                .into(),
+        );
     }
     Ok(Options {
         dir: dir.ok_or("run needs a directory")?,
@@ -104,8 +154,8 @@ fn run<'a>(mut args: impl Iterator<Item = &'a str>) -> Result<Options, String> {
         announce,
         seeds,
         rpc_port: rpc_port.unwrap_or(RPC_PORT),
-        launch,
-        private,
+        private: private || network == Choice::Local,
+        network,
     })
 }
 
@@ -118,6 +168,13 @@ fn set<T>(place: &mut Option<T>, name: &str, value: T) -> Result<(), String> {
     match place.replace(value) {
         None => Ok(()),
         Some(_) => Err(format!("{name} is there twice")),
+    }
+}
+
+fn choose(place: &mut Option<Choice>, network: Choice) -> Result<(), String> {
+    match place.replace(network) {
+        None => Ok(()),
+        Some(_) => Err("a node runs only one of --local, --network and --launch".into()),
     }
 }
 
@@ -171,7 +228,7 @@ mod tests {
                 seed("[2001:db8::1]:4", None),
             ],
             rpc_port: 5,
-            launch: Some("a.json".into()),
+            network: Choice::Launch("a.json".into()),
             private: true,
         };
         assert_eq!(parsed(line), Ok(Command::Run(expected)));
@@ -185,7 +242,7 @@ mod tests {
             announce: None,
             seeds: vec![],
             rpc_port: 19332,
-            launch: None,
+            network: Choice::Public,
             private: false,
         };
         assert_eq!(parsed("run data"), Ok(Command::Run(expected)));
@@ -195,6 +252,31 @@ mod tests {
             Ok(Command::Status { rpc_port: 7 })
         );
         assert_eq!(parsed(""), Ok(Command::Help));
+        assert_eq!(parsed("version"), Ok(Command::Version));
+        assert_eq!(parsed("network"), Ok(Command::Network { file: None }));
+        let file = Some("a".into());
+        assert_eq!(parsed("network a"), Ok(Command::Network { file }));
+    }
+
+    /// Only the local test network is private without being told.
+    #[test]
+    fn which_network() {
+        for (line, network, private) in [
+            ("run data", Choice::Public, false),
+            ("run data --local", Choice::Local, true),
+            ("run data --network a", Choice::File("a".into()), false),
+            (
+                "run data --network a --private",
+                Choice::File("a".into()),
+                true,
+            ),
+            ("run data --launch a", Choice::Launch("a".into()), false),
+        ] {
+            let Ok(Command::Run(options)) = parsed(line) else {
+                panic!("{line}");
+            };
+            assert_eq!((options.network, options.private), (network, private));
+        }
     }
 
     #[test]
@@ -223,6 +305,12 @@ mod tests {
             ("run a --seed 1.2.3.4:0", "1.2.3.4:0"),
             ("run a --seed 0.0.0.0:5", "0.0.0.0:5"),
             ("run a --private", "--private"),
+            ("run a --local --private", "--private"),
+            ("run a --local --network b", "only one"),
+            ("run a --launch b --network b", "only one"),
+            ("run a --network", "--network needs"),
+            ("network a b", "network does not know b"),
+            ("version a", "version does not know a"),
             ("run a --peers 5", "--peers"),
             ("status a", "status does not know a"),
         ] {

@@ -5,6 +5,7 @@ import org.continuon.aegis.ChainSync
 import org.continuon.aegis.Endpoint
 import org.continuon.aegis.Native
 import org.continuon.aegis.Server
+import org.json.JSONObject
 
 /**
  * The breaks of the promises that this machine can show, each as one short
@@ -321,6 +322,21 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
             must(7, Aegis.view().optString("result") == "error") { "a frozen phone goes on without its owner" }
             Disk.calm()
         }
+    }),
+
+    /** Found in review. A recovery took a sync that had not looked at every address of the restored window. */
+    NARROW(7, null, {
+        rule(JSONObject().put("kind", "window").put("chain", "external").put("value", 40))
+        w.pass(30 * HOUR)
+        sync()
+        java.io.File(Phone.dir, "aegis.sealed").run { val b = readBytes(); delete(); Phone.restart(); writeBytes(b) }
+        sync(look = false)
+        val narrow = JSONObject(Aegis.chainJson()!!)
+        narrow.getJSONObject("origin").getJSONObject("window").put("external", 20)
+        must(7, Aegis.importChain(narrow.toString()) == null) { "the chain data is not stored" }
+        must(7, runCatching { Aegis.recover(Aegis.signer()) }.isFailure) { "a recovery takes a sync that does not cover the window" }
+        must(7, Aegis.view().optString("result") == "error") { "a refused recovery ends the freeze" }
+        must(7, recover(null) == null && Aegis.view().getJSONObject("window").getInt("external") == 40) { "the next sync does not recover the phone" }
     }),
 
     /** Found in review. After one failed read during a sync, a recovery took that sync although the freeze came later. */

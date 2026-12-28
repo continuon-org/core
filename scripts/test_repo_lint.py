@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -1990,6 +1991,55 @@ mod tests { fn t() { let _ = -1i64 as u64; } }
         native = (REPO_ROOT / repo_lint.KOTLIN_NATIVE).read_text(encoding="utf-8")
         count, findings = repo_lint._jni_findings("crates/aegis-jni/src/ffi.rs", ffi.read_text(encoding="utf-8"))
         self.assertEqual((count, findings), (len(re.findall(r"\bexternal fun\b", native)), []))
+
+
+class CargoTests(unittest.TestCase):
+    """L013: no Cargo.toml switches tests, or a check that they rely on, off."""
+
+    def lint(self, text, path="crates/a/Cargo.toml"):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text, encoding="utf-8")
+            return [(f.path, f.message.split("'")[1]) for f in repo_lint.check_cargo_tests(root)]
+
+    def test_refuses_what_switches_tests_or_checks_off(self):
+        for text, key in (
+            ("[package]\nautotests = false", "package.autotests"),
+            ("package = { autobins = false }", "package.autobins"),
+            ("[package]\nautolib = false", "package.autolib"),
+            ("[package]\nautoexamples = false", "package.autoexamples"),
+            ("[[example]]\ntest = false", "example.test"),
+            ("[profile.dev.build-override]\noverflow-checks = false", "profile.dev: overflow-checks"),
+            ("[profile.test]\ninherits = 'release'", "profile.test: inherits"),
+            ("[lib]\ntest = false", "lib.test"),
+            ("[lib]\ndoctest = false", "lib.doctest"),
+            ("[[bin]]\ntest = false", "bin.test"),
+            ("[[test]]\nharness = false", "test.harness"),
+            ("[[test]]\nname = 'a'\n[[test]]\nrequired-features = ['b']", "test.required-features"),
+            ("[[test]]\npath = 'empty.rs'", "test.path"),
+            ("[profile.dev]\noverflow-checks = false", "profile.dev: overflow-checks"),
+            ("[profile.test.package.\"*\"]\ndebug-assertions = false", "profile.test: debug-assertions"),
+        ):
+            with self.subTest(text):
+                self.assertEqual(self.lint(text), [("crates/a/Cargo.toml", key)])
+                self.assertEqual(self.lint(text, "Cargo.toml"), [("Cargo.toml", key)])
+                self.assertEqual(self.lint(text, "crates/target/Cargo.toml"), [("crates/target/Cargo.toml", key)])
+                self.assertEqual(self.lint(text, "target/package/a/Cargo.toml"), [])  # cargo writes such files itself
+
+    def test_the_command_line_runs_every_check(self):
+        lints, main = (set(re.findall(r"\bcheck_\w+(?=\()", inspect.getsource(f))) for f in (repo_lint.run_lints, repo_lint.main))
+        self.assertGreater(len(lints), 8)
+        self.assertEqual(lints, main)
+
+    def test_accepts_ordinary_manifests(self):
+        self.assertEqual(self.lint("[package]\nautotests = true\n[lib]\npath = 'lib.rs'\n[[bin]]\nrequired-features = ['afl']\n"
+                                   "[[bench]]\nharness = false\n[profile.dev.package.a]\nopt-level = 3\n"), [])
+
+    def test_a_manifest_that_cannot_be_read_is_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "Cargo.toml").write_text("[lib", encoding="utf-8")
+            self.assertEqual(len(repo_lint.check_cargo_tests(Path(td))), 1)
 
 
 if __name__ == "__main__":

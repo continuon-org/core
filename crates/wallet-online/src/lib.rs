@@ -119,6 +119,9 @@ struct Pending {
 
 /// Times that the chain may change while the waiting transactions are read.
 const MAX_CHANGES: u32 = 10;
+/// Answers that the list of waiting transactions may take. One that is not the last holds about
+/// 2 MB (`docs/node-rpc.md`), and our node keeps at most 272 MiB of them, so it needs up to 143.
+const MAX_PAGES: u32 = 200;
 
 /// The transactions that wait for a block, parents before their children.
 fn waiting(node: SocketAddr) -> Result<Vec<Transaction>> {
@@ -126,19 +129,24 @@ fn waiting(node: SocketAddr) -> Result<Vec<Transaction>> {
     let mut after = None;
     let mut tip = None;
     let mut changes = 0;
+    let mut pages = 0;
     while changes < MAX_CHANGES {
         let page: Pending =
             call(node, "getpending", json!({ "after": after })).map_err(|e| e.to_string())?;
         if *tip.get_or_insert(page.tip.0) != page.tip.0 {
-            (found, after, tip) = (Vec::new(), None, None);
+            (found, after, tip, pages) = (Vec::new(), None, None, 0);
             changes += 1;
             continue;
         }
         let page_of = |tx: &Hex<Vec<u8>>| Transaction::decode(&tx.0);
         let txs: std::result::Result<Vec<_>, _> = page.transactions.iter().map(page_of).collect();
         found.extend(txs.map_err(|_| "a waiting transaction from the node is damaged")?);
+        pages += 1;
         match page.next {
             None => return Ok(found),
+            _ if pages >= MAX_PAGES => {
+                return Err("the node lists too many waiting transactions".into())
+            }
             next if next > after => after = next,
             _ => return Err("the node repeats its waiting transactions".into()),
         }
@@ -301,6 +309,9 @@ fn send(
     let (scheme, gap) = (args.scheme()?, gap(args)?);
     let fee = args.option("--fee")?;
     let within = args.number("--within", BLOCKS)?;
+    if within == 0 {
+        return Err("--within needs a number from 1".into());
+    }
     let old = args.option("--instead-of")?;
     let [path, to, amount] = args.files(["the wallet file", "the address", "the amount"])?;
     let atoms = |text: &str| atoms_from_text(text).ok_or(format!("{text} is not an amount"));
@@ -420,8 +431,12 @@ fn submit_file(
                         "Not paid: {id}\nBlock {height} contains another payment that spent a coin \
                          of this one: {}\nIf both were meant to pay the same thing, for example \
                          because one was sent instead of the other, the other one has paid it, \
-                         so do not pay anew. Otherwise you can pay anew when some more blocks have \
-                         followed. This one cannot go through unless that block is replaced.",
+                         so do not pay anew. Otherwise, if this one was sent instead of an older \
+                         one, that one may still go through. Submit it, or, if its address or \
+                         amount was wrong, use send with --instead-of and its file. You can pay \
+                         anew when this message comes for every payment you signed for the same \
+                         thing, and some more blocks have followed each block that it names. This \
+                         one cannot go through unless that block is replaced.",
                         to_hex(&by)
                     ));
                 }
@@ -446,7 +461,7 @@ mod tests {
     use node_rpc::jsonrpc::{result, Params, Service};
     use node_rpc::server::Server;
     use serde_json::value::RawValue;
-    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
     use std::sync::Arc;
 
     const OURS: [u8; 32] = [1; 32];
@@ -552,6 +567,33 @@ mod tests {
         let service = Arc::new(Moves(AtomicU8::new(0), texts));
         std::thread::spawn(move || server.serve(service));
         assert_eq!(waiting(node).unwrap(), [after]);
+    }
+
+    /// A list with this many pages: each but the last names the next one.
+    struct Pages(AtomicU64, u64);
+
+    impl Service for Pages {
+        fn call(&self, _: &str, _: Params<'_>) -> std::result::Result<Box<RawValue>, RpcError> {
+            let page = 1 + self.0.fetch_add(1, Ordering::Relaxed);
+            let next = (page < self.1).then_some(page);
+            result(&json!({ "tip": to_hex(&[1; 32]), "transactions": [], "next": next }))
+        }
+    }
+
+    #[test]
+    fn a_list_without_an_end_is_refused() {
+        let read = |pages| {
+            let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+            let node = server.address().unwrap();
+            let service = Arc::new(Pages(AtomicU64::new(0), pages));
+            std::thread::spawn(move || server.serve(service));
+            waiting(node)
+        };
+        assert_eq!(read(200), Ok(vec![]));
+        for pages in [201, u64::MAX] {
+            let error = read(pages).unwrap_err();
+            assert_eq!(error, "the node lists too many waiting transactions");
+        }
     }
 
     #[test]

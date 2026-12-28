@@ -68,6 +68,39 @@ fn one_encoding<T: Wire + PartialEq + std::fmt::Debug>(bytes: &[u8]) {
     assert_eq!(longer, Err(CodecError::TrailingBytes));
 }
 
+/// 32 bytes that depend on the tag and on every byte, as cheap as possible. Not a cryptographic hash.
+/// `read_block` takes the hash as a parameter, and with SHA3-256 a block of 4,096 transactions takes
+/// long enough to reach the fuzzer's time limit on a slow machine.
+fn cheap(tag: u8, data: &[u8]) -> Hash32 {
+    let mut state = [
+        0x9e37_79b9_7f4a_7c15 ^ u64::from(tag),
+        data.len() as u64,
+        3,
+        4,
+    ];
+    for chunk in data.chunks(8) {
+        let mut word = [0; 8];
+        word[..chunk.len()].copy_from_slice(chunk);
+        let x = (state[0] ^ u64::from_le_bytes(word)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        state = [
+            state[1] ^ x.rotate_left(29),
+            state[2].wrapping_add(x),
+            state[3] ^ x.rotate_left(11),
+            x ^ (x >> 31),
+        ];
+    }
+    let mut out = [0; 32];
+    for place in 0..4 {
+        for i in 0..4 {
+            let next = state[(i + 1) % 4].rotate_left(17);
+            state[i] = (state[i] ^ next).wrapping_mul(0x94d0_49bb_1331_11eb);
+        }
+        let bytes = (state[0] ^ (state[0] >> 29)).to_le_bytes();
+        out[8 * place..][..8].copy_from_slice(&bytes);
+    }
+    out
+}
+
 /// The root and weight rules of a block that decodes.
 fn block(bytes: &[u8]) {
     /// `W_MAX` and the weight of a spendable output (wave 2 §4.5).
@@ -75,7 +108,7 @@ fn block(bytes: &[u8]) {
     const OUTPUT_WEIGHT: usize = 471;
 
     let decoded = Block::decode(bytes);
-    let read = read_block(&sha3, bytes);
+    let read = read_block(&cheap, bytes);
     if let Ok(block) = &decoded {
         let outputs = block.txs.as_slice().iter().flat_map(|tx| match tx.base() {
             BaseTx::Coinbase(coinbase) => coinbase.outputs(),
@@ -97,10 +130,10 @@ fn block(bytes: &[u8]) {
         Err(e) => return assert_eq!(read, Err(BodyError::Codec(e))),
     };
     let txs = block.txs.as_slice();
-    let txids: Vec<_> = txs.iter().map(|tx| txid(&sha3, tx.base())).collect();
-    let wtxids: Vec<_> = txs.iter().map(|tx| wtxid(&sha3, tx)).collect();
-    let tx_root = tx_merkle_root(&sha3, &txids).expect("1 to 4,096 transactions");
-    let witness_root = witness_commitment_root(&sha3, &wtxids).expect("1 to 4,096 transactions");
+    let txids: Vec<_> = txs.iter().map(|tx| txid(&cheap, tx.base())).collect();
+    let wtxids: Vec<_> = txs.iter().map(|tx| wtxid(&cheap, tx)).collect();
+    let tx_root = tx_merkle_root(&cheap, &txids).expect("1 to 4,096 transactions");
+    let witness_root = witness_commitment_root(&cheap, &wtxids).expect("1 to 4,096 transactions");
 
     let want = if block.header.tx_merkle_root != tx_root {
         Err(BodyError::TxRoot)
@@ -114,10 +147,10 @@ fn block(bytes: &[u8]) {
     block.header.tx_merkle_root = tx_root;
     block.header.witness_commitment_root = witness_root;
     block.header.witness_commitment_root[0] ^= 1;
-    let read = read_block(&sha3, &block.encode());
+    let read = read_block(&cheap, &block.encode());
     assert!(read == Err(BodyError::WitnessRoot), "accepted a wrong root");
     block.header.witness_commitment_root = witness_root;
-    let read = read_block(&sha3, &block.encode());
+    let read = read_block(&cheap, &block.encode());
     assert!(read.as_ref() == Ok(&block), "refused the right roots");
 }
 

@@ -144,7 +144,7 @@ internal fun MainActivity.trezorEnroll(): Unit = page {
  * proved to hold the enrolled account. The chain data is at most a minute old
  * at the start, so that it is still current for the check after signing.
  */
-internal fun MainActivity.trezorSign(txid: String) = synced(60, false) {
+internal fun MainActivity.trezorSign(txid: String) = synced(Aegis.Need.RELEASE, false) {
     if (Aegis.chainJson() == null) return@synced toast("Sync the chain first.")
     var first = JSONObject()
     TrezorDesk.connect(this, txid, { t ->

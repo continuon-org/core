@@ -391,8 +391,11 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     let by =
         format!("Block 724 contains another payment that spent a coin of this one: {second_id}\n");
     let advice = "If both were meant to pay the same thing, for example because one was sent \
-                  instead of the other, the other one has paid it, so do not pay anew. Otherwise you \
-                  can pay anew";
+                  instead of the other, the other one has paid it, so do not pay anew. Otherwise, if \
+                  this one was sent instead of an older one, that one may still go through. Submit \
+                  it, or, if its address or amount was wrong, use send with --instead-of and its \
+                  file. You can pay anew when this message comes for every payment you signed for \
+                  the same thing, and some more blocks have followed each block that it names.";
     for part in [&by, advice] {
         assert!(error.contains(part), "{error}");
     }
@@ -450,6 +453,10 @@ fn wrong_arguments_are_refused() {
         (&["balance"], "exactly: the wallet file"),
         (&["balance", &wallet, "--gap", "19"], "--gap needs"),
         (&["send", &wallet, regtest, "1"], "--out is missing"),
+        (
+            &["send", &wallet, regtest, "1", "--out", "x", "--within", "0"],
+            "--within needs a number from 1",
+        ),
         (
             &["send", &wallet, regtest, "--out", "x"],
             "exactly: the wallet file, the address",
@@ -556,6 +563,74 @@ fn paying_anew_leaves_other_payments_alone() {
     pay(node, &bob, &third, &["--instead-of", &second]).unwrap();
     assert_eq!(waiting().len(), 1);
     assert!(waiting() != to_bob);
+}
+
+/// A replacement can spend more coins than the payment before it. If a block takes one of those, the
+/// replacement is dead but the first payment is not, so the program must not send the user to a new
+/// payment yet.
+#[test]
+fn a_lost_replacement_leads_back_to_the_first_payment() {
+    let name = format!("pqr-lost-{}", std::process::id());
+    let dir = Dir(std::env::temp_dir().join(name));
+    std::fs::create_dir(&dir.0).unwrap();
+    let service = Arc::new(new_node(&dir.0.join("node")));
+    let refusing = serve(Arc::new(Faulty(service.clone(), Vec::from([REFUSES]))));
+    let node = serve(service);
+    let offline = |args: &[&str]| run(wallet::cli::run, args, "").unwrap();
+    let genesis = to_hex(&GENESIS_ID);
+    let new_wallet = |name: &str| {
+        let file = dir.file(name);
+        offline(&["new", &file, "--network", "regtest", "--genesis", &genesis]);
+        let address = offline(&["address", &file]).trim().to_owned();
+        (file, address)
+    };
+    let ((bank, bank_at), (me, mine_at)) = (new_wallet("bank"), new_wallet("me"));
+    let ((alice, alice_at), (_, bob_at)) = (new_wallet("alice"), new_wallet("bob"));
+    for _ in 0..2 {
+        mine(node, bank_at.parse::<Address>().unwrap().locking_digest);
+    }
+    for _ in 0..720 {
+        mine(node, STRANGER);
+    }
+    let port = node.port().to_string();
+    let pay = |node: SocketAddr, from: &str, to: &str, amount: &str, out: &str, more: &[&str]| {
+        let port = node.port().to_string();
+        let args = [
+            "send", from, to, amount, "--out", out, "--yes", "--port", &port,
+        ];
+        run(wallet_online::run, &[&args[..], more].concat(), "")
+    };
+    let submit = |file: &str| run(wallet_online::run, &["submit", file, "--port", &port], "");
+    let [first, second] = ["first", "second"].map(|name| dir.file(name));
+
+    // Alice's payment takes the only coin. Its replacement takes a larger one as well. Both are lost.
+    pay(node, &bank, &mine_at, "1", &dir.file("coin-1"), &[]).unwrap();
+    mine(node, STRANGER);
+    pay(refusing, &me, &alice_at, "0.9999", &first, &[]).unwrap_err();
+    pay(node, &bank, &mine_at, "1.5", &dir.file("coin-2"), &[]).unwrap();
+    mine(node, STRANGER);
+    let instead = ["--instead-of", first.as_str()];
+    pay(refusing, &me, &alice_at, "0.9999", &second, &instead).unwrap_err();
+    // Bob's payment takes the larger coin.
+    pay(node, &me, &bob_at, "1.2", &dir.file("to-bob"), &[]).unwrap();
+    mine(node, STRANGER);
+
+    let error = submit(&second).unwrap_err();
+    assert!(error.starts_with("Not paid: "), "{error}");
+    let advice =
+        "if this one was sent instead of an older one, that one may still go through. Submit it";
+    assert!(error.contains(advice), "{error}");
+    // The advice is right: the first payment still goes through, and Alice is paid once.
+    let answer = submit(&first).unwrap();
+    assert!(answer.starts_with("Waiting for a block: "), "{answer}");
+    mine(node, STRANGER);
+    let balance = run(
+        wallet_online::run,
+        &["balance", &alice, "--port", &port],
+        "",
+    )
+    .unwrap();
+    assert!(balance.contains("0.99990000 CTN in 1 coin(s)"), "{balance}");
 }
 
 /// Counts the blocks that are asked for.

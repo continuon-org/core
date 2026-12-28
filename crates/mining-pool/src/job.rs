@@ -104,6 +104,7 @@ pub struct Work {
 }
 
 /// A job that passed [`Work::check`].
+#[derive(Clone)]
 pub struct Checked {
     /// With a zero nonce.
     pub header: BlockHeader,

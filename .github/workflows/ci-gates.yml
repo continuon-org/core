@@ -146,10 +146,24 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Refuse a crate that the licence check would not see
+        run: |
+          set -euo pipefail
+          # cargo-deny reads the workspace only. Tested by scripts/test_ci_settings.py.
+          git ls-files | { grep -iE '(^|/)cargo\.toml"?$' || true; } | grep -vx Cargo.toml | LC_ALL=C sort > "$RUNNER_TEMP/tracked"
+          cargo metadata --no-deps --locked --format-version 1 |
+            jq -r '.workspace_root as $root | .packages[].manifest_path | ltrimstr($root + "/")' |
+            LC_ALL=C sort > "$RUNNER_TEMP/members"
+          if ! diff "$RUNNER_TEMP/members" "$RUNNER_TEMP/tracked"; then
+            echo "::error::Every Cargo.toml must belong to a member of the workspace (see the lines above)."
+            exit 1
+          fi
+
       - name: Run cargo-deny license check
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+          arguments: --all-features
           command-arguments: licenses
 
   g3-rust-tests:

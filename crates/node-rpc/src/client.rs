@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::time::{Duration, Instant};
+
+/// Checking a full block takes the node a while, but not this long.
+const CALL_TIMEOUT: Duration = TRANSFER_TIMEOUT.saturating_mul(4);
 
 /// Why a call has no result.
 #[derive(Debug)]
@@ -66,6 +70,17 @@ pub fn call<T: DeserializeOwned>(
     method: &str,
     params: impl Serialize,
 ) -> Result<T, CallError> {
+    call_within(node, method, params, CALL_TIMEOUT)
+}
+
+/// Like [`call`], for a program that nobody needs to trust: `limit` is for the whole call, however slowly
+/// the answer comes.
+pub fn call_within<T: DeserializeOwned>(
+    node: SocketAddr,
+    method: &str,
+    params: impl Serialize,
+    limit: Duration,
+) -> Result<T, CallError> {
     let body = serde_json::to_vec(&Call {
         jsonrpc: "2.0",
         id: 1,
@@ -73,7 +88,7 @@ pub fn call<T: DeserializeOwned>(
         params,
     });
     let body = body.map_err(|e| CallError::Connection(e.to_string()))?;
-    let text = exchange(node, &body).map_err(|e| CallError::Connection(e.to_string()))?;
+    let text = exchange(node, &body, limit).map_err(|e| CallError::Connection(e.to_string()))?;
     let response: Response<T> = serde_json::from_slice(&text).map_err(|e| {
         CallError::Connection(format!("the answer is not what {method} returns: {e}"))
     })?;
@@ -84,12 +99,47 @@ pub fn call<T: DeserializeOwned>(
     }
 }
 
+/// A connection that ends at a fixed time. A timeout for each read alone would let the other side send
+/// one byte after the other for ever.
+struct Until {
+    stream: TcpStream,
+    end: Instant,
+}
+
+impl Until {
+    /// Never zero, which would mean no timeout.
+    fn left(&self) -> std::io::Result<Option<Duration>> {
+        let left = self.end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left))
+    }
+}
+
+impl Read for Until {
+    fn read(&mut self, part: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(self.left()?)?;
+        self.stream.read(part)
+    }
+}
+
+impl Write for Until {
+    fn write(&mut self, part: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(self.left()?)?;
+        self.stream.write(part)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 /// Sends the body of one request and returns the body of the response.
-fn exchange(node: SocketAddr, body: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut stream = TcpStream::connect_timeout(&node, TRANSFER_TIMEOUT)?;
-    // Checking a full block takes the node a while, but not this long.
-    stream.set_read_timeout(Some(4 * TRANSFER_TIMEOUT))?;
-    stream.set_write_timeout(Some(TRANSFER_TIMEOUT))?;
+fn exchange(node: SocketAddr, body: &[u8], limit: Duration) -> std::io::Result<Vec<u8>> {
+    let end = Instant::now() + limit;
+    let stream = TcpStream::connect_timeout(&node, limit.min(TRANSFER_TIMEOUT))?;
+    let mut stream = Until { stream, end };
     let head = format!(
         "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\
          Content-Length: {}\r\n\r\n",

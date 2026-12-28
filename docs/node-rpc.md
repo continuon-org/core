@@ -41,7 +41,7 @@ Each limit on size or number is tested at its value and one past it (item T9). T
 | First line and headers | 8,192 bytes | HTTP 431 |
 | Calls in a batch | 16 | One error `-32600`, and none of them runs |
 | Response body | 8,396,800 bytes: two full blocks | Error `-32001` in place of each result that does not fit |
-| Requests at the same time | 8 | HTTP 503 |
+| Requests at the same time | 8 | HTTP 503, if none of them ends within 2 seconds. The next ones do not wait until a place is free again |
 | Characters in an `id` | 64 | Error `-32600` |
 | Time to receive a request, and again to send the response | 30 seconds each | HTTP 408, or the connection is closed |
 
@@ -132,6 +132,8 @@ Only `continuon-node` has this method. It says how the node stands with [other n
 
 | Field | Meaning |
 | --- | --- |
+| `version` | The release of the program |
+| `network_name` | `local`, `rehearsed launch`, or the name of a [test network](./testnet.md), such as `testnet-1` |
 | `listening` | The address that accepts connections, or `null` |
 | `connections` | How many connections there are |
 | `first_sync_done` | Whether the node has looked for the best chain and caught up with it |
@@ -164,7 +166,7 @@ target/release/continuon-devnet mine rctn1... 1              # puts the payment 
 target/release/continuon-devnet call getchaininfo
 ```
 
-The [wallet formats](./wallet-format.md#7-a-wallet-with-a-node) describe the wallet's commands.
+[`continuon-mine`](../crates/mine/SKILL.md) does the first steps with one command, once the owner of the computer has allowed it. The [wallet formats](./wallet-format.md#7-a-wallet-with-a-node) describe the wallet's commands.
 
 `continuon-devnet rehearse <answer> <directory>` runs the same node on the genesis block of a rehearsed launch. The answer is what the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node) prints when a launch is ready. The node derives the block itself and stops if it does not have the ID in the answer. Give the wallet that ID.
 

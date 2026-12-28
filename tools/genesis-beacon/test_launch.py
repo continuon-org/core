@@ -822,18 +822,18 @@ class TestMainnetHeadersAndMtp(_CliTestMixin, unittest.TestCase):
         #   - node A: 839,965..839,981 (exact 6 confirmations)
         #   - node B: 839,965..839,983 (8 confirmations)
         #   - node C: 839,965..839,985 (10 confirmations)
-        # Expected 79-byte miner_tag from wave2 §6.1 Steps 2-4:
-        #   prefix (15 B): b"PQR-MAINNET-V1:".hex() = "5051522d4d41494e4e45542d56313a"
+        # Expected 68-byte miner_tag from wave2 §6.1 Steps 2-4:
+        #   prefix (4 B): b"CTN1".hex() = "43544e31"
         #   btc_hash_be(839976) (32 B, RPC display order with 10 leading 0x00 bytes):
         #     "0000000000000000000015069a3fe1191eb4bc041953b98542eabcce9bc86c54"
         #   drand_randomness_32B (round 6925430):
         #     "b9505016198e8736aacf8c2c3f13a275dae837b2bd3ca0f78cb96b9973e990b0"
         expected_miner_tag = (
-            "5051522d4d41494e4e45542d56313a"
+            "43544e31"
             "0000000000000000000015069a3fe1191eb4bc041953b98542eabcce9bc86c54"
             "b9505016198e8736aacf8c2c3f13a275dae837b2bd3ca0f78cb96b9973e990b0"
         )
-        self.assertEqual(len(bytes.fromhex(expected_miner_tag)), 79)
+        self.assertEqual(len(bytes.fromhex(expected_miner_tag)), 68)
 
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -879,12 +879,12 @@ class TestMainnetHeadersAndMtp(_CliTestMixin, unittest.TestCase):
             self.assertEqual(result["min_confirmations"], 6)
             self.assertEqual(result["r_launch"], 6925430)
             self.assertEqual(result["miner_tag"], expected_miner_tag)
-            # Confirm big-endian display byte order: bytes 15..25 of miner_tag are 0x00,
+            # Confirm big-endian display byte order: bytes 4..14 of miner_tag are 0x00,
             # NOT the reversed internal double-SHA-256 tail 0x54, 0x6c, ...
             tag_bytes = bytes.fromhex(result["miner_tag"])
-            self.assertEqual(tag_bytes[:15], b"PQR-MAINNET-V1:")
-            self.assertEqual(tag_bytes[15:25], b"\x00" * 10)
-            self.assertEqual(tag_bytes[46], 0x54)
+            self.assertEqual(tag_bytes[:4], b"CTN1")
+            self.assertEqual(tag_bytes[4:14], b"\x00" * 10)
+            self.assertEqual(tag_bytes[35], 0x54)
 
 
 class TestCheckLimitsAndRefusals(_CliTestMixin, unittest.TestCase):
@@ -1669,17 +1669,17 @@ class TestGenesisBlock(_CliTestMixin, unittest.TestCase):
 
     def test_published_genesis_blocks(self) -> None:
         # rfcs/specs/wave2-tier1-consensus.md Section 8, all with time 0 and n_bits 0x20100000.
-        prefix = b"PQR-MAINNET-V1:"
+        prefix = b"CTN1"
         ascending = bytes(range(32))
         for tag, genesis_id in (
             (b"", "1ce1c3569331b2e18dc02c15bc65163edba6048f3d095e7894cf938d50560ad3"),
             (b"alt", "e897aaa604754099809389f76229a130cdbd810e49a79e90b172481b39abf3b0"),
             (
                 prefix + ascending + bytes(range(0xA0, 0xC0)),
-                "93db1391ff63342dc7c33da01df3e90c1eef2e74300713542fa6b9cd075f0200",
+                "8ff82e6db092e8aa88d6f8010bceb06cd1a51ac06c4aa1fe6e85db6bf1f47f9d",
             ),
-            (prefix + ascending + bytes(32), "7c3c2c6b"),
-            (prefix + ascending[::-1] + bytes(32), "45689bad"),
+            (prefix + ascending + bytes(32), "03cf930c"),
+            (prefix + ascending[::-1] + bytes(32), "54ad0026"),
         ):
             with self.subTest(tag=tag):
                 block = launch.build_genesis_block(0, 0x2010_0000, tag)
@@ -1752,7 +1752,7 @@ class TestGenesisBlock(_CliTestMixin, unittest.TestCase):
         self.assertEqual(genesis["genesis_n_bits"], 0x1D00_FFFF)
         self.assertEqual(
             genesis["expected_genesis_id"],
-            "38a8c934c027087fb8bf3a668fc5e12a3211bfee58ae2a6174526e009980b0e4",
+            "2db96d2d716b668366083685c698075cd6e0781ee4dd67022fd359ef4e2f2765",
         )
 
     def test_the_files_that_the_node_tests_read_are_current(self) -> None:

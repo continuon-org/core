@@ -28,9 +28,9 @@ private fun use(checkpoint: String, talk: (Socket) -> Unit) {
     Aegis.setServer(Aegis.signer(), Server(e, "regtest", checkpoint, 0))
 }
 
-private fun sync(startOver: Boolean, maxAge: Long = -1, during: () -> Unit = {}): ChainSync.Result {
+private fun sync(startOver: Boolean, need: Aegis.Need? = null, during: () -> Unit = {}): ChainSync.Result {
     val q = LinkedBlockingQueue<ChainSync.Result>()
-    ChainSync.start(maxAge, here, startOver) { q.put(it) }
+    ChainSync.start(need, here, startOver) { q.put(it) }
     during()
     return q.poll(30, TimeUnit.SECONDS) ?: error("the sync did not end")
 }
@@ -62,9 +62,10 @@ private const val BOB = "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysx
 
 private fun clockSetBack(dir: File) {
     val synced = JSONObject(Aegis.chainJson()!!).put("mtp", Aegis.now() - 3600).put("synced_at", Aegis.now())
-    var up = 1_000L
+    // Ahead of the steps before this one, which use the running time of this computer.
+    var up = Aegis.uptime() + 1_000
     Aegis.uptime = { up }
-    check(Aegis.chainStore().put(synced) == null, "a snapshot with a recent tip")
+    check(Aegis.chainStore().put(synced.toString()) == null, "a snapshot with a recent tip")
     fun payee(name: String, address: String) = Aegis.addPayee(Aegis.signer(), name, address, "scanned", 86_400)
     fun rule(json: String) = Aegis.setRule(Aegis.signer(), JSONObject(json))
     fun loosens(json: String) = Aegis.loosens(JSONObject(json))
@@ -73,10 +74,11 @@ private fun clockSetBack(dir: File) {
     // BIP 173's P2WPKH and P2WSH programs, encoded for regtest.
     check(payee("Alice", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080").getString("result") == "ok", "a payee an hour after the sync")
     up += 1
-    check(Aegis.chainAge() == 3601L, "the snapshot is as old as the phone's running time says")
+    check(!Aegis.chainFits(Aegis.Need.DATE) && Aegis.chainSummary().endsWith("synced 60 min ago"), "the snapshot is as old as the phone's running time says")
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "a payee dated on an old snapshot is refused")
     check(rule("""{"kind":"fee_rate_cap","value":80}""").getString("error").contains("sync from the last hour"), "so is loosening a rule")
     check(Aegis.confirm(ByteArray(1), "", "MATCH").getString("error").contains("sync from the last hour"), "and Confirm")
+    check(Aegis.release("00".repeat(32), Aegis.generation()).getString("error").contains("sync from the last hour"), "and a release")
     val tight = """{"kind":"payment_cap","value":1000}"""
     check(loosens("""{"kind":"fee_rate_cap","value":80}""") && !loosens(tight), "the app knows which of the two needs a sync")
     check(rule(tight).getString("result") == "ok", "tightening a rule needs none")
@@ -84,15 +86,24 @@ private fun clockSetBack(dir: File) {
     // An older sealed snapshot put back after a sync does not get its age.
     val file = File(dir, "chain.sealed")
     val sealed = file.readBytes()
-    check(Aegis.chainStore().put(JSONObject(older).put("tip", synced.getLong("tip") + 1)) == null && Aegis.chainUptime() == 0L, "a new sync")
+    check(Aegis.chainStore().put(JSONObject(older).put("tip", synced.getLong("tip") + 1).toString()) == null && Aegis.chainFits(Aegis.Need.RELEASE), "a new sync")
     file.writeBytes(sealed)
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "an older snapshot put back dates nothing")
+    // Nor does one that is itself from the last hour, over a newer one or after Start over.
+    check(Aegis.importChain(older) == null && Aegis.chainFits(Aegis.Need.RELEASE), "a new sync")
+    val recent = file.readBytes()
+    check(Aegis.importChain(older) == null && Aegis.chainFits(Aegis.Need.RELEASE), "and another")
+    file.writeBytes(recent)
+    check(!Aegis.chainFits(Aegis.Need.DATE) && payee("Bob", BOB).getString("error").contains("sync from the last hour"), "nor one from the last hour over a newer one")
+    check(Aegis.forgetChain(), "Start over drops the snapshot")
+    file.writeBytes(recent)
+    check(!Aegis.chainFits(Aegis.Need.DATE) && payee("Bob", BOB).getString("error").contains("sync from the last hour"), "nor after Start over")
     // The hour starts at the first request, however long the sync then takes.
-    check(Aegis.importChain(synced, up - 3601) == null, "a sync that was paused for an hour")
+    check(Aegis.importChain(older, up - 3601) == null, "a sync that was paused for an hour")
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "dates nothing")
-    check(Aegis.importChain(synced, up - 3600) == null && payee("Bob", BOB).getString("result") == "ok", "one that took just under an hour does")
+    check(Aegis.importChain(older, up - 3600) == null && payee("Bob", BOB).getString("result") == "ok", "one that took just under an hour does")
     up = 5 // the phone restarted
-    check(Aegis.chainUptime() == Long.MAX_VALUE && Aegis.chainAge() == Long.MAX_VALUE, "a sync from before a restart does not count")
+    check(Aegis.Need.entries.none(Aegis::chainFits) && Aegis.chainSummary() == "Chain data out of date. Sync again.", "a sync from before a restart does not count")
 }
 
 /** A backup check's result and the Backup page agree when a write fails. */
@@ -135,7 +146,7 @@ private fun lostRecord() {
         .put("highest_used", JSONObject().put("external", 0).put("internal", JSONObject.NULL))
         .put("used", JSONArray().put(script)).put("utxos", JSONArray()).put("confirmations", JSONArray()).put("spends", JSONArray())
         .put("txs", JSONArray().put(funding))
-        .put("wallet", JSONObject().put("paths", JSONArray("[[0,0]]")).put("heights", JSONArray("[190]")).put("pending", JSONArray(pending)))
+        .put("wallet", JSONObject().put("paths", JSONArray("[[0,0]]")).put("heights", JSONArray("[190]")).put("pending", JSONArray(pending))).toString()
     fun exposed() = Aegis.exposure().getJSONObject("exposed").getString("confirmed")
     try {
         check(Aegis.importChain(chain(emptyList())) == null && exposed() == "0", "no key is public yet")
@@ -172,7 +183,7 @@ fun startOverSmoke() {
     val checkpoint = "160:" + hex(hash(unhex(headers[160])).reversedArray())
     val good = electrum(state, AtomicInteger())
     val blocks = File(dir, "headers.sealed")
-    fun held() = Aegis.chainJson() == null && Aegis.chainAge() == Long.MAX_VALUE &&
+    fun held() = Aegis.chainJson() == null && Aegis.Need.entries.none(Aegis::chainFits) &&
         Aegis.check(ByteArray(1), "").getJSONArray("findings").getString(0).startsWith("No chain state")
 
     use(checkpoint, good)
@@ -203,10 +214,10 @@ fun startOverSmoke() {
 
     // A snapshot from a build that did not record unconfirmed payments: checks
     // wait for a sync, so the app must not call it up to date.
-    check(Aegis.chainStore().put(JSONObject(Aegis.chainJson()!!).apply { remove("unconfirmed") }) == null, "an older build's snapshot")
-    check(Aegis.chainAge() == Long.MAX_VALUE && Aegis.chainSummary().startsWith("Chain data out of date"), "an older build's snapshot reads as never synced")
-    check(sync(false, 600).let { it.ok && it.message == "Synced to block 170." }, "and the app syncs without being asked")
-    check(sync(false, 600).message == "Up to date.", "once")
+    check(Aegis.chainStore().put(JSONObject(Aegis.chainJson()!!).apply { remove("unconfirmed") }.toString()) == null, "an older build's snapshot")
+    check(!Aegis.chainFits(Aegis.Need.CHECK) && Aegis.chainSummary().startsWith("Chain data out of date"), "an older build's snapshot reads as never synced")
+    check(sync(false, Aegis.Need.CHECK).let { it.ok && it.message == "Synced to block 170." }, "and the app syncs without being asked")
+    check(sync(false, Aegis.Need.CHECK).message == "Up to date.", "once")
 
     // Stored: 170 blocks. A server with 165 is refused, unless starting over.
     use(checkpoint, electrum(JSONObject().put("headers", JSONArray(headers.take(166))).put("history", JSONObject()), AtomicInteger()))
@@ -217,7 +228,7 @@ fun startOverSmoke() {
     var boot = 0L
     Aegis.uptime = { boot }
     use(checkpoint) { c -> boot += 3601; good(c) }
-    check(sync(false).ok && Aegis.chainUptime() == 3601L, "a sync that slept for an hour is an hour old")
+    check(sync(false).ok && !Aegis.chainFits(Aegis.Need.DATE), "a sync that slept for an hour is an hour old")
 
     clockSetBack(dir)
 
@@ -226,7 +237,7 @@ fun startOverSmoke() {
     val first = java.util.concurrent.atomic.AtomicBoolean(true)
     val ends = LinkedBlockingQueue<ChainSync.Result>()
     use(checkpoint) { c -> if (first.getAndSet(false)) { gate.await(); good(c) } }
-    ChainSync.start(-1, here) { ends.put(it) }
+    ChainSync.start(null, here) { ends.put(it) }
     val late = sync(true) { gate.countDown() }
     check(ends.poll()!!.ok && !late.ok && held(), "a sync that ends after the tap leaves no snapshot")
     dir.deleteRecursively()

@@ -1,6 +1,7 @@
 //! Each limit of the interface at its value and one past it (item T9 of the testnet work list),
 //! through real connections to a server whose only methods are for this test.
 
+use node_rpc::client::{call as ask, call_within, CallError};
 use node_rpc::jsonrpc::{handle, result, Params, RpcError, Service};
 use node_rpc::limits::{
     MAX_BATCH_CALLS, MAX_CONNECTIONS, MAX_HEAD_BYTES, MAX_ID_CHARS, MAX_REQUEST_BYTES,
@@ -11,7 +12,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -250,8 +251,12 @@ fn concurrent_connections() {
             stream
         })
         .collect();
-    let (status, _) = send(address, &request);
-    assert_eq!(status, 503);
+    // Only the first one waits. A caller behind many silent connections would else wait for all of them.
+    let start = Instant::now();
+    for _ in 0..10 {
+        assert_eq!(send(address, &request).0, 503);
+    }
+    assert!(start.elapsed() < Duration::from_secs(4), "2 are expected");
 
     for mut stream in waiting.drain(..) {
         stream.write_all(&request[request.len() - 1..]).unwrap();
@@ -264,6 +269,41 @@ fn concurrent_connections() {
         assert!(start.elapsed() < Duration::from_secs(10));
         std::thread::sleep(Duration::from_millis(10));
     }
+    ends_are_waited_for(address);
+}
+
+/// These have their answers, but the server does not know yet that they have read them. A program that
+/// makes one call after the other can meet such ends of its own calls on a busy computer.
+#[test]
+fn a_call_waits_for_the_ends_of_others() {
+    ends_are_waited_for(start());
+}
+
+fn ends_are_waited_for(address: SocketAddr) {
+    let body = call("echo", json!({ "text": "ab" })).to_string();
+    let request = post(body.as_bytes());
+    let ends: Vec<_> = (0..MAX_CONNECTIONS)
+        .map(|_| {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(&request).unwrap();
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).unwrap();
+            assert!(answer.starts_with(b"HTTP/1.1 200"));
+            stream
+        })
+        .collect();
+    let later = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(ends);
+    });
+    let start = Instant::now();
+    assert_eq!(send(address, &request).0, 200);
+    let time = start.elapsed();
+    assert!(
+        time < Duration::from_secs(1),
+        "a free place is taken at once"
+    );
+    later.join().unwrap();
 }
 
 #[test]
@@ -389,4 +429,28 @@ fn a_caller_that_waits_for_permission_gets_it() {
     assert_eq!(&go_on, b"HTTP/1.1 100 Continue\r\n\r\n");
     stream.write_all(body.as_bytes()).unwrap();
     assert_eq!(receive(stream).0, 200);
+}
+
+/// Each byte comes in time, but the answer never ends.
+#[test]
+fn a_caller_does_not_wait_for_ever_for_a_slow_answer() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // Ends after 10 seconds, so that a caller without a limit fails here and does not hang.
+        for _ in 0..500 {
+            let _ = stream.write_all(b" ");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let asked = Instant::now();
+    let limit = Duration::from_millis(500);
+    let answer = call_within::<Value>(slow, "echo", json!({}), limit);
+    assert!(matches!(answer, Err(CallError::Connection(_))));
+    let took = asked.elapsed();
+    assert!(took >= limit && took < 10 * limit, "{took:?}");
+
+    let length: usize = ask(start(), "echo", json!({ "text": "ab" })).unwrap();
+    assert_eq!(length, 2);
 }

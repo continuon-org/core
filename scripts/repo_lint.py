@@ -52,6 +52,7 @@ RULE_LESSONS = {
     "L010": "L010",
     "L011": "L011",
     "L012": "L-261225-4v9b",
+    "L013": "L-261227-2dvv",
 }
 
 L001_RE = re.compile(r"\bdebug_assert(?:_eq|_ne)?\s*!")
@@ -1087,7 +1088,7 @@ def _walk_contained_files(
 ) -> tuple[list[Path], list[LintFinding]]:
     """Walk base_dir without following symlinks, flagging unexpected symlinked dirs or files.
 
-    A directory named in prune_dirs is skipped, unless it lies in one named keep_under.
+    A directory named in prune_dirs is skipped, unless it lies in one named keep_under. "/name" means only the one in base_dir.
     """
     ok, findings = _validate_contained_dir(files_root, base_dir, rule)
     if not ok:
@@ -1101,7 +1102,7 @@ def _walk_contained_files(
         cur_dir = Path(dirpath)
         may_prune = keep_under not in cur_dir.relative_to(base_dir).parts
         for d in dirnames:
-            if may_prune and d in pruned:
+            if may_prune and (d in pruned or cur_dir == base_dir and f"/{d}" in pruned):
                 continue
             d_path = cur_dir / d
             if d_path.is_symlink():
@@ -2440,6 +2441,40 @@ def check_jni_numbers(files_root: Path) -> list[LintFinding]:
     if not exports and os.path.lexists(root / KOTLIN_NATIVE):
         findings.append(LintFinding("L012", KOTLIN_NATIVE, 0, "The app has native functions, but no Rust export was found under crates/."))
     return findings
+
+
+def check_cargo_tests(files_root: Path) -> list[LintFinding]:
+    """L013: no Cargo.toml switches tests, or a check that they rely on, off."""
+    root = files_root.resolve()
+    files, findings = _walk_contained_files(root, root, "L013", suffix=".toml", prune_dirs={".git", ".claude", ".lake", "/target"})
+    for path in files:
+        if path.name != "Cargo.toml":
+            continue
+        manifest, read_findings = _load_contained_toml(root, path)
+        findings.extend(read_findings)
+        if manifest is None:
+            continue
+        off = [f"package.{key}" for key in ("autotests", "autolib", "autobins", "autoexamples")
+               if _toml_table(manifest.get("package")).get(key) is False]
+        for kind in ("lib", "bin", "example", "test"):
+            tables = manifest.get(kind, [])
+            for table in map(_toml_table, tables if isinstance(tables, list) else [tables]):
+                off += [f"{kind}.{key}" for key in ("test", "doctest", "harness") if table.get(key) is False]
+                if kind == "test":  # cargo leaves out a test whose features are off, and says nothing
+                    off += [f"test.{key}" for key in ("required-features", "path") if key in table]
+        for name, profile in _toml_table(manifest.get("profile")).items():
+            profile = _toml_table(profile)
+            off += [f"profile.{name}: inherits"] if "inherits" in profile else []  # release has both checks off
+            for table in (profile, _toml_table(profile.get("build-override")),
+                          *map(_toml_table, _toml_table(profile.get("package")).values())):
+                off += [f"profile.{name}: {key}" for key in ("overflow-checks", "debug-assertions") if table.get(key) is False]
+        rel = path.relative_to(root).as_posix()
+        findings.extend(LintFinding("L013", rel, 0, f"'{key}' switches tests or a check off.") for key in off)
+    return findings
+
+
+def _toml_table(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
 
 
 def check_lean_rules(files_root: Path) -> list[LintFinding]:
@@ -3889,6 +3924,7 @@ def run_lints(
     findings: list[LintFinding] = []
     findings.extend(check_rust_consensus_rules(files_root))
     findings.extend(check_jni_numbers(files_root))
+    findings.extend(check_cargo_tests(files_root))
     findings.extend(check_lean_rules(files_root))
     findings.extend(check_skills_and_bridge(files_root))
     findings.extend(check_text_characters(files_root))
@@ -3979,6 +4015,7 @@ def main(argv: list[str] | None = None) -> int:
     groups = [
         ("L001-L003 (Rust consensus bounds, panics & float ban)", check_rust_consensus_rules(files_root)),
         ("L012 (Numbers from Java are checked for their sign)", check_jni_numbers(files_root)),
+        ("L013 (No Cargo.toml switches tests off)", check_cargo_tests(files_root)),
         ("L005,L007 (Lean safety & Gate G2 package completeness)", check_lean_rules(files_root)),
         ("L006 (Skills portability, symlinks & CLAUDE.md bridge)", check_skills_and_bridge(files_root)),
         ("TEXT (No hidden characters, odd line ends or other encodings in any file)", check_text_characters(files_root)),
