@@ -4,7 +4,8 @@
 //! A web page that somebody opens on the node's computer can send requests to local ports too.
 //! Three checks stop it: a browser asks before it sends `application/json` to another site, which
 //! gets no permission here; a request with an `Origin` is refused; and `Host` must name this
-//! computer, so that a foreign name that resolves to it does not help.
+//! computer, so that a foreign name that resolves to it does not help. The page can still open
+//! connections, and leave them open. So [`crate::server`] serves nobody before these checks.
 
 use crate::limits::{MAX_HEAD_BYTES, MAX_REQUEST_BYTES, TRANSFER_TIMEOUT};
 use std::io::{self, Read, Write};
@@ -60,16 +61,28 @@ impl Write for Until<'_> {
     }
 }
 
-/// Reads a request and returns its body, or `None` if the caller hung up without a request.
-pub fn read_request(stream: &TcpStream) -> Result<Option<Vec<u8>>, Refusal> {
-    let mut from = Until::new(stream, TRANSFER_TIMEOUT);
-    let failed = |e: io::Error| match e.kind() {
+fn failed(e: io::Error) -> Refusal {
+    match e.kind() {
         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
             Refusal(408, "the request took too long")
         }
         _ => Refusal(400, "the connection failed"),
-    };
+    }
+}
 
+/// A request that may be served, as soon as its body is here. A web page cannot make one.
+pub struct Request<'a> {
+    head: Head,
+    /// The first bytes of the body.
+    start: Vec<u8>,
+    from: Until<'a>,
+    /// When the headers had come.
+    complete: Instant,
+}
+
+/// Reads the first line and the headers, or returns `None` if the caller hung up without a request.
+pub fn read_head(stream: &TcpStream) -> Result<Option<Request<'_>>, Refusal> {
+    let mut from = Until::new(stream, TRANSFER_TIMEOUT);
     let mut data = Vec::new();
     let mut chunk = [0; 4096];
     let head_len = loop {
@@ -85,26 +98,43 @@ pub fn read_request(stream: &TcpStream) -> Result<Option<Vec<u8>>, Refusal> {
             n => data.extend_from_slice(&chunk[..n]),
         }
     };
-    let mut body = data.split_off(head_len);
+    let start = data.split_off(head_len);
     let head = parse_head(&data[..head_len - 4])?;
-    if body.len() > head.content_length {
+    if start.len() > head.content_length {
         return Err(Refusal(400, "the body is longer than its Content-Length"));
     }
-    if head.expects_continue && body.is_empty() {
-        let go_on = b"HTTP/1.1 100 Continue\r\n\r\n";
-        Until::new(stream, TRANSFER_TIMEOUT)
-            .write_all(go_on)
+    let complete = Instant::now();
+    Ok(Some(Request {
+        head,
+        start,
+        from,
+        complete,
+    }))
+}
+
+impl Request<'_> {
+    /// Reads the rest and returns the body.
+    pub fn read_body(mut self) -> Result<Vec<u8>, Refusal> {
+        // What it waited for a place is not the caller's fault.
+        self.from.deadline += self.complete.elapsed();
+        let (head, mut body) = (self.head, self.start);
+        if head.expects_continue && body.is_empty() {
+            let go_on = b"HTTP/1.1 100 Continue\r\n\r\n";
+            Until::new(self.from.stream, TRANSFER_TIMEOUT)
+                .write_all(go_on)
+                .map_err(failed)?;
+        }
+        // The buffer grows with the data, so a false length costs no memory.
+        let missing = head.content_length - body.len();
+        self.from
+            .take(missing as u64)
+            .read_to_end(&mut body)
             .map_err(failed)?;
+        if body.len() < head.content_length {
+            return Err(Refusal(400, "the request is incomplete"));
+        }
+        Ok(body)
     }
-    // The buffer grows with the data, so a false length costs no memory.
-    let missing = head.content_length - body.len();
-    from.take(missing as u64)
-        .read_to_end(&mut body)
-        .map_err(failed)?;
-    if body.len() < head.content_length {
-        return Err(Refusal(400, "the request is incomplete"));
-    }
-    Ok(Some(body))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -268,6 +298,33 @@ mod tests {
             Some(Refusal(400, "this is not an HTTP/1.1 request"))
         );
     }
+
+    /// The caller has sent everything at once, but its body is read only when it has a place.
+    #[test]
+    fn waiting_for_a_place_takes_no_time_from_the_caller() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        for (waited, left, want) in [
+            (TRANSFER_TIMEOUT, TRANSFER_TIMEOUT, Ok(b"{}".to_vec())),
+            // The headers alone took all the time, and nobody waited.
+            (
+                Duration::ZERO,
+                Duration::ZERO,
+                Err(Refusal(408, "the request took too long")),
+            ),
+        ] {
+            let mut caller = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (stream, _) = listener.accept().unwrap();
+            caller
+                .write_all(format!("{GOOD}\r\n\r\n").as_bytes())
+                .unwrap();
+            let mut request = read_head(&stream).unwrap().unwrap();
+            caller.write_all(b"{}").unwrap();
+            request.complete = Instant::now() - waited;
+            request.from.deadline = request.complete + left;
+            assert_eq!(request.read_body(), want);
+        }
+    }
+
     /// One byte at a time does not extend the time for the whole.
     #[test]
     fn a_slow_caller_runs_out_of_time() {
