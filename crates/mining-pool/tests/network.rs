@@ -30,7 +30,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -476,6 +476,30 @@ fn a_found_block_is_sent_until_the_node_answers() {
     assert_eq!((info.miners, info.shares, info.blocks_found), (1, 2, 2));
     assert_eq!(info.log_length, net.log().len() as u64);
     assert_eq!(net.audit().faults, [""; 0]);
+}
+
+/// A refresh comes while a found block is on its way to a slow node. Sending the block again would keep the
+/// miners waiting for as long once more.
+#[test]
+fn a_block_on_its_way_is_not_sent_again() {
+    let place = Place::new("on-its-way");
+    let slow = Arc::new(Troubled {
+        time: Duration::from_secs(1),
+        ..Troubled::of(start_node(&place.0.join("node")), "submitblock")
+    });
+    let pool = Pool::open(&place.0.join("pool"), serve(slow.clone()), RULES).unwrap();
+    let pool = Arc::new(pool);
+    // At level 0, every share is a block.
+    let mut miner = Miner::new(serve(pool.clone()), [1; 32], 0, [0; 7]);
+    std::thread::scope(|scope| {
+        let sent = scope.spawn(move || miner.step().unwrap().block.unwrap());
+        while slow.asked.load(Ordering::SeqCst) == 0 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        pool.refresh().unwrap();
+        assert_eq!(sent.join().unwrap(), "active");
+    });
+    assert_eq!(slow.asked.load(Ordering::SeqCst), 1);
 }
 
 /// A pool that can be stopped while its miners stay.
@@ -2649,6 +2673,8 @@ struct Troubled {
     /// Whether it answers nothing else afterwards either.
     dies: bool,
     dead: AtomicBool,
+    /// How often it was asked for `method`.
+    asked: AtomicUsize,
 }
 
 impl Troubled {
@@ -2660,6 +2686,7 @@ impl Troubled {
             fails: false,
             dies: false,
             dead: AtomicBool::new(false),
+            asked: AtomicUsize::new(0),
         }
     }
 }
@@ -2668,6 +2695,7 @@ impl Service for Troubled {
     fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
         let now = method == self.method;
         if now {
+            self.asked.fetch_add(1, Ordering::SeqCst);
             std::thread::sleep(self.time);
             self.dead.fetch_or(self.dies, Ordering::SeqCst);
         }
