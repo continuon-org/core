@@ -231,9 +231,9 @@ In public text, call these research goals. "We plan to research money that unloc
 
 - pay bills and own the accounts and the domain, and renew a login that has run out if they write it down
 - run their own nodes and miners, and choose what they install
-- report bugs like any user, and attack the network
+- report bugs like any user, and attack the test network within the [rules for testers](../SECURITY.md#rules-of-engagement-for-testers-and-their-ai-agents)
 
-They may not write, change or approve code, tell an AI what to do or which repair to choose, restart the project's servers, answer reports or post warnings. If people could be harmed, someone steps in, and the test ends openly. One rescue sets the clock back to zero.
+They may not write, change or approve code, tell an AI what to do or which repair to choose, restart the project's servers, answer reports or post warnings. If people could be harmed, someone steps in, and the test ends openly. The [emergency plan](./testnet-emergency.md) and the [security rules](../SECURITY.md) stay in force: when they call for a person, that person acts, and it counts as a rescue. One rescue sets the clock back to zero.
 
 The 30 days run on the final rules. We plant faults, such as a crash, a split of the chain or the loss of all first nodes, and do not tell the AIs which ones or when. Without them, a quiet month would prove little.
 
