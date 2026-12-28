@@ -3283,6 +3283,41 @@ fn a_built_payment_refused_later_gives_no_evidence_against_the_computer() {
     }
 }
 
+/// The summary and a refusal at Confirm say whether this phone made the
+/// payment, so the screens need not work it out: a warning about the computer,
+/// and evidence against it, are only for a payment that a computer made.
+#[test]
+fn the_summary_and_a_refusal_say_whether_the_phone_built_the_payment() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let c = synced_wallet(NOW, &funding);
+    let (mut app, mut m) = enrolled();
+    let payment = app.build(&request(30_000, "2", false, false), &c, NOW);
+    let script = format!(r#""payee":"Alice","sats":30000,"script":"{ALICE_SCRIPT}""#);
+    let ways = [
+        (format!("{{{script},\"built\":true}}"), true),
+        (MOVE.to_string(), true),
+        (r#"{"move":"0014"}"#.to_string(), true),
+        (String::new(), false),
+        (r#"{"payee":"Alice","sats":30000}"#.to_string(), false),
+        // A payment request that was scanned to compare with a wallet's payment.
+        (format!("{{{script}}}"), false),
+        (format!("{{{script},\"built\":false}}"), false),
+        (r#"{"move":false,"payee":"Alice","sats":30000}"#.to_string(), false),
+        ("not JSON".to_string(), false),
+    ];
+    for (how, built) in &ways {
+        assert_eq!(app.check_as(&psbt_of(&payment), &c, NOW, how)["built"], *built, "{how}");
+    }
+    no_change(&mut app, &mut m, NOW);
+    for (how, built) in ways {
+        assert_eq!(app.check_as(&psbt_of(&payment), &c, NOW, &how)["built"], built, "{how}");
+        let r = app.confirm_as(&mut m, &psbt_of(&payment), &c, NOW, &how, "MATCH");
+        if how != "not JSON" {
+            assert_eq!((&r["result"], &r["tampering"], &r["built"]), (&Value::from("refused"), &Value::from(true), &Value::from(built)), "{how}: {r}");
+        }
+    }
+}
+
 /// A ledger from before `built` was kept: a move had a mark of its own. A payment
 /// that names its address may be the computer's, checked against a scanned
 /// request (#686, F-10), so it never passes for one that the phone built.
