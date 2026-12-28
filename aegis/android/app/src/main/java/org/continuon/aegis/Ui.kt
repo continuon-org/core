@@ -80,8 +80,7 @@ class Ui(private val ctx: Context) {
         val AMBER = Color.rgb(0x9a, 0x5b, 0x00)
         val GREEN = Color.rgb(0x1b, 0x6e, 0x20)
 
-        fun time(unix: Long): String = if (!isDate(unix)) NO_DATE else
-            SimpleDateFormat("EEE d MMM HH:mm", Locale.getDefault()).format(Date(unix * 1000))
+        fun time(unix: Long): String = if (!isDate(unix)) NO_DATE else dayText(unix, Aegis.now())
 
         private const val NO_DATE = "a time too far ahead to show"
 

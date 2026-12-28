@@ -1,6 +1,8 @@
 package org.continuon.aegis
 
 import java.math.BigInteger
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import org.json.JSONObject
 
@@ -22,6 +24,13 @@ private fun satsText(v: BigInteger): String {
 /** Whether a phone can show the Unix time [unix] as a date: up to the year 9999.
  * Later ones become a date in 1969. */
 fun isDate(unix: Long) = unix in 0..253_402_300_799
+
+/** The day and time of [unix], with the year if it is not the one of [now]:
+ * a wait that ends in a year must not look like one that ends tomorrow. */
+fun dayText(unix: Long, now: Long): String {
+    fun at(t: Long, format: String) = SimpleDateFormat(format, Locale.getDefault()).format(Date(t * 1000))
+    return at(unix, if (at(unix, "yyyy") == at(now, "yyyy")) "EEE d MMM HH:mm" else "EEE d MMM yyyy HH:mm")
+}
 
 /** An input amount that only the wallet's own data states. A refused payment
  * that an earlier version saved does not say, and it still has to open. */

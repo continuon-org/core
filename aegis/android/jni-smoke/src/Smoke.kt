@@ -1,6 +1,7 @@
 import org.continuon.aegis.Native
 import org.continuon.aegis.PickedFile
 import org.continuon.aegis.claimed
+import org.continuon.aegis.dayText
 import org.continuon.aegis.isDate
 import org.continuon.aegis.satsText
 import org.json.JSONObject
@@ -82,6 +83,14 @@ fun main() {
     }
     java.util.Locale.setDefault(locale)
     check(isDate(0) && isDate(253_402_300_799) && !isDate(253_402_300_800) && !isDate(Long.MAX_VALUE) && !isDate(-1), "what is a date")
+    // 28 December 2026, noon, and 366 days later: "Wed 29 Dec" would look like tomorrow.
+    val zone = java.util.TimeZone.getDefault()
+    java.util.Locale.setDefault(java.util.Locale.US)
+    java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"))
+    check(dayText(1_798_459_200, 1_798_459_200) == "Mon 28 Dec 12:00", "a day of this year")
+    check(dayText(1_830_081_600, 1_798_459_200) == "Wed 29 Dec 2027 12:00", "a day of another year: ${dayText(1_830_081_600, 1_798_459_200)}")
+    java.util.TimeZone.setDefault(zone)
+    java.util.Locale.setDefault(locale)
     // An input as the summary has it now, and as a refused payment has it that a
     // version before "verified" saved.
     for ((input, want) in listOf(
@@ -171,7 +180,12 @@ fun main() {
     // A clock before 1970 decides nothing, and stops neither the home screen nor a cancel (#686, F-23).
     val unset = "The phone clock is not set."
     val at = 1_800_000_000L
-    check(JSONObject(Native.appSetRule(h, auth, """{"kind":"payment_cap","value":2000000000000}""", at, chain)).getLong("effective_at") > at, "a loosening waits")
+    // The largest number that Rust has is past a Long, and arrives whole (F-11).
+    val most = "18446744073709551615"
+    val loose = JSONObject(Native.appSetRule(h, auth, """{"kind":"payment_cap","value":$most}""", at, chain))
+    check(loose.getBoolean("waits") && loose.getLong("effective_at") > at, "a loosening waits: $loose")
+    val waiting = JSONObject(Native.appView(h, at, Native.chainHead(chain))).getJSONArray("pending").getJSONObject(0)
+    check(waiting.getJSONObject("setting").getString("value") == most, "a number past a Long arrives whole: $waiting")
     val later = Native.chainHead(chain.replace("1800000000", "${at + 10 * 86_400}"))
     check(JSONObject(Native.appView(h, at + 10 * 86_400, later)).getJSONArray("pending").length() == 1, "the running time counts too")
     for (t in listOf(-1L, Long.MIN_VALUE, 0L, 86_400L)) {
@@ -206,7 +220,8 @@ fun main() {
     // Hours that wrapped to 25 hours, to no time at all and to 24 hours (F-11), and too few.
     for (t in listOf("5124095576030456", "2562047788015216", "99999999999999999999", "2562047788015215", "23", "0", "", "-24", "24.5"))
         check(JSONObject(Native.appAddPayee(h, auth, "Bob", "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "scanned", t, at, chain)).getString("error").contains("cooling-off period"), "no cooling-off of $t hours")
-    check(JSONObject(Native.appSetRule(h, auth, rule, at, chain)).getString("result") == "ok", "the loosening is taken back")
+    val back = JSONObject(Native.appSetRule(h, auth, rule, at, chain))
+    check(back.getString("result") == "ok" && !back.getBoolean("waits"), "the loosening is taken back at once: $back")
     // The Receive screen: works without a sync, and each call takes the next address.
     check(JSONObject(Native.appReceive(h, Mem(false, boom = true), "", 1_800_000_000)).getString("result") == "error", "an unsaved receive address is an error")
     val first = JSONObject(Native.appReceive(h, auth, "", 1_800_000_000))
