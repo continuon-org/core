@@ -144,7 +144,7 @@ The last notice says that the incident is over, what caused it and what now prev
 - [ ] The pinned "Testnet status" issue exists, and only maintainers can write in it
 - [ ] `continuon.org/status` exists and is not hosted on GitHub
 - [ ] Every operator of a first node is subscribed to the issue
-- [ ] [`SECURITY.md`](../SECURITY.md) also says that a flaw that could harm a computer is reported privately
+- [ ] There is a private place to prepare and test a fix, as the [Aegis roadmap](../aegis/roadmap.md) already plans, because [`SECURITY.md`](../SECURITY.md#what-happens-to-a-private-report) promises private fixes the same tests
 - [ ] One practice run: split a private test network with a planted fault, find the first different block, post a notice, publish a fix and bring all nodes back to one chain, also those that had accepted the bad block
 
 ## The real network has no reset
