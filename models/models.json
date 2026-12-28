@@ -49,7 +49,7 @@
     },
     "SyncRun.lean": {
       "sections": {
-        "docs/p2p-wire.md ## 8. Blocks": "115bd2f20b42ebdec9948277a529613f7120dcb3daa49f58be73a7269b547614"
+        "docs/p2p-wire.md ## 8. Blocks": "0f6a0515c2353f21686c249acac4a0e0e993ce3d1adc035fad87e2cf288001a9"
       },
       "claims": [
         "never_stuck"
@@ -58,12 +58,13 @@
         "noStall": "never_stuck",
         "silentStay": "never_stuck",
         "noSecond": "never_stuck",
-        "anySecond": "never_stuck"
+        "anySecond": "never_stuck",
+        "onlyFull": "never_stuck"
       }
     },
     "Blame.lean": {
       "sections": {
-        "docs/gpu-miner.md ## 2. What it does": "e1f592fefe51d7dfa8db70e448ed796197f9637698361a58641f782e37f0cc3f"
+        "docs/gpu-miner.md ## 2. What it does": "f6b97044a56e98ca12ddcd71a3cd79d36c146d9f72e4115d4ae986158e76f1fd"
       },
       "claims": [
         "honest_not_blamed",

@@ -454,6 +454,10 @@ fn wrong_arguments_are_refused() {
         (&["balance", &wallet, "--gap", "19"], "--gap needs"),
         (&["send", &wallet, regtest, "1"], "--out is missing"),
         (
+            &["send", &wallet, regtest, "1", "--out", "x", "--within", "0"],
+            "--within needs a number from 1",
+        ),
+        (
             &["send", &wallet, regtest, "--out", "x"],
             "exactly: the wallet file, the address",
         ),
