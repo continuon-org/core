@@ -1,0 +1,41 @@
+name: Trick the judge
+
+# Tests the judge of the public challenge. The job for tools/ in ci-gates.yml has no Lean or
+# bubblewrap, so it skips most of these tests. Not a required check: it runs only when one of these
+# paths changes.
+on:
+  pull_request:
+    paths:
+      - tools/trick-the-judge/**
+      - lean/monetary-invariants/MonetaryInvariants/EmissionSpec.lean
+      - vectors/emission_vectors.json
+      - scripts/install_lean.sh
+      - .github/workflows/trick-the-judge.yml
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: "Tests of the public challenge: Trick the judge"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned Lean release & Bubblewrap
+        run: |
+          set -euo pipefail
+          scripts/install_lean.sh "$RUNNER_TEMP/lean"
+          echo "$RUNNER_TEMP/lean/bin" >> "$GITHUB_PATH"
+          command -v bwrap || { sudo apt-get update -q && sudo apt-get install -y -q bubblewrap; }
+          bwrap --unshare-all --ro-bind / / true
+
+      - name: Test the judge
+        working-directory: tools/trick-the-judge
+        env:
+          JUDGE_REQUIRE_LEAN: "1"
+        run: python3 -I -m unittest discover -v -s . -p test_judge.py

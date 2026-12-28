@@ -24,6 +24,7 @@
 | `crates/gpu-miner` | Miner for graphics cards, alone or in a pool | Covered: §4 (P3, P6) |
 | `crates/mine` | One command that starts a node and a miner within the owner's limits | Covered: §4 (P3, P7, P12) |
 | `crates/aegis-check`, `crates/aegis-chain`, `crates/aegis-qr`, `crates/aegis-report`, `crates/aegis-trezor`, `crates/aegis-jni`, `crates/aegis-cli`, `aegis/android` | The Aegis app and command line | Covered: the Aegis model linked at the top |
+| `tools/trick-the-judge` | A public challenge: a proof check that strangers try to fool. It runs their code in a sandbox | Out of scope: no program that people run depends on its output. Its README says to use a machine that you can throw away |
 | `tools/claim-check` | Tells people and AI agents what backs a claim. A changed copy can give false answers | Covered: §4 (A6, P7) |
 | `tools/packages` | Builds the packages for crates.io and PyPI. A changed one reaches everyone who installs it | Covered: §4 (P7) |
 | `tools/genesis-beacon` | Values of the first block, of a launch and of a test network | Covered: §4 (P8) |

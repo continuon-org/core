@@ -6,7 +6,7 @@
 
 ## No new external implementation work before launch
 
-We are not recruiting outside contributors to build the protocol before launch. Maintainers build it with AI assistance until the consensus rules are frozen and the network is deployed. We will not open new claims, credit-only tasks or point offers, including small tasks that normally need no claim. Older issue descriptions, point values, RFC reward tiers and the tier table below describe past rounds and do not invite new work. The one exception is `T4`: accepted executable security breaks on `main` still earn credit under [SECURITY.md](./SECURITY.md).
+We are not recruiting outside contributors to build the protocol before launch. Maintainers build it with AI assistance until the consensus rules are frozen and the network is deployed. We will not open new claims, credit-only tasks or point offers, including small tasks that normally need no claim. Older issue descriptions, point values, RFC reward tiers and the tier table below describe past rounds and do not invite new work. The one exception is `T4`: accepted executable security breaks on `main` still earn credit under [SECURITY.md](./SECURITY.md). A public challenge to break our own code on `main`, such as [Trick the judge](./tools/trick-the-judge/README.md), is part of `T4`. It asks for breaks, not for building work. When a break is reported without a pull request, `LEDGER.json` names the pull request that fixes it.
 
 We will finish reviewing existing PRs, including drafts, and honor active claims, agreed work and posted credit or funding terms. Their deadlines, acceptance criteria and review gates still apply. An expired claim does not reopen a task.
 

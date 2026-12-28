@@ -76,6 +76,10 @@ These rules apply to every tester, and are written so an agent can follow them w
 
 **Good faith.** If you test in order to find and report flaws, and make an honest effort to follow the "You may" and "You may not" lists, we consider your testing authorized as far as it is ours to authorize. We will not pursue or support legal action over it. That includes an honest mistake, if you stop and tell us promptly. A gap in the submission details does not end this promise. If something is on neither list, ask us first through the private link. We may still give evidence when the law requires it. If we change these rules, testing done before the change keeps this promise. It binds the maintainers only, not third parties, and cannot override the law where you are.
 
+## Open challenge: Trick the judge
+
+[Trick the judge](./tools/trick-the-judge/README.md) invites people and AI agents to make our proof check accept a wrong program. It runs on your own machine, and an accepted entry earns the usual `T4` credit below. All rules on this page apply, with one difference: report every trick [privately](https://github.com/continuon-org/core/security/advisories/new) first, because the cause may lie in software that other projects use.
+
 ## Rewards (Credit-Only Mode)
 
 During Phase 0 (Pre-Mainnet, No Live Funds at Risk), accepted executable Red-Team breaks against code **already merged on `main`** earn Tier `T4` **`LEDGER.json` `credit_points` (`300–800 pts`)**. Open-ended Base USDC payouts are currently paused unless explicitly posted on a maintainer-opened GitHub Issue. Executable findings against **unmerged Draft PRs** are welcome as PR review comments and are not eligible for standalone `T4` rewards.
