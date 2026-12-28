@@ -2004,7 +2004,14 @@ theorem context_faithful : ContextFaithful State.context := by
   have happ : now.approvals = st.approvals := settled_approvals _ _
   have hfind : ∀ t, now.approval? t = st.approval? t := by
     intro t; simp only [State.approval?, happ]
-  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro sc
+    have hs : ∀ s : Status, (s.counted = true ∧ s.settled = false) ↔ s = .held ∨ s = .released := by
+      intro s; cases s <;> decide
+    change sc ∈ ext.chain.used.filter (fun sc => !now.unusedAtConfirm p sc) ↔ _
+    rw [List.mem_filter, State.unusedAtConfirm, happ, Bool.not_eq_true', ← Bool.not_eq_true,
+      List.any_eq_true]
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, List.contains_iff_mem, ← hs, and_assoc]
   · intro sc t
     simp only [c, State.context, List.mem_flatMap, List.mem_filter, List.mem_map, Prod.mk.injEq]
     constructor
@@ -2552,6 +2559,16 @@ def withoutHistory : Protections :=
 def withoutReservations : Protections :=
   { protections with context := fun st ext p =>
       { st.context ext p with chain := { (st.context ext p).chain with reserved := [] } } }
+/-- Refuses a waiting payment once its change address was paid. -/
+def withPaidChangeRefused : Protections :=
+  { protections with context := fun st ext p =>
+      { st.context ext p with chain := { (st.context ext p).chain with used := ext.chain.used } } }
+/-- Lets one payment send its change to a used address that another one reserved. -/
+def withAnyReservedChange : Protections :=
+  { protections with context := fun st ext p =>
+      { st.context ext p with chain := { (st.context ext p).chain with
+          used := ext.chain.used.filter (fun sc =>
+            !st.approvals.any (fun a => a.status.counted && !a.status.settled && a.reserved.contains sc)) } } }
 def withoutPayeeCaps : Protections :=
   { protections with context := fun st ext p =>
       { st.context ext p with payees := (st.context ext p).payees.map (fun q =>
@@ -2598,19 +2615,40 @@ theorem without_cap_kinds_refuted : ¬ ProtectionsFor withoutCapKinds := by
 
 theorem without_history_refuted : ¬ ProtectionsFor withoutHistory := by
   intro h
-  obtain ⟨-, -, -, -, -, hh, -⟩ := h.2.2.2.2.1 historyState baseExt baseline
+  obtain ⟨-, -, -, -, -, -, hh, -⟩ := h.2.2.2.2.1 historyState baseExt baseline
   cases hh
 
 theorem without_reservations_refuted : ¬ ProtectionsFor withoutReservations := by
   intro h
-  obtain ⟨-, -, -, -, hr, -⟩ :=
+  obtain ⟨-, -, -, -, -, hr, -⟩ :=
     h.2.2.2.2.1 { baseState with approvals := [{ heldRecord with reserved := [[1]] }] } baseExt baseline
   cases (hr [1] (txid 0x99)).mpr ⟨_, List.mem_cons_self, rfl, by simp [heldRecord], by simp [heldRecord],
     List.mem_cons_self⟩
 
+theorem with_paid_change_refused_refuted : ¬ ProtectionsFor withPaidChangeRefused := by
+  intro h
+  let ext : External := { baseExt with chain := { baseExt.chain with used := [[1]] } }
+  obtain ⟨-, -, -, -, hu, -⟩ := h.2.2.2.2.1
+    { baseState with approvals := [{ heldRecord with reserved := [[1]] }] } ext
+    { baseline with txid := txid 0x99 }
+  exact ((hu [1]).mp List.mem_cons_self).2
+    ⟨_, List.mem_cons_self, rfl, .inl rfl, List.mem_cons_self⟩
+
+theorem with_any_reserved_change_refuted : ¬ ProtectionsFor withAnyReservedChange := by
+  intro h
+  let ext : External := { baseExt with chain := { baseExt.chain with used := [[1]] } }
+  obtain ⟨-, -, -, -, hu, -⟩ := h.2.2.2.2.1
+    { baseState with approvals := [{ heldRecord with reserved := [[1]] }] } ext
+    { baseline with txid := txid 0x98 }
+  have hm := (hu [1]).mpr ⟨List.mem_cons_self, by
+    rintro ⟨a, ha, ht, -⟩
+    rw [List.mem_singleton.mp ha] at ht
+    exact absurd ht (by decide)⟩
+  exact absurd hm (by decide +kernel)
+
 theorem without_payee_caps_refuted : ¬ ProtectionsFor withoutPayeeCaps := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, hp, -⟩ := h.2.2.2.2.1 baseState baseExt baseline
+  obtain ⟨-, -, -, -, -, -, -, -, hp, -⟩ := h.2.2.2.2.1 baseState baseExt baseline
   obtain ⟨-, -, hc, -⟩ := hp (basePayeeEntry,
     { basePayeeEntry.forTx baseline with cap := none, dayCap := none, monthCap := none })
     List.mem_cons_self
@@ -2618,7 +2656,7 @@ theorem without_payee_caps_refuted : ¬ ProtectionsFor withoutPayeeCaps := by
 
 theorem without_cooling_off_refuted : ¬ ProtectionsFor withoutCoolingOff := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, hp, -⟩ := h.2.2.2.2.1 baseState baseExt baseline
+  obtain ⟨-, -, -, -, -, -, -, -, hp, -⟩ := h.2.2.2.2.1 baseState baseExt baseline
   obtain ⟨-, -, -, -, -, -, hn, -⟩ := hp (basePayeeEntry,
     { basePayeeEntry.forTx baseline with enrolledAt := 0 }) List.mem_cons_self
   have hpaid : ∃ o ∈ baseline.outputs, o.txout.script = payeeScript := by decide +kernel
@@ -2632,7 +2670,7 @@ theorem with_backdated_hold_refuted : ¬ ProtectionsFor withBackdatedHold := by
     refine ⟨by simp [st], List.nodup_nil, ?_, ?_⟩ <;> intro a ha
     · exact List.not_mem_nil
     · rw [List.mem_singleton.mp ha]; exact fun _ => ⟨_, rfl, rfl, rfl⟩
-  obtain ⟨-, -, -, -, -, -, -, -, -, hh⟩ := h.2.2.2.2.1 st baseExt p
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, hh⟩ := h.2.2.2.2.1 st baseExt p
   have hc := congrArg (Option.map HoldRecord.confirmedAt)
     (hh hwf heldRecord List.mem_cons_self rfl (by decide)).2
   exact absurd hc (by decide +kernel)
@@ -2787,6 +2825,8 @@ theorem accounting_statements_nonvacuous :
     ¬ ProtectionsFor withoutCapKinds ∧
     ¬ ProtectionsFor withoutHistory ∧
     ¬ ProtectionsFor withoutReservations ∧
+    ¬ ProtectionsFor withPaidChangeRefused ∧
+    ¬ ProtectionsFor withAnyReservedChange ∧
     ¬ ProtectionsFor withoutPayeeCaps ∧
     ¬ ProtectionsFor withoutCoolingOff ∧
     ¬ ProtectionsFor withBackdatedHold ∧
@@ -2805,7 +2845,8 @@ theorem accounting_statements_nonvacuous :
    cancel_forgets_refuted, cancelled_for_good_refuted,
    set_anything_refuted, add_to_nobody_refuted, remove_nobody_refuted, keep_changed_hold_refuted,
    without_loosening_refuted, with_everything_due_refuted, without_replacing_refuted, without_cap_kinds_refuted,
-   without_history_refuted, without_reservations_refuted, without_payee_caps_refuted,
+   without_history_refuted, without_reservations_refuted,
+   with_paid_change_refused_refuted, with_any_reserved_change_refuted, without_payee_caps_refuted,
    without_cooling_off_refuted, with_backdated_hold_refuted, without_debit_refuted,
    without_paid_scripts_refuted,
    without_wait_refuted, with_any_script_refuted, with_non_standard_script_refuted⟩
