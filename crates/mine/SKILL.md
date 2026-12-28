@@ -37,7 +37,7 @@ target/release/continuon-mine start --practice     # 10 blocks, on the processor
 target/release/continuon-mine pause                # also: resume, stop, status
 ```
 
-`start` runs a node if there is none, prints one JSON object on each line, and keeps running until it has its blocks (`--blocks`, at most 1,000). Run it where the owner can see it. Without `--practice` it needs [`continuon-gpu-miner`](../../docs/gpu-miner.md), the program for graphics cards, next to it: build it with `cargo build --release --locked -p gpu-miner`. It has never run on a graphics card, only in short tests on a processor.
+`start` runs a node if there is none, prints one JSON object on each line, and keeps running until it has its blocks (`--blocks`, at most 1,000). Run it where the owner can see it. Without `--practice` it needs [`continuon-gpu-miner`](../../docs/gpu-miner.md), the program for graphics cards, next to it: build it with `cargo build --release --locked -p gpu-miner`. On a graphics card it has only had a short test, without this command.
 
 | Exit code | Meaning |
 | --- | --- |

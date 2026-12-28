@@ -4,7 +4,7 @@
 - **Scope:** the program `continuon-gpu-miner`. It gets work from your own node or from a [pool](./mining-pool.md), searches on the card, and sends blocks and shares. None of this is a consensus rule.
 - **Code:** [`crates/gpu-miner`](../crates/gpu-miner/src/lib.rs). The search itself is the open kernel of [`hardware/gpu`](../hardware/gpu/README.md).
 
-**It has never run on a graphics card.** It was tested on processors only, with a slow OpenCL driver and the easy target of the local test network. So no speed is claimed, and nobody knows yet how a desktop behaves while it runs. To measure a card, use [`pow-gpu bench`](../hardware/gpu/README.md#measure-a-card).
+**On a graphics card it has only had a short test so far.** On an RTX 4090 it mined 100 blocks and 100 pool shares at the easy target of the local test network, and the search alone reached [3.3 billion hashes a second](../hardware/gpu/README.md). It has not yet run for hours or against a real difficulty, and nobody knows yet how a desktop behaves while it runs. To measure a card, use [`pow-gpu bench`](../hardware/gpu/README.md#measure-a-card).
 
 Mine only on a computer whose owner has agreed. [`AGENTS.md`](../AGENTS.md) §3 item 5 rules out mining on GitHub's machines, in Codespaces and in an AI provider's sandbox, and many cloud providers forbid it too.
 
@@ -121,7 +121,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | `code` | Meaning |
 | --- | --- |
 | `usage`, `start` | A wrong option or address |
-| `no_device`, `card` | No graphics card, or one that fails or computes wrongly |
+| `no_device`, `card` | No graphics card, or one that fails or computes wrongly. With OpenCL error -9999 under load, the card may be unstable: an overclocked RTX 4090 failed so within a second each time, and worked with rests between the runs |
 | `tests_only`, `use_continuon_mine` | Only a short test is allowed here, or without `continuon-mine` (section 1) |
 | `permission_missing`, `permission_unusable`, `mining_forbidden_here` | There is no permission that is good for this computer |
 | `beyond_permission` | Another address or a higher load than the owner allows |
@@ -133,7 +133,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 
 ## 4. What is missing
 
-- **A run on real cards:** the speed, the power, the best length of a run, and how a desktop feels meanwhile. Mainnet waits for measured speeds on named cards.
+- **Longer runs, on more cards:** the speed over hours, the best length of a run, and how a desktop feels meanwhile. Mainnet waits for measured speeds on named cards.
 - **A faster kernel.** The [present one](../hardware/gpu/README.md#known-room-for-improvement) was written to be easy to check.
 - **The power of the card** in `watts`.
 - **A public network.** The limits for pools are those of the local test network, and section 9 of the [pool's page](./mining-pool.md#9-what-this-version-leaves-out) lists what the pool lacks.
