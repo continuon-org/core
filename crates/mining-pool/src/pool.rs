@@ -21,7 +21,7 @@ use std::collections::btree_map::Entry as Slot;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The name of the log in the pool's directory.
@@ -79,6 +79,7 @@ impl From<PoolError> for RpcError {
 }
 
 pub struct Pool {
+    directory: PathBuf,
     node: SocketAddr,
     network: String,
     genesis_id: Hash32,
@@ -408,6 +409,7 @@ impl Pool {
         let unsent = Unsent::open(directory)?;
         let new = journal.length() == 0;
         let pool = Pool {
+            directory: directory.to_owned(),
             node,
             network: spec.network,
             genesis_id: spec.genesis_id.0,
@@ -428,6 +430,10 @@ impl Pool {
             })?;
         }
         Ok(pool)
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
     }
 
     fn state(&self) -> Result<MutexGuard<'_, State>, PoolError> {
@@ -1067,6 +1073,7 @@ mod tests {
         let mut ledger = Ledger::new(&[7; 32], Rules::DEFAULT);
         let journal = Journal::open(&path, &mut ledger).unwrap();
         let pool = Pool {
+            directory: place.clone(),
             node: ([127, 0, 0, 1], 1).into(),
             network: String::new(),
             genesis_id: [7; 32],

@@ -251,8 +251,12 @@ fn concurrent_connections() {
             stream
         })
         .collect();
-    let (status, _) = send(address, &request);
-    assert_eq!(status, 503);
+    // Only the first one waits. A caller behind many silent connections would else wait for all of them.
+    let start = Instant::now();
+    for _ in 0..10 {
+        assert_eq!(send(address, &request).0, 503);
+    }
+    assert!(start.elapsed() < Duration::from_secs(4), "2 are expected");
 
     for mut stream in waiting.drain(..) {
         stream.write_all(&request[request.len() - 1..]).unwrap();
@@ -288,7 +292,13 @@ fn a_call_waits_for_the_ends_of_others() {
         std::thread::sleep(Duration::from_millis(200));
         drop(ends);
     });
+    let start = Instant::now();
     assert_eq!(send(address, &request).0, 200);
+    let time = start.elapsed();
+    assert!(
+        time < Duration::from_secs(1),
+        "a free place is taken at once"
+    );
     later.join().unwrap();
 }
 

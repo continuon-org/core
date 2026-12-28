@@ -9,6 +9,7 @@ use crate::sign::PoolKey;
 use crate::wire::{
     encode, receive, send, Answer, Ask, Part, SignedJob, MOST_ANSWERED, MOST_ASKED, PART, VERSION,
 };
+use crate::worked::{clock, Worked};
 use core_types::codec::Wire;
 use core_types::Hash32;
 use node::p2p::budget::{Bucket, Ledger, Payer};
@@ -36,6 +37,8 @@ pub struct Limits {
     pub idle: Duration,
     /// How long a counted share keeps a place.
     pub earned: Duration,
+    /// How often the pool writes down who has worked lately.
+    pub written: Duration,
     /// Payees of one connection.
     pub payees: usize,
     /// Refused shares of one connection that no honest miner sends.
@@ -58,6 +61,7 @@ impl Limits {
         hello: Duration::from_secs(10),
         idle: Duration::from_secs(150),
         earned: Duration::from_secs(3_600),
+        written: Duration::from_secs(60),
         payees: 16,
         wrong: 20,
         burst: 10_240,
@@ -434,6 +438,15 @@ impl Remote {
             network: pool.network().to_owned(),
             first_line: pool.first_line()?,
         })?;
+        // This run's time begins with `earned`, so that earlier shares have one as well.
+        let worked = Worked::of(pool.directory()).read(clock(), limits.earned);
+        let worked = worked.into_iter();
+        let places = Places {
+            worked: worked
+                .map(|(from, ago)| (from, limits.earned.saturating_sub(ago)))
+                .collect(),
+            ..Places::default()
+        };
         Ok(Arc::new(Remote {
             pool,
             key,
@@ -441,7 +454,7 @@ impl Remote {
             welcome,
             limits,
             start: Instant::now(),
-            places: Mutex::default(),
+            places: Mutex::new(places),
             latest: Mutex::default(),
             parent: Mutex::default(),
             changed: Condvar::new(),
@@ -459,6 +472,8 @@ impl Remote {
     pub fn serve(self: &Arc<Self>, listener: TcpListener) -> io::Result<()> {
         let signer = self.clone();
         std::thread::Builder::new().spawn(move || signer.sign_jobs())?;
+        let writer = self.clone();
+        std::thread::Builder::new().spawn(move || writer.write_worked())?;
         let remote = self.clone();
         std::thread::Builder::new().spawn(move || loop {
             match listener.accept() {
@@ -471,7 +486,28 @@ impl Remote {
     }
 
     fn now(&self) -> Duration {
-        self.start.elapsed()
+        self.limits.earned + self.start.elapsed()
+    }
+
+    fn write_worked(&self) {
+        let file = Worked::of(self.pool.directory());
+        let mut last = BTreeMap::new();
+        loop {
+            std::thread::sleep(self.limits.written);
+            let worked = lock(&self.places).worked.clone();
+            if worked == last {
+                continue;
+            }
+            let now = self.now();
+            let ago = worked
+                .iter()
+                .map(|(from, at)| (*from, now.saturating_sub(*at)));
+            let lately = ago.filter(|(_, ago)| *ago <= self.limits.earned);
+            // On a full disk, the miners are newcomers after the next start. The pool works on.
+            if file.write(clock(), &lately.collect()).is_ok() {
+                last = worked;
+            }
+        }
     }
 
     fn sign_jobs(&self) {
@@ -695,12 +731,12 @@ impl Seat {
         Ok(())
     }
 
-    /// Whether a share of this connection counted lately.
+    /// Whether a share of this connection counted lately, or of an earlier one from its address.
     fn works(&self) -> bool {
-        let (now, most) = (self.remote.now(), self.remote.limits.earned);
-        let places = lock(&self.remote.places);
-        let earned = places.open.get(&self.id).and_then(|place| place.earned);
-        earned.is_some_and(|at| now.saturating_sub(at) <= most)
+        let (limits, now) = (&self.remote.limits, self.remote.now());
+        let place = lock(&self.remote.places);
+        let place = place.open.get(&self.id);
+        place.is_some_and(|place| place.has_worked(limits, now))
     }
 
     /// Strangers cannot use up the pool's line, not even with many connections.

@@ -132,7 +132,11 @@ impl Network {
 
     /// A connection without a program behind it.
     fn plain(&self) -> TcpStream {
-        let line = TcpStream::connect(self.open).unwrap();
+        self.plain_to(self.open)
+    }
+
+    fn plain_to(&self, open: SocketAddr) -> TcpStream {
+        let line = TcpStream::connect(open).unwrap();
         let hello = Ask::Hello {
             version: VERSION,
             log: Hex(*self.remote.log()),
@@ -1798,6 +1802,59 @@ fn strangers_cannot_hide_the_log() {
     step(&mut miner);
     info(at).unwrap();
     miner.check_log(&log(at)).unwrap();
+}
+
+/// Strangers get one answer, and then nothing for hours. Whoever worked before the pool started again does
+/// not have to wait.
+#[test]
+fn miners_are_no_strangers_after_a_new_start() {
+    let limits = Limits {
+        written: SECOND / 10,
+        ..Limits::DEFAULT
+    };
+    let net = network("restart", limits);
+    let file = net.place.0.join("pool").join("worked-lately.json");
+    let limits = Limits {
+        strangers_burst: 1,
+        strangers_per_10_s: 1,
+        ..limits
+    };
+    let answered = |limits, wait, miners: usize| {
+        let key = PoolKey::open(&net.place.0.join("pool")).unwrap();
+        let again = Remote::new(net.pool.clone(), key, limits).unwrap();
+        let (listener, open) = listen();
+        again.serve(listener).unwrap();
+        std::thread::sleep(wait);
+        let lines = [0; 3].map(|_| net.plain_to(open));
+        lines
+            .iter()
+            .for_each(|line| ask(line, &Ask::Log { from: 0 }));
+        let end = Instant::now() + 3 * SECOND;
+        let count = lines.iter().filter(|line| loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match receive(line, MOST_ANSWERED, left.max(SECOND / 10)) {
+                Ok(Answer::Job(_)) => {}
+                answer => return matches!(answer, Ok(Answer::Log { .. })),
+            }
+        });
+        assert_eq!(count.count(), miners);
+    };
+    // One gets what strangers can have.
+    answered(limits, Duration::ZERO, 1);
+    step(&mut net.miner(net.proxy("miner", net.open), [1; 32]));
+    until(|| std::fs::read(&file).is_ok_and(|text| text.len() > 2));
+    // One place inherits the work of the address.
+    answered(limits, Duration::ZERO, 2);
+    // The time before the new start counts too.
+    let limits = Limits {
+        earned: 30 * SECOND,
+        ..limits
+    };
+    let text = std::fs::read_to_string(&file).unwrap();
+    let at = text.trim_end_matches('}').rsplit(':').next().unwrap();
+    let earlier = at.parse::<u64>().unwrap() - 20;
+    std::fs::write(&file, text.replace(at, &earlier.to_string())).unwrap();
+    answered(limits, 12 * SECOND, 1);
 }
 
 /// The pool would end the connection of a program with more payees.
