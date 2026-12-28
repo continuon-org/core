@@ -186,6 +186,12 @@ class Sentence(NamedTuple):
     threshold2: int
     wait: int
 
+    def check(self) -> None:
+        need(1 <= self.threshold <= self.mask.bit_count(), "sentence threshold")
+        need(self.mask & self.mask2 == 0, "groups share a key")
+        low = 1 if self.mask2 else 0
+        need(low <= self.threshold2 <= self.mask2.bit_count(), "sentence threshold")
+
     def branches(self) -> list[Branch]:
         """The branches that say exactly this."""
         if not self.mask2:
@@ -233,6 +239,8 @@ def sentences(policy: Custody) -> list[Sentence]:
 
 
 def check_sentences(policy: Custody, shown: list[Sentence]) -> None:
+    for s in shown:
+        s.check()
     rebuilt = tuple(sorted(b for s in shown for b in s.branches()))
     same = policy._replace(branches=rebuilt)
     need(same.params() == policy.params(), "sentences say something else")
