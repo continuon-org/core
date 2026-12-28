@@ -193,7 +193,7 @@ Of 160 random mixes, 42 were not noticed. An earlier version, which allowed no r
 
 ### How they work
 
-**A miner's program checks each job before working on it.** The coinbase must be in the block, have the pool's form and pay at least the whole subsidy. Then the program fetches the whole block (`getworkblock`), compares it with the job, and has the miner's own node check it (`checktemplate`). The node checks everything except the proof of work: that the block is on its tip, and the difficulty, the transactions and the reward. The time must not be more than a minute ahead of this node. If the job is on another block than the tip, the program asks again. If something else is wrong, it stops.
+**A miner's program checks each job before working on it.** The coinbase must be in the block, have the pool's form and pay at least the whole subsidy (unless that is too small for a coin, which first happens after about 8,900 years). Then the program fetches the whole block (`getworkblock`), compares it with the job, and has the miner's own node check it (`checktemplate`). The node checks everything except the proof of work: that the block is on its tip, and the difficulty, the transactions and the reward. The time must not be more than a minute ahead of this node. If the job is on another block than the tip, the program asks again. If something else is wrong, it stops.
 
 **Two blocks at the same height.** The pool and a miner can use different nodes, and each node keeps the block that it saw first. Neither passes the other one on, because it has no more work. If all miners of the network were in the pool, they would wait for ever for somebody to end the tie. So there are two rules, both only for blocks with exactly the same work:
 

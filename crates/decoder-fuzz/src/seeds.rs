@@ -22,6 +22,11 @@ fn object(name: &str) -> Object {
         .unwrap_or_else(|| panic!("no object {name}"))
 }
 
+/// The coinbase of height 1 with the smallest coin. Lean exports none with an output there.
+pub fn first_coinbase() -> Vec<u8> {
+    [&[0, 1][..], &[0; 8], &[1, 0, 0xe8, 3], &[0; 6], &[0xaa; 32]].concat()
+}
+
 /// Every seed as an object.
 pub fn objects() -> Vec<Input> {
     let vectors = Json::vectors();
@@ -46,8 +51,7 @@ pub fn objects() -> Vec<Input> {
             bytes: row.get("block").bytes(),
         });
     }
-    // Lean exports no coinbase at height 1 with an output.
-    let first = [&[0, 1][..], &[0; 8], &[1, 0, 1], &[0; 7], &[0xaa; 32]].concat();
+    let first = first_coinbase();
     out.push(Input {
         object: Object::Transaction,
         bytes: [&first[..], &[0]].concat(),

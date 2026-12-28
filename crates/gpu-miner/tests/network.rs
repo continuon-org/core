@@ -615,24 +615,29 @@ fn it_works_on_no_block_that_pays_somebody_else() {
     let mut high = own.clone();
     high["height"] = json!(2);
 
-    let paying = |payments: &[(Hash32, u64)]| {
+    let paying_at = |height: u64, payments: &[(Hash32, u64)]| {
         let block = Block::decode(&bytes(&own)).unwrap();
         let mark = Mark {
             log: [0; 32],
             head: [0; 32],
         };
-        let block = with_payments(block, 1, &mark, payments).unwrap();
+        let block = with_payments(block, height, &mark, payments).unwrap();
         let mut template = own.clone();
+        template["height"] = json!(height);
         template["block"] = json!(node_rpc::hex::encode(&block.encode()));
         template
     };
+    let paying = |payments: &[(Hash32, u64)]| paying_at(1, payments);
+    // The first subsidy that is too small for a coin, and the last height before it.
+    let far = 2_347_387_693;
+    let (nothing, unpaid) = (paying_at(far, &[]), paying_at(far - 1, &[]));
     let all = subsidy_at_height(1);
     let whole = paying(&[(PAYEE, all)]);
     let less = paying(&[(PAYEE, all - 1)]);
-    let shared = paying(&[(PAYEE, all), ([8; 32], 1)]);
+    let shared = paying(&[(PAYEE, all), ([8; 32], 1_000)]);
 
-    let good = [own, whole].map(|answer| (answer, true));
-    let bad = [other, mixed, high, less, shared].map(|answer| (answer, false));
+    let good = [own, whole, nothing].map(|answer| (answer, true));
+    let bad = [other, mixed, high, less, shared, unpaid].map(|answer| (answer, false));
     for (answer, good) in good.into_iter().chain(bad) {
         let change = move |method: &str| (method == "getblocktemplate").then(|| Ok(answer.clone()));
         let node = serve(Arc::new(Between { pool: real, change }));
@@ -1260,7 +1265,7 @@ fn a_pool_with_too_large_blocks_is_left() {
                             .concat()
                             .try_into()
                             .unwrap(),
-                        1,
+                        1_000,
                     )
                 })
                 .collect();
