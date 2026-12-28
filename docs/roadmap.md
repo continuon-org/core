@@ -4,7 +4,7 @@ Status as of 2026-12-26, from the files on `main` and the open issues and pull r
 
 Testnet v0 needs locked Lean specifications and a node that validates blocks. All seven rule specifications are locked and proved: DomainMerkle, CodecSpec, AsertSpec, ChainSpec, WeightSpec, SpendSpec and EmissionSpec. An eighth, ValidBlockSpec (#630), joins them into one rule for a whole valid block and a valid chain. All eight are admitted under §8(a).
 
-The node's parts now run together as one program, [`continuon-node`](./running-a-node.md). It stores blocks and coins, checks every rule, spending included, builds block templates, orders waiting transactions by fee, and connects to peers to sync headers and blocks and to pass on new blocks and payments. A test wallet, a node interface and a first [mining pool](./mining-pool.md) run on top of it. All of this is for local test networks and rehearsals of a launch: there is no public node. The critical path is a release of the node for a public testnet with a chosen `GENESIS_NBITS`. Everything after Testnet v0 is specified in outline only.
+The node's parts now run together as one program, [`continuon-node`](./running-a-node.md). It stores blocks and coins, checks every rule, spending included, builds block templates, orders waiting transactions by fee, and connects to peers to sync headers and blocks and to pass on new blocks and payments. A test wallet, a node interface and a first [mining pool](./mining-pool.md) run on top of it. All of this is for local test networks and rehearsals of a launch: there is no public node. The critical path is a release of the node for a public testnet with a chosen `GENESIS_NBITS`. Everything after Testnet v0 is specified in outline only. The long-term goal is to hand the upkeep of the coin's software over to AI step by step ([section 8](#8-after-launch-handing-the-upkeep-over-to-ai)).
 
 ```mermaid
 flowchart TD
@@ -16,7 +16,8 @@ flowchart TD
     D["4. Red-team window and bug bounty<br/>Public testnet running the frozen rules"]
     G3{{"T_freeze: at least 7 days before genesis"}}
     E["5. Mainnet genesis<br/>Future Bitcoin block hash + drand round"]
-    A --> B --> G1 --> C --> G2 --> D --> G3 --> E
+    F["6. Handover (section 8)<br/>One job at a time, as each becomes safe to hand over"]
+    A --> B --> G1 --> C --> G2 --> D --> G3 --> E --> F
 ```
 
 **Dates.** The public testnet is planned for January 22, 2027. That date can move if the final rehearsal finds a problem, and [what must come first](./testnet.md#5-what-comes-before-it-opens) is listed with the network. No other phase has a date, and that includes the launch of the coin.
@@ -148,7 +149,11 @@ Slice N1 should therefore keep the rule functions apart from storage and network
 5. **T_freeze.** At least 7 days before `GENESIS_TIMESTAMP`, publish the release manifest with `GENESIS_TIMESTAMP`, `R_launch` and `GENESIS_NBITS` (wave 2 §6.1).
 6. **Mainnet genesis** from the Bitcoin and drand beacon. The Bitcoin block is the first whose median time past is at or after 6 h before launch. If either source is late, the launch aborts and re-pins with 48 h notice.
 
-Open: the length of the red-team window and its restart rule. One proposal from review: at least 30–45 days on frozen rules; any consensus, wire, crypto-profile or `*Spec.lean` change regenerates the manifest and restarts the window; off-consensus P2P and RPC fixes need a 14-day soak before T_freeze.
+**Launch condition: AI attack.** The maintainer decided on 2026-12-26 that Mainnet launches only after strong AI models have attacked the finished rules and no known serious flaw is left open. That means the strongest model that we can get to do the work, from each of at least three rival labs. At least one of them must be newer than the finished rules, unless none appears in time, and we publish the runs. A model that refuses the work does not count. `T_freeze` waits until the condition is met. No lab's approval is needed, and passing does not prove that the rules are unbreakable.
+
+**Launch condition: 30 days without human help.** The test network must first run that long by itself ([section 8](#8-after-launch-handing-the-upkeep-over-to-ai)).
+
+**Working plan for the window**, which may change until the final terms are published: at least 45 days on the candidate freeze, 14 days for a newly released top model, and at most 90 days of waiting for that release. Any consensus, wire, crypto-profile or `*Spec.lean` change regenerates the manifest and restarts the window. Still a proposal from review: off-consensus P2P and RPC fixes need a 14-day soak before `T_freeze`. Open: who pays for the model runs.
 
 ## 5. Maintainer actions pending
 
@@ -156,7 +161,7 @@ Open: the length of the red-team window and its restart rule. One proposal from 
 | --- | --- | --- | --- |
 | 1 | #600 | After it has merged, make its `Rule Code Proofs` job a required check. `spec-lock-approved` is already on it | A failed Rust proof blocks a merge |
 | 2 | #126 | Outside review of the economics, before the freeze | Mainnet emission sign-off |
-| 3 | Red-team window | Length, restart rule, bounty funding | Mainnet date |
+| 3 | Red-team window | Final length, funding for the model runs and the bounty | Mainnet date |
 
 ## 6. Not on the critical path
 
@@ -200,3 +205,28 @@ These are research goals, not promises. None delays Testnet v0 or Mainnet, and n
 4. **Look again every six months.** Each row is continued, changed or stopped on the evidence, and negative results are published too. The first review is due in June 2027.
 
 In public text, call these research goals. "We plan to research money that unlocks when a fact is proved" is accurate. "Continuon has witness encryption" is not.
+
+## 8. After launch: handing the upkeep over to AI
+
+**The goal is a coin that is launched once, and whose upkeep is handed over to AI step by step, as each job becomes safe to hand over.** This is a plan, and none of it is built. Nobody has shown yet that AI can look after a coin by itself. The maintainer agreed to the points in this section on 2026-12-28. What is not agreed yet stands at the end.
+
+**What is handed over** is the work on the software and around it, such as tests, repairs, releases and watching the network. The rules are not part of it, because after launch nobody can change them, neither people nor AI. Nobody gets a way to command the network either: everyone who runs the software decides which version to install.
+
+**The test network needs people.** It is a time for learning and development, and AI takes on more of the work as it goes on.
+
+**Four levels.** Each job has its own level:
+
+| Level | Who acts | What people do |
+| --- | --- | --- |
+| 1. People lead | People, with AI's help | Everything important |
+| 2. AI proposes | AI does the work | A person approves each change before it counts |
+| 3. AI acts | AI does the work and announces it first | A person can stop it |
+| 4. AI alone | AI | No person is needed |
+
+**A limit on the damage first, then the record.** Before an AI acts without approval, something outside that AI must limit the worst that it could do in that job. Only then does its record count. A good record is not enough, because a hostile AI could earn one by waiting. A job for which nobody finds such a limit stays with people.
+
+**Two tests of time.** Before launch, the test network has to run for 30 days without human help. After launch, 90 days without human help must pass before the first job goes to AI alone. Such a test can show that the plan fails. It cannot show that it works for decades.
+
+**No endless delay.** There will be a limit on how long the maintainer can put off the last step of a job.
+
+**Still open:** what counts as human help and on which version of the rules the 30 days run, the limit on the damage for each job, how long a job stays at each level, how long the maintainer can delay, who besides the maintainer can approve changes, and how the upkeep is paid for.
