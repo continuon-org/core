@@ -38,7 +38,7 @@ target/release/continuon-gpu-miner mine --to rctn1... --solo --count 20 --max-ha
 
 For a pool, start `continuon-pool run <directory>`, or [`continuon-pool connect`](./mining-pool-remote.md#6-trying-it) for one on another computer. Then use `--pool 19333` instead of `--solo`, or `continuon-mine start --pool 19333`. You still need a node of your own.
 
-**To test a card in one go,** also a rented one, run [`card-test.sh`](../crates/gpu-miner/card-test.sh). It installs what it needs, compares the card with the processor, measures its speed and power for five minutes, and mines 100 blocks alone and 100 shares in a pool. It then prints a short result to copy. It needs an NVIDIA card and the root user, asks for no key and sends nothing anywhere. A rented computer belongs to a stranger: put nothing of value on it, and check first that the provider allows mining.
+**To test a card in one go,** also a rented one, run [`card-test.sh`](../crates/gpu-miner/card-test.sh). It installs what it needs, compares the card with the processor, measures its speed and power for five minutes, and mines 100 blocks alone and 100 shares in a pool. It then prints a short result to copy. It needs an NVIDIA card and the root user, asks for no key and sends nothing anywhere. With `--hours 8` it then mines for 8 hours in a pool, on a test network with a real difficulty, and asks for your `yes` first. A rented computer belongs to a stranger: put nothing of value on it, and check first that the provider allows mining.
 
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/continuon-org/core/main/crates/gpu-miner/card-test.sh
