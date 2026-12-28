@@ -99,7 +99,8 @@ class LibraryFlaws(unittest.TestCase):
         text = (lf.ROOT / "scripts" / "release_build.sh").read_text()
         listed = text.split("<<'LIST'\n", 1)[1].split("\nLIST\n", 1)[0].splitlines()
         self.assertTrue(listed)
-        self.assertEqual({line.split()[0] for line in listed} - set(lf.PROGRAMS), set())
+        # The miners are not in that list yet.
+        self.assertEqual({line.split()[0] for line in listed} | {"mine", "gpu-miner"}, set(lf.PROGRAMS))
 
     def test_committed_exceptions_are_well_formed(self) -> None:
         lf.judge({}, json.loads(lf.ACCEPTED.read_text()), DAY)
