@@ -15,16 +15,21 @@ Claims
 - An honest pool is never blamed, for time or for a late share.
 - A dishonest pool is blamed, as soon as its answer is there, if the card was idle because of it for longer than
   all of this together: `patience`, half of the time, `slow` ticks for each time that the card had lost its work, and
-  one answer for each pause and each failed call to the own node. An answer takes at most `longest` ticks.
+  one answer for each pause and each failed call to the own node. An answer takes at most `longest` ticks. It
+  stands for all that the pool answers to one question: up to three calls of at most 40 s each.
   The pool can take work from the card by itself while two blocks are tied, so it can use `slow` again and again.
 
 ASSUMPTIONS
+- An honest pool's job is on the own node's tip, except when that tip changed during the question or the own node
+  does not have the card's solved block yet. In truth, a block can reach one of the two nodes much later. If that
+  lasts long enough, the miner leaves an honest pool.
 - An honest pool answers at once, and the own node needs one tick to check its block after each new tip. That
   tick counts against the pool, because the pool chose the block. So a node that hangs just then can make the
   miner leave an honest pool, as the document says.
 - `patience` is at least one tick for each new tip.
 
 Left out: slow answers to shares; the time in which a pool cannot know that the own node is back; refused shares;
+that the miner does not count the wait before the pool's first answer;
 the check of the log; the limit of ten minutes without a job; the way in which a stop ends. -/
 
 veil module Blame
