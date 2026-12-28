@@ -918,23 +918,49 @@ pub extern "system" fn Java_org_continuon_aegis_Native_chainSync<'l>(
     out_text(&mut env, &v)
 }
 
-/// Send a signed transaction over `link`, on the calling (background) thread.
+/// The payment that [`Java_org_continuon_aegis_Native_appPrepareSend`] took from
+/// the app. The transaction itself never crosses to Kotlin and back.
+static TO_SEND: Mutex<Option<(Plan, Vec<u8>)>> = Mutex::new(None);
+
+fn unsent(e: impl std::fmt::Display) -> Value {
+    json!({"result": "error", "code": "unsent", "error": e.to_string()})
+}
+
+/// Get the payment `txid` ready for one [`Java_org_continuon_aegis_Native_chainBroadcast`],
+/// which holds no lock on the app. Refused unless [`App::to_send`] gives it.
+#[no_mangle]
+pub extern "system" fn Java_org_continuon_aegis_Native_appPrepareSend<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    txid: JString<'l>,
+) -> jstring {
+    *TO_SEND.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    let t = take!(env, jstr(&mut env, &txid));
+    with_app(&mut env, h, |a, _| match a.to_send(&t) {
+        Ok(ready) => {
+            *TO_SEND.lock().unwrap_or_else(|p| p.into_inner()) = Some(ready);
+            json!({"result": "ok"})
+        }
+        Err(e) => unsent(e),
+    })
+}
+
+/// Send the prepared payment over `link`, on the calling (background) thread.
 /// See [`crate::sync::broadcast`].
 #[no_mangle]
 pub extern "system" fn Java_org_continuon_aegis_Native_chainBroadcast<'l>(
     mut env: JNIEnv<'l>,
     _: JClass<'l>,
-    plan: JString<'l>,
     settings: JString<'l>,
-    tx: JByteArray<'l>,
     link: JObject<'l>,
 ) -> jstring {
-    let p = take!(env, jstr(&mut env, &plan));
+    let ready = TO_SEND.lock().unwrap_or_else(|p| p.into_inner()).take();
     let s = take!(env, jstr(&mut env, &settings));
-    let t = take!(env, jbytes(&mut env, &tx)).unwrap_or_default();
-    let v = guard(err(PANIC), || match (Plan::parse(&p), Settings::parse(&s)) {
-        (Ok(p), Ok(s)) => broadcast(&mut JniLink { env: &mut env, obj: &link }, &p, &s, &t),
-        (Err(e), _) | (_, Err(e)) => err(e),
+    let v = guard(err(PANIC), || match (ready, Settings::parse(&s)) {
+        (Some((plan, raw)), Ok(s)) => broadcast(&mut JniLink { env: &mut env, obj: &link }, &plan, &s, &raw),
+        (None, _) => unsent("No payment is ready to be sent."),
+        (_, Err(e)) => unsent(e),
     });
     out(&mut env, &v)
 }

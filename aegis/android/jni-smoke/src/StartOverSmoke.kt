@@ -85,18 +85,24 @@ private fun clockSetBack(dir: File) {
 
     // An older sealed snapshot put back after a sync does not get its age.
     val file = File(dir, "chain.sealed")
+    // A second later: the app knows a replaced file by its time and size, and two
+    // writes in one millisecond would look the same.
+    fun putBack(b: ByteArray) {
+        file.writeBytes(b)
+        check(file.setLastModified(file.lastModified() + 1000), "a later time")
+    }
     val sealed = file.readBytes()
     check(Aegis.chainStore().put(JSONObject(older).put("tip", synced.getLong("tip") + 1).toString()) == null && Aegis.chainFits(Aegis.Need.RELEASE), "a new sync")
-    file.writeBytes(sealed)
+    putBack(sealed)
     check(payee("Bob", BOB).getString("error").contains("sync from the last hour"), "an older snapshot put back dates nothing")
     // Nor does one that is itself from the last hour, over a newer one or after Start over.
     check(Aegis.importChain(older) == null && Aegis.chainFits(Aegis.Need.RELEASE), "a new sync")
     val recent = file.readBytes()
     check(Aegis.importChain(older) == null && Aegis.chainFits(Aegis.Need.RELEASE), "and another")
-    file.writeBytes(recent)
+    putBack(recent)
     check(!Aegis.chainFits(Aegis.Need.DATE) && payee("Bob", BOB).getString("error").contains("sync from the last hour"), "nor one from the last hour over a newer one")
     check(Aegis.forgetChain(), "Start over drops the snapshot")
-    file.writeBytes(recent)
+    putBack(recent)
     check(!Aegis.chainFits(Aegis.Need.DATE) && payee("Bob", BOB).getString("error").contains("sync from the last hour"), "nor after Start over")
     // The hour starts at the first request, however long the sync then takes.
     check(Aegis.importChain(older, up - 3601) == null, "a sync that was paused for an hour")
