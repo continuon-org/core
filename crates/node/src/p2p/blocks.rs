@@ -65,6 +65,9 @@ pub const LOOK_FOR_OLD: Duration = Duration::from_secs(60);
 /// With only one such peer, a slow one could hold up the node for as long as it likes. With this many,
 /// the time from one to the next is [`KEEP_FOR`].
 pub const KEEP_OLD: usize = 3;
+/// With this many, no other one has to go. Otherwise all places would end up with peers that offer all
+/// blocks, and hostile ones cost nothing more than others.
+pub const ENOUGH_OLD: usize = 6;
 /// Pause after a failure of this node's own disk.
 pub const PAUSE: Duration = Duration::from_secs(10);
 /// How many blocks before the height of its `hello` a peer may lack although it promised to have
@@ -137,6 +140,8 @@ struct Peer {
     owes: Vec<Owed>,
     /// When its last [`Trial`] ended.
     tried: Option<Duration>,
+    /// It showed that the line can carry more.
+    is_fast: bool,
     /// It did not have the block at this height, and until when that counts.
     lacks: Option<(u64, Duration)>,
     /// Blocks that it has sent, while the caller checks them and puts them on disk. A compact one can
@@ -352,6 +357,10 @@ pub struct BlockSync {
     /// Until when it must not fall.
     keep_until: Duration,
     trial: Option<Trial>,
+    /// A peer that owed blocks has gone during the trial.
+    has_cost: bool,
+    /// Before this time there is no trial.
+    no_trial_until: Duration,
     paused_until: Duration,
     /// Since when too few outbound peers keep the old blocks that the node needs next, or since the last
     /// one had to make room.
@@ -385,6 +394,8 @@ impl BlockSync {
             expected: None,
             keep_until: Duration::ZERO,
             trial: None,
+            has_cost: false,
+            no_trial_until: Duration::ZERO,
             paused_until: Duration::ZERO,
             lacks_old: None,
             needs_old: false,
@@ -431,6 +442,7 @@ impl BlockSync {
             height,
             owes: Vec::new(),
             tried: None,
+            is_fast: false,
             lacks: None,
             checking: Vec::new(),
             one_at_a_time: false,
@@ -448,7 +460,9 @@ impl BlockSync {
 
     pub fn closed(&mut self, id: PeerId) {
         self.no_stall(id);
-        self.peers.remove(&id);
+        let peer = self.peers.remove(&id);
+        let owed = peer.is_some_and(|p| !p.owes.is_empty());
+        self.has_cost |= owed && self.trial.is_some();
         self.told.remove(&id);
     }
 
@@ -510,7 +524,13 @@ impl BlockSync {
                 self.end_trial(now);
             }
             if is_faster {
-                self.line_is_fast(now);
+                // One more place, beside those of all that owe blocks.
+                let busy = self.peers.values().filter(|p| !p.owes.is_empty()).count();
+                self.at_once = (self.at_once.max(busy) + 1).min(MAX_AT_ONCE);
+                self.keep_until = now.mono + KEEP_FOR;
+                if let Some(peer) = self.peers.get_mut(&id) {
+                    peer.is_fast = true;
+                }
             }
         }
     }
@@ -520,13 +540,6 @@ impl BlockSync {
         if let Some(peer) = trial.and_then(|t| self.peers.get_mut(&t.peer)) {
             peer.tried = Some(now.mono);
         }
-    }
-
-    /// The peers are slow, and not the line.
-    fn line_is_fast(&mut self, now: Now) {
-        self.expected = None;
-        self.at_once = MAX_AT_ONCE;
-        self.keep_until = now.mono + KEEP_FOR;
     }
 
     /// A block that [`BlockSync::wants`] is on disk.
@@ -1054,7 +1067,8 @@ impl BlockSync {
             Some(path) if keep_it(path) >= KEEP_OLD => KEEP_FOR,
             _ => LOOK_FOR_OLD,
         };
-        let of_no_use = best
+        let of_no_use = best.filter(|path| keep_it(path) < ENOUGH_OLD);
+        let of_no_use = of_no_use
             .into_iter()
             .flat_map(|path| path.too_old_for.iter().chain(&path.lack_it));
         // The newest, so that the first ones stay, which are the seeds at first.
@@ -1163,7 +1177,8 @@ impl BlockSync {
             .collect();
         able.retain(|(s, part)| self.is_busy(s.id) || first_in(&open, part).is_some());
         // Those that owe blocks keep their places.
-        able.sort_by_key(|(s, _)| (!s.outbound, !self.is_busy(s.id), s.id));
+        let is_fast = |id| self.peers.get(&id).is_some_and(|p| p.is_fast);
+        able.sort_by_key(|(s, _)| (!s.outbound, !self.is_busy(s.id), !is_fast(s.id), s.id));
         let without_place = able.split_off(self.at_once.min(able.len()));
         self.go_on_trying(&without_place, &mut open, ids, requests, now);
         self.turn = self.turn.wrapping_add(1);
@@ -1234,6 +1249,12 @@ impl BlockSync {
         requests: &mut Requests,
         now: Now,
     ) {
+        if self.has_cost {
+            // The line may be too slow for one more block at once.
+            self.end_trial(now);
+            self.has_cost = false;
+            self.no_trial_until = now.mono + KEEP_FOR;
+        }
         if let Some(trial) = &self.trial {
             if self.is_busy(trial.peer) {
                 return;
@@ -1246,7 +1267,8 @@ impl BlockSync {
         // While the node measures the speed after `at_once` has fallen, a trial would falsify it.
         let is_settled = self.expected.is_none() && self.speed.best().is_known();
         let has_room = self.asked() < MAX_ASKED && self.expected_blocks() < WINDOW;
-        if self.at_once >= MAX_AT_ONCE || !is_settled || !has_room {
+        let is_time = now.mono >= self.no_trial_until;
+        if self.at_once >= MAX_AT_ONCE || !is_settled || !has_room || !is_time {
             return;
         }
         let current = self.trial.as_ref().map(|t| t.peer);
@@ -1350,7 +1372,8 @@ impl BlockSync {
             self.expected = None;
             if speed < limit {
                 // The line is not what makes the peers slow.
-                self.line_is_fast(now);
+                self.at_once = MAX_AT_ONCE;
+                self.keep_until = now.mono + KEEP_FOR;
                 return;
             }
         }

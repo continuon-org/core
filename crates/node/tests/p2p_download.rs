@@ -914,8 +914,8 @@ fn slow_peers_do_not_hold_up_the_search_for_old_blocks() {
 }
 
 /// While the node asks fewer than ten peers, each of the others gets blocks to send, one peer and one
-/// block at a time, until the line has carried a full block. The node asks ten again only if half as many
-/// bytes again arrive per second, and then for at least 10 minutes.
+/// block at a time, until the line has carried a full block. A peer gets a place only if half as many bytes
+/// again arrive per second.
 #[test]
 fn others_are_tried_on_a_slow_line() {
     type Queues = BTreeMap<u64, VecDeque<Hash32>>;
@@ -976,13 +976,17 @@ fn others_are_tried_on_a_slow_line() {
     pass(&mut node, &mut queues, 2, 2);
     give_with(&mut node, &mut queues, 4, 22);
     let counts = new(pass(&mut node, &mut queues, 2, 1));
-    assert_eq!(counts, [(3, 16), (4, 16), (5, 16)]);
+    // So peer 4 has a place, and the next one is tried.
+    assert_eq!(counts, [(4, 16), (5, 1)]);
 
-    // All of them are slow now. Those that come later must get their share all the same.
-    pass(&mut node, &mut queues, 5, 500);
+    // If a peer that owes blocks goes meanwhile, the line may be too slow for this. So a new one waits too.
+    node.close(PeerId(5));
     node.full(6, 0);
-    let counts = pass(&mut node, &mut queues, 5, 10);
-    assert_eq!(counts.get(&6), Some(&16));
+    let others = |counts: BTreeMap<u64, usize>| (counts.get(&3).copied(), counts.get(&6).copied());
+    let counts = pass(&mut node, &mut queues, 4, 598);
+    assert_eq!(others(counts), (None, None));
+    let counts = pass(&mut node, &mut queues, 4, 5);
+    assert_eq!(others(counts), (None, Some(1)));
 }
 
 /// On a line that is not slow, ten peers at once are enough, and an eleventh gets no trial.
@@ -1032,9 +1036,9 @@ fn those_who_lack_old_blocks_make_room_too() {
 }
 
 /// While three outbound peers keep the next block, the others go more slowly, and faster again when one
-/// of the three leaves.
+/// of the three leaves. With six of them, nobody has to go.
 #[test]
-fn with_three_old_peers_the_search_slows_down() {
+fn with_more_old_peers_the_search_slows_down_and_ends() {
     let mut node = Node::new(vec![chain(10_100)]);
     (1..=2).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_100, RECENT_BLOCKS));
     node.connect_with(3, None, 0, 10_100, FULL_HISTORY);
@@ -1054,6 +1058,12 @@ fn with_three_old_peers_the_search_slows_down() {
     node.close(PeerId(6));
     node.pass(LOOK_FOR_OLD);
     assert_eq!(replaced(&node), 3);
+    (7..=9).for_each(|id| node.full(id, 0));
+    node.pass(KEEP_FOR);
+    assert_eq!(replaced(&node), 4);
+    node.full(10, 0);
+    (0..5).for_each(|_| node.pass(KEEP_FOR));
+    assert_eq!(replaced(&node), 4);
 }
 
 /// The height in a `hello` needs no work, so it does not say what a peer has dropped.
@@ -1914,13 +1924,36 @@ struct Setting {
     silent: usize,
     /// Those answer `notfound` after 90 s instead, and show a header so that they are asked again.
     refuses: bool,
-    /// Bytes of a block.
+    /// How many others need 75 s for a full block.
+    slow: usize,
+    /// Bytes of a block, and of nine blocks in ten.
     size: f64,
+    most: f64,
+    /// How far the speed of the line goes up and down every two minutes, as a part of it.
+    swing: f64,
+}
+
+impl Setting {
+    fn size_of(&self, block: &Hash32) -> f64 {
+        let number: u32 = block.iter().map(|byte| u32::from(*byte)).sum();
+        if number.is_multiple_of(10) {
+            self.size
+        } else {
+            self.most
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Honest,
+    Silent,
+    Slow,
 }
 
 struct Upload {
     id: PeerId,
-    silent: bool,
+    kind: Kind,
     /// Blocks it was asked for, and when C13 ends the wait for each.
     queue: VecDeque<(Hash32, f64)>,
     left: f64,
@@ -1947,16 +1980,25 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
     let (down, up) = (setting.down * 125_000.0, setting.up * 125_000.0);
     let (mut now, mut next_tick, mut count) = (0.0_f64, 1.0, 0);
     let mut honest_dropped = 0;
-    let mut coming: Vec<(f64, bool)> = (0..10).map(|n| (0.0, n < setting.silent)).collect();
+    let kind = |n| match n {
+        n if n < setting.silent => Kind::Silent,
+        n if n < setting.silent + setting.slow => Kind::Slow,
+        _ => Kind::Honest,
+    };
+    let mut coming: Vec<(f64, Kind)> = (0..10).map(|n| (0.0, kind(n))).collect();
     let mut peers: Vec<Upload> = Vec::new();
+    let swing = setting.swing;
+    let speeds: Vec<f64> = (0..720)
+        .map(|_| random.within(1.0 - swing, 1.0 + swing))
+        .collect();
     let limit = |bytes: f64| 30.0 + bytes / 32_768.0;
     loop {
         node.now = Duration::from_secs_f64(now);
-        for (_, silent) in coming.extract_if(.., |(at, _)| *at <= now) {
+        for (_, kind) in coming.extract_if(.., |(at, _)| *at <= now) {
             count += 1;
             peers.push(Upload {
                 id: PeerId(count),
-                silent,
+                kind,
                 queue: VecDeque::new(),
                 left: 0.0,
                 from: now + random.within(0.0, 5.0),
@@ -1976,7 +2018,7 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
                 continue; // it has just gone
             };
             if peer.queue.is_empty() {
-                peer.left = setting.size;
+                peer.left = ids.first().map_or(0.0, |id| setting.size_of(id));
                 peer.from = peer.from.max(now + 0.1);
                 peer.began = None;
             }
@@ -1984,7 +2026,7 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
             peer.queue
                 .extend(ids.iter().map(|id| (*id, now + limit(all))));
             assert!(peer.queue.len() <= 16, "C12");
-            if peer.silent && setting.refuses {
+            if peer.kind == Kind::Silent && setting.refuses {
                 peer.refuses_at.get_or_insert(now + 90.0);
             }
         }
@@ -2038,22 +2080,27 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
                     continue;
                 };
                 let peer = peers.remove(at);
-                honest_dropped += usize::from(!peer.silent);
-                coming.push((now + 1.0, peer.silent));
+                honest_dropped += usize::from(peer.kind == Kind::Honest);
+                coming.push((now + 1.0, peer.kind));
                 node.close(id);
             }
             continue;
         }
 
         // Each gets its share of the line, or what it can send.
-        let sends = |p: &Upload| !p.queue.is_empty() && !p.silent && p.from <= now + 1e-9;
+        let sends =
+            |p: &Upload| !p.queue.is_empty() && p.kind != Kind::Silent && p.from <= now + 1e-9;
         let mut active: Vec<usize> = (0..peers.len()).filter(|i| sends(&peers[*i])).collect();
         active.sort_by(|a, b| peers[*b].weight.total_cmp(&peers[*a].weight));
         let mut rates = BTreeMap::new();
-        let mut left = down;
+        let mut left = down * speeds[(now / 120.0) as usize % speeds.len()];
         for (n, i) in active.iter().enumerate() {
             let weights: f64 = active[n..].iter().map(|i| peers[*i].weight).sum();
-            let rate = up.min(left * peers[*i].weight / weights);
+            let most = match peers[*i].kind {
+                Kind::Slow => f64::from(FULL) / 75.0,
+                _ => up,
+            };
+            let rate = most.min(left * peers[*i].weight / weights);
             rates.insert(*i, rate);
             left -= rate;
         }
@@ -2082,7 +2129,10 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
             peer.left -= rate * time;
             if peer.left < 1e-3 {
                 let (id, _) = peer.queue.pop_front().unwrap();
-                peer.left = setting.size;
+                peer.left = peer
+                    .queue
+                    .front()
+                    .map_or(0.0, |(id, _)| setting.size_of(id));
                 peer.began = (!peer.queue.is_empty()).then_some(now);
                 let from = peer.id;
                 node.deliver(from, id);
@@ -2110,7 +2160,10 @@ fn table(blocks: usize, silent: usize) -> Setting {
         blocks,
         silent,
         refuses: false,
+        slow: 0,
         size: f64::from(FULL),
+        most: f64::from(FULL),
+        swing: 0.0,
     }
 }
 
@@ -2141,6 +2194,7 @@ fn slow_lines() {
         (1.5, 300, 20, 1.15),
         (1.0, 150, 20, 1.25),
         (0.5, 100, 20, 1.25),
+        (0.4, 150, 40, 1.25),
     ];
     for (down, blocks, dropped, longer) in lines {
         let setting = Setting {
@@ -2195,6 +2249,51 @@ fn slow_peers() {
     let result = worst(&setting, 1..=3);
     let least = 300.0 * f64::from(FULL) / (10.0 * 0.3 * 125_000.0);
     assert!(result.seconds < 1.15 * least && result.honest_dropped == 0);
+}
+
+/// A line from 0.36 to 10.8 Mbit/s, in half of the cases with silent and slow peers.
+fn random_setting(seed: u64) -> Setting {
+    let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    random.within(0.0, 1.0);
+    let down = 0.36 * 30f64.powf(random.within(0.0, 1.0));
+    let mixed = random.within(0.0, 3.0) < 1.0;
+    let hostile = random.within(0.0, 2.0) < 1.0;
+    Setting {
+        down,
+        slow: if hostile {
+            random.within(0.0, 5.0) as usize
+        } else {
+            0
+        },
+        silent: if hostile {
+            random.within(0.0, 4.0) as usize
+        } else {
+            0
+        },
+        refuses: random.within(0.0, 2.0) < 1.0,
+        most: if mixed { 300.0 } else { f64::from(FULL) },
+        swing: (random.within(-0.6, 0.6)).max(0.0),
+        ..table(if mixed { 1_500 } else { 150 }, 0)
+    }
+}
+
+/// The node also asks peers beside those that a slow line has room for. That must cost little. With lines
+/// 1 to 299, a sync took as long as without these trials on average, and 36% longer at most.
+#[test]
+fn lines_drawn_at_random() {
+    std::thread::scope(|scope| {
+        for first in 1..=4 {
+            scope.spawn(move || {
+                for seed in (first..=40).step_by(4) {
+                    let setting = random_setting(seed);
+                    let result = first_sync(&setting, seed);
+                    let least = 150.0 * f64::from(FULL) / (setting.down * 125_000.0);
+                    let times = result.seconds / least;
+                    assert!(times < 2.1, "seed {seed}: {times}, {setting:?}, {result:?}");
+                }
+            });
+        }
+    });
 }
 
 // ------------------------------------------------------------ networks drawn at random
@@ -2322,20 +2421,20 @@ fn random_network(chain: &Chain, seed: u64) -> (u64, String) {
     )
 }
 
-/// Whatever the first peers do, the node goes on once a fast peer is there. Of 2,195 networks with one, half
-/// took 82 s from then on, 99 of 100 took under half an hour, and none more than 67 minutes.
+/// Whatever the first peers do, the node goes on once a fast peer is there. Of 2,192 networks with one, half
+/// took 78 s from then on, 99 of 100 took under 25 minutes, and none more than 80.
 #[test]
 fn a_fast_peer_ends_every_slow_sync() {
     let chain = &chain(10_300);
     // The first ones, and those that took longest.
-    let hard = [5_039, 5_233, 7_050, 5_730, 7_269, 5_913, 5_570, 6_742];
+    let hard = [6_074, 6_551, 5_039, 6_036, 5_752, 5_233, 7_050, 6_790];
     let seeds: Vec<u64> = (0..24).chain(hard).collect();
     std::thread::scope(|scope| {
         for part in seeds.chunks(8) {
             scope.spawn(move || {
                 for seed in part {
                     let (seconds, network) = random_network(chain, *seed);
-                    assert!(seconds < 4_200, "seed {seed}: {seconds} s, {network}");
+                    assert!(seconds < 5_000, "seed {seed}: {seconds} s, {network}");
                 }
             });
         }

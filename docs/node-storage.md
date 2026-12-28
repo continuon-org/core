@@ -56,7 +56,7 @@ So it trusts its own disk for that, as it trusts its own database today. Two lim
 
 A node answers `notfound` for a block without signatures, as for one that it does not have. It never sends an incomplete block. A node that has dropped signatures must therefore not offer `FULL_HISTORY`. It offers `RECENT_BLOCKS` instead, from its start with the option on, and also later without the option.
 
-**Old blocks come only from nodes that keep everything.** A node does not ask a peer with `RECENT_BLOCKS` alone for older blocks. If fewer than three of the peers it has chosen keep the next one, it replaces one of the others each minute, and otherwise one every 10 minutes ([peer protocol](./p2p-wire.md#8-blocks) §8). While no peer at all keeps it, the node does not count as caught up, and the program says what is missing.
+**Old blocks come only from nodes that keep everything.** A node does not ask a peer with `RECENT_BLOCKS` alone for older blocks. If fewer than three of the peers it has chosen keep the next one, it replaces one of the others each minute, with three to five of them one every 10 minutes ([peer protocol](./p2p-wire.md#8-blocks) §8). While no peer at all keeps it, the node does not count as caught up, and the program says what is missing.
 
 **Wallets read such blocks as before.** [`getblock`](./node-rpc.md#getblock-height) gives a block with zeros in place of the signatures and says so. A wallet compares the transactions with the header, and never needed the signatures.
 
