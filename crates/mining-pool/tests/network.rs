@@ -330,6 +330,65 @@ fn a_lost_block_did_not_pay() {
     assert!(net.height() == 15 && net.block(11) != lost);
 }
 
+/// The pool adds up old blocks only once. A block can still leave the chain 30 blocks later.
+#[test]
+fn a_block_can_be_lost_much_later() {
+    let net = network("lost-late");
+    let mut miners: Vec<_> = (1..=5).map(|i| net.miner([i; 32], i % 4)).collect();
+    net.mine(&mut miners, 4);
+    let balances = |net: &Network| -> Vec<i64> { (1..=5).map(|i| net.balance([i; 32])).collect() };
+    let before = balances(&net);
+    net.mine(&mut miners, 1);
+    assert_ne!(balances(&net), before);
+    let other = start_node(&net.place.0.join("other"));
+    for height in 1..=4 {
+        assert_eq!(send_to(other, &net.block(height)), "active");
+    }
+    let extend = |node: SocketAddr| {
+        let block = mine_alone(node);
+        assert_eq!(send_to(node, &block), "active");
+        block
+    };
+    for _ in 0..30 {
+        extend(net.node);
+        net.pool.refresh().unwrap();
+    }
+    let rivals: Vec<Block> = (0..32).map(|_| extend(other)).collect();
+    for block in &rivals {
+        send_to(net.node, block);
+    }
+    assert_eq!(tip_of(net.node), tip_of(other));
+    net.pool.refresh().unwrap();
+    assert_eq!(balances(&net), before);
+    net.mine(&mut miners, 2);
+    let report = net.audit();
+    assert_eq!(report.faults, [""; 0]);
+    assert_eq!((report.blocks_found, report.blocks_active), (7, 6));
+}
+
+/// An operator starts the node from an older copy. The pool's next job is below blocks that it has found
+/// already, so they have not paid in it, and the audit does not say that they have.
+#[test]
+fn a_job_can_be_below_a_found_block() {
+    let net = network("older");
+    let mut miners: Vec<_> = (1..=5).map(|i| net.miner([i; 32], i % 4)).collect();
+    net.mine(&mut miners, 12);
+    let older = start_node(&net.place.0.join("older"));
+    for height in 1..=2 {
+        assert_eq!(send_to(older, &net.block(height)), "active");
+    }
+    let dir = net.place.0.join("again");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join(LOG_NAME), net.log()).unwrap();
+    let pool = Pool::open(&dir, older, RULES).unwrap();
+    pool.refresh().unwrap();
+    assert_eq!(pool.work(&[1; 32]).unwrap().height, 3);
+    drop(pool);
+    let log = std::fs::read_to_string(dir.join(LOG_NAME)).unwrap();
+    assert!(log.len() > net.log().len());
+    assert_eq!(audit_now(RULES, &log, net.node).faults, [""; 0]);
+}
+
 /// A miner can send a block to the network and say nothing to the pool. The block has paid credits,
 /// so the pool must find it, or it would pay them again.
 #[test]

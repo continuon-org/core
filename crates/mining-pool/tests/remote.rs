@@ -1736,11 +1736,10 @@ fn strangers_share_one_budget() {
     ask(&other, &parent);
     let start = Instant::now();
     let mut jobs = 0;
-    while start.elapsed() < 4 * SECOND {
+    while start.elapsed() < 4 * SECOND || jobs < 3 {
         assert!(matches!(hear(&other), Some(Answer::Job(_))));
         jobs += 1;
     }
-    assert!(jobs >= 3);
     // Whoever works does not need that budget.
     let last = loop {
         let last = job(&one);

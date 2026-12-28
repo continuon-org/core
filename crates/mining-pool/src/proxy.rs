@@ -96,7 +96,8 @@ const JOBS_UNPAID: u32 = 2 * JOBS_LATER;
 const COPIED_JOBS: u32 = 256;
 const MOST_COPIED: u32 = 56;
 
-/// Time for each of these jobs, twice what an honest pool needs, because a thief can hold jobs back too.
+/// Time for each of these jobs, because a thief can hold jobs back too. An honest pool makes a job every 15
+/// seconds, so this ends first. Its log has a share after one job.
 const JOB_TIME: Duration = Duration::from_secs(10);
 
 /// Places of jobs in lines that nobody has confirmed. A job is signed soon after it is in the log.
@@ -173,8 +174,8 @@ struct Pending {
     result: Option<Result<Accepted, String>>,
     /// The connection has ended since it was sent, so the pool may know it already.
     broke: bool,
-    /// Such a share was refused. The log must first reach this job, once the pool has said which one is
-    /// its latest.
+    /// Such a share was refused, or one that counts was refused when it came again. The log must first
+    /// reach this job, once the pool has said which one is its latest.
     refused: Option<(String, Option<u32>)>,
     /// The pool says that it counts: the number of shares so far, and the newest job at that time.
     counted: Option<(usize, u32)>,
@@ -943,6 +944,10 @@ impl State {
             .iter()
             .filter(|(_, share)| share.result.is_none() && share.counted.is_none());
         asks.extend(open.map(|(id, share)| share.question(*id)));
+        let refused = self.shares.iter().filter(|(_, share)| {
+            share.counted.is_some() && share.refused.as_ref().is_some_and(|(_, job)| job.is_none())
+        });
+        asks.extend(refused.map(|(id, _)| Ask::Ping { id: *id }));
         let open = self.ends.iter().filter(|(_, end)| end.is_none());
         asks.extend(open.map(|(id, _)| Ask::Ping { id: *id }));
         self.parents.retain(|_, parent| parent.done.is_some());
@@ -1022,6 +1027,7 @@ impl State {
             Ok(mut accepted) => {
                 accepted.block = accepted.block.map(|status| clean(&status, 20));
                 let first = share.counted.is_none();
+                share.refused = None;
                 // After a repeated question, only more jobs lead to the next one.
                 let shares = if first { accepted.shares } else { usize::MAX };
                 share.counted = Some((shares, newest));
@@ -1034,14 +1040,11 @@ impl State {
                 // The log may have it already, from this computer or another one.
                 return self.settle(&[]);
             }
-            // The program was told that it counts.
-            Err(_) if share.counted.is_some() => {
-                self.lost += 1;
-                share.counted = None;
-                // It may not have taken that answer yet, and removes the share when it does.
-                if share.result.is_none() {
-                    self.shares.remove(&id);
-                }
+            // The program was told that it counts. If the jobs come late, the pool forgets old shares before
+            // the lines about them are here.
+            Err(reason) if share.counted.is_some() => {
+                share.refused = Some((reason, None));
+                return vec![Ask::Ping { id }];
             }
             Err(reason) => {
                 let reason = clean(&reason, MOST_TEXT);
@@ -1076,7 +1079,18 @@ impl State {
                 return waits;
             }
             if let Some((reason, job)) = &share.refused {
-                if job.is_some_and(|job| copy.reaches(job)) && share.result.is_none() {
+                let shown = job.is_some_and(|job| copy.reaches(job));
+                if share.counted.is_some() {
+                    if shown {
+                        self.lost += 1;
+                        share.counted = None;
+                        share.refused = None;
+                        // The program may not have taken its answer yet, and removes the share when it does.
+                        return share.result.is_some();
+                    }
+                    return true;
+                }
+                if shown && share.result.is_none() {
                     share.result = Some(Err(reason.clone()));
                 }
             }
@@ -1444,7 +1458,41 @@ mod tests {
         // The next question comes after some more jobs, whatever this answer says.
         state.take_result(7, Ok(accepted(0)));
         assert_eq!(state.shares[&7].counted, Some((usize::MAX, 0)));
-        state.take_result(7, Err("too late".into()));
+        let late = || Err("too late".to_owned());
+        let latest = |job| Answer::Pong {
+            id: 7,
+            latest: Some(job),
+        };
+        // The pool forgets shares of old jobs. So its log has to show first whether it lacks this one.
+        let asks = state.take_result(7, late());
+        assert!(matches!(asks[..], [Ask::Ping { id: 7 }]));
+        // Again after a new connection, on which no answer to the old question comes.
+        assert!(matches!(state.all_questions()[..], [Ask::Ping { id: 7 }]));
+        let line = json!({ "pool": {
+            "genesis_id": Hex([0; 32]), "rules": Rules::DEFAULT, "random": Hex([0; 16]),
+            "key": Hex([3; 32]),
+        } });
+        let line = line.to_string();
+        let first: Entry = parse(&line).unwrap();
+        let line = serde_json::to_string(&first).unwrap();
+        let log = line_head(&[0; 32], line.as_bytes());
+        state.known = Some(Known {
+            network: String::new(),
+            identity: Identity::read(&line, &log).unwrap(),
+            copy: Copy::new(&format!("{line}\n")).unwrap(),
+        });
+        state.take(latest(20)).unwrap();
+        assert!(state.all_questions().is_empty());
+        let reach = |state: &mut State, job| {
+            state.known.as_mut().unwrap().copy.by = Some(job);
+            state.settle(&[])
+        };
+        // No more questions about it, and the limit for work holds all the same.
+        assert!(reach(&mut state, 20).is_empty());
+        assert_eq!(state.lost, 0);
+        assert!(!state.is_unpaid(start));
+        assert!(state.is_unpaid(start + Duration::from_secs(90)));
+        reach(&mut state, 21);
         assert_eq!(state.lost, 1);
         assert!(state.is_unpaid(start));
         // After it was said once, this share stops nobody.
@@ -1453,6 +1501,14 @@ mod tests {
         let kept = &state.shares[&7];
         assert!(kept.counted.is_none());
         assert_eq!(kept.result.as_ref().unwrap().as_ref().unwrap().shares, 3);
+        // One that the late lines do have is not lost.
+        state.take_result(7, Ok(accepted(3)));
+        state.take_result(7, late());
+        state.take(latest(30)).unwrap();
+        state.known.as_mut().unwrap().copy.by = Some(31);
+        state.settle(&[(0, [1; 32], [2; 32])]);
+        assert!(state.shares[&7].counted.is_none());
+        assert_eq!(state.lost, 0);
         drop(state);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1466,7 +1522,7 @@ mod tests {
         assert_eq!(allowed(255, 0), 8);
         assert_eq!(allowed(1_303, 0), 13);
         assert_eq!(allowed(1_303, 1_303), 8);
-        // A pool that is a day old, and one that is a month old.
+        // A pool that is three days old, and one that is three months old.
         assert_eq!(allowed(17_280, 0), 64);
         assert_eq!(allowed(518_400, 0), 64);
         assert_eq!(allowed(518_400, 518_144), 9);
