@@ -14,6 +14,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CHECKER = "tools/claim-check"
 VERSION = "0.0.1"
+HOMEPAGE = "https://continuon.org"
 REPOSITORY = "https://github.com/continuon-org/core"
 LICENCES = ("LICENSE-MIT", "LICENSE-APACHE")
 
@@ -22,9 +23,11 @@ name = "continuon"
 version = "{VERSION}"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+homepage = "{HOMEPAGE}"
 repository = "{REPOSITORY}"
 readme = "README.md"
 description = "Consensus rules of Continuon as a library, tested against their Lean 4 specifications. Before launch, unstable."
+keywords = ["post-quantum", "slh-dsa", "fips-205", "proof-of-work", "lean4"]
 categories = ["cryptography::cryptocurrencies"]
 
 [lints.rust]
@@ -45,7 +48,8 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT OR Apache-2.0"
 license-files = ["LICENSE-*"]
-urls = {{ Repository = "{REPOSITORY}" }}
+keywords = ["continuon", "post-quantum", "slh-dsa", "fips-205", "lean4", "formal-verification", "proof-of-work"]
+urls = {{ Homepage = "{HOMEPAGE}", Repository = "{REPOSITORY}" }}
 
 [project.scripts]
 continuon = "continuon.cli:main"
