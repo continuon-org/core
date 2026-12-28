@@ -4,7 +4,7 @@
 - **Scope:** the program `continuon-gpu-miner`. It gets work from your own node or from a [pool](./mining-pool.md), searches on the card, and sends blocks and shares. None of this is a consensus rule.
 - **Code:** [`crates/gpu-miner`](../crates/gpu-miner/src/lib.rs). The search itself is the open kernel of [`hardware/gpu`](../hardware/gpu/README.md).
 
-**It has never run on a graphics card.** It was tested on processors only, with a slow OpenCL driver and the easy target of the local test network. So no speed is claimed, and nobody knows yet how a desktop behaves while it runs. To measure a card, use [`pow-gpu bench`](../hardware/gpu/README.md#measure-a-card).
+**On a graphics card it has only had a short test so far.** On an RTX 4090 it mined 100 blocks and 100 pool shares at the easy target of the local test network, and the search alone reached [3.3 billion hashes a second](../hardware/gpu/README.md). It has not yet run for hours or against a real difficulty, and nobody knows yet how a desktop behaves while it runs. To measure a card, use [`pow-gpu bench`](../hardware/gpu/README.md#measure-a-card).
 
 Mine only on a computer whose owner has agreed. [`AGENTS.md`](../AGENTS.md) §3 item 5 rules out mining on GitHub's machines, in Codespaces and in an AI provider's sandbox, and many cloud providers forbid it too.
 
@@ -35,6 +35,15 @@ target/release/continuon-gpu-miner mine --to rctn1... --solo --count 20 --max-ha
 ```
 
 For a pool, start `continuon-pool run <directory>`, or [`continuon-pool connect`](./mining-pool-remote.md#6-trying-it) for one on another computer. Then use `--pool 19333` instead of `--solo`, or `continuon-mine start --pool 19333`. You still need a node of your own.
+
+**To test a card in one go,** also a rented one, run [`card-test.sh`](../crates/gpu-miner/card-test.sh). It installs what it needs, compares the card with the processor, measures its speed and power for five minutes, and mines 100 blocks alone and 100 shares in a pool. It then prints a short result to copy. It needs an NVIDIA card and the root user, asks for no key and sends nothing anywhere. A rented computer belongs to a stranger: put nothing of value on it, and check first that the provider allows mining.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/continuon-org/core/main/crates/gpu-miner/card-test.sh
+bash card-test.sh
+```
+
+The blocks of this test are so easy that the card is hardly used. It shows that the parts work together, and only the measurement says how fast the card is. A long run against a real difficulty is still missing.
 
 | Option of `mine` | Meaning |
 | --- | --- |
@@ -112,7 +121,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | `code` | Meaning |
 | --- | --- |
 | `usage`, `start` | A wrong option or address |
-| `no_device`, `card` | No graphics card, or one that fails or computes wrongly |
+| `no_device`, `card` | No graphics card, or one that fails or computes wrongly. With OpenCL error -9999 under load, the card may be unstable: an overclocked RTX 4090 (driver 620.85.02) failed so within a second each time, and worked with rests between the runs |
 | `tests_only`, `use_continuon_mine` | Only a short test is allowed here, or without `continuon-mine` (section 1) |
 | `permission_missing`, `permission_unusable`, `mining_forbidden_here` | There is no permission that is good for this computer |
 | `beyond_permission` | Another address or a higher load than the owner allows |
@@ -124,7 +133,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 
 ## 4. What is missing
 
-- **A run on real cards:** the speed, the power, the best length of a run, and how a desktop feels meanwhile. Mainnet waits for measured speeds on named cards.
+- **Longer runs, on more cards:** the speed over hours, the best length of a run, and how a desktop feels meanwhile. Mainnet waits for measured speeds on named cards.
 - **A faster kernel.** The [present one](../hardware/gpu/README.md#known-room-for-improvement) was written to be easy to check.
 - **The power of the card** in `watts`.
 - **A public network.** The limits for pools are those of the local test network, and section 9 of the [pool's page](./mining-pool.md#9-what-this-version-leaves-out) lists what the pool lacks.
