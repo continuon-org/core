@@ -64,7 +64,7 @@
     },
     "Blame.lean": {
       "sections": {
-        "docs/gpu-miner.md ## 2. What it does": "f6b97044a56e98ca12ddcd71a3cd79d36c146d9f72e4115d4ae986158e76f1fd"
+        "docs/gpu-miner.md ## 2. What it does": "794e7395b4704af4aa102102d17df582a222edb238761c58b6de177bc4d15baf"
       },
       "claims": [
         "honest_not_blamed",
