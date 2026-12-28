@@ -50,9 +50,11 @@ def _scaffold_valid_repo(root: Path) -> None:
         f"# Threat model\n\n| **A1** | Someone |\n\n{repo_lint.THREAT_MODEL_HEADING}\n\n"
         "| Directory | What it is | Threats |\n| --- | --- | --- |\n"
         "| `crates/core-types` | Rules | Covered: section 4 (A1) |\n"
-        "| `docs`, `lean`, `lessons`, `rfcs` | Text and proofs | Out of scope: no program runs |\n",
+        "| `breaks`, `docs`, `lean`, `lessons`, `rfcs` | Text and proofs | Out of scope: no program runs |\n",
         encoding="utf-8",
     )
+    (root / "breaks").mkdir()
+    (root / "breaks" / "README.md").write_text("# Permanent tests\n", encoding="utf-8")
     rfcs_dir = root / "rfcs"
     rfcs_dir.mkdir(parents=True, exist_ok=True)
     (rfcs_dir / "001-consensus-and-propagation.md").write_text("# RFC-001\n", encoding="utf-8")
@@ -1401,6 +1403,10 @@ class RepoLintTests(unittest.TestCase):
                         "coverage": "judgment",
                     },
                 )
+            for path in (*REPO_ROOT.glob("breaks/*.json"), *REPO_ROOT.glob("crates/*/tests/break_*.rs")):
+                target = files_root / path.relative_to(REPO_ROOT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, target)
             _list_in_threat_model(files_root, "scripts")
             (files_root / "scripts").mkdir(parents=True)
             (files_root / "scripts" / "generate_leaderboard.py").write_text(
@@ -1991,6 +1997,96 @@ mod tests { fn t() { let _ = -1i64 as u64; } }
         native = (REPO_ROOT / repo_lint.KOTLIN_NATIVE).read_text(encoding="utf-8")
         count, findings = repo_lint._jni_findings("crates/aegis-jni/src/ffi.rs", ffi.read_text(encoding="utf-8"))
         self.assertEqual((count, findings), (len(re.findall(r"\bexternal fun\b", native)), []))
+
+
+class Breaks(unittest.TestCase):
+    """BREAKS: every fixed flaw keeps its record and a test that runs."""
+
+    TEST = "crates/core-types/tests/break_001.rs"
+    CODE = "//! Break 1.\n// Do not ignore this.\n#[test]\nfn a() {\n    assert!(true);\n}\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base, self.root = Path(tmp.name).resolve() / "base", Path(tmp.name).resolve() / "pr"
+        for root in (self.base, self.root):
+            (root / "breaks").mkdir(parents=True)
+            (root / self.TEST).parent.mkdir(parents=True)
+            (root / self.TEST).write_text(self.CODE, encoding="utf-8")
+            self.record(root)
+
+    def record(self, root, **changes):
+        data = {"number": 1, "date": "2026-12-09", "flaw": "Wrong.", "reported": "#46", "fixed": "#53",
+                "test": self.TEST, "name": None, **changes}
+        (root / "breaks/001.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def lint(self):
+        return [f"{f.path}: {f.message}" for f in repo_lint.check_breaks(self.root, code_root=self.base)]
+
+    def assert_refused(self, text):
+        found = self.lint()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn(text, found[0])
+
+    def test_accepts_a_record_with_and_without_a_name(self):
+        self.assertEqual(self.lint(), [])
+        self.record(self.root, name="@someone")
+        self.assertEqual(self.lint(), [])
+
+    def test_refuses_a_test_that_is_gone_or_does_not_run(self):
+        for code, text in (
+            (self.CODE.replace("#[test]", "#[test]\n#[ignore]"), "break_001.rs: '#[ignore'"),
+            (self.CODE.replace("#[test]", "#[test]\n# [ ignore = \"slow\" ]"), "is not allowed"),
+            ("#![cfg(any())]\n" + self.CODE, "'cfg' is not allowed"),
+            (self.CODE.replace("#[test]", "#[cfg_attr(all(), ignore)]\n#[test]"), "'cfg_attr' is not allowed"),
+            (self.CODE + "include!(\"x.rs\");\n", "'include!' is not allowed"),
+            (self.CODE + "mod helper;\n", "'mod helper;' is not allowed"),
+            (self.CODE.replace("#[test]", "// #[test]"), "no #[test]"),
+        ):
+            with self.subTest(text=text, code=code):
+                (self.root / self.TEST).write_text(code, encoding="utf-8")
+                self.assert_refused(text)
+        (self.root / self.TEST).unlink()
+        self.assert_refused("is missing")
+
+    def test_a_record_is_never_deleted(self):
+        (self.root / "breaks/001.json").unlink()
+        self.assertEqual(len(self.lint()), 2)  # the record is gone, and its test has none
+        (self.root / self.TEST).unlink()
+        self.assert_refused("never deleted")
+
+    def test_a_retired_record_says_why_and_has_no_test(self):
+        self.record(self.root, retired="The feature is gone (#1).")
+        self.assert_refused("no test any more")
+        (self.root / self.TEST).unlink()
+        self.assertEqual(self.lint(), [])
+        self.record(self.root, retired="")
+        self.assert_refused("must say why")
+
+    def test_refuses_a_wrong_record(self):
+        for changes, text in (
+            ({"number": 2}, "'number'"), ({"number": True}, "'number'"), ({"date": "today"}, "'date'"),
+            ({"flaw": " "}, "'flaw'"), ({"name": ""}, "'name'"), ({"email": "a"}, "exactly the fields"),
+            ({"test": "crates/core-types/tests/../src/break_001.rs"}, "'test' must be"),
+        ):
+            with self.subTest(changes=changes):
+                self.record(self.root, **changes)
+                self.assert_refused(text)
+
+    def test_refuses_a_name_in_the_test_and_files_without_a_record(self):
+        self.record(self.root, name="@Someone")
+        (self.root / self.TEST).write_text(self.CODE + "// found by someone\n", encoding="utf-8")
+        self.assert_refused("belongs in the record only")
+        self.record(self.root)
+        (self.root / "crates/core-types/tests/break_002.rs").write_text(self.CODE, encoding="utf-8")
+        self.assert_refused("no record")
+
+    def test_refuses_a_missing_folder_and_a_link(self):
+        (self.root / self.TEST).unlink()
+        os.symlink(self.base / self.TEST, self.root / self.TEST)
+        self.assertEqual(len(self.lint()), 1)
+        shutil.rmtree(self.root / "breaks")
+        self.assert_refused("Missing breaks/")
 
 
 class CargoTests(unittest.TestCase):

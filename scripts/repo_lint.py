@@ -3916,6 +3916,96 @@ def check_threat_model(files_root: Path) -> list[LintFinding]:
     return findings
 
 
+BREAK_FIELDS = {"number", "date", "flaw", "reported", "fixed", "test", "name"}
+# What would keep a break's test from running, or move its content into a file that is not locked.
+BREAK_TEST_OFF_RE = re.compile(r"#\s*\[\s*(?:ignore|path)\b|\bcfg(?:_attr)?\b|\binclude(?:_str|_bytes)?\s*!|\bmod\s+\w+\s*;")
+
+
+def check_breaks(files_root: Path, code_root: Path = CODE_ROOT) -> list[LintFinding]:
+    """BREAKS: every fixed flaw in breaks/ keeps its record and a test that runs (breaks/README.md).
+
+    The lock (G1) keeps a test from being changed without a maintainer. This check can't tell if a test is still strict.
+    """
+    root = files_root.resolve()
+    findings: list[LintFinding] = []
+
+    def finding(path: str, message: str) -> None:
+        findings.append(LintFinding("BREAKS", path, 0, message))
+
+    ok, dir_findings = _validate_contained_dir(root, root / "breaks", "BREAKS")
+    findings.extend(dir_findings)
+    if not ok:
+        if not dir_findings:
+            finding("breaks", "Missing breaks/ directory.")
+        return findings
+    numbers: set[str] = set()
+    for path in sorted((root / "breaks").iterdir()):
+        rel = f"breaks/{path.name}"
+        if path.name == "README.md":
+            continue
+        if not re.fullmatch(r"[0-9]{3}\.json", path.name):
+            finding(rel, "Only README.md and records named like 001.json belong here.")
+            continue
+        numbers.add(path.stem)
+        text, read_finding = _read_contained_regular_text(root, path, "BREAKS")
+        if read_finding is not None or text is None:
+            findings.extend([read_finding] if read_finding else [])
+            continue
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as exc:
+            finding(rel, f"Invalid JSON: {exc}")
+            continue
+        if not isinstance(data, dict) or set(data) - {"retired"} != BREAK_FIELDS:
+            finding(rel, f"A record has exactly the fields {sorted(BREAK_FIELDS)}, and 'retired' if its test is gone.")
+            continue
+        if type(data["number"]) is not int or data["number"] != int(path.stem):
+            finding(rel, "'number' must match the file name.")
+        if not isinstance(data["date"], str) or not DATE_RE.match(data["date"]):
+            finding(rel, "'date' must match YYYY-MM-DD.")
+        for field in ("flaw", "reported", "fixed"):
+            if not isinstance(data[field], str) or not data[field].strip():
+                finding(rel, f"'{field}' must say something.")
+        name = data["name"]
+        if name is not None and (not isinstance(name, str) or not name.strip()):
+            finding(rel, "'name' must be the name that the finder asked for, or null.")
+            name = None
+        expected = rf"crates/[a-z0-9-]+/tests/break_{path.stem}\.rs"
+        if not isinstance(data["test"], str) or not re.fullmatch(expected, data["test"]):
+            finding(rel, f"'test' must be crates/<crate>/tests/break_{path.stem}.rs.")
+            continue
+        if "retired" in data:
+            if not isinstance(data["retired"], str) or not data["retired"].strip():
+                finding(rel, "'retired' must say why the test is gone.")
+            if os.path.lexists(root / data["test"]):
+                finding(rel, "A retired record has no test any more.")
+            continue
+        test, read_finding = _read_contained_regular_text(root, root / data["test"], "BREAKS")
+        if read_finding is not None or test is None:
+            findings.extend([read_finding] if read_finding else [])
+            if read_finding is None:
+                finding(rel, f"The test '{data['test']}' is missing.")
+            continue
+        code = _strip_rust_comments_and_literals(test)
+        if not re.search(r"#\s*\[\s*test\s*\]", code):
+            finding(data["test"], "The file has no #[test].")
+        for match in BREAK_TEST_OFF_RE.finditer(code):
+            findings.append(LintFinding("BREAKS", data["test"], _line_number_at(code, match.start()),
+                                        f"'{match.group()}' is not allowed: the whole test is in this file, and it always runs."))
+        if name is not None and name.lstrip("@").lower() in test.lower():
+            finding(data["test"], "The finder's name belongs in the record only, so that it can be removed on request.")
+    for test_path in sorted(root.glob("crates/*/tests/break_*")):
+        match = re.fullmatch(r"break_([0-9]{3})\.rs", test_path.name)
+        if match is None or match.group(1) not in numbers:
+            finding(test_path.relative_to(root).as_posix(), "This test has no record in breaks/.")
+    base = code_root / "breaks"
+    if base.is_dir() and root != code_root.resolve():
+        for path in sorted(base.glob("[0-9][0-9][0-9].json")):
+            if path.stem not in numbers:
+                finding(f"breaks/{path.name}", "A record is never deleted. Give it 'retired' with the reason.")
+    return findings
+
+
 def run_lints(
     files_root: Path,
     skip_leaderboard: bool = False,
@@ -3932,6 +4022,7 @@ def run_lints(
     findings.extend(check_lessons_register(files_root, code_root=code_root))
     findings.extend(check_discovery_manifests(files_root))
     findings.extend(check_threat_model(files_root))
+    findings.extend(check_breaks(files_root, code_root=code_root))
     return findings
 
 
@@ -4026,6 +4117,7 @@ def main(argv: list[str] | None = None) -> int:
         ("L011 (LESSONS.md, entries schema & lessons-kept)", check_lessons_register(files_root, code_root=CODE_ROOT)),
         ("DISCOVERY (Honest discovery manifests & cross-file parity)", check_discovery_manifests(files_root)),
         ("THREATS (every program is in docs/threat-model.md)", check_threat_model(files_root)),
+        ("BREAKS (every fixed break keeps its record and its test)", check_breaks(files_root, code_root=CODE_ROOT)),
     ]
 
     all_findings: list[LintFinding] = []

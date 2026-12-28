@@ -66,6 +66,8 @@ G1_GLOBS = [
     "scripts/install_lean.sh", "scripts/lean_check.py", "scripts/lean_export.lean",
     "scripts/spec_manifest.py", "scripts/test_axiom_audits.py", "scripts/test_g2_stmt_binding.py",
     "scripts/test_lean_check.py", "scripts/test_proof_inventory.py", "scripts/test_spec_manifest.py",
+    # The permanent tests of people who broke an earlier version, and their records (breaks/README.md).
+    "breaks/*", "crates/*/tests/break_*.rs",
 ]
 
 # What the Aegis release gate trusts: its checks, and the lists that say what a

@@ -832,7 +832,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         # The prose names each governance path and points to G1_GLOBS for the rest.
         expected = {"G1_GLOBS", "scripts/check_review_passes.py"} | {
             g for g in check_review_passes.G1_GLOBS
-            if not g.startswith(("lean/*", "lean/CoreLemmas/", "verification/", "scripts/"))}
+            if not g.startswith(("lean/*", "lean/CoreLemmas/", "verification/", "scripts/", "breaks/", "crates/"))}
         sources = {
             "AGENTS.md": r"touch `G1`-locked paths \(([^)]*)\)",
             "REVIEW.md": r"touching `G1`-locked files \(([^)]*)\)",

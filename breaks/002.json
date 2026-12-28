@@ -1,0 +1,9 @@
+{
+  "number": 2,
+  "date": "2026-12-09",
+  "flaw": "Field arithmetic checked its inputs in debug builds only, so a release build returned wrong results for inputs of 2^31 - 1 or more.",
+  "reported": "#46",
+  "fixed": "#53",
+  "test": "crates/core-types/tests/break_002.rs",
+  "name": null
+}

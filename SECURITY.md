@@ -42,6 +42,15 @@ If a flaw is already being exploited, we may warn users before a fix is ready.
 
 After Mainnet, a repair to Layer 1 must also meet [`CONSTITUTION.md`](./CONSTITUTION.md) §1.7. The release that carries the repair publishes the replayable test. We keep that test minimal: a failing input for the rule, with no code for attacking live nodes. It can still help an attacker, so install the release promptly.
 
+## A permanent test for every flaw we fix
+
+If you are the first to report a flaw in code or rules on `main`, and we reproduce and fix it before launch, we keep a test for it. Every version we release after that has to pass your test, whether a person or an AI wrote it. [`breaks/`](./breaks/README.md) lists these tests and says what protects them and what does not.
+
+- **You choose whether you are named.** Add a line to your report: `Name me as: <name>` or `Do not name me`. Without that line, we do not name you. A pseudonym is fine. For an AI agent, we name the person or organization that ran it.
+- **A name can be removed later,** without a reason. Read [what we cannot remove](./breaks/README.md#names) before you choose.
+- **Your GitHub name also appears in [`LEDGER.json`](./LEDGER.json)** if a finding earns credit. If you did not ask to be named, we ask you before we make an entry. Without your yes, there is none.
+- This is recognition. It gives no right to a payment or to coins.
+
 ## Rules of engagement for testers and their AI agents
 
 These rules apply to every tester, and are written so an agent can follow them without asking us. An agent acts for a person, its operator, who is responsible for what it does.

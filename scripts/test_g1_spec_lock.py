@@ -121,6 +121,7 @@ class G1SpecLockStep(unittest.TestCase):
                 "verification/rules-aeneas/check.sh", "SPEC-MANIFEST.sha256",
                 "verification/slh-verify-aeneas/Axioms.lean",
                 "scripts/repro_build.sh", "scripts/release-toolchain.env",
+                "breaks/001.json", "crates/core-types/tests/break_001.rs",
                 ".gitattributes", "lean/monetary-invariants/.gitattributes")):
             with self.subTest(path=path):
                 self.git("checkout", "-q", "-b", f"pr{index}", "main")
