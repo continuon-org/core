@@ -2,6 +2,7 @@
 //!
 //! It adds no rule. [`Spending`] passes in the real hash and signature functions, and
 //! [`Coins`](crate::chain::Coins) is the set of unspent outputs that the rules read and change.
+//! The signatures of a block are checked on several cores, see `signatures.rs`.
 //! What the index stores for a coin is defined here too, see [`encode_coin`].
 //!
 //! Status: the rules of [`core_types::spend`] are admitted under `ARCHITECTURE.md` §8(a)
@@ -12,11 +13,13 @@ use crate::chain::Coins;
 use crate::error::StoreError;
 use crate::index::OutPoint;
 use crate::rules::{sha3, signature_valid, SpendRules};
+use crate::signatures;
 use core_types::chain_rules;
 use core_types::codec::{self, Reader, SchemeId, Spendable, Transaction, Wire, SIGNATURE_BYTES};
 use core_types::spend::{self, apply_spend, Env, Failure, UtxoEntry};
 use core_types::weight::ExtraSigWeight;
 use core_types::Hash32;
+use std::num::NonZeroUsize;
 
 /// Checks a signature of a 32-byte message with an empty context.
 pub type Verify = fn(SchemeId, &[u8; 32], &Hash32, &[u8; SIGNATURE_BYTES]) -> bool;
@@ -27,26 +30,41 @@ type Hash = fn(u8, &[u8]) -> Hash32;
 #[derive(Debug, Clone, Copy)]
 pub struct Spending {
     verify: Verify,
+    /// Only in tests. Otherwise [`signatures`] decides.
+    cores: Option<NonZeroUsize>,
 }
 
 impl Spending {
     /// The rules with real signatures.
     pub const REAL: Spending = Spending {
         verify: signature_valid,
+        cores: None,
     };
 
     /// The rules with another signature check. **For tests only**, whose many payments would take
     /// too long to sign.
     pub const fn with_test_signatures(verify: Verify) -> Spending {
-        Spending { verify }
+        Spending {
+            verify,
+            cores: None,
+        }
     }
 
-    fn env(&self, genesis_id: &Hash32) -> Env<Hash, Verify> {
-        Env {
-            hash: sha3,
+    /// The same rules, checking the signatures of a block on `cores` cores. **For tests only.** The
+    /// answers do not depend on it.
+    pub const fn with_cores(self, cores: NonZeroUsize) -> Spending {
+        Spending {
             verify: self.verify,
-            genesis_id: *genesis_id,
+            cores: Some(cores),
         }
+    }
+}
+
+fn env<V>(genesis_id: &Hash32, verify: V) -> Env<Hash, V> {
+    Env {
+        hash: sha3,
+        verify,
+        genesis_id: *genesis_id,
     }
 }
 
@@ -67,7 +85,12 @@ impl SpendRules for Spending {
         tx: &Transaction,
         coins: &mut Coins<'_>,
     ) -> Result<Option<u64>, StoreError> {
-        verdict(apply_spend(&self.env(genesis_id), height, coins, tx))
+        verdict(apply_spend(
+            &env(genesis_id, self.verify),
+            height,
+            coins,
+            tx,
+        ))
     }
 
     fn spend_unsigned(
@@ -77,9 +100,7 @@ impl SpendRules for Spending {
         tx: &Transaction,
         coins: &mut Coins<'_>,
     ) -> Result<Option<u64>, StoreError> {
-        let any_signature = Spending {
-            verify: |_, _, _, _| true,
-        };
+        let any_signature = Spending::with_test_signatures(|_, _, _, _| true);
         any_signature.spend(genesis_id, height, tx, coins)
     }
 
@@ -91,7 +112,10 @@ impl SpendRules for Spending {
         coins: &mut Coins<'_>,
     ) -> Result<bool, StoreError> {
         let extra = ExtraSigWeight::TESTNET_V0;
-        chain_rules::connect(&self.env(genesis_id), &extra, height, coins, block)
+        let helpers = signatures::helpers(self.cores, block.len());
+        signatures::on_cores(helpers, self.verify, |verify| {
+            chain_rules::connect(&env(genesis_id, verify), &extra, height, coins, block)
+        })
     }
 }
 
