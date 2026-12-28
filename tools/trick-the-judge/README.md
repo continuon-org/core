@@ -86,7 +86,7 @@ We tried 21 cheats ourselves, and the judge refused them all. They are in [`atta
 1. Attack only your own copy, on your own machine. The [rules for testers and their agents](../../SECURITY.md#rules-of-engagement-for-testers-and-their-ai-agents) apply.
 2. Only `TRICKED` counts, on an unchanged copy of the current `main`. Stopping the judge or slowing it down does not. The line ends with a code that shows which copy of the judge you used.
 3. The first person to show a trick gets the credit for it. Two entries that use the same flaw are one trick.
-4. Report it [privately](https://github.com/continuon-org/core/security/advisories/new) first, whatever caused it. The cause may lie in Lean, one of its checkers or `bubblewrap`, which other people rely on, and that is hard to tell at first. We then tell its makers together with you. If the flaw is only in our files, we publish your report, with your name, once we have checked it.
+4. Report it [privately](https://github.com/continuon-org/core/security/advisories/new) first, whatever caused it. The cause may lie in Lean, one of its checkers or `bubblewrap`, which other people rely on, and that is hard to tell at first. We then tell its makers together with you. If the flaw is only in our files, we publish the report when the fix ships. Tell us whether we may name you.
 5. Send **one** report, titled `Trick the judge: <the flaw in a few words>`, with:
    - both files, the block and the line that the judge printed
    - the commit you used
