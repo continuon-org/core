@@ -15,10 +15,11 @@ Claims: a side that follows the rules never loses both coins, and in the end it 
 whatever both chains allow, at any moment.
 
 ASSUMPTIONS (`now` is real time in any unit)
-* `enough_time`: the lock of `A` ends more than `w + dB + w + dA` after the lock of `B`. In words: the taker may be
-  away when its refund opens, the refund is buried, the taker may not notice at once that a late claim won instead,
-  and its own claim of `A` becomes final.
-* `tA` and `tB` are the EARLIEST times at which any branch reaches the refund height.
+* A refund opens at a height, not at a known time. `tA` and `tB` are the EARLIEST times at which any branch reaches
+  the height, `uA` and `uB` the LATEST ones at which the public chain does.
+* `enough_time`: the earliest end of the lock of `A` comes more than `w + dB + w + dA` after the LATEST end of the lock
+  of `B`. In words: the taker may be away when its refund opens, the refund is buried, the taker may not notice at once
+  that a late claim won instead, and its own claim of `A` becomes final.
 * After an honest side sends a spend of `A` (`B`), some spend of that coin is final within `dA` (`dB`). Which one,
   among those valid by then, the other side chooses. So `dA` and `dB` contain fees, delays and burial against a
   private branch. How long that is, the model does not say (issue 715).
@@ -43,6 +44,8 @@ enum who = {nobody, claimer, owner}
 immutable individual cheater : Nat  -- 0: nobody, 1: the maker, 2: the taker
 immutable individual tA : Nat
 immutable individual tB : Nat
+immutable individual uA : Nat
+immutable individual uB : Nat
 immutable individual dA : Nat
 immutable individual dB : Nat
 immutable individual w : Nat
@@ -74,7 +77,8 @@ individual takerPayoutB : Bool
 ghost relation makerHonest := cheater ≠ 1
 ghost relation takerHonest := cheater ≠ 2
 
-assumption [enough_time] tB + w + dB + w + dA < tA
+assumption [order] tA ≤ uA ∧ tB ≤ uB
+assumption [enough_time] uB + w + dB + w + dA < tA
 
 after_init {
   now := 0
@@ -101,9 +105,9 @@ action tick {
   require now < horizon
   require takerClaims ∨ makerRefunds → gotA ≠ nobody ∨ now < dueA
   require makerClaims ∨ takerRefunds → gotB ≠ nobody ∨ now < dueB
-  require takerHonest ∧ placeB ≠ absent ∧ gotB = nobody ∧ ¬ takerRefunds → now < tB + w
+  require takerHonest ∧ placeB ≠ absent ∧ gotB = nobody ∧ ¬ takerRefunds → now < uB + w
   require takerHonest ∧ placeA = buried ∧ gotA = nobody ∧ known ∧ ¬ takerClaims → now < knownAt + w
-  require makerHonest ∧ placeA ≠ absent ∧ gotA = nobody ∧ ¬ makerRefunds → now < tA + w
+  require makerHonest ∧ placeA ≠ absent ∧ gotA = nobody ∧ ¬ makerRefunds → now < uA + w
   now := now + 1
 }
 
@@ -233,7 +237,7 @@ action taker_gives_up_a {
 }
 
 action maker_gives_up_b {
-  require makerHonest → ¬ known ∧ ¬ makerClaims
+  require makerHonest → (¬ known ∧ ¬ makerClaims) ∨ (placeA = buried ∧ gotA = owner)
   makerExitB := true
 }
 
@@ -250,7 +254,7 @@ action taker_pays_b {
 safety [taker_never_loses_both] takerHonest → ¬ (gotA = owner ∧ gotB = claimer)
 safety [maker_never_loses_both] makerHonest → ¬ (gotA = claimer ∧ gotB = owner)
 safety [taker_gets_one] takerHonest ∧ placeB ≠ absent ∧ tA ≤ now → gotB = owner ∨ gotA = claimer
-safety [maker_gets_one] makerHonest ∧ placeA ≠ absent ∧ tA + w + dA < now →
+safety [maker_gets_one] makerHonest ∧ placeA ≠ absent ∧ uA + w + dA < now →
   gotA = owner ∨ gotB = claimer
 
 -- What always holds, for the proof.
@@ -260,21 +264,21 @@ invariant [t_time] takerHonest ∧ takerClaims ∧ gotA = nobody → now ≤ due
 invariant [t_acts] takerHonest ∧ known ∧ placeA = buried ∧ gotA = nobody ∧ ¬ takerClaims → now ≤ knownAt + w
 invariant [t_second] takerHonest ∧ placeB ≠ absent → placeA = buried
 invariant [t_unlocked] placeB = absent → gotB = nobody
-invariant [t_refund_waits] takerHonest ∧ placeB ≠ absent ∧ gotB = nobody ∧ ¬ takerRefunds → now ≤ tB + w
-invariant [t_refund_due] takerHonest ∧ takerRefunds → dueB ≤ tB + w + dB ∧ (gotB = nobody → now ≤ dueB)
+invariant [t_refund_waits] takerHonest ∧ placeB ≠ absent ∧ gotB = nobody ∧ ¬ takerRefunds → now ≤ uB + w
+invariant [t_refund_due] takerHonest ∧ takerRefunds → dueB ≤ uB + w + dB ∧ (gotB = nobody → now ≤ dueB)
 invariant [t_exit] takerHonest ∧ takerExitA → gotB = owner
 invariant [t_payout] takerHonest ∧ takerPayoutB → gotA = claimer
-invariant [t_paid] takerHonest ∧ gotB = claimer → gotA = claimer ∨ (known ∧ knownAt ≤ tB + w + dB)
+invariant [t_paid] takerHonest ∧ gotB = claimer → gotA = claimer ∨ (known ∧ knownAt ≤ uB + w + dB)
 invariant [t_back] takerHonest ∧ gotA = owner ∧ placeB ≠ absent → gotB = owner ∨ tA ≤ now
 invariant [m_secret] makerHonest ∧ known → makerClaims
-invariant [m_claims] makerHonest ∧ makerClaims → dueB < tB ∧ placeB = buried ∧ ¬ makerExitB ∧
+invariant [m_claims] makerHonest ∧ makerClaims → dueB < tB ∧ placeB = buried ∧ (makerExitB → gotA = owner) ∧
   (gotB = nobody → now ≤ dueB)
-invariant [m_claim_wins] makerHonest ∧ makerClaims → gotB ≠ owner
+invariant [m_claim_wins] makerHonest ∧ makerClaims → gotB ≠ owner ∨ gotA = owner
 invariant [m_payout] makerHonest ∧ makerPayoutA → gotB = claimer
 invariant [m_paid] makerHonest ∧ gotA = claimer → makerClaims ∨ gotB = claimer
 invariant [m_unlocked] placeA = absent → gotA = nobody
-invariant [m_refund_waits] makerHonest ∧ placeA ≠ absent ∧ gotA = nobody ∧ ¬ makerRefunds → now ≤ tA + w
-invariant [m_refund_due] makerHonest ∧ makerRefunds → dueA ≤ tA + w + dA ∧ (gotA = nobody → now ≤ dueA)
+invariant [m_refund_waits] makerHonest ∧ placeA ≠ absent ∧ gotA = nobody ∧ ¬ makerRefunds → now ≤ uA + w
+invariant [m_refund_due] makerHonest ∧ makerRefunds → dueA ≤ uA + w + dA ∧ (gotA = nobody → now ≤ dueA)
 invariant [honest_only] (takerClaims ∨ takerRefunds → takerHonest) ∧ (makerClaims ∨ makerRefunds → makerHonest)
 invariant [due_soon] (takerClaims ∨ makerRefunds → dueA ≤ now + dA) ∧ (makerClaims ∨ takerRefunds → dueB ≤ now + dB)
 invariant [refunds_open] (makerRefunds → tA ≤ now) ∧ (takerRefunds → tB ≤ now)

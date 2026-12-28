@@ -5,8 +5,8 @@ public import Veil
 /-!
 The model of `Swap.lean`, for running small cases, with the planted mistakes. The rules, the claims and the
 assumptions stand there. The lock of `A` is as short as `enough_time` allows, so one unit less is already a mistake.
-Every wait is one unit long, and the search ends when both sides have had the time to collect.
-With waits of two units (`w`, or `dA` and `dB`) the claims hold too: up to 60,544 states, tried once.
+Every wait is one unit long, each refund opens up to one unit later than the earliest time, and the search ends when
+both sides have had the time to collect.
 -/
 
 set_option veil.warnHybridFields false
@@ -20,6 +20,8 @@ enum who = {nobody, claimer, owner}
 immutable individual cheater : Nat  -- 0: nobody, 1: the maker, 2: the taker
 immutable individual lockA : Nat    -- `tA` of `Swap.lean`
 immutable individual tB : Nat
+immutable individual uA : Nat
+immutable individual uB : Nat
 immutable individual dA : Nat
 immutable individual dB : Nat
 immutable individual w : Nat
@@ -27,7 +29,7 @@ immutable individual horizon : Nat
 
 -- Planted mistakes
 immutable individual takerFirst : Bool    -- the side without the secret locks first
-immutable individual shortMargin : Bool   -- the lock of A ends one unit too early
+immutable individual shortMargin : Bool   -- the lock of A ends one unit too early, as when it counts from `tB`
 immutable individual unburied : Bool      -- the maker shows the secret before B is buried
 immutable individual showLate : Bool      -- the maker shows the secret at any time before `tB`
 immutable individual oldJoint : Bool      -- first draft: sign the joint path until the secret is shown
@@ -59,7 +61,8 @@ individual takerPayoutB : Bool
 ghost relation makerHonest := cheater ≠ 1
 ghost relation takerHonest := cheater ≠ 2
 
-assumption [enough_time] tB + w + dB + w + dA < lockA
+assumption [order] lockA ≤ uA ∧ tB ≤ uB
+assumption [enough_time] uB + w + dB + w + dA < lockA
 
 after_init {
   now := 0
@@ -87,9 +90,9 @@ action tick {
   require now < horizon
   require takerClaims ∨ makerRefunds → gotA ≠ nobody ∨ now < dueA
   require makerClaims ∨ takerRefunds → gotB ≠ nobody ∨ now < dueB
-  require takerHonest ∧ placeB ≠ absent ∧ gotB = nobody ∧ ¬ takerRefunds → now < tB + w
+  require takerHonest ∧ placeB ≠ absent ∧ gotB = nobody ∧ ¬ takerRefunds → now < uB + w
   require takerHonest ∧ placeA = buried ∧ gotA = nobody ∧ known ∧ ¬ takerClaims → now < knownAt + w
-  require makerHonest ∧ placeA ≠ absent ∧ gotA = nobody ∧ ¬ makerRefunds → now < tA + w
+  require makerHonest ∧ placeA ≠ absent ∧ gotA = nobody ∧ ¬ makerRefunds → now < uA + w
   now := now + 1
 }
 
@@ -219,7 +222,7 @@ action taker_gives_up_a {
 }
 
 action maker_gives_up_b {
-  require makerHonest → ¬ known ∧ ¬ makerClaims
+  require makerHonest → (¬ known ∧ ¬ makerClaims) ∨ (placeA = buried ∧ gotA = owner)
   makerExitB := true
 }
 
@@ -236,12 +239,12 @@ action taker_pays_b {
 safety [taker_never_loses_both] takerHonest → ¬ (gotA = owner ∧ gotB = claimer)
 safety [maker_never_loses_both] makerHonest → ¬ (gotA = claimer ∧ gotB = owner)
 safety [taker_gets_one] takerHonest ∧ placeB ≠ absent ∧ tA ≤ now → gotB = owner ∨ gotA = claimer
-safety [maker_gets_one] makerHonest ∧ placeA ≠ absent ∧ tA + w + dA < now →
+safety [maker_gets_one] makerHonest ∧ placeA ≠ absent ∧ uA + w + dA < now →
   gotA = owner ∨ gotB = claimer
 
 #gen_spec
 -- The maker cheats, then the taker, then nobody.
-#model_check interpreted { } { cheater := 1, lockA := 6, tB := 1, dA := 1, dB := 1, w := 1, horizon := 9, takerFirst := false, shortMargin := false, unburied := false, showLate := false, oldJoint := false }
-#model_check interpreted { } { cheater := 2, lockA := 8, tB := 3, dA := 1, dB := 1, w := 1, horizon := 11, takerFirst := false, shortMargin := false, unburied := false, showLate := false, oldJoint := false }
-#model_check interpreted { } { cheater := 0, lockA := 8, tB := 3, dA := 1, dB := 1, w := 1, horizon := 11, takerFirst := false, shortMargin := false, unburied := false, showLate := false, oldJoint := false }
+#model_check interpreted { } { cheater := 1, lockA := 7, tB := 1, uA := 8, uB := 2, dA := 1, dB := 1, w := 1, horizon := 11, takerFirst := false, shortMargin := false, unburied := false, showLate := false, oldJoint := false }
+#model_check interpreted { } { cheater := 2, lockA := 9, tB := 3, uA := 10, uB := 4, dA := 1, dB := 1, w := 1, horizon := 13, takerFirst := false, shortMargin := false, unburied := false, showLate := false, oldJoint := false }
+#model_check interpreted { } { cheater := 0, lockA := 9, tB := 3, uA := 10, uB := 4, dA := 1, dB := 1, w := 1, horizon := 13, takerFirst := false, shortMargin := false, unburied := false, showLate := false, oldJoint := false }
 end SwapRun
