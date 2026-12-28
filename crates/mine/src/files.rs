@@ -12,6 +12,8 @@ pub const STATUS: &str = "status.json";
 /// What `pause`, `resume` and `stop` ask of the running program.
 pub const REQUEST: &str = "request";
 pub const WALLET: &str = "wallet.txt";
+/// The copy of a network file that the owner has chosen.
+pub const NETWORK: &str = "network.json";
 /// Locked while the program mines or waits to.
 const LOCK: &str = "lock";
 /// More than any of these files has.

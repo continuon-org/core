@@ -36,9 +36,8 @@ pub fn status(dir: &Path, computer: &Computer) -> Result<Value> {
     };
     Ok(json!({
         "running": running,
-        "network": permit::NETWORK.name(),
+        "network": permit.as_ref().ok().map(|permit| &permit.network),
         "coins_have_value": false,
-        "public_network_exists": false,
         "computer": host,
         "allowed": permit.is_ok(),
         "problem": permit.as_ref().err().map(|failure| failure.code),

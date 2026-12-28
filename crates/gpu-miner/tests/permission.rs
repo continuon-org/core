@@ -40,8 +40,7 @@ fn allowed(dir: &Path, computer: &Computer) -> Permit {
         card_watts: 400,
         max_watts: 150,
         hours_per_day: 8,
-        price: None,
-        address: None,
+        ..Wish::default()
     };
     let mut page = Vec::new();
     let now = unix_now();
@@ -173,7 +172,7 @@ fn both_programs_together() {
         miner: vec![script.to_str().unwrap().into()],
         pool: None,
         device: Some(0),
-        count: 3,
+        count: Some(3),
     };
     run(&setup, std::io::stdout(), &AtomicBool::new(false)).unwrap();
     let status = || -> Value {

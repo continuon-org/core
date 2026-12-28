@@ -371,8 +371,7 @@ mod tests {
             card_watts: 400,
             max_watts: 150,
             hours_per_day: 8,
-            price: None,
-            address: None,
+            ..Default::default()
         };
         let (mut typed, mut page) = (&b"yes\n"[..], Vec::new());
         mine::allow::allow(&place, &computer, &wish, 0, &mut typed, &mut page).unwrap();

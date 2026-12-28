@@ -1,14 +1,13 @@
 //! What the owner of the computer has allowed.
 
 use crate::computer::{Computer, Host};
+use crate::network::TestNetwork;
 use crate::{files, Failure, Result};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use wallet::keys::Network;
 use wallet::text::Address;
 
-pub const VERSION: u32 = 1;
-pub const NETWORK: Network = Network::Regtest;
+pub const VERSION: u32 = 2;
 
 /// Written by [`crate::allow`] only.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -19,7 +18,7 @@ pub struct Permit {
     pub computer: String,
     /// The cloud on which the owner says that mining is allowed.
     pub cloud: Option<String>,
-    pub network: String,
+    pub network: TestNetwork,
     /// Who gets the coins. The owner has seen it, and nobody else can choose another one.
     pub address: String,
     /// What the card draws at full load, as the owner says. Nothing measures it yet.
@@ -99,11 +98,11 @@ pub fn check(dir: &Path, computer: &Computer) -> Result<Permit> {
     })?;
     let permit: Permit =
         serde_json::from_str(&text).map_err(|_| unusable("the permission cannot be read"))?;
-    if permit.version != VERSION || permit.network != NETWORK.name() {
+    if permit.version != VERSION || !permit.network.is_valid() {
         return Err(unusable("the permission is for another version or network"));
     }
     permit.check_limits().map_err(unusable)?;
-    if Address::parse_for(NETWORK, &permit.address).is_err() {
+    if Address::parse_for(permit.network.addresses(), &permit.address).is_err() {
         return Err(unusable("the address in the permission is wrong"));
     }
     if permit.computer != computer.id()? {

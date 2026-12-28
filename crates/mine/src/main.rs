@@ -3,7 +3,8 @@
 
 use mine::allow::{allow, Wish};
 use mine::computer::Computer;
-use mine::practice::{self, Job, MOST_BLOCKS};
+use mine::network::Choice;
+use mine::practice::{self, Job};
 use mine::run::{run, unix_now, Setup};
 use mine::{files, permit, status, Failure, Result};
 use serde_json::json;
@@ -18,23 +19,25 @@ use wallet::cli::Args;
 
 const USAGE: &str = "\
 continuon-mine: mines with one command, within the limits that the owner of the computer has set.
-FOR TESTS ONLY: it knows only the local test network, whose coins have no value.
-Pre-launch: no coin exists yet, and there is no public network to mine on.
+FOR TESTS ONLY: it knows only test networks, whose coins have no value. Pre-launch: no coin exists yet.
 
 For the owner, in a terminal:
-  allow --card-watts <W> [--max-watts <W>] [--hours <1-24>] [--price <for one kWh>]
-        [--address <rctn1...>]
+  allow [--local | --network <file>] --card-watts <W> [--max-watts <W>] [--hours <1-24>]
+        [--price <for one kWh>] [--address <rctn1... or tctn1...>]
       Shows what you allow, and asks. --card-watts is what the graphics card draws at full load.
       Without --hours it is 8 in any 24 hours. Without --address it makes a wallet.
+      --local is the test network on this computer, and --network one from a file (docs/testnet.md).
+      Without either it is the public test network, once it is open. Each needs its own yes.
   revoke
       Takes the permission back and stops.
 
 For the owner and for agents, with answers in JSON:
   status      what is allowed, what is running, and what to do next
   start [--blocks <n>] [--pool <port>] [--device <n>] [--practice]
-      Mines 10 blocks, or as many as given (at most 1,000), or as many shares of a pool. Keeps
-      running until then, one JSON object on each line. Ctrl-C stops it. It starts a node if none
-      is running. --practice uses the processor in place of a graphics card.
+      Mines on the network that the owner has allowed, until it is stopped or has as many blocks, or
+      shares of a pool, as given. On the local test network it mines 10 blocks, or at most 1,000.
+      It keeps running, one JSON object on each line. Ctrl-C stops it. It starts a node if none
+      is running. --practice uses the processor in place of a graphics card, with --local only.
   pause, resume, stop
 
 Everywhere: --dir <directory> in place of ~/.continuon-mine, and for start --node-port <port>.
@@ -100,7 +103,18 @@ fn command(args: &[String]) -> Result<()> {
             let card_watts = card_watts.ok_or_else(|| usage("--card-watts is missing"))?;
             let price = args.option("--price").map_err(usage)?;
             let price = price.map(|text| text.parse::<f64>()).transpose();
+            let network = match (
+                args.flag("--local"),
+                args.option("--network").map_err(usage)?,
+            ) {
+                (true, None) => Choice::Local,
+                (false, Some(file)) => Choice::File(file.into()),
+                (false, None) => Choice::Public,
+                (true, Some(_)) => return Err(usage("choose one of --local and --network")),
+            };
             let wish = Wish {
+                network,
+                node: beside("continuon-node")?,
                 card_watts,
                 max_watts: number(&mut args, "--max-watts")?.unwrap_or(card_watts),
                 hours_per_day: number(&mut args, "--hours")?.unwrap_or(8),
@@ -112,9 +126,10 @@ fn command(args: &[String]) -> Result<()> {
             return allow(&dir, &computer, &wish, unix_now(), &mut input, &mut output);
         }
         "start" => {
-            let setup = setup(&mut args, dir, computer)?;
+            let practice = args.flag("--practice");
+            let setup = setup(&mut args, dir, computer, practice)?;
             none(&mut args)?;
-            return start(&setup);
+            return start(&setup, practice);
         }
         "status" => {
             none(&mut args)?;
@@ -139,19 +154,22 @@ fn command(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn setup(args: &mut Args, dir: PathBuf, computer: Computer) -> Result<Setup> {
+fn this() -> Result<PathBuf> {
     let this = std::env::current_exe();
-    let this = this.map_err(|e| Failure::new("disk", format!("this program's place: {e}")))?;
-    // The programs belong together, so another one with the same name is never used.
-    let beside = |name: &str| this.with_file_name(name);
+    this.map_err(|e| Failure::new("disk", format!("this program's place: {e}")))
+}
+
+/// The programs belong together, so another one with the same name is never used.
+fn beside(name: &str) -> Result<PathBuf> {
+    Ok(this()?.with_file_name(name))
+}
+
+fn setup(args: &mut Args, dir: PathBuf, computer: Computer, practice: bool) -> Result<Setup> {
     let text = |path: PathBuf| path.to_string_lossy().into_owned();
-    let count = number(args, "--blocks")?.unwrap_or(10);
-    if !(1..=MOST_BLOCKS).contains(&count) {
-        return Err(usage(format_args!(
-            "--blocks must be between 1 and {MOST_BLOCKS}: this is a test network"
-        )));
+    let count = number(args, "--blocks")?;
+    if count == Some(0) {
+        return Err(usage("--blocks must be at least 1"));
     }
-    let practice = args.flag("--practice");
     let pool = port(args, "--pool")?;
     if practice && pool.is_some() {
         return Err(usage("--practice does not work with --pool"));
@@ -159,11 +177,11 @@ fn setup(args: &mut Args, dir: PathBuf, computer: Computer) -> Result<Setup> {
     Ok(Setup {
         dir,
         computer,
-        node: beside("continuon-node"),
+        node: beside("continuon-node")?,
         node_port: port(args, "--node-port")?.unwrap_or(19332),
         miner: match practice {
-            true => vec![text(this.clone()), "practice-miner".into()],
-            false => vec![text(beside("continuon-gpu-miner"))],
+            true => vec![text(this()?), "practice-miner".into()],
+            false => vec![text(beside("continuon-gpu-miner")?)],
         },
         pool,
         device: number(args, "--device")?,
@@ -171,14 +189,18 @@ fn setup(args: &mut Args, dir: PathBuf, computer: Computer) -> Result<Setup> {
     })
 }
 
-fn start(setup: &Setup) -> Result<()> {
+fn start(setup: &Setup, practice: bool) -> Result<()> {
     // Before anything else, also before a word about programs that are missing.
-    permit::check(&setup.dir, &setup.computer)?;
+    let permit = permit::check(&setup.dir, &setup.computer)?;
+    if practice && !permit.network.is_local() {
+        let message =
+            "--practice is only for the local test network, and the owner has allowed another";
+        return Err(usage(message));
+    }
     let miner = setup.miner.first().map(PathBuf::from).unwrap_or_default();
     if !miner.exists() {
         let message = format!(
-            "{} is not there. On the local test network you can use: continuon-mine start \
-             --practice",
+            "{} is not there. Build it with: cargo build --release --locked -p gpu-miner",
             miner.display()
         );
         return Err(Failure::new("miner_missing", message));

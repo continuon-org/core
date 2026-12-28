@@ -45,7 +45,7 @@ target/release/continuon-node run ./data --network rehearsal.json --private --li
 
 The tool and the node each work out the first block with their own code. The node stops if its ID is not the one in the file. It also stops if the first difficulty does not follow from the speed and the safety factor in the file. That finds a damaged file, not a false one: compare the genesis ID with other people. The node prints it at every start.
 
-In a rehearsal, mine with the pool and its miner (`continuon-pool`). `continuon-devnet mine` refuses `tctn1...` addresses.
+In a rehearsal, mine with [`continuon-mine`](../crates/mine/SKILL.md#other-test-networks), or for a short test with the pool and its miner (`continuon-pool`). For programs, `continuon-node network rehearsal.json --json` prints the same as JSON. `continuon-devnet mine` refuses `tctn1...` addresses.
 
 **A first node** names its own address with `--announce`, exactly as it stands in the file, so that it does not count itself among the nodes it has to hear from. Start the first nodes at least an hour before the opening. Until a node has heard from three other operators, its first sync goes on for up to 33 minutes after the first answer.
 

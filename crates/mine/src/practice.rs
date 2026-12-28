@@ -18,7 +18,7 @@ use std::time::Duration;
 use wallet::keys::Network;
 use wallet::text::Address;
 
-/// Most blocks of one run.
+/// Most blocks of one run on the local test network.
 pub const MOST_BLOCKS: u32 = 1_000;
 const TRIES: u64 = 100_000;
 /// Between two blocks, so that a person can watch, and so that the disk does not fill.

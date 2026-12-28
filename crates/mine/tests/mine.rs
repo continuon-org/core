@@ -4,6 +4,7 @@
 use devnet::genesis::{GENESIS_ID, REGTEST};
 use mine::allow::{allow, Wish};
 use mine::computer::{Computer, Host};
+use mine::network::{Choice, Kind};
 use mine::permit::{self, Permit};
 use mine::run::{run, unix_now, Setup};
 use mine::usage::{Usage, STEP};
@@ -104,7 +105,7 @@ impl Place {
             miner,
             pool: None,
             device: None,
-            count: 3,
+            count: Some(3),
         }
     }
 }
@@ -115,7 +116,7 @@ fn wish() -> Wish {
         max_watts: 150,
         hours_per_day: 8,
         price: Some(0.25),
-        address: None,
+        ..Wish::default()
     }
 }
 
@@ -279,9 +280,14 @@ fn nothing_is_hashed_without_the_owners_permission() {
     refused(place.computer(), "permission_unusable");
     place.put("root/etc/machine-id", "0123456789abcdef0123456789abcdef\n");
 
-    let changed: [fn(&mut Permit); 9] = [
+    let changed: [fn(&mut Permit); 13] = [
         |p| p.version += 1,
-        |p| p.network = "testnet".into(),
+        |p| p.version -= 1,
+        // Its address belongs to the local test network.
+        |p| p.network.kind = Kind::Public,
+        |p| p.network.name = "testnet-1".into(),
+        |p| p.network.genesis_id = "ab".repeat(32),
+        |p| p.network.genesis_id = "../..".into(),
         |p| p.address.push('q'),
         |p| p.max_watts = p.card_watts + 1,
         |p| p.max_watts = 3,
@@ -394,6 +400,110 @@ fn the_owner_can_choose_an_address_and_keeps_the_wallet() {
     let permit = permit::check(&other.dir(), &other.computer()).unwrap();
     assert_eq!(permit.address, first);
     assert!(!other.dir().join(files::WALLET).exists());
+}
+
+/// What the owner agrees to on another network. The tests of `continuon-node` run it.
+#[test]
+fn each_network_needs_its_own_yes() {
+    let place = Place::new();
+    let local = place.allowed();
+    let id = "ab".repeat(32);
+    let asked = place.0.join("asked");
+    let node = place.0.join("node.sh");
+    let says = |text: &str, code: u8| {
+        let asked = asked.display();
+        let text = format!(
+            "#!/bin/sh\necho \"$@\" > {asked}\necho '{text}'\necho 'Not open.' >&2\nexit {code}\n"
+        );
+        // A new file each time: one that is still open for writing cannot be started.
+        let _ = std::fs::remove_file(&node);
+        std::fs::write(&node, text).unwrap();
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    let wish = |network: Choice| Wish {
+        network,
+        node: node.clone(),
+        ..wish()
+    };
+    let good = json!({ "name": "testnet-1", "genesis_id": id, "opens": 5_000, "hashrate": 1 });
+
+    // While no public network is open, the old permission stays.
+    says("", 1);
+    let (done, page) = place.allow(&place.computer(), &wish(Choice::Public), "yes\n");
+    let failure = done.unwrap_err();
+    assert_eq!(failure.code, "network");
+    assert!(
+        failure.message.contains("Not open. For the local"),
+        "{failure}"
+    );
+    assert_eq!(page, "");
+    // Names that would leave the directory or confuse the owner.
+    for (field, value) in [("genesis_id", "../../x"), ("name", "testnet-1\u{1b}[2J")] {
+        let mut bad = good.clone();
+        bad[field] = json!(value);
+        says(&bad.to_string(), 0);
+        let (done, _) = place.allow(&place.computer(), &wish(Choice::Public), "yes\n");
+        assert_eq!(done.unwrap_err().code, "network", "{field}");
+    }
+    assert_eq!(
+        permit::check(&place.dir(), &place.computer()).unwrap(),
+        local
+    );
+
+    says(&good.to_string(), 0);
+    let (done, page) = place.allow(&place.computer(), &wish(Choice::Public), "yes\n");
+    done.unwrap();
+    assert!(
+        page.contains("the public test network testnet-1."),
+        "{page}"
+    );
+    assert!(page.contains(&id), "{page}");
+    assert_eq!(std::fs::read_to_string(&asked).unwrap(), "network --json\n");
+    let permit = permit::check(&place.dir(), &place.computer()).unwrap();
+    assert!(permit.address.starts_with("tctn1"), "{}", permit.address);
+    // The wallet of the local network is untouched.
+    let its = place.dir().join(format!("network-{id}"));
+    assert!(its.join(files::WALLET).exists());
+    assert_eq!(place.allowed().address, local.address);
+    // Nodes take a block 900 seconds ahead, and it must be later than the first one.
+    for (now, open) in [(0, false), (4_100, false), (4_101, true), (u64::MAX, true)] {
+        assert_eq!(permit.network.takes_blocks(now), open, "{now}");
+    }
+    assert!(local.network.takes_blocks(0));
+
+    // A node of the local network is not the one that the owner has allowed.
+    let node = self::node(&place);
+    place
+        .allow(&place.computer(), &wish(Choice::Public), "yes\n")
+        .0
+        .unwrap();
+    let setup = place.setup(node.port(), place.script(OBEDIENT));
+    let failure = run(&setup, Printed::default(), &AtomicBool::new(false)).unwrap_err();
+    assert_eq!(failure.code, "wrong_network");
+    assert_eq!(place.told(), None);
+}
+
+/// A block takes milliseconds there, so a run without an end would only fill the disk.
+#[test]
+fn the_local_network_gets_few_blocks() {
+    let place = Place::new();
+    place.allowed();
+    let node = node(&place);
+    for count in [Some(0), Some(1_001)] {
+        let setup = Setup {
+            count,
+            ..place.setup(node.port(), place.script(OBEDIENT))
+        };
+        let failure = run(&setup, Printed::default(), &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(failure.code, "usage");
+    }
+    assert_eq!(place.told(), None);
+    let setup = Setup {
+        count: None,
+        ..place.setup(node.port(), practice())
+    };
+    run(&setup, Printed::default(), &AtomicBool::new(false)).unwrap();
+    assert_eq!(height(node), 10);
 }
 
 /// Starts an obedient miner, does something, and gives how the run ended.
@@ -857,7 +967,7 @@ fn the_program_tells_an_agent_what_to_do() {
     };
     let (code, answer) = ask(&["status"]);
     assert_eq!((code, &answer["allowed"]), (0, &json!(false)));
-    assert_eq!(answer["public_network_exists"], false);
+    assert_eq!(answer["network"], Value::Null);
     assert!(answer["next"]
         .as_str()
         .unwrap()
