@@ -1,6 +1,6 @@
 # The public test network
 
-- **Status: not open.** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86)). Pre-launch: no coin exists yet, and test coins have no value.
+- **Status: not open. Planned for January 22, 2027.** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86)). Pre-launch: no coin exists yet, and test coins have no value.
 - **Scope:** which network it is, how its first block is made, how hard it starts, and what comes before it opens. [Running a node](./running-a-node.md) explains the program.
 
 ## 1. The current round
@@ -9,11 +9,11 @@
 | --- | --- |
 | Name | none yet |
 | Genesis ID | none yet |
-| Opens | no date |
+| Opens | planned for January 22, 2027 |
 | Release | none |
 | First nodes | none |
 
-When a round is open, `continuon-node network` prints the same values from the program itself. If they differ from this page, do not use that program. If something looks wrong, see the [emergency plan](./testnet-emergency.md).
+When a round is open, `continuon-node network` prints the same values from the program itself. If they differ from this page, do not use that program. If something looks wrong, read the ["Testnet status" issue](https://github.com/continuon-org/core/issues/832) and the [emergency plan](./testnet-emergency.md).
 
 ## 2. What keeps it apart from the real launch
 
@@ -25,7 +25,7 @@ When a round is open, `continuon-node network` prints the same values from the p
 | Payments | A signature covers the genesis ID, so a payment on one network is invalid on another | The same |
 | Reset | Possible (below) | Never |
 
-The block rules are the same on both. The test network has no easier mining rule and no central switch, because then it would test something else than what launches.
+The block rules are the same on both, except in one later round that [tries larger blocks](#6-a-later-round-with-4-mb-blocks). The test network has no easier mining rule and no central switch, because then it would test something else than what launches.
 
 **It can start anew.** A reset is a new round, `testnet-2`, with a new first block and a new release. The name is part of the first block, so each round has its own genesis ID. All coins of the old round are gone. We reset rather than build in a checkpoint or a way to refuse a certain block. That includes any change to a rule that decides which blocks are valid.
 
@@ -77,15 +77,80 @@ Too hard costs patience. Too easy floods new nodes with blocks that come faster 
 
 ## 5. What comes before it opens
 
-In this order. The maintainer decides on the last step.
+The date is a plan, not a promise. It moves if a step below is late, and the final announcement comes at least 48 hours before the opening. The maintainer decides on the last step.
 
-1. Every rule change that is already decided is merged, with its proof. A later one needs a new round.
-2. The graphics card miner has run on a real card, and its speed is measured.
-3. A rehearsal has run for a week on real computers, with moving difficulty.
-4. At least five first nodes promise to stay, run by five different operators, in different address groups and with different network numbers ([peer protocol §10](./p2p-wire.md#10-finding-peers)).
+| By | Step |
+| --- | --- |
+| Fri, January 8 | 1, 2 and 3 |
+| January 9 to 16 | 4, the rehearsal |
+| Wed, January 13 | 5, with the practice emergency: about an hour, on a separate test network, so that it does not disturb the rehearsal |
+| Sat, January 16 | 6, then the decision whether the date holds |
+| Mon, January 18 | 7 |
+| Tue, January 19 | 8 |
+| Wed, January 20 | 9 |
+| Fri, January 22 | The network opens |
+
+1. Every rule change chosen for this round is merged, with its proof. For round 1 that is the smallest coin of 0.00001 CTN. Any later rule change, such as new coin types, needs a new round.
+2. The graphics card miner has run on a real card, and its speed is measured. Computers with that speed together will surely mine from the opening on, day and night.
+3. The computers for the rehearsal are ready, on at least three different internet lines, with the programs built as for a release.
+4. A rehearsal has run for a week on these computers, with moving difficulty. If it finds a serious fault, the week starts again after the fix.
 5. The [emergency plan](./testnet-emergency.md) is approved, and its [list of things to do before the opening](./testnet-emergency.md#before-the-testnet-opens) is done (roadmap item [T8](./roadmap.md#testnet-work-list)).
-6. A pull request adds the file as `crates/node-cli/testnet.json`, names it in [`testnet.rs`](../crates/node-cli/src/testnet.rs), raises the version, and fills in the table in section 1. A test fails while the file lacks one of: a numbered name, a start at least ten times too hard for the speed in the file, a dated list of first nodes, an opening in the eight weeks after that date, or the first nodes of step 4. The test cannot know whether the speed is the measured one, or whether both dates have the same wrong year. So a person compares the output of `continuon-node network` with the announcement.
-7. Two people build the release with `scripts/release_build.sh` and get the same bytes ([reproducible builds](./reproducible-builds.md)).
-8. The maintainer publishes the release and announces the opening, at least 48 hours ahead.
+6. At least five first nodes promise to stay, run by five different operators, in different address groups and with different network numbers ([peer protocol §10](./p2p-wire.md#10-finding-peers)). Each has a fixed public address, which will stand in the program for everyone to read. It is best if they take part in the rehearsal.
+7. A pull request adds the file as `crates/node-cli/testnet.json`, names it in [`testnet.rs`](../crates/node-cli/src/testnet.rs), raises the version, and fills in the table in section 1. A test fails while the file lacks one of: a numbered name, a start at least ten times too hard for the speed in the file, a dated list of first nodes, an opening in the eight weeks after that date, or the first nodes of step 6. The test cannot know whether the speed is the measured one, or whether both dates have the same wrong year. So a person compares the output of `continuon-node network` with the announcement.
+8. Two people build the release with `scripts/release_build.sh` and get the same bytes ([reproducible builds](./reproducible-builds.md)).
+9. The maintainer publishes the release and announces the opening, at least 48 hours ahead. The operators start the first nodes at least an hour before it.
+
+## 6. A later round with 4 MB blocks
+
+**Planned, not built.** The maintainer decided on 2026-12-28 to try blocks of twice the size, up to 4,194,304 bytes of weight, in one later round. The rules stay at 2 MB (2,097,152). The maintainer chooses the final size from the results, before the rules freeze. Round 1 does not wait for any of this.
+
+**Why not at once.** The same measurements with full 2 MB blocks come first, on real computers and lines. Without them, nobody could say what the larger size changed. They need the log described below and some days of full blocks, about 233 ordinary payments each. That can happen in round 1 after its opening, once a release has the log. Otherwise the later round starts with such days, with the miners keeping their blocks under 2 MB.
+
+### What the round needs
+
+1. **A node that checks signatures on several cores.** On one core of a cloud server the worst 4 MB block took about 0.8 s, by scaling up a measurement at 2 MB. The limit is 0.5 s.
+2. **Programs of its own.** The limit is a constant in the program, and its proofs hold for 2 MB. So the round gets a branch and a release of its own, for the node, the pool, the miner and the wallet. The branch is never merged, and the release says that its size limit is not proved.
+3. **A network file that names the size.** Today the file says nothing about it, so a 2 MB program would join and then split off at the first larger block. With a new field for the size, older programs refuse the file, and a newer one stops if the size is not its own.
+4. **Larger memory limits,** which are fixed numbers today:
+
+| Limit ([peer protocol §11](./p2p-wire.md#112-the-whole-node)) | Now | At 4 MB |
+| --- | --- | --- |
+| Longest `block` and `blocktxn` message | 2 MiB | 4 MiB |
+| Memory for decoding (G5) | 16 MiB | 32 MiB |
+| Payloads of large messages, and the reserve for new blocks (G5) | 42 and 6 MiB | 84 and 12 MiB |
+| Compact blocks being rebuilt (G8) | 32 MiB | 64 MiB |
+| Recent blocks kept for relay (G26) | 40 MiB | 80 MiB |
+| All memory for peers (G22) | 384 MiB | 520 MiB |
+| Blocks on disk that wait for their parent (G28) | 2 GiB | 4 GiB |
+
+The memory for decoding matters most. In a trial with only the first row changed, a node read a block of 2.5 MB, but not one of 2.7 MB. It waits for memory that it can never have, and says nothing. With 32 MiB it read a full 4 MB. The other rows are doubled by calculation and not tested. The limits on traffic can stay, but they then let through half as many full blocks.
+
+**The time allowed for one block** also has to be looked at. A peer may send as slowly as 32 KiB a second ([peer protocol §4](./p2p-wire.md#4-frames)), so a full block may take 158 s at 4 MB, against 94 s today. That is longer than the two minutes between blocks. Such a peer stays connected but falls behind, and a sync waits longer for a stalled one.
+
+### What it has to show
+
+| | Question | How it is measured | Needs the round? |
+| --- | --- | --- | --- |
+| 1 | Is the worst 4 MB block checked in under 0.5 s on a cheap computer? | The [benchmark](../crates/crypto-diff/BENCHMARKS.md), with twice the signatures, on a real one | No, do it first |
+| 2 | Do full blocks reach 90% of nodes in a few seconds, between homes on several continents? | Each node writes down when it first heard of a block, when it had all of it and when it was checked | Yes |
+| 3 | How many payments in a block are new to a node, and are fewer than about 1% of blocks lost to a rival block? | Each node counts the payments it had to ask for, and the blocks that lost | Yes |
+| 4 | Do small miners at home earn within about 2% of their fair share? | Share of lost blocks, home miners together against all others | Yes |
+| 5 | Does a node keep up when the list of coins no longer fits in memory? | A node with little memory and a list filled beforehand. The round is too short to grow one | No |
+
+If 1 fails, the round is not worth opening.
+
+**The node cannot measure 2 to 4 yet.** It keeps neither these times nor these counts. That needs a small log on the node's own disk, off unless its operator turns it on, and never sent by itself. It changes no rule. Question 2 also compares the clocks of different computers, so each one's clock must be right to well under a second.
+
+**Question 4 cannot be read from anyone's income.** A miner with 1% of the speed finds about 100 blocks in two weeks, give or take 10, so luck hides a loss of 2%. Lost blocks can be counted instead. If the home miners together find 3,000 blocks and lose 1.9% of them, that figure is good to about 0.25 percentage points (one standard deviation).
+
+### Size of the test
+
+- **Two weeks** with steady two-minute blocks, after the first coins can be spent (720 blocks). That is about 10,000 blocks. If 0.7% are lost, the figure is good to about 0.1 percentage points (one standard deviation).
+- **Full blocks.** One takes about 467 ordinary payments. Our wallet needs 0.3 s on one core of a cloud server to sign one, so filling every block keeps about 1.2 such cores busy. The payments must start at many nodes, or question 3 measures nothing.
+- **Disk and line.** Full blocks add about 2.7 GB a day, or 38 GB in two weeks. The announcement must say so.
+
+### Still open
+
+The weight charged for each new coin is 471. Twice the block size lets a hostile miner grow the list of coins twice as fast, and a charge of 983 would prevent that. A full block would then hold about 419 ordinary payments instead of 467. If the round is to test the rules as they would launch, it needs the new charge too. The maintainer decides this when the round is built.
 
 *Assisted-by: Claude Code (Claude Opus 5.6)*
