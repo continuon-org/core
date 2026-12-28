@@ -97,13 +97,14 @@ jobs:
           set -euo pipefail
           # The settings of Cargo and rustup belong in a workflow, and those of cargo-deny in deny.toml,
           # which are G1-locked, and a module
-          # with the name of Python's test runner has no use here. Tested by scripts/test_ci_settings.py.
+          # with the name of Python's test runner has no use here. Cargo writes to the top folder target,
+          # so the lint leaves it out. Tested by scripts/test_ci_settings.py.
           git -C pr ls-files -z > "$RUNNER_TEMP/tracked"
           status=0
-          LC_ALL=C grep -zqiE '(^|/)(\.cargo|\.?deny\.exceptions\.toml|rust-toolchain(\.toml)?|unittest(\.[^/]*)?)(/|$)' "$RUNNER_TEMP/tracked" || status=$?
+          LC_ALL=C grep -zqiE '^target(/|$)|(^|/)(\.cargo|\.?deny\.exceptions\.toml|rust-toolchain(\.toml)?|unittest(\.[^/]*)?)(/|$)' "$RUNNER_TEMP/tracked" || status=$?
           case "$status" in
             1) ;;
-            0) echo "::error::Not allowed here: a .cargo folder, a rust-toolchain or deny.exceptions.toml file or anything named unittest."
+            0) echo "::error::Not allowed here: a .cargo folder, a rust-toolchain or deny.exceptions.toml file, a top folder target or anything named unittest."
                exit 1 ;;
             *) echo "::error::grep failed with status $status."; exit 1 ;;
           esac
@@ -159,6 +160,25 @@ jobs:
             exit 1
           fi
 
+      - name: Refuse a crate whose tests Cargo would not run as written
+        run: |
+          set -euo pipefail
+          # A library called test stands in for Rust's test harness, and in edition 2015 Cargo stops looking
+          # for test files once one is listed. Tested by scripts/test_ci_settings.py.
+          cargo metadata --locked --all-features --format-version 1 > "$RUNNER_TEMP/metadata"
+          jq -r '.workspace_members as $members | .packages[] | select(.id | IN($members[])) |
+              select(.edition == "2015" or any(.targets[]; .edition == "2015")) | "edition 2015: \(.name)"' \
+            "$RUNNER_TEMP/metadata" > "$RUNNER_TEMP/refused"
+          jq -r '(.resolve.nodes[] | select(any(.deps[]; .name == "test")) | "a dependency called test: \(.id)"),
+              (.workspace_members as $members | .packages[] | select(.id | IN($members[])) |
+                select(any(.targets[]; .name == "test" and any(.kind[]; IN("bin", "example", "test", "bench", "custom-build") | not))) | "a library called test: \(.name)")' \
+            "$RUNNER_TEMP/metadata" >> "$RUNNER_TEMP/refused"
+          if [ -s "$RUNNER_TEMP/refused" ]; then
+            cat "$RUNNER_TEMP/refused"
+            echo "::error::Cargo would not run the tests of these crates as written."
+            exit 1
+          fi
+
       - name: Run cargo-deny license check
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
@@ -182,9 +202,28 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run cargo test --workspace (debug + release)
+        env:
+          CARGO_TERM_COLOR: never # the lines are counted below
         run: |
-          cargo test --workspace --locked
-          cargo test --workspace --locked --release
+          set -euo pipefail
+          # Cargo looks only at the exit code, so a test program that stops early with code 0 counts as
+          # passed. Each one that starts must also report its result. Tested by scripts/test_ci_settings.py.
+          all_reported() {
+            started=$({ grep -aoE ' {3}(Running|Doc-tests) ' "$RUNNER_TEMP/tests" || true; } | wc -l)
+            finished=$({ grep -aoE 'test result: ok\. [0-9]+ passed; 0 failed' "$RUNNER_TEMP/tests" || true; } | wc -l)
+            if [ "$started" -eq 0 ] || [ "$started" -ne "$finished" ]; then
+              echo "::error::$started test programs started and $finished reported a result."
+              exit 1
+            fi
+          }
+          {
+            cargo test --workspace --locked
+          } 2>&1 | tee "$RUNNER_TEMP/tests"
+          all_reported
+          {
+            cargo test --workspace --locked --release
+          } 2>&1 | tee "$RUNNER_TEMP/tests"
+          all_reported
 
   g3d-public-api:
     # Aegis crates ship as libraries: a public-API change must show up in review as a

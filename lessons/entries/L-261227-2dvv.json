@@ -3,11 +3,12 @@
   "date": "2026-12-27",
   "origin": "Review of every step that decides whether something passes, 2026-12-26",
   "mistake": "One line in a Cargo.toml could switch off the tests of a crate, or the overflow checks that they rely on, and the Rust tests still passed.",
-  "rule": "No Cargo.toml switches off the search for tests, a target's tests or harness, overflow checks or debug assertions, and no test target names features or a path.",
+  "rule": "No Cargo.toml switches off the search for tests, a target's tests or harness, overflow checks or debug assertions, and no test target names features or a path. No crate or target is on edition 2015, no library is called test, and every test program that starts must report its result.",
   "checks": [
+    "scripts/test_ci_settings.py",
     "scripts/repo_lint.py",
     "scripts/test_repo_lint.py"
   ],
   "coverage": "one",
-  "gap": "The rule reads the manifests only, and not a missing 'test = true' of an example, an edition 2015 with one [[test]] or a crate-type without doc tests. A deleted test, a library or program that is read from another path or needs a feature, #[ignore], a cfg that is never set and a weaker assertion are left to the reviews."
+  "gap": "The lint reads the manifests only, and not a missing 'test = true' of an example or a crate-type without doc tests. A deleted test, a library or program that is read from another path or needs a feature, a build script that changes a test, tested code that is written to deceive its test, #[ignore], a cfg that is never set and a weaker assertion are left to the reviews."
 }

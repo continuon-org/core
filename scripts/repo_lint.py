@@ -2464,7 +2464,8 @@ def check_cargo_tests(files_root: Path) -> list[LintFinding]:
                     off += [f"test.{key}" for key in ("required-features", "path") if key in table]
         for name, profile in _toml_table(manifest.get("profile")).items():
             profile = _toml_table(profile)
-            off += [f"profile.{name}: inherits"] if "inherits" in profile else []  # release has both checks off
+            if name in ("dev", "test") and "inherits" in profile:  # release has both checks off
+                off.append(f"profile.{name}: inherits")
             for table in (profile, _toml_table(profile.get("build-override")),
                           *map(_toml_table, _toml_table(profile.get("package")).values())):
                 off += [f"profile.{name}: {key}" for key in ("overflow-checks", "debug-assertions") if table.get(key) is False]
