@@ -1,11 +1,11 @@
 # Testnet emergency plan
 
-- **Status:** Not in use yet: the public testnet has not opened. The pinned issue and `continuon.org/status` named below do not exist yet. Pre-launch: no coin exists yet, and testnet coins will have no value.
+- **Status:** Not in use yet: the public testnet has not opened. Pre-launch: no coin exists yet, and testnet coins will have no value.
 - **Scope:** Item T8 of the [testnet work list](./roadmap.md#testnet-work-list). It extends [`SECURITY.md`](../SECURITY.md), which says where to report a flaw.
 
 ## If something looks wrong
 
-1. **Read the pinned "Testnet status" issue** in [continuon-org/core](https://github.com/continuon-org/core/issues). It says if there is a known problem and what to do.
+1. **Read the [Testnet status issue](https://github.com/continuon-org/core/issues/832)** or [continuon.org/status](https://continuon.org/status). They say if there is a known problem and what to do.
 2. **Check that you run the current release** and the right network. `continuon-node status` shows your genesis ID, the ID of the network's first block. The page [`docs/testnet.md`](./testnet.md#1-the-current-round) shows the current one.
 3. **Compare your chain with someone else's,** as described [below](#compare-your-chain).
 4. **Report it** in a new issue, with your release, the output of `continuon-node status` and the last lines that the node printed. Report a flaw that could harm someone's computer [privately](https://github.com/continuon-org/core/security/advisories/new).
@@ -21,9 +21,9 @@
 
 | Place | Use |
 | --- | --- |
-| Pinned "Testnet status" issue on GitHub | The live record. Only maintainers can write in it. Subscribe to it to get every notice |
+| Pinned [Testnet status issue](https://github.com/continuon-org/core/issues/832) on GitHub | The live record. Only maintainers can write in it. Subscribe to it to get every notice |
 | [`docs/testnet.md`](./testnet.md) | The current round, genesis ID, release and first nodes. It can lag behind the issue by some hours |
-| `continuon.org/status` | The same notices, hosted away from GitHub, in case GitHub is down or an account is stolen |
+| [continuon.org/status](https://continuon.org/status) | The same notices, hosted away from GitHub. It is meant for the case that GitHub is down or an account is stolen, but is not ready for that yet ([list below](#before-the-testnet-opens)) |
 
 The maintainer aims to post a first notice within an hour of learning of an incident, even if the cause is unknown, and an update at least once a day until it is over.
 
@@ -141,10 +141,10 @@ The last notice says that the incident is over, what caused it and what now prev
 
 ## Before the testnet opens
 
-- [ ] The pinned "Testnet status" issue exists, and only maintainers can write in it
-- [ ] `continuon.org/status` exists and is not hosted on GitHub
+- [ ] The [Testnet status issue](https://github.com/continuon-org/core/issues/832) is pinned. It exists, and only maintainers can write in it
+- [ ] [continuon.org/status](https://continuon.org/status) can be changed while GitHub is down, and stays under the maintainer's control if the GitHub account is stolen. So far the page is hosted away from GitHub, but every change to it goes through GitHub
 - [ ] Every operator of a first node is subscribed to the issue
-- [ ] There is a private place to prepare and test a fix, as the [Aegis roadmap](../aegis/roadmap.md) already plans, because [`SECURITY.md`](../SECURITY.md#what-happens-to-a-private-report) promises private fixes the same tests
+- [ ] There is a private place to prepare and test a fix, and the maintainer has checked who can read it. It exists, and a practice change passed the tests there. We need it because [`SECURITY.md`](../SECURITY.md#what-happens-to-a-private-report) promises private fixes the same tests
 - [ ] One practice run: split a private test network with a planted fault, find the first different block, post a notice, publish a fix and bring all nodes back to one chain, also those that had accepted the bad block
 
 ## The real network has no reset

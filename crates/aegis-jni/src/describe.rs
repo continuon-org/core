@@ -203,9 +203,6 @@ pub fn move_error(e: &MoveError) -> String {
 }
 
 pub const MOVE_ADDRESS_TAKEN: &str = "The new address was given out for receiving, was paid, or its key became public after the phone built this move. Go back and build the move again.";
-/// A payment approved here is refused later because another one approved here,
-/// with the same change address, is on chain (§5.3).
-pub const CHANGE_USED_BY_ANOTHER: &str = "Another payment you confirmed on this phone returned change to the same address, and that address is now used on chain. If this payment is still held, cancel it, then make it again: it will get a new change address. If your signer already signed it, first check whether it reached the network.";
 pub const NOT_A_MOVE: &str = "This is not a move to one new address of yours. Go back and build the move again.";
 
 pub const SINGLE_WAY: &str = "Each address has a single way to spend, your account's key: the phone derived it with no script path.";
@@ -215,6 +212,17 @@ pub const SIGNATURE_NOT_RECORDED: &str = "The signature checks out, but the phon
 pub const SIGNATURE_NOT_RECORDED_ADVICE: &str = "Do not send it yet. The phone's storage may be full or failing. Free some space, then scan the signer's result again. If the signer no longer shows it, sign the same payment again.";
 
 pub const EXPOSURE_LIMITS: &str = "This covers only what your server showed the phone, which can be incomplete. The phone cannot know whether a computer wallet, a server or another person holds this account's extended public key, which exposes every address in it.";
+
+/// Next to the findings on an unknown output `script` that is the owner's change
+/// address `index`, past the change window (§5.3). A change window of `window` reaches it.
+pub fn far_change(n: Network, script: &[u8], index: u32, window: u32) -> String {
+    format!(
+        "{} is your own change address 1/{index}, but too far ahead for other wallets to find it after a restore. \
+         If your own wallet chose it, because it skipped addresses, set the change window to {window} or more: Rules, then Address windows. \
+         Any other wallet you restore from your words then needs a gap limit of {window} too, or it will not show that change.",
+        addr(n, script)
+    )
+}
 
 /// Next to the amount a payment leaves on an address it spends from (§4.6).
 pub fn left_behind(kind: Option<ScriptKind>) -> &'static str {

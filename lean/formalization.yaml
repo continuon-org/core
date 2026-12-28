@@ -984,12 +984,12 @@ packages:
       - lean/consensus-rules/ConsensusRules/ValidBlockGenesisFaults.lean
       - lean/consensus-rules/ConsensusRules/ValidBlockNonvacuity.lean
     scopes:
-      compact: "Unbounded Nat model of the wave2 v5.4 section 3.3 compact n_bits bijection. The core-types Rust mirror (#86) is sampled by vectors only."
-      asert: "Unbounded Nat/Int model of asert_next_target_u256 (section 3.3.1). Agreement with 256-bit saturating Rust arithmetic is sampled by vectors only, for core-types (#86) and the non-consensus adversary-sim prototype."
+      compact: "Unbounded Nat model of the wave2 v5.4 section 3.3 compact n_bits bijection. verification/rules-aeneas proves the core-types expand and compress equal, for every input, to the copies of these definitions in CodecSpec.lean."
+      asert: "Unbounded Nat/Int model of asert_next_target_u256 (section 3.3.1). verification/rules-aeneas proves the 256-bit saturating Rust of core-types equal to it for every input. The non-consensus adversary-sim prototype is sampled by vectors only."
       nonvacuity: "Refutations of strengthened candidates and satisfiability witnesses for the locked statements (L-261216-qzii)."
-      timestamps: "Section 3.2 rules over an ancestor timestamp list. No clock, deferral (section 3.4) or Rust node claim."
+      timestamps: "Section 3.2 rules over an ancestor timestamp list. No clock, deferral (section 3.4) or Rust node claim. verification/rules-aeneas proves core-types timestamps.rs equal to timestampValid and templateTimestamp for every input."
       proof_of_work: "pow_hash is an opaque function to byte strings, compared big-endian with expand(n_bits). No claim about SHA3-256, BLAKE3 or header bytes."
-      chain_work: "Unbounded Nat model of W(T) and chain_work over lists of n_bits. Agreement with the 256-bit and 384-bit Rust arithmetic is sampled by vectors only."
+      chain_work: "Unbounded Nat model of W(T) and chain_work over lists of n_bits. Vectors sample the 256-bit and 384-bit Rust arithmetic. verification/rules-aeneas proves its W(T), sum and order for every input."
       fork_choice: "Most-work choice among chains assumed valid and sharing genesis. Ties are left to node policy. No genesis identity, prev_hash linkage or Rust node claim."
       weight: "Section 4.5 rule over supplied serialized lengths. Transaction lengths come from the section 4.1 and 4.2 field widths; agreement with the wire codec is not proved (#87), nor that an accepted block meets the section 4.2 framing that the 264-input and 4,049-output limits assume. Holds for every extra_sig_weight; attained limits use the Testnet v0 profile (0, 0). No verification-time claim (#65, #85)."
       weight_nonvacuity: "Refutations of wrong weight functions and checks, and blocks that reach each limit (L-261216-qzii)."

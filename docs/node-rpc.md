@@ -41,7 +41,7 @@ Each limit on size or number is tested at its value and one past it (item T9). T
 | First line and headers | 8,192 bytes | HTTP 431 |
 | Calls in a batch | 16 | One error `-32600`, and none of them runs |
 | Response body | 8,396,800 bytes: two full blocks | Error `-32001` in place of each result that does not fit |
-| Requests at the same time | 8 | HTTP 503, if none of them ends within 2 seconds |
+| Requests at the same time | 8 | HTTP 503, if none of them ends within 2 seconds. The next ones do not wait until a place is free again |
 | Characters in an `id` | 64 | Error `-32600` |
 | Time to receive a request, and again to send the response | 30 seconds each | HTTP 408, or the connection is closed |
 
@@ -64,7 +64,7 @@ Gives the next block, ready except for its proof of work, with one coinbase outp
 | `block` | The whole block. Its first 32 bytes are the nonce, which is zero |
 | `target` | The proof of work must not be above it |
 | `height`, `parent` | Where the block belongs |
-| `reward_atoms` | What the coinbase pays: the subsidy and the fees |
+| `reward_atoms` | The subsidy and the fees. The coinbase pays all of it, or nothing if it is less than the smallest coin (`min_spendable_atoms`) |
 | `fee_atoms` | The fees in it |
 
 A miner tries nonces until the header's `pow_hash` ([Wave 2 §2.2](../rfcs/specs/wave2-tier1-consensus.md#22-identity-and-pow)), read with the highest byte first, is not above `target`. The header is the first 144 bytes of the block. Then it sends the block to `submitblock`. It should ask for a new template every few seconds, because the time, the transactions or the parent may have changed.

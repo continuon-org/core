@@ -1074,42 +1074,6 @@ fn fresh(v: &View, chain: Chain, s: &[u8]) -> bool {
         && !v.spent.contains(s)
 }
 
-/// `f` only says that a change address of this approved payment is now used on
-/// chain, and another approval reserved the same address. Both payments were
-/// approved here, and once one is on chain the other is refused. The REJECT
-/// stands, but it is no sign of a bad computer (§5.3, §7). Key data that would
-/// be wrong for the address even if it were unused is not excused. Not in Lean:
-/// no decision reads it.
-pub fn is_shared_change(ctx: &Context, p: &Psbt, f: &Finding) -> bool {
-    let (Finding::UnknownOutput(s)
-    | Finding::OutputClaimsOwner(s)
-    | Finding::OutputKeyNotAllowed(s, _)) = f
-    else {
-        return false;
-    };
-    let reserved = |own: bool| {
-        ctx.chain
-            .reserved
-            .iter()
-            .any(|(r, t)| r == s && (*t == p.txid) == own)
-    };
-    if !(ctx.chain.used.contains(s) && reserved(true) && reserved(false)) {
-        return false;
-    }
-    match f {
-        Finding::OutputClaimsOwner(_) => locate(&ctx.account, s).is_some_and(|k| {
-            p.outputs
-                .iter()
-                .filter(|o| &o.txout.script == s)
-                .all(|o| owner_metadata(ctx, o, k).is_empty())
-        }),
-        Finding::OutputKeyNotAllowed(_, k) => {
-            output_key_allowed(&ctx.account, p.psbt_version, true, *k)
-        }
-        _ => true,
-    }
-}
-
 fn classify<'a>(v: &View<'a>, o: &Output) -> OutputClass<'a> {
     let s = &o.txout.script;
     if let Some(e) = v.payee_of(s) {

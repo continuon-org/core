@@ -5,6 +5,7 @@ import org.continuon.aegis.ChainSync
 import org.continuon.aegis.Endpoint
 import org.continuon.aegis.Native
 import org.continuon.aegis.Server
+import org.json.JSONObject
 
 /**
  * The breaks of the promises that this machine can show, each as one short
@@ -268,22 +269,32 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
         must(4, pay(ALICE, 40_000, Account.at(1, last))?.optString("result") == "show") { "change to 1/$last is refused" }
     }),
 
+    /** #696: a payment to the change address during the wait refused the release, and a payment shown to the signer could not be shown again. */
+    CHANGE_PAID(4, null, {
+        payee()
+        limit("payment_cap", 50_000)
+        val id = pay(ALICE, 60_000)!!.getString("txid")
+        val change = model.payments.getValue(id).tx.outs.single { Account.find(it.hex) != null }.script
+        w.pay(change, 20_000)
+        w.pass(26 * HOUR)
+        sync()
+        for (r in listOf(release(id), show(id))) must(4, r?.optString("result") == "show") { "a payment is refused after somebody paid to its change address: $r" }
+    }),
+
     /**
      * Found by the review of #785. A sync looks for change 20 ahead, further than
-     * new change may go. One small payment there counts as the last used address,
-     * so the next change can go past what Electrum finds.
+     * new change may go. One small payment there counted as the last used address,
+     * so the next change could go past what Electrum finds.
      */
-    DUST(4, "Electrum looks no further than", {
+    DUST(4, null, {
         payee()
         val before = w.highest(1)
         w.pay(Account.at(1, before + 20).script, 546)
         w.pass(3600)
         sync()
-        // Electrum looks 10 past the last used address that it can see.
-        var seen = -1
-        while (true) seen = (seen + 1..seen + 10).lastOrNull { w.paid(Account.at(1, it).hex) } ?: break
-        val r = pay(ALICE, 40_000, Account.at(1, before + 30))
-        must(4, r?.optString("result") != "show") { "change goes to 1/${before + 30}, and Electrum looks no further than 1/${seen + 10}" }
+        val last = w.reach(10) + 10
+        for (i in listOf(last + 1, before + 30)) must(4, pay(ALICE, 40_000, Account.at(1, i))?.optString("result") != "show") { "change goes to 1/$i, and Electrum looks no further than 1/$last" }
+        must(4, pay(ALICE, 40_000, Account.at(1, last))?.optString("result") == "show") { "change to 1/$last is refused" }
     }),
 
     /**
@@ -311,6 +322,21 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
             must(7, Aegis.view().optString("result") == "error") { "a frozen phone goes on without its owner" }
             Disk.calm()
         }
+    }),
+
+    /** Found in review. A recovery took a sync that had not looked at every address of the restored window. */
+    NARROW(7, null, {
+        rule(JSONObject().put("kind", "window").put("chain", "external").put("value", 40))
+        w.pass(30 * HOUR)
+        sync()
+        java.io.File(Phone.dir, "aegis.sealed").run { val b = readBytes(); delete(); Phone.restart(); writeBytes(b) }
+        sync(look = false)
+        val narrow = JSONObject(Aegis.chainJson()!!)
+        narrow.getJSONObject("origin").getJSONObject("window").put("external", 20)
+        must(7, Aegis.importChain(narrow.toString()) == null) { "the chain data is not stored" }
+        must(7, runCatching { Aegis.recover(Aegis.signer()) }.isFailure) { "a recovery takes a sync that does not cover the window" }
+        must(7, Aegis.view().optString("result") == "error") { "a refused recovery ends the freeze" }
+        must(7, recover(null) == null && Aegis.view().getJSONObject("window").getInt("external") == 40) { "the next sync does not recover the phone" }
     }),
 
     /** Found in review. After one failed read during a sync, a recovery took that sync although the freeze came later. */

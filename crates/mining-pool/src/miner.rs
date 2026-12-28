@@ -44,7 +44,9 @@ const SLOW: Duration = Duration::from_secs(2);
 pub const ANSWER_TIME: Duration = crate::proxy::WAIT.saturating_add(Duration::from_secs(10));
 
 /// Other blocks come too fast for the pool, or somebody holds its jobs back.
-pub const NOT_ON_TIP: &str = "the pool's jobs are too often not on the tip of your node";
+pub const NOT_ON_TIP: &str =
+    "the pool's jobs are too often not on the tip of your node. The pool, the line \
+     to it or your computer is too slow";
 
 /// Between two questions for a better job.
 const PAUSE: Duration = Duration::from_millis(5);
@@ -483,7 +485,9 @@ impl Miner {
         }
         self.before = self.idle;
         if self.idle > self.patience() {
-            return Err("the pool too often leaves this miner without work".into());
+            return Err("the pool too often leaves this miner without work. The line to it or your computer can \
+                        also be too slow"
+                .into());
         }
         Ok(())
     }
@@ -871,10 +875,11 @@ mod tests {
         let limits = |miner: &Miner, idle, late| {
             let mut miner = miner.clone();
             (miner.sent, miner.late, miner.idle) = (1_000, late, seconds(idle));
-            (
-                miner.had_no_work(Duration::ZERO).is_ok(),
-                !miner.too_many_late(),
-            )
+            let patient = miner.had_no_work(Duration::ZERO).is_ok();
+            // The pool is away, and that is a fault only when it has been too long.
+            let away = matches!(miner.try_job(), Err(Problem::Away(_)));
+            assert_eq!(away, patient, "{idle} seconds");
+            (patient, !miner.too_many_late())
         };
         // Without a node, nobody says how many blocks there were.
         assert_eq!(limits(&miner, 3_604, 205), (true, true));
@@ -934,5 +939,12 @@ mod tests {
         assert_eq!(blocks(1_050, Some(Clock::pause)), 4, "those of a pause");
         assert_eq!(blocks(1_060, Some(Clock::set_away)), 4, "the node was away");
         assert_eq!(blocks(1_061, None), 5);
+        // A call that was under way when the pause began ends in it. Then the pause goes on.
+        miner.clock.pause(true);
+        miner.node_info(node).unwrap();
+        at.0.store(2_000, std::sync::atomic::Ordering::SeqCst);
+        miner.clock.pause(false);
+        miner.node_info(node).unwrap();
+        assert_eq!(miner.blocks, 5, "those of the rest of the pause");
     }
 }

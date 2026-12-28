@@ -32,7 +32,7 @@ use aegis_qr::payee::{read_payee, read_request};
 use aegis_qr::ur::UrEncoder;
 use aegis_qr::MAX_MESSAGE_LEN;
 use aegis_check::rules::{
-    input_funding, is_shared_change, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Psbt, Rules, ScriptKind, Txid, DAY,
+    input_funding, locate, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Psbt, Rules, ScriptKind, Txid, DAY,
 };
 use aegis_check::signed::{check_signed_with_history, unsigned_tx, Approved, SignedFinding, SignedNonce};
 use aegis_check::state::{
@@ -51,7 +51,7 @@ use serde_json::{json, Value};
 
 use crate::codec::{
     self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_public_keys, ledger_signed_nonces, ledger_timer, network_name,
-    txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainInput, Config, EnrollRecord, Extra, R,
+    txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainHead, ChainInput, Config, EnrollRecord, Extra, R,
 };
 use crate::describe;
 
@@ -82,9 +82,34 @@ pub trait Sink {
     fn write(&mut self, config: &[u8], config_changed: bool, ledger: &[u8]) -> Result<(), String>;
 }
 
-/// The age in seconds from which a signed return's result calls the history out
-/// of date: `FRESH` in MainActivity.kt, after which the app syncs before the check.
-const HISTORY_FRESH: u64 = 600;
+/// What the owner wants to do next, and so how new the chain data must be. The
+/// app syncs first where [`App::chain_status`] says that it is not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Any check or screen. It works with older data too, up to the limits of
+    /// §5.5, so a failed sync does not stop it.
+    Check,
+    /// Dating a record: a confirmation, a payee address or a loosening (§3.1).
+    Date,
+    /// Showing the summary whose release the owner then unlocks (§5.6).
+    Release,
+}
+
+impl Need {
+    /// The oldest sync that will do, in seconds.
+    pub const fn max_age(self) -> u64 {
+        match self {
+            Need::Check => 600,
+            Need::Date => 3600,
+            Need::Release => 60,
+        }
+    }
+}
+
+const NOT_DATED: &str = "This needs a chain sync from the last hour. Sync the chain, then try again.";
+/// How far past the last used change address an unknown output is still named
+/// as the owner's own, for the text of a refusal only.
+const FAR_CHANGE: u32 = 100;
 /// How far past the last used change address a sync looks at least.
 const SCAN_CHANGE: u32 = 20;
 
@@ -329,33 +354,6 @@ fn decoded(bytes: &[u8]) -> Result<Psbt, Value> {
             "findings": [format!("PSBT version {v} is not supported.")],
         })),
     }
-}
-
-/// Replace the findings that only say that another payment approved here used
-/// this one's change address (§5.3): that is no sign of a bad computer. The
-/// rest is shown as it would be with that change still the owner's.
-fn explain_shared_change(mut v: Value, ctx: &aegis_check::rules::Context, p: &Psbt, fs: &[Finding], n: Network) -> Value {
-    if !fs.iter().any(|f| is_shared_change(ctx, p, f)) {
-        return v;
-    }
-    let taken = |s: &Bytes| is_shared_change(ctx, p, &Finding::UnknownOutput(s.clone()));
-    let mut unused = ctx.clone();
-    unused.chain.used.retain(|s| !taken(s));
-    let own = summarize(&unused, p, n);
-    v["shared_change"] = json!(true);
-    v["tampering"] = json!(fs.iter().any(|f| f.is_tampering() && !is_shared_change(ctx, p, f)));
-    v["findings"] = core::iter::once(describe::CHANGE_USED_BY_ANOTHER.to_string())
-        .chain(own.findings.iter().map(|f| describe::finding(f, n)))
-        .collect();
-    if let Some(outs) = v["outputs"].as_array_mut() {
-        for (o, x) in outs.iter_mut().zip(&p.outputs) {
-            if taken(&x.txout.script) {
-                o["role"] = json!("used_change");
-            }
-        }
-        v["debit"] = json!(own.debit);
-    }
-    v
 }
 
 fn summary_json(s: &Summary, relay_error: Option<String>) -> Value {
@@ -607,6 +605,20 @@ impl App {
         json!({"result": "ok"})
     }
 
+    /// The last step before a freeze is lifted (§5.6), on the state restored from
+    /// the file: `json` must be a sync from the last hour that covers this account
+    /// and its window, as for dating a record, and its spends are recorded.
+    pub fn recover<S: Sink>(&mut self, sink: &mut S, json: &str, now: u64) -> Value {
+        let error = |e: &str| json!({"result": "error", "error": e});
+        // `freshChain` in PersistenceSpec.lean, on the times as stored. The hour is in `dated_chain`.
+        let fresh = codec::chain_parse(json).is_ok_and(|c| (1..=c.chain.synced_at).contains(&c.chain.mtp) && c.chain.synced_at <= now);
+        match self.dated_chain(json, now) {
+            Ok(_) if !fresh => error("The times of the last block, the sync and the phone clock do not fit together. Check the phone clock, then sync again."),
+            Ok(c) => self.observe_chain(sink, &c, now),
+            Err(e) => error(&e),
+        }
+    }
+
     /// Record the chain's spends of approved inputs (§5.5) before acting on
     /// approvals, so a payment replaced or mined on chain cannot be shown again.
     /// Record the keys it proves to be public (§4.6) as well.
@@ -643,13 +655,22 @@ impl App {
     /// is trusted as it is, so signet and testnet accounts, which sync, refuse it.
     pub fn chain(&self, json: &str, now: u64) -> R<ChainInput> {
         let (mut c, origin) = codec::chain_parse_origin(json)?;
-        if let Some(o) = origin {
-            if self.enroll.as_ref().map(codec::account_tag) != Some(o.account) {
+        let head = ChainHead { origin, tip: c.chain.tip, mtp: c.chain.mtp, synced_at: c.chain.synced_at, began: c.began.clone() };
+        c.chain.synced_at = self.synced_at(&head, now, self.state.timer.as_ref().map(|t| t.uptime))?;
+        Ok(c)
+    }
+
+    /// When the snapshot of `head` counts as synced, on the phone clock `now`;
+    /// 0 for never. An error if it is not this account's.
+    fn synced_at(&self, head: &ChainHead, now: u64, uptime: Option<u64>) -> R<u64> {
+        let mut at = head.synced_at;
+        if let Some(o) = &head.origin {
+            if self.enroll.as_ref().map(codec::account_tag).as_ref() != Some(&o.account) {
                 return Err("The chain data is for another account. Sync again.".into());
             }
-            let w = self.state.settled(Clocks::new(now, c.chain.mtp)).window;
+            let w = self.state.settled(Clocks::new(now, head.mtp)).window;
             if w.external > o.window.external || w.internal > o.window.internal {
-                c.chain.synced_at = 0;
+                at = 0;
             }
         } else if self.enroll.as_ref().is_some_and(|e| matches!(e.network, Network::Signet | Network::Testnet)) {
             return Err("The chain data was not synced for this account. Sync again.".into());
@@ -657,20 +678,68 @@ impl App {
         // The phone clock can be set back, or have been ahead at the sync, and
         // an old snapshot then looks new (§5.5). One of unknown age counts as
         // older than a day, so that its history still serves.
-        if self.state.timer.is_some() {
-            let age = self.sync_age(&c).unwrap_or(DAY + 1);
-            c.chain.synced_at = c.chain.synced_at.min(now.saturating_sub(age));
+        if let Some(uptime) = uptime {
+            let age = self.ran_since(&head.began, uptime).unwrap_or(DAY + 1);
+            at = at.min(now.saturating_sub(age));
         }
-        Ok(c)
+        Ok(at)
     }
 
     /// The seconds since the sync began, on the phone's running time, which
     /// nobody can set. `None` if the phone has started again since: how long it
     /// was off is not known.
+    fn ran_since(&self, began: &Option<(String, u64)>, uptime: u64) -> Option<u64> {
+        ran_since(began, &self.boot, uptime)
+    }
+
     fn sync_age(&self, chain: &ChainInput) -> Option<u64> {
-        let (boot, began) = chain.began.as_ref()?;
-        let now = self.state.timer.as_ref()?.uptime;
-        (!boot.is_empty() && *boot == self.boot).then(|| now.checked_sub(*began))?
+        self.ran_since(&chain.began, self.state.timer.as_ref()?.uptime)
+    }
+
+    /// Whether `chain`, as [`App::chain`] read it, may date a record. The phone
+    /// clock cannot show that: set back to the time of an old snapshot, it makes
+    /// that snapshot look new, and a record dated then has its waiting period
+    /// already behind it (§3.1). Nor can one that did not cover the window in
+    /// force: it may not know which addresses are used. The age is the later of
+    /// the two clocks', as at a check, so that nothing is dated on data that the
+    /// checker calls old.
+    fn dates(&self, chain: &ChainInput, now: u64) -> bool {
+        let at = chain.chain.synced_at;
+        at != 0 && self.sync_age(chain).is_some() && now.checked_sub(at).is_some_and(|a| a <= Need::Date.max_age())
+    }
+
+    /// [`App::chain`] for what may only be done on a sync from the last hour:
+    /// Confirm, adding a payee and the release of a hold.
+    pub fn dated_chain(&self, json: &str, now: u64) -> R<ChainInput> {
+        if json.is_empty() {
+            return Err(NOT_DATED.into());
+        }
+        self.chain(json, now).and_then(|c| if self.dates(&c, now) { Ok(c) } else { Err(NOT_DATED.into()) })
+    }
+
+    /// How new the stored snapshot is, from its [`ChainHead::text`]: for every
+    /// [`Need`] whether it will do, and a line for the owner. `uptime` is asked
+    /// for, as the timer stands still while the app may not act.
+    pub fn chain_status(&self, head: &str, now: u64, uptime: u64) -> Value {
+        let head = ChainHead::parse(head).ok();
+        let at = head.as_ref().and_then(|h| self.synced_at(h, now, Some(uptime)).ok()).filter(|at| *at != 0);
+        let ran = head.as_ref().and_then(|h| self.ran_since(&h.began, uptime));
+        // `at` is the older of the two clocks' readings already.
+        let age = at.map(|at| now.saturating_sub(at));
+        let fits = |n: Need| match n {
+            Need::Check => age.is_some_and(|a| a <= n.max_age()),
+            Need::Date | Need::Release => ran.is_some() && age.is_some_and(|a| a <= n.max_age()),
+        };
+        json!({
+            "result": "ok",
+            "check": fits(Need::Check),
+            "date": fits(Need::Date),
+            "release": fits(Need::Release),
+            "summary": match (&head, age, ran) {
+                (Some(h), Some(age), Some(_)) => format!("Tip {}, synced {} min ago", h.tip, age / 60),
+                _ => "Chain data out of date. Sync again.".into(),
+            },
+        })
     }
 
     /// The chain data [`App::receive`] takes, from the app's snapshot or an
@@ -710,15 +779,21 @@ impl App {
         chain.snapshot(self.network())
     }
 
-    fn external(&self, chain: &ChainInput, now: u64, intended: Option<Intended>) -> R<External> {
+    /// `txid` is the payment that the rules will read.
+    fn external(&self, chain: &ChainInput, now: u64, intended: Option<Intended>, txid: &Txid) -> R<External> {
         let e = self
             .enrollment
             .as_ref()
             .ok_or("Enroll an account first.")?;
-        let account: Account = e.account(chain.highest_used, self.state.settled(Clocks::new(now, chain.chain.mtp)).window);
+        let mut account: Account = e.account(chain.highest_used, self.state.settled(Clocks::new(now, chain.chain.mtp)).window);
         if let Some(name) = self.state.own_payee(&account) {
             return Err(describe::own_payee(name));
         }
+        // A payment to its own change address does not bring that back into reach.
+        let own = self.state.own_scripts(txid);
+        account.drop_late_paid(&chain.chain.used, own);
+        let others: Vec<_> = chain.chain.used.iter().filter(|s| !own.contains(s)).cloned().collect();
+        account.drop_lost_change(&others);
         Ok(External {
             now,
             account,
@@ -933,14 +1008,16 @@ impl App {
             Err(v) => return v,
         };
         let left = |ctx: &aegis_check::rules::Context, s: &Summary| {
-            let mut v = explain_shared_change(summary_json(s, None), ctx, &p, &s.findings, s.network);
+            let mut v = summary_json(s, None);
             v["left_behind"] = self.left_behind(chain, ctx, &p);
             v["conflicts"] = json!(self.conflicts(&p));
+            let far = self.far_change(chain, ctx, &p, s);
+            v["findings"].as_array_mut().into_iter().for_each(|f| f.extend(far.iter().map(|t| json!(t))));
             v
         };
         let intended = self.by_stored_name(intended);
         let typed = intended.clone();
-        let ext = match self.external(chain, now, intended) {
+        let ext = match self.external(chain, now, intended, &p.txid) {
             Ok(e) => e,
             Err(e) => return json!({"decision": "HOLD", "findings": [e]}),
         };
@@ -1018,7 +1095,7 @@ impl App {
         let a = extra.approved.as_ref()?;
         let p = decoded(&extra.psbt).ok()?;
         let intended = self.state.approval(txid)?.intended.clone();
-        let ctx = self.state.context(self.external(chain, now, intended).ok()?, &p);
+        let ctx = self.state.context(self.external(chain, now, intended, &p.txid).ok()?, &p);
         Some(self.report(chain, now, a.tx(), |meta, scope| build_signed_report(&ctx, a, findings, meta, scope)))
     }
 
@@ -1075,6 +1152,33 @@ impl App {
             })).collect::<Vec<_>>(),
             "note": describe::left_behind(self.enrollment.as_ref().map(|e| e.kind)),
         })
+    }
+
+    /// What to say of an unknown output that is an own change address too far
+    /// ahead (§5.3). A wallet that skipped more addresses than the change window
+    /// offers such a one without any fault of the computer. Not one inside the
+    /// window, which is refused because it was used, nor one that `p` spends from:
+    /// no window allows those.
+    fn far_change(&self, chain: &ChainInput, ctx: &aegis_check::rules::Context, p: &Psbt, s: &Summary) -> Vec<String> {
+        let unknown: Vec<_> = s.findings.iter().filter_map(|f| if let Finding::UnknownOutput(x) = f { Some(x) } else { None }).collect();
+        let Some(e) = self.enrollment.as_ref().filter(|_| !unknown.is_empty()) else {
+            return Vec::new();
+        };
+        let own = e.account(chain.highest_used, PerChain { external: 0, internal: FAR_CHANGE });
+        let spent: Vec<_> = input_funding(ctx, p).into_iter().flatten().map(|f| f.txout.script.clone()).collect();
+        // The window that reaches an address: the widest step from one paid address to the next.
+        let (mut found, mut next, mut window) = (Vec::new(), 0, 0);
+        for k in own.keys.iter().filter(|k| k.chain == Chain::Internal) {
+            let reaches = window.max(k.index + 1 - next);
+            let far = locate(&ctx.account, &k.script).is_none() && !spent.contains(&k.script) && reaches <= aegis_check::state::MAX_WINDOW;
+            if far && unknown.iter().any(|u| **u == k.script) {
+                found.push(describe::far_change(self.network(), &k.script, k.index, reaches));
+            }
+            if chain.chain.used.contains(&k.script) {
+                (next, window) = (k.index + 1, reaches);
+            }
+        }
+        found
     }
 
     // ------------------------------------------------------------ Payments created on the phone (§3.5)
@@ -1138,7 +1242,9 @@ impl App {
     fn for_builder(&self, chain: &ChainInput, now: u64) -> R<(Snapshot, Account, State)> {
         let snapshot = self.snapshot(chain).filter(|s| s.synced_at != 0).ok_or(describe::NO_HISTORY)?;
         let clocks = Clocks::new(now, chain.chain.mtp);
-        let account = self.account(chain.highest_used, clocks)?;
+        let mut account = self.account(chain.highest_used, clocks)?;
+        // The change addresses that a check allows, and no others.
+        account.drop_lost_change(&chain.chain.used);
         // Spends on chain can end an approval, as at a check.
         let mut st = self.state.clone();
         if st.observe_spends(&mut Preview, &chain.spends, clocks).is_err() {
@@ -1359,7 +1465,7 @@ impl App {
             v["proposal"] = json!(hex(&extra.psbt));
         }
         if v["decision"] == "WAIT" {
-            if let (Ok(p), Ok(ext)) = (decoded(&extra.psbt), self.external(chain, now, a.intended.clone())) {
+            if let (Ok(p), Ok(ext)) = (decoded(&extra.psbt), self.external(chain, now, a.intended.clone(), &extra.txid)) {
                 v["release_at"] = match self.state.clone().release(&mut Preview, ext, &p) {
                     Err(StateError::TooEarly { release_at }) => json!(self.wait_end(&p, release_at, Clocks::new(now, chain.chain.mtp))),
                     _ => Value::Null,
@@ -1414,7 +1520,7 @@ impl App {
             return Err(hold("Missing approval data."));
         };
         let p = decoded(psbt)?;
-        let ext = self.external(chain, now, a.intended.clone()).map_err(|e| hold(&e))?;
+        let ext = self.external(chain, now, a.intended.clone(), &p.txid).map_err(|e| hold(&e))?;
         // The permission itself, on a copy: `redisplay` returns its bytes only.
         let permit = match self.state.clone().confirm(&mut Preview, ext.clone(), &p) {
             Ok(Confirmed::Show(q)) => q,
@@ -1501,7 +1607,7 @@ impl App {
             return hold("Instruction unavailable. Cancel the held payment.");
         }
         let intended = self.by_stored_name(intended);
-        let ext = match self.external(chain, now, intended) {
+        let ext = match self.external(chain, now, intended, &p.txid) {
             Ok(e) => e,
             Err(e) => return hold(&e),
         };
@@ -1598,10 +1704,6 @@ impl App {
             },
             Err(e) => {
                 let mut v = match &e {
-                    StateError::NotApprovable(_, fs) => {
-                        let fs = fs.clone();
-                        explain_shared_change(state_err(e, n), &ctx, &p, &fs, n)
-                    }
                     StateError::TooEarly { release_at } => state_err(StateError::TooEarly { release_at: shown(*release_at) }, n),
                     _ => state_err(e, n),
                 };
@@ -1688,7 +1790,7 @@ impl App {
             Some(s) => check_signed_with_history(a, returned, &self.signed_nonces, Some(&s.earlier_spends())),
             None => check_signed_with_history(a, returned, &self.signed_nonces, None),
         };
-        let old = !history.is_some_and(|s| now.checked_sub(s.synced_at).is_some_and(|age| age <= HISTORY_FRESH));
+        let old = !history.is_some_and(|s| now.checked_sub(s.synced_at).is_some_and(|age| age <= Need::Check.max_age()));
         let had = (self.public_keys.len(), self.signed_nonces.len());
         for n in &c.nonces {
             if !self.signed_nonces.contains(n) {
@@ -1812,6 +1914,19 @@ impl App {
         }
     }
 
+    /// [`App::set_rule`] with the stored snapshot, or an empty string. One of
+    /// any age says which loosenings have taken effect, and without a usable one
+    /// none has, so that tightening a rule never waits for a sync. Only one that
+    /// [`App::dated_chain`] takes dates a new loosening.
+    pub fn change_rule<S: Sink>(&mut self, sink: &mut S, setting: Setting, chain: &str, now: u64) -> Value {
+        let c = self.chain(chain, now).ok();
+        let mtp = c.as_ref().map_or(0, |c| c.chain.mtp);
+        if !c.is_some_and(|c| self.dates(&c, now)) && self.loosens(&setting, now, mtp) {
+            return json!({"result": "error", "error": "Loosening a rule needs a chain sync from the last hour. Sync the chain, then try again."});
+        }
+        self.set_rule(sink, setting, now, mtp)
+    }
+
     pub fn set_rule<S: Sink>(&mut self, sink: &mut S, setting: Setting, now: u64, mtp: u64) -> Value {
         let n = self.network();
         let extras = self.extras.clone();
@@ -1887,6 +2002,8 @@ impl App {
             // No date to show if only a restart ago is known.
             "synced_at": synced_at.filter(|_| known),
             "sync_note": describe::receive_sync_note(synced_at, now),
+            // Seconds until `day_old_note` applies, if the page is still open.
+            "fresh_for": synced_at.map_or(0, |t| DAY.saturating_sub(now.saturating_sub(t))),
             "day_old_note": describe::DAY_OLD_SYNC,
             "given_before_note": r.given_before.then_some(describe::GIVEN_BEFORE_NOTE),
             "signer_note": describe::receive_signer_note(r.index, &path),
@@ -1984,6 +2101,11 @@ impl App {
             ScriptKind::Other => "other",
         }
     }
+}
+
+fn ran_since(began: &Option<(String, u64)>, boot: &str, uptime: u64) -> Option<u64> {
+    let (then, at) = began.as_ref()?;
+    (!then.is_empty() && then == boot).then(|| uptime.checked_sub(*at))?
 }
 
 /// An unsigned decimal with at most `places` decimals, times 10^`places`.

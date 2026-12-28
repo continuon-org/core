@@ -157,7 +157,7 @@ impl Work {
     }
 
     /// Checks everything that a miner without a node can: the header contains this coinbase, which
-    /// is a pool's, and which pays at least the whole subsidy.
+    /// is a pool's, and which pays at least [`least_reward`].
     pub fn check(&self) -> Result<Checked, &'static str> {
         let bytes = [&[0; 32][..], &self.header.0].concat();
         let header = BlockHeader::decode(&bytes).map_err(|_| "the header does not decode")?;

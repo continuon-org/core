@@ -20,7 +20,7 @@ use std::time::Duration;
 
 /// Wanted time between two shares of this miner. Fewer shares make its pay less even, more make the
 /// pool's log longer.
-const SHARE_TIME: f64 = 10.0;
+const SHARE_TIME: f64 = 30.0;
 
 /// A pool that gives no job for this long is a fault, whatever [`Miner::try_job`] still allows.
 pub const LONGEST_WAIT: Duration = Duration::from_secs(600);

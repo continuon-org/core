@@ -144,7 +144,7 @@ internal fun MainActivity.trezorEnroll(): Unit = page {
  * proved to hold the enrolled account. The chain data is at most a minute old
  * at the start, so that it is still current for the check after signing.
  */
-internal fun MainActivity.trezorSign(txid: String) = synced(60, false) {
+internal fun MainActivity.trezorSign(txid: String) = synced(Aegis.Need.RELEASE, false) {
     if (Aegis.chainJson() == null) return@synced toast("Sync the chain first.")
     var first = JSONObject()
     TrezorDesk.connect(this, txid, { t ->
@@ -318,7 +318,8 @@ private fun Ui.failed(a: MainActivity, end: JSONObject, txid: String?) {
     if (txid != null) {
         // Never "not signed" once the Trezor has heard of the payment (§3.4).
         if (signed) text("The Trezor may already have signed this payment. Treat it as sent: its amounts stay reserved.", color = Ui.AMBER)
-        else text("The Trezor signed nothing. The payment stays approved.")
+        // It knows only this attempt. An earlier one may have been signed.
+        else text("This time nothing was sent to the Trezor to sign. The payment stays approved. If you tried before, it may already be signed: do not pay it another way.")
     }
     val again = TrezorDesk.again
     if (again != null && end.getString("reason") !in listOf("bad_transaction", "address_differs", "unsupported")) {

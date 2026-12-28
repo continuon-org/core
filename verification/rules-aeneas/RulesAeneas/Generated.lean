@@ -31,33 +31,49 @@ def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
 }
 
 /-- [core_types::u256::U256]
-    Source: 'crates/core-types/src/u256.rs', lines 20:0-20:30
+    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30
     Visibility: public -/
 @[reducible]
 def u256.U256 := Array Std.U64 4#usize
 
 /-- [core_types::u256::{core_types::u256::U256}::ONE]
-    Source: 'crates/core-types/src/u256.rs', lines 63:4-63:45
+    Source: 'crates/core-types/src/u256.rs', lines 64:4-64:45
     Visibility: public -/
 @[global_simps, irreducible]
 def u256.U256.ONE : u256.U256 :=
   Array.make 4#usize [ 1#u64, 0#u64, 0#u64, 0#u64 ]
 
 /-- [core_types::asert::MIN_TARGET]
-    Source: 'crates/core-types/src/asert.rs', lines 12:0-12:39
+    Source: 'crates/core-types/src/asert.rs', lines 14:0-14:39
     Visibility: public -/
 @[global_simps, irreducible] def asert.MIN_TARGET : u256.U256 := u256.U256.ONE
 
 /-- [core_types::asert::MAX_TARGET]
-    Source: 'crates/core-types/src/asert.rs', lines 15:0-15:54
+    Source: 'crates/core-types/src/asert.rs', lines 17:0-17:54
     Visibility: public -/
 @[global_simps, irreducible]
 def asert.MAX_TARGET : Result u256.U256 := do
   let i ← 1#u64 <<< 60#i32
   ok (Array.make 4#usize [ 0#u64, 0#u64, 0#u64, i ])
 
+/-- [core_types::asert::TARGET_SPACING_SECS]
+    Source: 'crates/core-types/src/asert.rs', lines 20:0-20:42
+    Visibility: public -/
+@[global_simps, irreducible]
+def asert.TARGET_SPACING_SECS : Std.I128 := 120#i128
+
+/-- [core_types::asert::ASERT_HALF_LIFE_SECS]
+    Source: 'crates/core-types/src/asert.rs', lines 23:0-23:47
+    Visibility: public -/
+@[global_simps, irreducible]
+def asert.ASERT_HALF_LIFE_SECS : Std.I128 := 172800#i128
+
+/-- [core_types::asert::ASERT_RADIX]
+    Source: 'crates/core-types/src/asert.rs', lines 26:0-26:33 -/
+@[global_simps, irreducible] def asert.ASERT_RADIX : Std.U128 := 65536#u128
+
 /-- [core_types::u256::{core_types::u256::U256}::shr]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 191:8-196:9
+    Source: 'crates/core-types/src/u256.rs', lines 192:8-197:9
     Visibility: public -/
 @[rust_loop_body]
 def u256.U256.shr_loop.body
@@ -88,7 +104,7 @@ def u256.U256.shr_loop.body
     ok (cont (iter1, self, a, carry1))
 
 /-- [core_types::u256::{core_types::u256::U256}::shr]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 191:8-196:9
+    Source: 'crates/core-types/src/u256.rs', lines 192:8-197:9
     Visibility: public -/
 @[rust_loop]
 def u256.U256.shr_loop
@@ -103,7 +119,7 @@ def u256.U256.shr_loop
     (iter, self, out, carry)
 
 /-- [core_types::u256::{core_types::u256::U256}::shr]:
-    Source: 'crates/core-types/src/u256.rs', lines 186:4-198:5
+    Source: 'crates/core-types/src/u256.rs', lines 187:4-199:5
     Visibility: public -/
 def u256.U256.shr (self : u256.U256) (n : Std.U32) : Result u256.U256 := do
   let i ← n / 64#u32
@@ -119,7 +135,7 @@ def u256.U256.shr (self : u256.U256) (n : Std.U32) : Result u256.U256 := do
   ok out1
 
 /-- [core_types::u256::cmp_limbs]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 24:4-30:1 -/
+    Source: 'crates/core-types/src/u256.rs', lines 25:4-31:1 -/
 @[rust_loop_body]
 def u256.cmp_limbs_loop.body
   {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N)
@@ -142,7 +158,7 @@ def u256.cmp_limbs_loop.body
     else ok (cont iter1)
 
 /-- [core_types::u256::cmp_limbs]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 24:4-30:1 -/
+    Source: 'crates/core-types/src/u256.rs', lines 25:4-31:1 -/
 @[rust_loop]
 def u256.cmp_limbs_loop
   {N : Std.Usize}
@@ -155,7 +171,7 @@ def u256.cmp_limbs_loop
     iter
 
 /-- [core_types::u256::cmp_limbs]:
-    Source: 'crates/core-types/src/u256.rs', lines 23:0-30:1 -/
+    Source: 'crates/core-types/src/u256.rs', lines 24:0-31:1 -/
 def u256.cmp_limbs
   {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N) :
   Result Ordering
@@ -168,14 +184,14 @@ def u256.cmp_limbs
   u256.cmp_limbs_loop iter a b
 
 /-- [core_types::u256::{impl core::cmp::Ord for core_types::u256::U256}::cmp]:
-    Source: 'crates/core-types/src/u256.rs', lines 50:4-52:5
+    Source: 'crates/core-types/src/u256.rs', lines 51:4-53:5
     Visibility: public -/
 def u256.U256.Insts.CoreCmpOrd.cmp
   (self : u256.U256) (other : u256.U256) : Result Ordering := do
   u256.cmp_limbs self other
 
 /-- [core_types::u256::{impl core::cmp::PartialOrd<core_types::u256::U256> for core_types::u256::U256}::partial_cmp]:
-    Source: 'crates/core-types/src/u256.rs', lines 56:4-58:5
+    Source: 'crates/core-types/src/u256.rs', lines 57:4-59:5
     Visibility: public -/
 def u256.U256.Insts.CoreCmpPartialOrdU256.partial_cmp
   (self : u256.U256) (other : u256.U256) : Result (Option Ordering) := do
@@ -183,14 +199,14 @@ def u256.U256.Insts.CoreCmpPartialOrdU256.partial_cmp
   ok (some o)
 
 /-- [core_types::u256::{impl core::cmp::PartialEq<core_types::u256::U256> for core_types::u256::U256}::eq]:
-    Source: 'crates/core-types/src/u256.rs', lines 19:29-19:38
+    Source: 'crates/core-types/src/u256.rs', lines 20:29-20:38
     Visibility: public -/
 def u256.U256.Insts.CoreCmpPartialEqU256.eq
   (self : u256.U256) (other : u256.U256) : Result Bool := do
   core.array.equality.PartialEqArray.eq core.cmp.PartialEqU64 self other
 
 /-- Trait implementation: [core_types::u256::{impl core::cmp::PartialEq<core_types::u256::U256> for core_types::u256::U256}]
-    Source: 'crates/core-types/src/u256.rs', lines 19:29-19:38 -/
+    Source: 'crates/core-types/src/u256.rs', lines 20:29-20:38 -/
 @[reducible]
 def u256.U256.Insts.CoreCmpPartialEqU256 : core.cmp.PartialEq u256.U256
   u256.U256 := {
@@ -198,20 +214,24 @@ def u256.U256.Insts.CoreCmpPartialEqU256 : core.cmp.PartialEq u256.U256
 }
 
 /-- Trait implementation: [core_types::u256::{impl core::cmp::PartialOrd<core_types::u256::U256> for core_types::u256::U256}]
-    Source: 'crates/core-types/src/u256.rs', lines 55:0-59:1 -/
+    Source: 'crates/core-types/src/u256.rs', lines 56:0-60:1 -/
 @[reducible]
 impl_def u256.U256.Insts.CoreCmpPartialOrdU256 : core.cmp.PartialOrd u256.U256
   u256.U256 := {
   partialEqInst := u256.U256.Insts.CoreCmpPartialEqU256
   partial_cmp := u256.U256.Insts.CoreCmpPartialOrdU256.partial_cmp
+  lt := core.cmp.PartialOrd.lt.trait_default
+    u256.U256.Insts.CoreCmpPartialOrdU256
   le := core.cmp.PartialOrd.le.trait_default
+    u256.U256.Insts.CoreCmpPartialOrdU256
+  gt := core.cmp.PartialOrd.gt.trait_default
     u256.U256.Insts.CoreCmpPartialOrdU256
   ge := core.cmp.PartialOrd.ge.trait_default
     u256.U256.Insts.CoreCmpPartialOrdU256
 }
 
 /-- [core_types::u256::{core_types::u256::U256}::to_be_bytes]: loop body 1:
-    Source: 'crates/core-types/src/u256.rs', lines 85:12-87:13
+    Source: 'crates/core-types/src/u256.rs', lines 86:12-88:13
     Visibility: public -/
 @[rust_loop_body]
 def u256.U256.to_be_bytes_loop0_loop0.body
@@ -232,7 +252,7 @@ def u256.U256.to_be_bytes_loop0_loop0.body
     ok (cont (iter1, a))
 
 /-- [core_types::u256::{core_types::u256::U256}::to_be_bytes]: loop 1:
-    Source: 'crates/core-types/src/u256.rs', lines 85:12-87:13
+    Source: 'crates/core-types/src/u256.rs', lines 86:12-88:13
     Visibility: public -/
 @[rust_loop]
 def u256.U256.to_be_bytes_loop0_loop0
@@ -246,7 +266,7 @@ def u256.U256.to_be_bytes_loop0_loop0
     (iter, out)
 
 /-- [core_types::u256::{core_types::u256::U256}::to_be_bytes]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 83:8-88:9
+    Source: 'crates/core-types/src/u256.rs', lines 84:8-89:9
     Visibility: public -/
 @[rust_loop_body]
 def u256.U256.to_be_bytes_loop0.body
@@ -269,7 +289,7 @@ def u256.U256.to_be_bytes_loop0.body
     ok (cont (iter1, self, out1))
 
 /-- [core_types::u256::{core_types::u256::U256}::to_be_bytes]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 83:8-88:9
+    Source: 'crates/core-types/src/u256.rs', lines 84:8-89:9
     Visibility: public -/
 @[rust_loop]
 def u256.U256.to_be_bytes_loop0
@@ -283,7 +303,7 @@ def u256.U256.to_be_bytes_loop0
     (iter, self, out)
 
 /-- [core_types::u256::{core_types::u256::U256}::to_be_bytes]:
-    Source: 'crates/core-types/src/u256.rs', lines 81:4-90:5
+    Source: 'crates/core-types/src/u256.rs', lines 82:4-91:5
     Visibility: public -/
 def u256.U256.to_be_bytes
   (self : u256.U256) : Result (Array Std.U8 32#usize) := do
@@ -291,7 +311,7 @@ def u256.U256.to_be_bytes
   u256.U256.to_be_bytes_loop0 { start := 0#usize, «end» := 4#usize } self out
 
 /-- [core_types::asert::compress]: loop body 0:
-    Source: 'crates/core-types/src/asert.rs', lines 57:4-61:5
+    Source: 'crates/core-types/src/asert.rs', lines 59:4-63:5
     Visibility: public -/
 @[rust_loop_body]
 def asert.compress_loop.body
@@ -314,7 +334,7 @@ def asert.compress_loop.body
     else ok (cont (iter1, i))
 
 /-- [core_types::asert::compress]: loop 0:
-    Source: 'crates/core-types/src/asert.rs', lines 57:4-61:5
+    Source: 'crates/core-types/src/asert.rs', lines 59:4-63:5
     Visibility: public -/
 @[rust_loop]
 def asert.compress_loop
@@ -327,7 +347,7 @@ def asert.compress_loop
     (iter, i)
 
 /-- [core_types::asert::compress]:
-    Source: 'crates/core-types/src/asert.rs', lines 52:0-72:1
+    Source: 'crates/core-types/src/asert.rs', lines 54:0-74:1
     Visibility: public -/
 def asert.compress (target : u256.U256) : Result Std.U32 := do
   let padded := Array.repeat 34#usize 0#u8
@@ -366,7 +386,7 @@ def asert.compress (target : u256.U256) : Result Std.U32 := do
       ok (core.num.U32.from_be_bytes (Array.make 4#usize [ i7, 0#u8, b0, b1 ]))
 
 /-- [core_types::asert::expand]:
-    Source: 'crates/core-types/src/asert.rs', lines 35:0-48:1
+    Source: 'crates/core-types/src/asert.rs', lines 37:0-50:1
     Visibility: public -/
 def asert.expand (n_bits : Std.U32) : Result (Option u256.U256) := do
   let exp ← n_bits >>> 24#i32
@@ -397,6 +417,604 @@ def asert.expand (n_bits : Std.U32) : Result (Option u256.U256) := do
         else ok none
       else ok none
     else ok none
+
+/-- [core_types::u256::{core_types::u256::U256}::shl]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 177:8-182:9
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.shl_loop.body
+  (limbs : Std.Usize) (bits : Std.U32) (iter : core.ops.range.Range Std.Usize)
+  (self : u256.U256) (out : Array Std.U64 4#usize) (carry : Std.U64) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 × (Array
+    Std.U64 4#usize) × Std.U64) (Array Std.U64 4#usize))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done out)
+  | some i =>
+    let i1 ← i - limbs
+    let i2 ← Array.index_usize self i1
+    let i3 ← lift (UScalar.cast .U128 i2)
+    let wide ← i3 <<< bits
+    let i4 ← lift (UScalar.cast .U64 wide)
+    let i5 ← i4 + carry
+    let a ← Array.update out i i5
+    let i6 ← wide >>> 64#i32
+    let carry1 ← lift (UScalar.cast .U64 i6)
+    ok (cont (iter1, self, a, carry1))
+
+/-- [core_types::u256::{core_types::u256::U256}::shl]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 177:8-182:9
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.shl_loop
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (limbs : Std.Usize) (bits : Std.U32) (out : Array Std.U64 4#usize)
+  (carry : Std.U64) :
+  Result (Array Std.U64 4#usize)
+  := do
+  loop
+    (fun (iter1, self1, out1, carry1) => u256.U256.shl_loop.body limbs bits
+      iter1 self1 out1 carry1)
+    (iter, self, out, carry)
+
+/-- [core_types::u256::{core_types::u256::U256}::shl]:
+    Source: 'crates/core-types/src/u256.rs', lines 172:4-184:5
+    Visibility: public -/
+def u256.U256.shl (self : u256.U256) (n : Std.U32) : Result u256.U256 := do
+  let i ← n / 64#u32
+  let limbs ← lift (UScalar.cast .Usize i)
+  let bits ← n % 64#u32
+  let out := Array.repeat 4#usize 0#u64
+  let out1 ←
+    u256.U256.shl_loop { start := limbs, «end» := 4#usize } self limbs bits
+      out 0#u64
+  ok out1
+
+/-- [core_types::u256::{core_types::u256::U256}::mul_wide]: loop body 1:
+    Source: 'crates/core-types/src/u256.rs', lines 120:12-125:13
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.mul_wide_loop0_loop0.body
+  (i : Std.Usize) (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 8#usize) (carry : Std.U128) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 ×
+    u256.U256 × (Array Std.U64 8#usize) × Std.U128) (u256.U256 × u256.U256
+    × (Array Std.U64 8#usize) × Std.U128))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done (self, other, out, carry))
+  | some j =>
+    let i1 ← Array.index_usize self i
+    let i2 ← lift (UScalar.cast .U128 i1)
+    let i3 ← Array.index_usize other j
+    let i4 ← lift (UScalar.cast .U128 i3)
+    let i5 ← i2 * i4
+    let i6 ← i + j
+    let i7 ← Array.index_usize out i6
+    let i8 ← lift (UScalar.cast .U128 i7)
+    let i9 ← i5 + i8
+    let t ← i9 + carry
+    let i10 ← lift (UScalar.cast .U64 t)
+    let a ← Array.update out i6 i10
+    let carry1 ← t >>> 64#i32
+    ok (cont (iter1, self, other, a, carry1))
+
+/-- [core_types::u256::{core_types::u256::U256}::mul_wide]: loop 1:
+    Source: 'crates/core-types/src/u256.rs', lines 120:12-125:13
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.mul_wide_loop0_loop0
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 8#usize) (i : Std.Usize)
+  (carry : Std.U128) :
+  Result (u256.U256 × u256.U256 × (Array Std.U64 8#usize) × Std.U128)
+  := do
+  loop
+    (fun (iter1, self1, other1, out1, carry1) =>
+      u256.U256.mul_wide_loop0_loop0.body i iter1 self1 other1 out1 carry1)
+    (iter, self, other, out, carry)
+
+/-- [core_types::u256::{core_types::u256::U256}::mul_wide]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 118:8-127:9
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.mul_wide_loop0.body
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 8#usize) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 ×
+    u256.U256 × (Array Std.U64 8#usize)) (Array Std.U64 8#usize))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done out)
+  | some i =>
+    let (self1, other1, out1, carry) ←
+      u256.U256.mul_wide_loop0_loop0 { start := 0#usize, «end» := 4#usize }
+        self other out i 0#u128
+    let i1 ← i + 4#usize
+    let i2 ← lift (UScalar.cast .U64 carry)
+    let a ← Array.update out1 i1 i2
+    ok (cont (iter1, self1, other1, a))
+
+/-- [core_types::u256::{core_types::u256::U256}::mul_wide]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 118:8-127:9
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.mul_wide_loop0
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 8#usize) :
+  Result (Array Std.U64 8#usize)
+  := do
+  loop
+    (fun (iter1, self1, other1, out1) => u256.U256.mul_wide_loop0.body iter1
+      self1 other1 out1)
+    (iter, self, other, out)
+
+/-- [core_types::u256::{core_types::u256::U256}::mul_wide]:
+    Source: 'crates/core-types/src/u256.rs', lines 116:4-132:5
+    Visibility: public -/
+def u256.U256.mul_wide
+  (self : u256.U256) (other : u256.U256) :
+  Result (u256.U256 × u256.U256)
+  := do
+  let out := Array.repeat 8#usize 0#u64
+  let out1 ←
+    u256.U256.mul_wide_loop0 { start := 0#usize, «end» := 4#usize } self
+      other out
+  let i ← Array.index_usize out1 4#usize
+  let i1 ← Array.index_usize out1 5#usize
+  let i2 ← Array.index_usize out1 6#usize
+  let i3 ← Array.index_usize out1 7#usize
+  let i4 ← Array.index_usize out1 0#usize
+  let i5 ← Array.index_usize out1 1#usize
+  let i6 ← Array.index_usize out1 2#usize
+  let i7 ← Array.index_usize out1 3#usize
+  ok (Array.make 4#usize [ i, i1, i2, i3 ],
+    Array.make 4#usize [ i4, i5, i6, i7 ])
+
+/-- [core_types::u256::{impl core::cmp::Eq for core_types::u256::U256}::assert_fields_are_eq]:
+    Source: 'crates/core-types/src/u256.rs', lines 20:40-20:42
+    Visibility: public -/
+def u256.U256.Insts.CoreCmpEq.assert_fields_are_eq
+  (self : u256.U256) : Result Unit := do
+  ok ()
+
+/-- Trait implementation: [core_types::u256::{impl core::cmp::Eq for core_types::u256::U256}]
+    Source: 'crates/core-types/src/u256.rs', lines 20:40-20:42 -/
+@[reducible]
+def u256.U256.Insts.CoreCmpEq : core.cmp.Eq u256.U256 := {
+  partialEqInst := u256.U256.Insts.CoreCmpPartialEqU256
+  assert_fields_are_eq := u256.U256.Insts.CoreCmpEq.assert_fields_are_eq
+}
+
+/-- Trait implementation: [core_types::u256::{impl core::cmp::Ord for core_types::u256::U256}]
+    Source: 'crates/core-types/src/u256.rs', lines 50:0-54:1 -/
+@[reducible]
+impl_def u256.U256.Insts.CoreCmpOrd : core.cmp.Ord u256.U256 := {
+  eqInst := u256.U256.Insts.CoreCmpEq
+  partialOrdInst := u256.U256.Insts.CoreCmpPartialOrdU256
+  cmp := u256.U256.Insts.CoreCmpOrd.cmp
+  max := core.cmp.Ord.max.trait_default u256.U256.Insts.CoreCmpOrd
+  min := core.cmp.Ord.min.trait_default u256.U256.Insts.CoreCmpOrd
+  clamp := core.cmp.Ord.clamp.trait_default u256.U256.Insts.CoreCmpOrd
+}
+
+/-- [core_types::u256::{core_types::u256::U256}::ZERO]
+    Source: 'crates/core-types/src/u256.rs', lines 63:4-63:40
+    Visibility: public -/
+@[global_simps, irreducible]
+def u256.U256.ZERO : u256.U256 := let a := Array.repeat 4#usize 0#u64
+                                  a
+
+/-- [core_types::asert::asert_next_target::LIFT]
+    Source: 'crates/core-types/src/asert.rs', lines 90:4-90:43 -/
+@[global_simps, irreducible]
+def asert.asert_next_target.LIFT : Std.I128 := 18014398509481984#i128
+
+/-- [core_types::asert::asert_next_target]:
+    Source: 'crates/core-types/src/asert.rs', lines 78:0-128:1
+    Visibility: public -/
+def asert.asert_next_target
+  (anchor : u256.U256) (height_delta : Std.U64) (time_delta : Std.I64) :
+  Result (Option u256.U256)
+  := do
+  let b ←
+    core.cmp.PartialOrd.lt.trait_default u256.U256.Insts.CoreCmpPartialOrdU256
+      anchor asert.MIN_TARGET
+  if b
+  then ok none
+  else
+    let u ← asert.MAX_TARGET
+    let b1 ←
+      core.cmp.PartialOrd.gt.trait_default
+        u256.U256.Insts.CoreCmpPartialOrdU256 anchor u
+    if b1
+    then ok none
+    else
+      let i ← lift (core.convert.num.FromI128I64.from time_delta)
+      let i1 ← lift (UScalar.hcast .I128 height_delta)
+      let i2 ← asert.TARGET_SPACING_SECS * i1
+      let drift ← i - i2
+      let half_life ← lift (IScalar.hcast .U128 asert.ASERT_HALF_LIFE_SECS)
+      let i3 ← asert.ASERT_HALF_LIFE_SECS * asert.asert_next_target.LIFT
+      let i4 ← drift + i3
+      let lifted ← lift (IScalar.hcast .U128 i4)
+      let i5 ← lifted / half_life
+      let i6 ← lift (UScalar.hcast .I128 i5)
+      let q ← i6 - asert.asert_next_target.LIFT
+      let r ← lifted % half_life
+      let i7 ← r * asert.ASERT_RADIX
+      let frac ← i7 / half_life
+      let i8 ← 195766423245049#u128 * frac
+      let i9 ← 971821376#u128 * frac
+      let i10 ← i9 * frac
+      let i11 ← i8 + i10
+      let i12 ← 5127#u128 * frac
+      let i13 ← i12 * frac
+      let i14 ← i13 * frac
+      let i15 ← i11 + i14
+      let i16 ← 1#u128 <<< 47#i32
+      let i17 ← i15 + i16
+      let i18 ← i17 >>> 48#i32
+      let poly ← asert.ASERT_RADIX + i18
+      let i19 ← lift (UScalar.cast .U64 poly)
+      let (high, low) ←
+        u256.U256.mul_wide anchor
+          (Array.make 4#usize [ i19, 0#u64, 0#u64, 0#u64 ])
+      let scaled ← u256.U256.shr low 16#u32
+      let i20 ← Array.index_usize high 0#usize
+      let i21 ← i20 <<< 48#i32
+      let i22 ← Array.index_usize scaled 3#usize
+      let i23 ← i22 + i21
+      let (_, index_mut_back) ← Array.index_mut_usize scaled 3#usize
+      let shifted ←
+        if q >= 0#i128
+        then
+          do
+          let a := index_mut_back i23
+          let i24 ← lift (core.cmp.impls.OrdI128.min q 255#i128)
+          let i25 ← lift (IScalar.hcast .U32 i24)
+          let u1 ← u256.U256.shl u256.U256.ONE i25
+          let (high1, low1) ← u256.U256.mul_wide a u1
+          let b2 ←
+            u256.U256.Insts.CoreCmpPartialEqU256.eq high1 u256.U256.ZERO
+          if b2
+          then ok low1
+          else ok u
+        else
+          do
+          let a := index_mut_back i23
+          let i24 ← -. q
+          let i25 ← lift (core.cmp.impls.OrdI128.min i24 256#i128)
+          let i26 ← lift (IScalar.hcast .U32 i25)
+          u256.U256.shr a i26
+      let u1 ←
+        core.cmp.Ord.clamp.trait_default u256.U256.Insts.CoreCmpOrd shifted
+          asert.MIN_TARGET u
+      ok (some u1)
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 102:8-107:9
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.checked_sub_loop.body
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 ×
+    u256.U256 × (Array Std.U64 4#usize) × Std.U128) ((Array Std.U64 4#usize)
+    × Std.U128))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done (out, borrow))
+  | some i =>
+    let i1 ← 1#u128 <<< 64#i32
+    let i2 ← Array.index_usize self i
+    let i3 ← lift (UScalar.cast .U128 i2)
+    let i4 ← i1 + i3
+    let i5 ← Array.index_usize other i
+    let i6 ← lift (UScalar.cast .U128 i5)
+    let i7 ← i4 - i6
+    let diff ← i7 - borrow
+    let i8 ← lift (UScalar.cast .U64 diff)
+    let a ← Array.update out i i8
+    let i9 ← diff >>> 64#i32
+    let borrow1 ← 1#u128 - i9
+    ok (cont (iter1, self, other, a, borrow1))
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 102:8-107:9
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.checked_sub_loop
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
+  Result ((Array Std.U64 4#usize) × Std.U128)
+  := do
+  loop
+    (fun (iter1, self1, other1, out1, borrow1) =>
+      u256.U256.checked_sub_loop.body iter1 self1 other1 out1 borrow1)
+    (iter, self, other, out, borrow)
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_sub]:
+    Source: 'crates/core-types/src/u256.rs', lines 99:4-113:5
+    Visibility: public -/
+def u256.U256.checked_sub
+  (self : u256.U256) (other : u256.U256) : Result (Option u256.U256) := do
+  let out := Array.repeat 4#usize 0#u64
+  let (out1, borrow) ←
+    u256.U256.checked_sub_loop { start := 0#usize, «end» := 4#usize } self
+      other out 0#u128
+  if borrow = 0#u128
+  then ok (some out1)
+  else ok none
+
+/-- [core_types::u256::{core_types::u256::U256}::div_step]:
+    Source: 'crates/core-types/src/u256.rs', lines 154:4-169:5 -/
+def u256.U256.div_step
+  (self : u256.U256) (divisor : u256.U256) (k : Std.Usize)
+  (quotient : u256.U256) (remainder : u256.U256) :
+  Result (u256.U256 × u256.U256)
+  := do
+  let limb ← k / 64#usize
+  let bit ← k % 64#usize
+  let remainder1 ← u256.U256.shl remainder 1#u32
+  let i ← Array.index_usize self limb
+  let i1 ← i >>> bit
+  let i2 ← lift (i1 &&& 1#u64)
+  let i3 ← Array.index_usize remainder1 0#usize
+  let i4 ← i3 + i2
+  let a ← Array.update remainder1 0#usize i4
+  let o ← u256.U256.checked_sub a divisor
+  match o with
+  | none => ok (quotient, a)
+  | some reduced =>
+    let i5 ← 1#u64 <<< bit
+    let i6 ← Array.index_usize quotient limb
+    let i7 ← i6 + i5
+    let a1 ← Array.update quotient limb i7
+    ok (a1, reduced)
+
+/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 144:8-146:9
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.div_rem_loop.body
+  (self : u256.U256) (divisor : u256.U256)
+  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
+  (quotient : u256.U256) (remainder : u256.U256) :
+  Result (ControlFlow ((core.iter.adapters.rev.Rev (core.ops.range.Range
+    Std.Usize)) × u256.U256 × u256.U256) (u256.U256 × u256.U256))
+  := do
+  let (o, iter1) ←
+    core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next
+      (core.ops.range.Range.Insts.DoubleEndedIterator
+      core.iter.range.StepUsize) iter
+  match o with
+  | none => ok (done (quotient, remainder))
+  | some k =>
+    let (quotient1, remainder1) ←
+      u256.U256.div_step self divisor k quotient remainder
+    ok (cont (iter1, quotient1, remainder1))
+
+/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 144:8-146:9
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.div_rem_loop
+  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
+  (self : u256.U256) (divisor : u256.U256) (quotient : u256.U256)
+  (remainder : u256.U256) :
+  Result (u256.U256 × u256.U256)
+  := do
+  loop
+    (fun (iter1, quotient1, remainder1) => u256.U256.div_rem_loop.body self
+      divisor iter1 quotient1 remainder1)
+    (iter, quotient, remainder)
+
+/-- [core_types::u256::{core_types::u256::U256}::div_rem]:
+    Source: 'crates/core-types/src/u256.rs', lines 138:4-148:5
+    Visibility: public -/
+def u256.U256.div_rem
+  (self : u256.U256) (divisor : u256.U256) :
+  Result (Option (u256.U256 × u256.U256))
+  := do
+  let b ← u256.U256.Insts.CoreCmpPartialEqU256.eq divisor u256.U256.ZERO
+  if b
+  then ok none
+  else
+    let iter ←
+      core.iter.traits.iterator.Iterator.rev.trait_default
+        (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
+        (core.ops.range.Range.Insts.DoubleEndedIterator
+        core.iter.range.StepUsize) { start := 0#usize, «end» := 256#usize }
+    let (quotient, remainder) ←
+      u256.U256.div_rem_loop iter self divisor u256.U256.ZERO u256.U256.ZERO
+    ok (some (quotient, remainder))
+
+/-- [core_types::u256::checked_add_limbs]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 37:4-42:5 -/
+@[rust_loop_body]
+def u256.checked_add_limbs_loop.body
+  {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N)
+  (iter : core.ops.range.Range Std.Usize) (out : Array Std.U64 N)
+  (carry : Std.U128) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (Array Std.U64 N) ×
+    Std.U128) ((Array Std.U64 N) × Std.U128))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done (out, carry))
+  | some i =>
+    let i1 ← Array.index_usize a i
+    let i2 ← lift (UScalar.cast .U128 i1)
+    let i3 ← Array.index_usize b i
+    let i4 ← lift (UScalar.cast .U128 i3)
+    let i5 ← i2 + i4
+    let sum ← i5 + carry
+    let i6 ← lift (UScalar.cast .U64 sum)
+    let a1 ← Array.update out i i6
+    let carry1 ← sum >>> 64#i32
+    ok (cont (iter1, a1, carry1))
+
+/-- [core_types::u256::checked_add_limbs]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 37:4-42:5 -/
+@[rust_loop]
+def u256.checked_add_limbs_loop
+  {N : Std.Usize} (iter : core.ops.range.Range Std.Usize) (a : Array Std.U64 N)
+  (b : Array Std.U64 N) (out : Array Std.U64 N) (carry : Std.U128) :
+  Result ((Array Std.U64 N) × Std.U128)
+  := do
+  loop
+    (fun (iter1, out1, carry1) => u256.checked_add_limbs_loop.body a b iter1
+      out1 carry1)
+    (iter, out, carry)
+
+/-- [core_types::u256::checked_add_limbs]:
+    Source: 'crates/core-types/src/u256.rs', lines 34:0-48:1 -/
+def u256.checked_add_limbs
+  {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N) :
+  Result (Option (Array Std.U64 N))
+  := do
+  let out := Array.repeat N 0#u64
+  let (out1, carry) ←
+    u256.checked_add_limbs_loop { start := 0#usize, «end» := N } a b out
+      0#u128
+  if carry = 0#u128
+  then ok (some out1)
+  else ok none
+
+/-- [core_types::u256::U256]:
+    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
+def u256.U256.constructor (a : Array Std.U64 4#usize) : Result u256.U256 := do
+  ok a
+
+/-- [core_types::u256::{impl core::ops::function::FnOnce<([u64; 4usize],), core_types::u256::U256> for core_types::u256::U256}::call_once]:
+    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256.call_once
+  (f : Array Std.U64 4#usize → Result u256.U256) (a : Array Std.U64 4#usize)
+  :
+  Result u256.U256
+  := do
+  u256.U256.constructor a
+
+/-- Trait implementation: [core_types::u256::{impl core::ops::function::FnOnce<([u64; 4usize],), core_types::u256::U256> for core_types::u256::U256}]
+    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
+@[reducible]
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256 : core.ops.function.FnOnce
+  (Array Std.U64 4#usize → Result u256.U256) (Array Std.U64 4#usize)
+  u256.U256 := {
+  call_once := P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256.call_once
+}
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_add]:
+    Source: 'crates/core-types/src/u256.rs', lines 94:4-96:5
+    Visibility: public -/
+def u256.U256.checked_add
+  (self : u256.U256) (other : u256.U256) : Result (Option u256.U256) := do
+  let o ← u256.checked_add_limbs self other
+  core.option.Option.map P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256 o
+    (u256.U256.constructor)
+
+/-- [core_types::u256::{core_types::u256::U256}::MAX]
+    Source: 'crates/core-types/src/u256.rs', lines 66:4-66:46
+    Visibility: public -/
+@[global_simps, irreducible]
+def u256.U256.MAX : u256.U256 :=
+  let a := Array.repeat 4#usize core.num.U64.MAX
+  a
+
+/-- [core_types::chainwork::block_work]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 26:0-39:1
+    Visibility: public -/
+def chainwork.block_work (target : u256.U256) : Result (Option u256.U256) := do
+  let o ← u256.U256.checked_add target u256.U256.ONE
+  match o with
+  | none => ok (some u256.U256.ONE)
+  | some d =>
+    let o1 ← u256.U256.checked_sub u256.U256.MAX target
+    match o1 with
+    | none => ok none
+    | some numerator =>
+      let o2 ← u256.U256.div_rem numerator d
+      match o2 with
+      | none => ok none
+      | some p =>
+        let (quotient, _) := p
+        u256.U256.checked_add quotient u256.U256.ONE
+
+/-- [core_types::chainwork::ChainWork]
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35
+    Visibility: public -/
+@[reducible]
+def chainwork.ChainWork := Array Std.U64 6#usize
+
+/-- [core_types::chainwork::ChainWork]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
+def chainwork.ChainWork.constructor
+  (a : Array Std.U64 6#usize) : Result chainwork.ChainWork := do
+  ok a
+
+/-- [core_types::chainwork::{impl core::ops::function::FnOnce<([u64; 6usize],), core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}::call_once]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork.call_once
+  (f : Array Std.U64 6#usize → Result chainwork.ChainWork)
+  (a : Array Std.U64 6#usize) :
+  Result chainwork.ChainWork
+  := do
+  chainwork.ChainWork.constructor a
+
+/-- Trait implementation: [core_types::chainwork::{impl core::ops::function::FnOnce<([u64; 6usize],), core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}]
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
+@[reducible]
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork :
+  core.ops.function.FnOnce (Array Std.U64 6#usize → Result
+  chainwork.ChainWork) (Array Std.U64 6#usize) chainwork.ChainWork := {
+  call_once := P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork.call_once
+}
+
+/-- [core_types::chainwork::{core_types::chainwork::ChainWork}::checked_add]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 53:4-56:5
+    Visibility: public -/
+def chainwork.ChainWork.checked_add
+  (self : chainwork.ChainWork) (work : u256.U256) :
+  Result (Option chainwork.ChainWork)
+  := do
+  let a ← Array.index_usize work 0#usize
+  let b ← Array.index_usize work 1#usize
+  let c ← Array.index_usize work 2#usize
+  let d ← Array.index_usize work 3#usize
+  let o ←
+    u256.checked_add_limbs self
+      (Array.make 6#usize [ a, b, c, d, 0#u64, 0#u64 ])
+  core.option.Option.map P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork o
+    (chainwork.ChainWork.constructor)
+
+/-- [core_types::chainwork::{impl core::cmp::Ord for core_types::chainwork::ChainWork}::cmp]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 60:4-62:5
+    Visibility: public -/
+def chainwork.ChainWork.Insts.CoreCmpOrd.cmp
+  (self : chainwork.ChainWork) (other : chainwork.ChainWork) :
+  Result Ordering
+  := do
+  u256.cmp_limbs self other
+
+/-- [core_types::chainwork::{impl core::cmp::PartialOrd<core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}::partial_cmp]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 66:4-68:5
+    Visibility: public -/
+def chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork.partial_cmp
+  (self : chainwork.ChainWork) (other : chainwork.ChainWork) :
+  Result (Option Ordering)
+  := do
+  let o ← chainwork.ChainWork.Insts.CoreCmpOrd.cmp self other
+  ok (some o)
 
 /-- [core_types::codec::MAX_CONSENSUS_TIMESTAMP]
     Source: 'crates/core-types/src/codec.rs', lines 20:0-20:49
@@ -1011,205 +1629,71 @@ def merkle.domain_merkle_root
         32#usize)) level1 0#usize
     ok (some a)
 
-/-- [core_types::u256::{core_types::u256::U256}::ZERO]
-    Source: 'crates/core-types/src/u256.rs', lines 62:4-62:40
+/-- [core_types::timestamps::MAX_CONSENSUS_TIMESTAMP]
+    Source: 'crates/core-types/src/timestamps.rs', lines 15:0-15:49
     Visibility: public -/
 @[global_simps, irreducible]
-def u256.U256.ZERO : u256.U256 := let a := Array.repeat 4#usize 0#u64
-                                  a
+def timestamps.MAX_CONSENSUS_TIMESTAMP : Result Std.U64 := 1#u64 <<< 40#i32
 
-/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 101:8-106:9
+/-- [core_types::timestamps::mtp11]:
+    Source: 'crates/core-types/src/timestamps.rs', lines 24:0-31:1
     Visibility: public -/
-@[rust_loop_body]
-def u256.U256.checked_sub_loop.body
-  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
-  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 ×
-    u256.U256 × (Array Std.U64 4#usize) × Std.U128) ((Array Std.U64 4#usize)
-    × Std.U128))
-  := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done (out, borrow))
-  | some i =>
-    let i1 ← 1#u128 <<< 64#i32
-    let i2 ← Array.index_usize self i
-    let i3 ← lift (UScalar.cast .U128 i2)
-    let i4 ← i1 + i3
-    let i5 ← Array.index_usize other i
-    let i6 ← lift (UScalar.cast .U128 i5)
-    let i7 ← i4 - i6
-    let diff ← i7 - borrow
-    let i8 ← lift (UScalar.cast .U64 diff)
-    let a ← Array.update out i i8
-    let i9 ← diff >>> 64#i32
-    let borrow1 ← 1#u128 - i9
-    ok (cont (iter1, self, other, a, borrow1))
-
-/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 101:8-106:9
-    Visibility: public -/
-@[rust_loop]
-def u256.U256.checked_sub_loop
-  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
-  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
-  Result ((Array Std.U64 4#usize) × Std.U128)
-  := do
-  loop
-    (fun (iter1, self1, other1, out1, borrow1) =>
-      u256.U256.checked_sub_loop.body iter1 self1 other1 out1 borrow1)
-    (iter, self, other, out, borrow)
-
-/-- [core_types::u256::{core_types::u256::U256}::checked_sub]:
-    Source: 'crates/core-types/src/u256.rs', lines 98:4-112:5
-    Visibility: public -/
-def u256.U256.checked_sub
-  (self : u256.U256) (other : u256.U256) : Result (Option u256.U256) := do
-  let out := Array.repeat 4#usize 0#u64
-  let (out1, borrow) ←
-    u256.U256.checked_sub_loop { start := 0#usize, «end» := 4#usize } self
-      other out 0#u128
-  if borrow = 0#u128
-  then ok (some out1)
-  else ok none
-
-/-- [core_types::u256::{core_types::u256::U256}::shl]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 176:8-181:9
-    Visibility: public -/
-@[rust_loop_body]
-def u256.U256.shl_loop.body
-  (limbs : Std.Usize) (bits : Std.U32) (iter : core.ops.range.Range Std.Usize)
-  (self : u256.U256) (out : Array Std.U64 4#usize) (carry : Std.U64) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 × (Array
-    Std.U64 4#usize) × Std.U64) (Array Std.U64 4#usize))
-  := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done out)
-  | some i =>
-    let i1 ← i - limbs
-    let i2 ← Array.index_usize self i1
-    let i3 ← lift (UScalar.cast .U128 i2)
-    let wide ← i3 <<< bits
-    let i4 ← lift (UScalar.cast .U64 wide)
-    let i5 ← i4 + carry
-    let a ← Array.update out i i5
-    let i6 ← wide >>> 64#i32
-    let carry1 ← lift (UScalar.cast .U64 i6)
-    ok (cont (iter1, self, a, carry1))
-
-/-- [core_types::u256::{core_types::u256::U256}::shl]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 176:8-181:9
-    Visibility: public -/
-@[rust_loop]
-def u256.U256.shl_loop
-  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
-  (limbs : Std.Usize) (bits : Std.U32) (out : Array Std.U64 4#usize)
-  (carry : Std.U64) :
-  Result (Array Std.U64 4#usize)
-  := do
-  loop
-    (fun (iter1, self1, out1, carry1) => u256.U256.shl_loop.body limbs bits
-      iter1 self1 out1 carry1)
-    (iter, self, out, carry)
-
-/-- [core_types::u256::{core_types::u256::U256}::shl]:
-    Source: 'crates/core-types/src/u256.rs', lines 171:4-183:5
-    Visibility: public -/
-def u256.U256.shl (self : u256.U256) (n : Std.U32) : Result u256.U256 := do
-  let i ← n / 64#u32
-  let limbs ← lift (UScalar.cast .Usize i)
-  let bits ← n % 64#u32
-  let out := Array.repeat 4#usize 0#u64
-  let out1 ←
-    u256.U256.shl_loop { start := limbs, «end» := 4#usize } self limbs bits
-      out 0#u64
-  ok out1
-
-/-- [core_types::u256::{core_types::u256::U256}::div_step]:
-    Source: 'crates/core-types/src/u256.rs', lines 153:4-168:5 -/
-def u256.U256.div_step
-  (self : u256.U256) (divisor : u256.U256) (k : Std.Usize)
-  (quotient : u256.U256) (remainder : u256.U256) :
-  Result (u256.U256 × u256.U256)
-  := do
-  let limb ← k / 64#usize
-  let bit ← k % 64#usize
-  let remainder1 ← u256.U256.shl remainder 1#u32
-  let i ← Array.index_usize self limb
-  let i1 ← i >>> bit
-  let i2 ← lift (i1 &&& 1#u64)
-  let i3 ← Array.index_usize remainder1 0#usize
-  let i4 ← i3 + i2
-  let a ← Array.update remainder1 0#usize i4
-  let o ← u256.U256.checked_sub a divisor
-  match o with
-  | none => ok (quotient, a)
-  | some reduced =>
-    let i5 ← 1#u64 <<< bit
-    let i6 ← Array.index_usize quotient limb
-    let i7 ← i6 + i5
-    let a1 ← Array.update quotient limb i7
-    ok (a1, reduced)
-
-/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 143:8-145:9
-    Visibility: public -/
-@[rust_loop_body]
-def u256.U256.div_rem_loop.body
-  (self : u256.U256) (divisor : u256.U256)
-  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
-  (quotient : u256.U256) (remainder : u256.U256) :
-  Result (ControlFlow ((core.iter.adapters.rev.Rev (core.ops.range.Range
-    Std.Usize)) × u256.U256 × u256.U256) (u256.U256 × u256.U256))
-  := do
-  let (o, iter1) ←
-    core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next
-      (core.ops.range.Range.Insts.DoubleEndedIterator
-      core.iter.range.StepUsize) iter
-  match o with
-  | none => ok (done (quotient, remainder))
-  | some k =>
-    let (quotient1, remainder1) ←
-      u256.U256.div_step self divisor k quotient remainder
-    ok (cont (iter1, quotient1, remainder1))
-
-/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 143:8-145:9
-    Visibility: public -/
-@[rust_loop]
-def u256.U256.div_rem_loop
-  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
-  (self : u256.U256) (divisor : u256.U256) (quotient : u256.U256)
-  (remainder : u256.U256) :
-  Result (u256.U256 × u256.U256)
-  := do
-  loop
-    (fun (iter1, quotient1, remainder1) => u256.U256.div_rem_loop.body self
-      divisor iter1 quotient1 remainder1)
-    (iter, quotient, remainder)
-
-/-- [core_types::u256::{core_types::u256::U256}::div_rem]:
-    Source: 'crates/core-types/src/u256.rs', lines 137:4-147:5
-    Visibility: public -/
-def u256.U256.div_rem
-  (self : u256.U256) (divisor : u256.U256) :
-  Result (Option (u256.U256 × u256.U256))
-  := do
-  let b ← u256.U256.Insts.CoreCmpPartialEqU256.eq divisor u256.U256.ZERO
-  if b
+def timestamps.mtp11
+  (ancestors : Slice Std.U64) : Result (Option Std.U64) := do
+  let h := Slice.len ancestors
+  if h = 0#usize
   then ok none
   else
-    let iter ←
-      core.iter.traits.iterator.Iterator.rev.trait_default
-        (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-        (core.ops.range.Range.Insts.DoubleEndedIterator
-        core.iter.range.StepUsize) { start := 0#usize, «end» := 256#usize }
-    let (quotient, remainder) ←
-      u256.U256.div_rem_loop iter self divisor u256.U256.ZERO u256.U256.ZERO
-    ok (some (quotient, remainder))
+    let k ← lift (core.cmp.impls.OrdUsize.min h 11#usize)
+    let i ← h - k
+    let i1 ← k / 2#usize
+    let i2 ← i + i1
+    let i3 ← Slice.index_usize ancestors i2
+    ok (some i3)
+
+/-- [core_types::timestamps::timestamp_valid]:
+    Source: 'crates/core-types/src/timestamps.rs', lines 40:0-46:1
+    Visibility: public -/
+def timestamps.timestamp_valid
+  (ancestors : Slice Std.U64) (candidate : Std.U64) : Result Bool := do
+  let o ← timestamps.mtp11 ancestors
+  match o with
+  | none => ok false
+  | some median =>
+    let i := Slice.len ancestors
+    let i1 ← i - 1#usize
+    let parent ← Slice.index_usize ancestors i1
+    if candidate >= parent
+    then
+      if candidate > median
+      then let i2 ← timestamps.MAX_CONSENSUS_TIMESTAMP
+           ok (candidate <= i2)
+      else ok false
+    else ok false
+
+/-- [core_types::timestamps::template_timestamp]:
+    Source: 'crates/core-types/src/timestamps.rs', lines 53:0-67:1
+    Visibility: public -/
+def timestamps.template_timestamp
+  (ancestors : Slice Std.U64) (local_clock : Std.U64) :
+  Result (Option Std.U64)
+  := do
+  let o ← timestamps.mtp11 ancestors
+  match o with
+  | none => ok none
+  | some median =>
+    let o1 ← lift (U64.checked_add median 1#u64)
+    match o1 with
+    | none => ok none
+    | some median_plus_one =>
+      let i := Slice.len ancestors
+      let i1 ← i - 1#usize
+      let parent ← Slice.index_usize ancestors i1
+      let i2 ← lift (core.cmp.impls.OrdU64.max local_clock parent)
+      let candidate ← lift (core.cmp.impls.OrdU64.max i2 median_plus_one)
+      let i3 ← timestamps.MAX_CONSENSUS_TIMESTAMP
+      if candidate <= i3
+      then ok (some candidate)
+      else ok none
 
 end core_types

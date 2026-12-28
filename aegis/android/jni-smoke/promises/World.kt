@@ -151,6 +151,13 @@ class World {
     fun highest(chain: Int, at: Int = height) = txs.values.filter { (it.second ?: Int.MAX_VALUE) <= at }
         .flatMap { it.first.outs }.mapNotNull { Account.find(it.hex) }.filter { it.chain == chain }.maxOfOrNull { it.index } ?: -1
 
+    /** The last paid change address that a wallet finds which looks [window] past the last one; −1 if none. */
+    fun reach(window: Int): Int {
+        val paid = (0..highest(1)).filter { paid(Account.at(1, it).hex) }
+        var seen = -1
+        while (true) seen = paid.lastOrNull { it in seen + 1..seen + window } ?: return seen
+    }
+
     // ------------------------------------------------------------ The server
 
     private var asked = 0

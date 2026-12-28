@@ -146,7 +146,7 @@ fun syncSmoke() {
     // The app scans 20 past the last used index, so it also finds the payment
     // to index 13 that gen_regtest.py put beyond the 5 of its own expectations.
     check(chain.getJSONObject("highest_used").getInt("external") == 13, "highest used index")
-    check(Native.freshChain(chain.toString(), now), "the synced chain parses")
+    check(JSONObject(Native.chainStore(chain.toString(), now, "one", 1_000)).getString("result") == "ok", "the synced chain parses")
     check(JSONObject(Native.appObserve(h, Mem(false), chain.toString(), now)).getString("result") == "ok", "the app takes the synced chain")
     val first = asked.get()
     val tcp = Endpoint("127.0.0.1", Listener(null, talk = talk).port, false)

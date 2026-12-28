@@ -21,7 +21,7 @@ use crate::app::{parse_setting, App, Sink};
 use crate::sync::{broadcast, sync, Link, Plan, Settings};
 use crate::trezor::Trezor;
 use aegis_check::address::Network;
-use crate::codec::{self, chain_parse, hex, method_parse, network_parse};
+use crate::codec::{self, hex, ChainHead, method_parse, network_parse};
 use crate::java_time::JavaTime;
 
 fn guard<T>(fallback: T, f: impl FnOnce() -> T) -> T {
@@ -360,11 +360,12 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appView<'l>(
     _: JClass<'l>,
     h: jlong,
     now: JavaTime,
-    mtp: JavaTime,
+    head: JString<'l>,
 ) -> jstring {
-    // Without a set clock no loosening is in force yet. The owner still sees the
-    // payments on hold, and can cancel them.
-    let (now, mtp) = (now.seconds().unwrap_or(0), mtp.seconds().unwrap_or(0));
+    // Without a set clock or a snapshot no loosening is in force yet. The owner
+    // still sees the payments on hold, and can cancel them.
+    let head = take!(env, jstr(&mut env, &head));
+    let (now, mtp) = (now.seconds().unwrap_or(0), ChainHead::parse(&head).map_or(0, |h| h.mtp));
     with_app(&mut env, h, |a, _| a.view(now, mtp))
 }
 
@@ -438,7 +439,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appConfirm<'l>(
     if d != "MATCH" && d != "WAIT" {
         return out(&mut env, &err("Confirm needs the MATCH or WAIT decision the summary showed."));
     }
-    with_app(&mut env, h, |a, env| match a.chain(&c, now) {
+    with_app(&mut env, h, |a, env| match a.dated_chain(&c, now) {
         Ok(c) => a.confirm_as(&mut JniSink { env, obj: &sink }, &p, &c, now, &i, &d),
         Err(e) => err(e),
     })
@@ -476,7 +477,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appRelease<'l>(
     let now = take!(env, clock(now));
     let t = take!(env, jstr(&mut env, &txid));
     let c = take!(env, jstr(&mut env, &chain));
-    with_app(&mut env, h, |a, env| match a.chain(&c, now) {
+    with_app(&mut env, h, |a, env| match a.dated_chain(&c, now) {
         Ok(c) => a.release(&mut JniSink { env, obj: &sink }, &t, &c, now),
         Err(e) => err(e),
     })
@@ -537,6 +538,22 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appRedisplay<'l>(
     })
 }
 
+/// Check the snapshot against the restored state and record its spends, before
+/// the freeze is lifted (§5.6), see [`App::recover`].
+#[no_mangle]
+pub extern "system" fn Java_org_continuon_aegis_Native_appRecover<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    sink: JObject<'l>,
+    chain: JString<'l>,
+    now: JavaTime,
+) -> jstring {
+    let now = take!(env, clock(now));
+    let c = take!(env, jstr(&mut env, &chain));
+    with_app(&mut env, h, |a, env| a.recover(&mut JniSink { env, obj: &sink }, &c, now))
+}
+
 /// Record a just-imported chain snapshot's spends in the ledger (no unlock).
 #[no_mangle]
 pub extern "system" fn Java_org_continuon_aegis_Native_appObserve<'l>(
@@ -575,7 +592,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appAddPayee<'l>(
     let ad = take!(env, jstr(&mut env, &address));
     let m = take!(env, jstr(&mut env, &method));
     with_app(&mut env, h, |a, env| {
-        let (mtp, used) = match a.chain(&raw, now) {
+        let (mtp, used) = match a.dated_chain(&raw, now) {
             Ok(c) => (c.chain.mtp, c.highest_used),
             Err(e) => return err(e),
         };
@@ -618,27 +635,17 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appSetRule<'l>(
     setting: JString<'l>,
     now: JavaTime,
     chain: JString<'l>,
-    dated: jboolean,
 ) -> jstring {
     let now = take!(env, clock(now));
     let raw = take!(env, jstr(&mut env, &chain));
     let s = take!(env, jstr(&mut env, &setting));
-    with_app(&mut env, h, |a, env| {
-        let mtp = rule_mtp(a, &raw, now);
-        match parse_setting(&s) {
-            // `dated`: the snapshot is recent enough to date a loosening (§3.1).
-            Ok(s) if dated == 0 && a.loosens(&s, now, mtp) => {
-                err("Loosening a rule needs a chain sync from the last hour. Sync the chain, then try again.")
-            }
-            Ok(s) => a.set_rule(&mut JniSink { env, obj: &sink }, s, now, mtp),
-            Err(e) => err(e),
-        }
+    with_app(&mut env, h, |a, env| match parse_setting(&s) {
+        Ok(s) => a.change_rule(&mut JniSink { env, obj: &sink }, s, &raw, now),
+        Err(e) => err(e),
     })
 }
 
-/// The snapshot's median time past, which with the phone clock says which
-/// loosenings have taken effect. Without a usable snapshot none has, so that
-/// tightening a rule never waits for a sync.
+/// The clock [`App::change_rule`] reads from the snapshot.
 fn rule_mtp(a: &App, chain: &str, now: u64) -> u64 {
     a.chain(chain, now).map_or(0, |c| c.chain.mtp)
 }
@@ -1058,25 +1065,53 @@ pub extern "system" fn Java_org_continuon_aegis_Native_trezorSave<'l>(
     })
 }
 
-/// A debug recovery import must parse under exactly the same schema as a
-/// normal payment. As elsewhere in this build the chain source is trusted.
+/// The text to store for a new snapshot, under `"chain"`, see [`codec::chain_store`].
 #[no_mangle]
-pub extern "system" fn Java_org_continuon_aegis_Native_freshChain(
-    mut env: JNIEnv,
-    _: JClass,
-    chain: JString,
+pub extern "system" fn Java_org_continuon_aegis_Native_chainStore<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    chain: JString<'l>,
     now: JavaTime,
-) -> jboolean {
-    guard(0, || {
-        let Some(now) = now.seconds() else {
-            return 0;
-        };
-        let Ok(c) = jstr(&mut env, &chain).and_then(|t| chain_parse(&t).map_err(|e| e.to_string())) else {
-            return 0;
-        };
-        let synced = c.chain.synced_at;
-        (c.chain.mtp > 0 && c.chain.mtp <= synced && synced <= now && now - synced <= 3600).into()
-    })
+    boot: JString<'l>,
+    uptime: JavaTime,
+) -> jstring {
+    let now = take!(env, clock(now));
+    let uptime = take!(env, uptime.seconds().ok_or("The phone's running time is not known."));
+    let c = take!(env, jstr(&mut env, &chain));
+    let b = take!(env, jstr(&mut env, &boot));
+    let v = guard(err("internal error"), || match codec::chain_store(&c, now, &b, uptime) {
+        Ok(t) => json!({"result": "ok", "chain": t}),
+        Err(e) => err(e),
+    });
+    out(&mut env, &v)
+}
+
+/// The [`ChainHead::text`] of a stored snapshot; empty if it cannot be read.
+#[no_mangle]
+pub extern "system" fn Java_org_continuon_aegis_Native_chainHead<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    chain: JString<'l>,
+) -> jstring {
+    let c = jstr(&mut env, &chain).unwrap_or_default();
+    let head = guard(String::new(), || ChainHead::text(&c).unwrap_or_default());
+    out_text(&mut env, &head)
+}
+
+/// What the stored snapshot is new enough for, see [`App::chain_status`].
+#[no_mangle]
+pub extern "system" fn Java_org_continuon_aegis_Native_appChainStatus<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    head: JString<'l>,
+    now: JavaTime,
+    uptime: JavaTime,
+) -> jstring {
+    let now = take!(env, clock(now));
+    let uptime = take!(env, uptime.seconds().ok_or("The phone's running time is not known."));
+    let head = take!(env, jstr(&mut env, &head));
+    with_app(&mut env, h, |a, _| a.chain_status(&head, now, uptime))
 }
 
 /// Test hook for the app's instrumentation: decode a hex string.

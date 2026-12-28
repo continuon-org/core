@@ -11,7 +11,7 @@ mod device;
 
 pub use bench::{bench, BenchReport, BENCH_TARGET};
 pub use check::{self_check, CheckReport};
-pub use device::{list_devices, DeviceInfo, Miner, HIT_CAPACITY};
+pub use device::{list_devices, DeviceInfo, Miner, HIT_CAPACITY, MAX_RUN};
 
 /// Errors from the OpenCL driver, or a wrong answer from a device.
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

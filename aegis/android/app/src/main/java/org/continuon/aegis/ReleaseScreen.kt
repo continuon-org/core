@@ -7,7 +7,7 @@ import org.json.JSONObject
 // the stored bytes again with the hold and the instruction from Confirm.
 
 /** Open the summary of the held payment [txid], on fresh chain data. */
-internal fun MainActivity.review(txid: String): Unit = synced(MainActivity.RELEASE_FRESH, false) { go { held(txid) } }
+internal fun MainActivity.review(txid: String): Unit = synced(Aegis.Need.RELEASE, false) { go { held(txid) } }
 
 private fun MainActivity.held(txid: String): Unit = page {
     val a = Reminders.findApproval(txid)

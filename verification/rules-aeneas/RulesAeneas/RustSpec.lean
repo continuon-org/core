@@ -1,4 +1,5 @@
 import RulesAeneas.Generated
+import ConsensusRules.ChainSpec
 import MonetaryInvariants.EmissionSpec
 import WireCodec.CodecSpec
 import DomainMerkle.DomainMerkleSpec
@@ -51,6 +52,28 @@ def SubsidyMatchesFor (f : Std.U64 → Result Std.U64) : Prop := ∀ h,
 
 def SubsidyMatchesStmt : Prop := SubsidyMatchesFor core_types.emission.subsidy_at_height
 
+/-! ## Timestamps (`timestamps.rs`) -/
+
+/-- Rust timestamps as numbers, oldest first. -/
+def times (ts : Slice Std.U64) : List Nat := ts.val.map (·.val)
+
+/-- `f` always returns, and accepts exactly the timestamps that the locked rule accepts. -/
+def TimestampValidMatchesFor (f : Slice Std.U64 → Std.U64 → Result Bool) : Prop := ∀ ts t,
+  f ts t = ok (ConsensusRules.timestampValid (times ts) t.val)
+
+def TimestampValidMatchesStmt : Prop := TimestampValidMatchesFor core_types.timestamps.timestamp_valid
+
+/-- `f` is the locked template timestamp. It answers `None` without ancestors, and when that
+timestamp is above the ceiling. -/
+def TemplateTimestampMatchesFor (f : Slice Std.U64 → Std.U64 → Result (Option Std.U64)) : Prop :=
+  ∀ ts clock, ∃ o, f ts clock = ok o ∧
+    let t := ConsensusRules.templateTimestamp (times ts) clock.val
+    o.map (·.val) =
+      if times ts = [] ∨ ConsensusRules.MAX_CONSENSUS_TIMESTAMP < t then none else some t
+
+def TemplateTimestampMatchesStmt : Prop :=
+  TemplateTimestampMatchesFor core_types.timestamps.template_timestamp
+
 /-! ## 256-bit numbers (`u256.rs`, `asert.rs`) -/
 
 /-- `f` is division of natural numbers, and refuses only a zero divisor. -/
@@ -60,6 +83,25 @@ def DivRemMatchesFor (f : core_types.u256.U256 → core_types.u256.U256 →
     if toNat d = 0 then none else some (toNat n / toNat d, toNat n % toNat d)
 
 def DivRemMatchesStmt : Prop := DivRemMatchesFor core_types.u256.U256.div_rem
+
+/-- `f` is multiplication of natural numbers. It returns the high half first. -/
+def MulWideMatchesFor (f : core_types.u256.U256 → core_types.u256.U256 →
+    Result (core_types.u256.U256 × core_types.u256.U256)) : Prop :=
+  ∀ a b, ∃ p, f a b = ok p ∧ toNat p.1 * 2 ^ 256 + toNat p.2 = toNat a * toNat b
+
+def MulWideMatchesStmt : Prop := MulWideMatchesFor core_types.u256.U256.mul_wide
+
+/-- `f` is the locked difficulty adjustment. It refuses exactly the anchors outside
+`[1, 2 ^ 252]`. -/
+def NextTargetMatchesFor (f : core_types.u256.U256 → Std.U64 → Std.I64 →
+    Result (Option core_types.u256.U256)) : Prop :=
+  ∀ anchor height time, ∃ o, f anchor height time = ok o ∧
+    o.map toNat =
+      if ConsensusRules.MIN_TARGET ≤ toNat anchor ∧ toNat anchor ≤ ConsensusRules.MAX_TARGET then
+        some (ConsensusRules.asertNextTarget (toNat anchor) height.val time.val)
+      else none
+
+def NextTargetMatchesStmt : Prop := NextTargetMatchesFor core_types.asert.asert_next_target
 
 /-- `f` is the locked `compress`. -/
 def CompressMatchesFor (f : core_types.u256.U256 → Result Std.U32) : Prop := ∀ t, ∃ n, f t = ok n ∧
@@ -73,6 +115,45 @@ def ExpandMatchesFor (f : Std.U32 → Result (Option core_types.u256.U256)) : Pr
   o.map toNat = if WireCodec.canonicalNBits n.val then some (WireCodec.expand n.val) else none
 
 def ExpandMatchesStmt : Prop := ExpandMatchesFor core_types.asert.expand
+
+/-! ## Chain work (`chainwork.rs`) -/
+
+/-- The number a Rust `ChainWork` stands for. -/
+def workOf (x : core_types.chainwork.ChainWork) : Nat := limbs x.val
+
+/-- `f` is the locked work of a target. It refuses only the target zero, whose work `2 ^ 256` does
+not fit. -/
+def BlockWorkMatchesFor (f : core_types.u256.U256 → Result (Option core_types.u256.U256)) : Prop := ∀ t,
+  ∃ o, f t = ok o ∧
+    o.map toNat = if toNat t = 0 then none else some (ConsensusRules.blockWork (toNat t))
+
+def BlockWorkMatchesStmt : Prop := BlockWorkMatchesFor core_types.chainwork.block_work
+
+/-- `f` is addition, and refuses only a sum that needs more than 384 bits. -/
+def AddWorkMatchesFor (f : core_types.chainwork.ChainWork → core_types.u256.U256 →
+    Result (Option core_types.chainwork.ChainWork)) :
+    Prop := ∀ a w, ∃ o, f a w = ok o ∧
+  o.map workOf =
+    if workOf a + toNat w < 2 ^ 384 then some (workOf a + toNat w) else none
+
+def AddWorkMatchesStmt : Prop := AddWorkMatchesFor core_types.chainwork.ChainWork.checked_add
+
+/-- `f` compares as numbers. -/
+def CompareWorkMatchesFor (f : core_types.chainwork.ChainWork → core_types.chainwork.ChainWork →
+    Result Ordering) :
+    Prop := ∀ a b, f a b = ok (compare (workOf a) (workOf b))
+
+def CompareWorkMatchesStmt : Prop :=
+  CompareWorkMatchesFor core_types.chainwork.ChainWork.Insts.CoreCmpOrd.cmp
+
+/-- `f`, which `<` and `>` use, compares as numbers and always has an answer. -/
+def PartialCompareWorkMatchesFor
+    (f : core_types.chainwork.ChainWork → core_types.chainwork.ChainWork →
+    Result (Option Ordering)) : Prop := ∀ a b,
+  f a b = ok (some (compare (workOf a) (workOf b)))
+
+def PartialCompareWorkMatchesStmt : Prop :=
+  PartialCompareWorkMatchesFor core_types.chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork.partial_cmp
 
 /-! ## The block header (`codec.rs`) -/
 
@@ -95,7 +176,8 @@ structure SameHeader (h : WireCodec.BlockHeader) (v : core_types.codec.BlockHead
 
 /-- `f` is the locked header decoder. -/
 def HeaderReadMatchesFor (f : core_types.codec.Reader → Result
-    (core.result.Result core_types.codec.BlockHeader core_types.codec.CodecError × core_types.codec.Reader)) :
+    (core.result.Result core_types.codec.BlockHeader core_types.codec.CodecError ×
+    core_types.codec.Reader)) :
     Prop :=
   ∀ r, ∃ out, f r = ok out ∧
     Agrees SameHeader (WireCodec.headerCodec.decode (bytes r.rest.val)) out

@@ -273,7 +273,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     fun sync(startOver: Boolean = false, look: Boolean = true): Boolean {
         val before = Aegis.chainJson()
         val q = LinkedBlockingQueue<ChainSync.Result>()
-        ChainSync.start(-1, here, startOver) { q.put(it) }
+        ChainSync.start(null, here, startOver) { q.put(it) }
         var r: ChainSync.Result? = null
         while (r == null) {
             r = q.poll(20, TimeUnit.MILLISECONDS)
@@ -283,7 +283,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         saw(if (r.ok) (if (w.lies.honest) "sync" else "sync with lies") else "sync refused")
         val hurt = calm()
         // Also when only a step after storing the new data failed.
-        if (r.ok || (Aegis.chainUptime() == 0L && Aegis.chainJson() != before)) noted()
+        if (r.ok || Aegis.chainJson().let { it != null && it != before }) noted()
         if (r.ok && !hurt && w.lies.honest) model = model.known(w)
         if (look) agree(listOf(model), "after a sync")
         return r.ok && !hurt
@@ -299,8 +299,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     private var hurried = false
 
     /** As the screens do before they act (MainActivity.synced). */
-    private fun fresh(maxAge: Long, must: Boolean): Boolean = hurried ||
-        (if (must) Aegis.chainUptime() else Aegis.chainAge()) <= maxAge || sync() || !must
+    private fun fresh(need: Aegis.Need, must: Boolean): Boolean = hurried || Aegis.chainFits(need) || sync() || !must
 
     private fun lie(r: Random): Lies {
         val mine = w.txs.values.map { it.first }.filter { t -> t.outs.any { Account.find(it.hex) != null } }
@@ -353,7 +352,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         val own = r.nextInt(8) == 0
         val name = nameOf[n].takeIf { Break.F16 in open } ?: listOf("Alice", "Bob", "Carol", "Dave").random(r)
         val script = if (own) Account.at(r.nextInt(2), r.nextInt(Account.REACH)).script else scriptOf(n)
-        if (!fresh(600, true)) return
+        if (!fresh(Aegis.Need.CHECK, true)) return
         val hours = model.payees[name]?.let { -it.cooling.value / HOUR } ?: listOf(24L, 24L, 30L, 72L).random(r)
         add(name, Address.of(script), script, hours, own)
         if (!own && model.payees[name]?.since?.containsKey(hex(script)) == true) nameOf[n] = name
@@ -407,7 +406,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     }
 
     fun rule(o: JSONObject): JSONObject? {
-        if (Aegis.loosens(o) && !fresh(Aegis.DATED, true)) return null
+        if (Aegis.loosens(o) && !fresh(Aegis.Need.DATE, true)) return null
         val v = Aegis.view()
         if (v.optString("result") == "error") return null
         val kind = o.getString("kind")
@@ -497,7 +496,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         JSONObject().put("payee", name).put("script", script).put("sats", sats).put("fee_rate", rate).put("use_committed", again).put("again", again)
 
     fun build(name: String, script: String, sats: Long, rate: String = "1", again: Boolean = true): JSONObject? {
-        fresh(600, false)
+        fresh(Aegis.Need.CHECK, false)
         val r = Aegis.build(payment(name, script, sats, rate, again))
         log("  build: ${r.toString().take(160)}")
         saw(if (r.optString("result") == "ok") "build" else "build refused")
@@ -544,8 +543,10 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         }
         must(1, wrong == null) { "the summary accepts $wrong" }
         reads(s, t)
-        shape(t)
-        if (!fresh(Aegis.DATED, true)) return null
+        // Its change address was unused when it was confirmed first.
+        val kept = model.payments[t.txid]?.at in listOf(At.HELD, At.RELEASED)
+        shape(t, kept)
+        if (!fresh(Aegis.Need.DATE, true)) return null
         val old = model.payments[t.txid]
         val over = over(model.copy(payments = model.payments - t.txid), t)
         val now = Payment(t, if (decision == "MATCH") At.RELEASED else At.HELD, Clock.real, if (over.isNotEmpty()) Clock.real + DAY else 0, over,
@@ -556,7 +557,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         ever += t.txid
         val r = ask("confirm", after, { Aegis.confirm(psbt, intended, decision) }) { it.optString("result") in listOf("show", "held") }
         if (fresh && r.optString("result") == "held") waitShown(r.get("release_at"), t, over)
-        if (r.optString("result") == "show") handed(t.txid, unhex(r.getString("relay_psbt")))
+        if (r.optString("result") == "show") handed(t.txid, unhex(r.getString("relay_psbt")), kept)
         return r
     }
 
@@ -586,8 +587,8 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         if (paid(t).isNotEmpty()) must(6, s.getLong("debit") == debit(t)) { "${debit(t)} sats leave the wallet, shown as ${s.get("debit")}" }
     }
 
-    /** Promises 3 and 4: fee, change and time locks of [t], which no wait excuses. */
-    private fun shape(t: Tx) {
+    /** Promises 3 and 4: fee, change and time locks of [t], which no wait excuses. A payment [kept] since it was confirmed keeps its change address too. */
+    private fun shape(t: Tx, kept: Boolean) {
         fun rule(k: String) = model.rules.getValue(k).loosest
         for ((i, x) in t.ins.withIndex()) {
             must(4, x.sequence >= 0x80000000L || (x.sequence and 0x00400000L == 0L && (x.sequence and 0xffff) <= w.confirmations(x.coin.txid))) { "input $i waits on a time lock" }
@@ -596,13 +597,13 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         must(3, fee(t) <= minOf(rule("fee_cap"), rule("fee_rate_cap") * t.vsize)) { "a fee of ${fee(t)} for ${t.vsize} vB" }
         for (o in t.outs.mapNotNull { Account.find(it.hex) }) {
             must(4, o.chain == 1 || paid(t).isEmpty()) { "change goes to a receive address" }
-            must(4, o.index <= w.highest(o.chain) + rule(if (o.chain == 1) "window internal" else "window external")) { "change goes to ${o.chain}/${o.index}, too far for other wallets" }
-            must(4, !truthful || o.hex !in used) { "change goes to ${o.chain}/${o.index}, which was already used" }
+            must(4, o.index <= if (o.chain == 1) rule("window internal").toInt().let { w.reach(it) + it } else w.highest(0) + rule("window external").toInt()) { "change goes to ${o.chain}/${o.index}, too far for other wallets" }
+            must(4, kept || !truthful || o.hex !in used) { "change goes to ${o.chain}/${o.index}, which was already used" }
         }
     }
 
     /** Promises 1 to 5 and 8, for the PSBT [relay] that the phone just gave the signer. */
-    private fun handed(txid: String, relay: ByteArray) {
+    private fun handed(txid: String, relay: ByteArray, kept: Boolean = true) {
         saw("shown to the signer")
         val p = model.payments[txid] ?: throw Broken(7, "a payment the owner never confirmed goes to the signer")
         val given = Psbt.parse(relay)
@@ -623,7 +624,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
             val own = Account.find(o.hex)
             must(5, fields(given.maps[1 + t.ins.size + i]) == (if (own == null) emptyMap() else mapOf("02" + hex(own.pub) to hex(Psbt.origin(own))))) { "the signer reads output $i, to ${own?.let { "own address ${it.chain}/${it.index}" } ?: "a payee"}, as ${given.maps[1 + t.ins.size + i].keys}" }
         }
-        shape(t)
+        shape(t, kept)
         for ((k, _) in over(model.copy(payments = model.payments - txid), t)) {
             must(3, p.over[k].let { it != null && limit(k).loosest >= it }) { "a payment over the limit $k is shown, and its wait did not cover that limit (${p.over})" }
         }
@@ -658,7 +659,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     }
 
     fun release(txid: String): JSONObject? {
-        if (!fresh(60, true)) return null
+        if (!fresh(Aegis.Need.RELEASE, true)) return null
         val p = model.payments.getValue(txid)
         if (p.at != At.HELD) return null
         val r = ask("release", model.copy(payments = model.payments + (txid to p.copy(at = At.RELEASED))), { Aegis.release(txid, Aegis.generation()) }) { it.optString("result") == "show" }
@@ -678,7 +679,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     }
 
     fun show(txid: String): JSONObject? {
-        fresh(600, false)
+        fresh(Aegis.Need.CHECK, false)
         val chain = Aegis.chainJson() ?: return null
         val r = ask("show again", model, { Aegis.ledger { h, s -> Native.appRedisplay(h, s, txid, chain, Aegis.now()) } }) { it.optString("result") == "show" }
         if (r.optString("result") == "show") handed(txid, unhex(r.getString("relay_psbt")))
@@ -707,7 +708,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
 
     /** The signer's answer to the released payment [txid]; the transaction if the phone passes it on. */
     fun sign(txid: String, way: Signer.Way, fault: Fault? = null, after: Int = 0): Tx? {
-        fresh(600, false)
+        fresh(Aegis.Need.CHECK, false)
         val t = model.payments.getValue(txid).tx
         if (model.payments.getValue(txid).at != At.RELEASED || t.ins.any { w.output(it.coin) == null }) return null
         val used = nonces.lastOrNull { it !in Signer.nonces(w, t) }
@@ -746,7 +747,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     // ------------------------------------------------------------ The rest
 
     fun receive(): JSONObject {
-        fresh(600, false)
+        fresh(Aegis.Need.CHECK, false)
         val r = ask("receive", model, { Aegis.receive() })
         if (r.optString("result") != "ok") return r
         val a = Account.at(0, r.getInt("index"))
@@ -820,7 +821,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     /** What Settings does for a frozen phone: a new sync, then the owner's unlock. The error, if any. */
     fun recover(fault: Pair<Fault, Int>?): String? {
         val q = LinkedBlockingQueue<ChainSync.Result>()
-        ChainSync.start(-1, here) { q.put(it) }
+        ChainSync.start(null, here) { q.put(it) }
         val s = q.poll(30, TimeUnit.SECONDS)!!
         must(7, s.ok) { "no sync during recovery: ${s.message}" }
         noted()

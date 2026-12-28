@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 
 use aegis_check::address::Network;
-use aegis_check::rules::{is_shared_change, Context, Decision, Finding, Psbt, Txid};
+use aegis_check::rules::{Decision, Finding, Txid};
 use aegis_check::signed::SignedFinding;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,31 +18,20 @@ use crate::report::{decision_name, finding_to_json, signed_finding_tag};
 pub const COMPROMISE_ADVISORY: &str =
     "Do not approve anything on the hardware wallet for this payment. Treat the desktop computer as compromised.";
 
-/// Shown instead of [`COMPROMISE_ADVISORY`] when two approved payments share a
-/// change address and one of them is on chain (§5.3).
-pub const SHARED_CHANGE_NOTE: &str =
-    "Another approved payment returned change to the same address, and that address is now used on chain. If this payment is still held, cancel it, then make it again with a new change address. If it was already signed, first check whether it reached the network.";
-
 /// Additional §7 step 5 advisory shown when a signature already exists or a
 /// signed return differs from the approved transaction.
 pub const EMERGENCY_SELF_SPEND_ADVISORY: &str =
     "A signature may already exist: spend the affected inputs promptly in a fresh, checked payment to one of your own receive addresses (a self output, §5.1) so any leaked transaction becomes invalid.";
 
-/// True when any pre-sign finding triggers §7 tampering response. One that only
-/// says that another payment approved here used this one's change address does
-/// not (§5.3).
-pub fn has_presign_tampering(ctx: &Context, p: &Psbt, fs: &[Finding]) -> bool {
-    fs.iter()
-        .any(|f| f.is_tampering() && !is_shared_change(ctx, p, f))
+/// True when any pre-sign finding triggers the §7 tampering response.
+pub fn has_presign_tampering(fs: &[Finding]) -> bool {
+    fs.iter().any(Finding::is_tampering)
 }
 
-/// What to tell the owner below a refusal: the §7 alert, or what happened to a
-/// change address that two approved payments share.
-pub fn refusal_note(ctx: &Context, p: &Psbt, fs: &[Finding]) -> String {
-    if has_presign_tampering(ctx, p, fs) {
+/// What to tell the owner below a refusal: the §7 alert.
+pub fn refusal_note(fs: &[Finding]) -> String {
+    if has_presign_tampering(fs) {
         format!("TAMPERING ALERT: {COMPROMISE_ADVISORY}\n")
-    } else if fs.iter().any(|f| is_shared_change(ctx, p, f)) {
-        format!("NOTE: {SHARED_CHANGE_NOTE}\n")
     } else {
         String::new()
     }

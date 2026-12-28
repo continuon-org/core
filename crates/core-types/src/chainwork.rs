@@ -4,8 +4,9 @@
 //! This is the arithmetic only: no difficulty adjustment, `n_bits` handling or fork-choice rule.
 //!
 //! Status: admitted under `ARCHITECTURE.md` §8(a) (`lean/consensus-registry.yaml`). The Lean model
-//! is `lean/consensus-rules/ConsensusRules/ChainSpec.lean`, and `tests/chain_vectors.rs` replays its
-//! vectors (samples, not a proof about this code).
+//! is `lean/consensus-rules/ConsensusRules/ChainSpec.lean`. For every input, `verification/rules-aeneas`
+//! proves that the Lean translation of this module gives the same work, sum and order. That proof
+//! trusts the translator. `tests/chain_vectors.rs` also replays the model's vectors.
 
 use crate::u256::{checked_add_limbs, cmp_limbs, U256};
 use core::cmp::Ordering;
@@ -21,12 +22,18 @@ use core::cmp::Ordering;
 /// 2^256 = (2^256 - 1 - T) + (T + 1) = (MAX - T) + d
 /// floor(2^256 / d) = floor((MAX - T) / d) + 1
 /// ```
+#[allow(clippy::question_mark)] // `verification/rules-aeneas` cannot translate `?` on an `Option`.
 pub fn block_work(target: &U256) -> Option<U256> {
     let Some(d) = target.checked_add(&U256::ONE) else {
         // T = 2^256 - 1, so d = 2^256 and the quotient is exactly 1.
         return Some(U256::ONE);
     };
-    let (quotient, _) = U256::MAX.checked_sub(target)?.div_rem(&d)?;
+    let Some(numerator) = U256::MAX.checked_sub(target) else {
+        return None;
+    };
+    let Some((quotient, _)) = numerator.div_rem(&d) else {
+        return None;
+    };
     // Overflows only for T = 0, where the quotient is MAX.
     quotient.checked_add(&U256::ONE)
 }
@@ -99,8 +106,8 @@ mod kani_proofs {
     /// No panic for any target, and `None` only for zero.
     ///
     /// Bounded: this checks the value only for `T >= 2^255`, where it is 1, and as "at least 15"
-    /// up to the easiest consensus target. For the exact value, see
-    /// `block_work_is_exact_if_the_division_is`.
+    /// up to the easiest consensus target. The exact value is proved in
+    /// `verification/rules-aeneas` (`block_work_matches`). See also `block_work_is_exact_if_the_division_is`.
     #[kani::proof]
     #[kani::unwind(257)]
     #[kani::solver(kissat)]

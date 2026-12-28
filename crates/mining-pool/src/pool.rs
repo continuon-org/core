@@ -21,7 +21,7 @@ use std::collections::btree_map::Entry as Slot;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The name of the log in the pool's directory.
@@ -79,6 +79,7 @@ impl From<PoolError> for RpcError {
 }
 
 pub struct Pool {
+    directory: PathBuf,
     node: SocketAddr,
     network: String,
     genesis_id: Hash32,
@@ -321,6 +322,10 @@ impl State {
     fn plan(&mut self, template: &Template, active: &[bool]) -> Result<Planned, PoolError> {
         let (height, reward) = (template.height, template.reward_atoms);
         let shares = self.ledger.book().shares();
+        // Much deeper than any block that is asked for again.
+        let settled = self.settled_below(template).saturating_sub(1_000);
+        let counts = |at: usize| active.get(at).is_some_and(|active| *active);
+        self.ledger.settle(settled, counts);
         let paid = match self.first {
             // Before the first share there is nobody to pay but the log's first miner.
             Some(first) if shares == 0 && reward >= MIN_SPENDABLE_ATOMS => {
@@ -331,9 +336,7 @@ impl State {
             }
             _ => {
                 let (book, rules) = (self.ledger.book(), &self.ledger.rules);
-                let claims = book.claims(rules, shares, reward, |at| {
-                    active.get(at).is_some_and(|active| *active)
-                });
+                let claims = book.claims(rules, shares, reward, counts);
                 split(rules, &claims, reward)
             }
         };
@@ -408,6 +411,7 @@ impl Pool {
         let unsent = Unsent::open(directory)?;
         let new = journal.length() == 0;
         let pool = Pool {
+            directory: directory.to_owned(),
             node,
             network: spec.network,
             genesis_id: spec.genesis_id.0,
@@ -428,6 +432,10 @@ impl Pool {
             })?;
         }
         Ok(pool)
+    }
+
+    pub fn directory(&self) -> &Path {
+        &self.directory
     }
 
     fn state(&self) -> Result<MutexGuard<'_, State>, PoolError> {
@@ -1067,6 +1075,7 @@ mod tests {
         let mut ledger = Ledger::new(&[7; 32], Rules::DEFAULT);
         let journal = Journal::open(&path, &mut ledger).unwrap();
         let pool = Pool {
+            directory: place.clone(),
             node: ([127, 0, 0, 1], 1).into(),
             network: String::new(),
             genesis_id: [7; 32],

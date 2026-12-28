@@ -448,6 +448,33 @@ fn everybody_is_paid_for_their_work() {
     assert!(run.credit < 2 * REWARD, "{}", run.credit);
 }
 
+/// Settled blocks count as before, and nobody is asked about them again.
+#[test]
+fn settled_blocks_count_as_before() {
+    let mut run = Run::new(Rules::DEFAULT, 3);
+    let power: Vec<_> = (0..30).map(|i| (i, 0.8f64.powi(i as i32))).collect();
+    while run.blocks < 200 {
+        run.step(&power);
+    }
+    // Some blocks have left the chain. The heights are 1 to 200.
+    let counts = |at: usize| at % 7 != 3;
+    let all = run.book.accounts(counts);
+    let claims = run.book.claims(&run.rules, 5_000, REWARD, counts);
+    let mut book = run.book;
+    for (lowest, settled) in [(0, 0), (1, 0), (2, 1), (60, 59), (50, 59), (201, 200)] {
+        book.settle(lowest, counts);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let ask = |at: usize| {
+            asked.borrow_mut().push(at);
+            counts(at)
+        };
+        assert_eq!(book.accounts(ask), all);
+        assert_eq!(asked.take(), Vec::from_iter(settled..200));
+        assert_eq!(book.claims(&run.rules, 5_000, REWARD, ask), claims);
+    }
+    assert_eq!(book.accounts(|_| panic!("all are settled")), all);
+}
+
 /// Miners who stop are paid what is left, even if larger claims always fill the other places.
 #[test]
 fn credit_is_paid_after_leaving() {
