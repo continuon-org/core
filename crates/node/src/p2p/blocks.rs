@@ -1044,8 +1044,15 @@ impl BlockSync {
             self.drop_silent(|p| !p.outbound, now);
         }
         // The stall rule starts when the end of the window or of the chain prevents the next request.
-        if first_in(&open, &(0..of_all)).is_none() {
-            let at_end = !path.missing.more || of_all < ids.len();
+        let is_full = first_in(&open, &(0..of_all)).is_none();
+        // Or when a peer has nothing to do, because only others have what is left. Otherwise a silent
+        // peer could hold the first block as long as it shows one block more than all others.
+        let is_idle = |(s, count): &(Supplier, usize)| {
+            let owes = self.peers.get(&s.id).is_some_and(|p| !p.owes.is_empty());
+            !owes && self.has_room(s.id) && *count > 0 && first_in(&open, &(0..*count)).is_none()
+        };
+        if is_full || (asked < MAX_ASKED && path.can.iter().any(is_idle)) {
+            let at_end = !is_full || !path.missing.more || of_all < ids.len();
             self.press(path, at_end, requests, now);
         }
     }

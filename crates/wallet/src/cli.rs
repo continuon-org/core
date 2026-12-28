@@ -194,7 +194,9 @@ fn backup(args: &mut Args, output: &mut dyn Write) -> Result<()> {
     let [path] = args.files(["the wallet file"])?;
     let wallet = read_wallet(&path)?;
     let text = seed_to_text(wallet.network, &wallet.seed).ok_or("the seed cannot be written")?;
-    print(output, &format!("{}\n", *text))
+    // Not `format!`, which would leave a copy of the seed in freed memory.
+    print(output, &text)?;
+    print(output, "\n")
 }
 
 fn address(args: &mut Args, output: &mut dyn Write) -> Result<()> {

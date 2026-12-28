@@ -499,6 +499,34 @@ fn the_end_of_a_sync_does_not_wait_for_a_silent_peer() {
     );
 }
 
+/// The same when the silent peer shows a longer chain than all others, so that a block is left that
+/// only it could give. The peer with nothing to do gets the first missing block.
+#[test]
+fn a_silent_peer_with_the_longest_chain_does_not_stop_a_sync() {
+    for more in [1, 50] {
+        let chain = chain(50 + more);
+        let mut node = Node::new(vec![chain.clone()]);
+        node.connect(2, Some(Outbound::Full), 0, 50);
+        node.full(1, 0);
+        // Peer 1 keeps silent. Peer 2 delivers all it is asked for.
+        let start = node.now;
+        while node.height() < 50 {
+            for (id, ids) in node.asked() {
+                if id == 2 {
+                    ids.into_iter().for_each(|id| node.deliver(PeerId(2), id));
+                }
+            }
+            for act in std::mem::take(&mut node.acts) {
+                if let Action::Disconnect(id) = act {
+                    node.close(id);
+                }
+            }
+            node.pass_busy(1);
+            assert!(node.now - start < secs(120), "height {}", node.height());
+        }
+    }
+}
+
 /// The stall time doubles with each peer that has to go, from 2 s to 64 s. At the end of a sync it
 /// is at least 20 s, and 94 s while the speed is not known.
 #[test]
