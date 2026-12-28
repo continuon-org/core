@@ -594,7 +594,8 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
         #   48 h = 172800 s: 1713583254 + 172800 = 1713756054 = A + 176400, and 176400 = 3 * 58800,
         #   so round 6925430 + 58800 = 6984230 gives exactly the earliest possible restart.
         aborted, freeze, genesis = 1713579654, 1713583254, 1713756054
-        n_bits, other_n_bits = 537919488, 537395200  # 0x20100000 and 0x20080000
+        n_bits = 537395200  # 0x20080000
+        easier, harder = 537919488, 537133056  # 0x20100000 and 0x20040000
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
 
@@ -605,7 +606,10 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
 
             code, stdout, stderr = plan(aborted, n_bits, 1712974854)
             self.assertEqual(code, 0, msg=stderr)
-            old = ["--aborted-manifest", self._write_json(folder, "old.json", json.loads(stdout))]
+            old_manifest = json.loads(stdout)
+            old = ["--aborted-manifest", self._write_json(folder, "old.json", old_manifest)]
+            bad = {**old_manifest, "outage_deadline": freeze - 1}
+            damaged = ["--aborted-manifest", self._write_json(folder, "damaged.json", bad)]
 
             code, stdout, stderr = plan(genesis, n_bits, freeze, *old)
             self.assertEqual(code, 0, msg=stderr)
@@ -621,7 +625,10 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
                 # Published 1 s before the deadline: the launch has not aborted yet.
                 ("before the abort", (genesis, n_bits, freeze - 1, *old), str(freeze)),
                 # Another starting difficulty needs 7 days.
-                ("new difficulty", (genesis, other_n_bits, freeze, *old), "genesis_n_bits"),
+                ("easier start", (genesis, easier, freeze, *old), "genesis_n_bits"),
+                ("harder start", (genesis, harder, freeze, *old), "genesis_n_bits"),
+                # The old manifest must be valid itself.
+                ("damaged old manifest", (genesis, n_bits, freeze, *damaged), "outage_deadline"),
             ):
                 with self.subTest(name):
                     code, stdout, stderr = plan(*args)
@@ -642,7 +649,9 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
                 ("first launch", first, [], "604800"),
                 ("short notice", {**manifest, "freeze_time": freeze + 1}, old, "172799"),
                 ("before the abort", {**manifest, "freeze_time": freeze - 1}, old, str(freeze)),
-                ("new difficulty", {**manifest, "genesis_n_bits": other_n_bits}, old, "genesis_n_bits"),
+                ("easier start", {**manifest, "genesis_n_bits": easier}, old, "genesis_n_bits"),
+                ("harder start", {**manifest, "genesis_n_bits": harder}, old, "genesis_n_bits"),
+                ("damaged old manifest", manifest, damaged, "outage_deadline"),
                 ("another launch", {**manifest, "aborted_genesis_time": aborted - 3}, old, "aborted_genesis_time"),
                 ("no such round", {**manifest, "aborted_genesis_time": aborted - 1}, old, "aborted_genesis_time"),
                 ("null", {**manifest, "aborted_genesis_time": None}, old, "aborted_genesis_time"),
