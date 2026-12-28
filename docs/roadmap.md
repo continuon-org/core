@@ -4,7 +4,7 @@ Status as of 2026-12-26, from the files on `main` and the open issues and pull r
 
 Testnet v0 needs locked Lean specifications and a node that validates blocks. All seven rule specifications are locked and proved: DomainMerkle, CodecSpec, AsertSpec, ChainSpec, WeightSpec, SpendSpec and EmissionSpec. An eighth, ValidBlockSpec (#630), joins them into one rule for a whole valid block and a valid chain. All eight are admitted under §8(a).
 
-The node's parts now run together as one program, [`continuon-node`](./running-a-node.md). It stores blocks and coins, checks every rule, spending included, builds block templates, orders waiting transactions by fee, and connects to peers to sync headers and blocks and to pass on new blocks and payments. A test wallet, a node interface and a first [mining pool](./mining-pool.md) run on top of it. All of this is for local test networks and rehearsals of a launch: there is no public node. The critical path is a release of the node for a public testnet with a chosen `GENESIS_NBITS`. Everything after Testnet v0 is specified in outline only.
+The node's parts now run together as one program, [`continuon-node`](./running-a-node.md). It stores blocks and coins, checks every rule, spending included, builds block templates, orders waiting transactions by fee, and connects to peers to sync headers and blocks and to pass on new blocks and payments. A test wallet, a node interface and a first [mining pool](./mining-pool.md) run on top of it. All of this is for local test networks and rehearsals of a launch: there is no public node. The critical path is a release of the node for a public testnet with a chosen `GENESIS_NBITS`. Everything after Testnet v0 is specified in outline only. The long-term goal is to hand the upkeep of the coin's software over to AI step by step ([section 8](#8-after-launch-handing-the-upkeep-over-to-ai)).
 
 ```mermaid
 flowchart TD
@@ -16,10 +16,11 @@ flowchart TD
     D["4. Red-team window and bug bounty<br/>Public testnet running the frozen rules"]
     G3{{"T_freeze: at least 7 days before genesis"}}
     E["5. Mainnet genesis<br/>Future Bitcoin block hash + drand round"]
-    A --> B --> G1 --> C --> G2 --> D --> G3 --> E
+    F["6. Handover (section 8)<br/>One job at a time, as each becomes safe to hand over"]
+    A --> B --> G1 --> C --> G2 --> D --> G3 --> E --> F
 ```
 
-No phase has a date yet, because nobody has estimated the rest of `crates/node`.
+**Dates.** The public testnet is planned for January 22, 2027. That date can move if the final rehearsal finds a problem, and [what must come first](./testnet.md#5-what-comes-before-it-opens) is listed with the network. No other phase has a date, and that includes the launch of the coin.
 
 ## 1. Testnet v0 consensus admission
 
@@ -75,6 +76,7 @@ These items come from the [study of other chains on 2026-12-23](./comparative-ch
 | T11 | Work above a payment, as raw work and an equivalent number of blocks, without advice. [Built](./node-rpc.md#getworkabove-block_id) | N3 | The RPC returns both values, checked against hand-worked chains |
 | T12 | Mining that is ready and never stops: the GPU miner, FPGA design and pool of the launch gate (#95), and no node warning ever stops mining. The [pool](./mining-pool.md) and the [GPU miner](./gpu-miner.md) are built for the local test network | N3, #95 | The conditions of the launch gate in section 3 are met, and a testnet node mines on a tip that is several days old |
 | T13 | One-command mining for AI agents and people, asked for by the maintainer on 2026-12-26. Not a launch condition. One command checks the release, makes a wallet, starts a node and mines, alone or through the pool. It reports in JSON, and [`llms.txt`](../llms.txt) will point to it once it exists. Without consent recorded by the computer's owner, with limits on power and hours, it exits before any hashing. It says not to mine where the host's terms forbid it, and it promises no income | After N4 and the GPU miner and pool of T12 | Fresh sessions of agents from three AI vendors, each given only the repository address and hardware whose owner has agreed, never a vendor's sandbox, mine a block or a pool share on the public testnet with no other human help. A test shows that nothing is hashed without the owner's consent |
+| T14 | Every library and tool checked for known flaws before the public testnet opens ([library updates](./library-updates.md)) | None | Each known flaw is fixed, or excused with a reason and a date |
 
 ### T13: rules for agent mining
 
@@ -110,7 +112,7 @@ After Mainnet there is no later ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §1), s
 | 264-signature block verification under 500 ms, then freeze `extra_sig_weight` | #65, #85 (closed) | Differential suite (#135) and benchmark harness (#330) merged; the x86_64 and ARM64 [results table](../crates/crypto-diff/BENCHMARKS.md) is empty |
 | Header `chain_mmr_root` (+32 B) | #72 | [Omitted](https://github.com/continuon-org/core/issues/72#issuecomment-8017617136). The header stays at 144 B |
 | Extra `scheme_id` slots | #63, #72 | Category-5 (256-bit) signatures [omitted](https://github.com/continuon-org/core/issues/72#issuecomment-7994314719). Compact hash signatures (#63) undecided |
-| Open GPU miner with measured speeds, and an open pool without custody, shown on the public testnet and set up by an outside person from the documentation | #95 | [Firm launch condition](https://github.com/continuon-org/core/issues/95#issuecomment-7997490086). Kernel merged (#535). The [miner](./gpu-miner.md) works on the local test network, but has never run on a card, so there is no speed claim yet. The [pool](./mining-pool.md) works on the local test network, also with [miners on other computers](./mining-pool-remote.md); the public testnet is left |
+| Open GPU miner with measured speeds, and an open pool without custody, shown on the public testnet and set up by an outside person from the documentation | #95 | [Firm launch condition](https://github.com/continuon-org/core/issues/95#issuecomment-7997490086). Kernel merged (#535). The [miner](./gpu-miner.md) works on the local test network, but has only had a [short test on one card](../hardware/gpu/README.md) (3.3 GH/s). The [pool](./mining-pool.md) works on the local test network, also with [miners on other computers](./mining-pool-remote.md); the public testnet is left |
 | Open FPGA design for `pow_hash`, with speed and power measured on a named card | #95 | [Firm launch condition](https://github.com/continuon-org/core/issues/95#issuecomment-8054105754) since 2026-12-25. An open [design](../hardware/fpga/README.md) runs in simulators only (#654). Left: a run on a card, with its speed and power measured |
 | Open chip design (RTL), `GENESIS_NBITS` inputs, quantum PoW cost | #95, #132 | Research. The chip design is unsettled: RFC-002 still promises it before Block 0 and the [threat model](./threat-model.md) lists it as part of the main mitigation, but it is not a launch condition. Keep or drop that promise before the freeze |
 | Supply soundness across blocks and reorgs (`issued_supply ≤ scheduledSupplyAfter(tip)`), plus any admitted templates. Single-block conservation is SpendSpec's, before Testnet v0 | ARCHITECTURE §8 | Specified and proved in Lean for every valid chain, reorganizations included, in ValidBlockSpec (#630). The node's reorganizations are tested against a separate model of the coins (#673). Left: the proof of the Rust code below |
@@ -121,7 +123,7 @@ After Mainnet there is no later ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §1), s
 
 ### Proofs of the Rust rule code
 
-The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. The trial in step 2 puts the rest at 8 to 11 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)).
+The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. The trial in step 2 puts the rest at 5 to 8 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)).
 
 Translation alone proves nothing. The axiom counts below are standard-library functions that the translator has no model for; each must go, usually by a small change to the Rust. They come from trial runs with the tool versions in [`install.sh`](../verification/rules-aeneas/install.sh), the latest on 2026-12-24, with each rule function named as the start. Naming a whole file also brings in its derived `Hash`, which adds 2.
 
@@ -129,8 +131,8 @@ Translation alone proves nothing. The axiom counts below are standard-library fu
 | --- | --- | --- | --- |
 | 1 | `emission.rs` | Proved equal to `EmissionSpec` for every `u64` height (#541), in [`verification/rules-aeneas`](../verification/rules-aeneas/README.md) | Only to make its job a required check |
 | 2 | Trial on the parts with the largest unknowns: `domain_merkle_root`, `BlockHeader::read` and the `div_rem` loop of `u256.rs` | Proved for every input in the same package (#594), with `expand` and `compress` of `asert.rs`. No axioms from the translation | Only to make its job a required check |
-| 3 | `timestamps.rs`, `chainwork.rs` | 4 and 2 axioms. Kani shows that `block_work` is exact for every target, given an exact division (#545, #642) | The Rust changes, then the proofs. The exact value of `block_work` can use the division proved in step 2 |
-| 4 | The rest of `u256.rs` and `asert.rs` | `u256.rs` translates without axioms, `asert_next_target` with 6 | The full product of two 256-bit numbers, and ASERT between whole half-lives. Kani covers both in part (#642): products with a factor below 2^17, and ASERT for any anchor at ten chosen times |
+| 3 | `timestamps.rs`, `chainwork.rs` | Proved for every input in the same package: the timestamp rule, the template timestamp, the exact value of `block_work`, and the sum and order of chain work. No axioms from the translation | Only to make its job a required check |
+| 4 | The rest of `u256.rs` and `asert.rs` | Proved for every input in the same package: the full 512-bit product, and `asert_next_target` equal to `asertNextTarget` for every anchor, height and time. No axioms from the translation | Only to make its job a required check |
 | 5 | The rest of `codec.rs` and `merkle.rs` | The `Block` decoder, `txid` and `wtxid` translate with 5 axioms, the two root functions with 3, `block_id` and `verify_domain_merkle_proof` with none. The translator stops on `codec.rs` when given the whole file | The Rust changes, then the proofs, including the encoders that the ids hash |
 | 6 | Weight, spending and the four `ChainRules` methods (#528) | `block.rs` has the header, genesis and block-reading rules. They translate and add no axioms to those of steps 3 to 5. The spending rules (`spend.rs`, #619) and the node methods (`chain_rules.rs`, #639) are merged. They take the hash and signature functions as arguments. `weight.rs` stops the translator, because it uses `try_fold` | A small change to `weight.rs`, then the proofs |
 
@@ -141,13 +143,17 @@ Slice N1 should therefore keep the rule functions apart from storage and network
 ## 4. Freeze, red-team window and Mainnet
 
 1. **Re-lock.** One pass updates and locks the specifications again with every option admitted in section 3, so that they change once.
-2. **Candidate freeze.** Generate the manifest (#253): `CONSTITUTION.md`, the wave 2 specification, the locked Lean statements with their build closure, and consensus-only vector files, each by path and hash (Constitution §1.7). No RFC is listed. If two entries conflict, the order in wave 2 §6.1 decides.
+2. **Candidate freeze.** Check every library and tool for known flaws first ([library updates](./library-updates.md)). Generate the manifest (#253): `CONSTITUTION.md`, the wave 2 specification, the locked Lean statements with their build closure, and consensus-only vector files, each by path and hash (Constitution §1.7). No RFC is listed. If two entries conflict, the order in wave 2 §6.1 decides.
 3. **Public testnet on the frozen rules**, from a reproducible release, so outside reviewers attack what will launch.
 4. **Red-team window and bug bounty.** Draft terms are in [`INCENTIVES.md`](../INCENTIVES.md#draft-red-team-window-and-bug-bounty) (not in effect; amounts and funding open). External implementation work stays closed through launch; what would open is red-team bounty work before Mainnet and a standing bounty after it. `T4` credit in `LEDGER.json` stays open for executable security breaks on `main`. On 2026-12-26 the maintainer adopted three changes for the final terms, which stay one program ([#648](https://github.com/continuon-org/core/issues/648)): a first stage that opens with the public testnet, before the freeze; small fixed prizes beside the shares for major flaws; and a private machine that judges entries, because public CI logs would reveal the flaw. No amount is set, and nothing is on offer until the terms are ratified through RFC-004. We also plan a public record of every try, even those that find nothing. A flaw that must be reported privately appears there without details until they are published under [`SECURITY.md`](../SECURITY.md#what-happens-to-a-private-report).
 5. **T_freeze.** At least 7 days before `GENESIS_TIMESTAMP`, publish the release manifest with `GENESIS_TIMESTAMP`, `R_launch` and `GENESIS_NBITS` (wave 2 §6.1).
 6. **Mainnet genesis** from the Bitcoin and drand beacon. The Bitcoin block is the first whose median time past is at or after 6 h before launch. If either source is late, the launch aborts and re-pins with 48 h notice.
 
-Open: the length of the red-team window and its restart rule. One proposal from review: at least 30–45 days on frozen rules; any consensus, wire, crypto-profile or `*Spec.lean` change regenerates the manifest and restarts the window; off-consensus P2P and RPC fixes need a 14-day soak before T_freeze.
+**Launch condition: AI attack.** The maintainer decided on 2026-12-26 that Mainnet launches only after strong AI models have attacked the finished rules and no known serious flaw is left open. That means the strongest model that we can get to do the work, from each of at least three rival labs. At least one of them must be newer than the finished rules, unless none appears in time, and we publish the runs. A model that refuses the work does not count. `T_freeze` waits until the condition is met. No lab's approval is needed, and passing does not prove that the rules are unbreakable.
+
+**Launch condition: 30 days without human help.** The test network must first run that long by itself ([section 8](#8-after-launch-handing-the-upkeep-over-to-ai)).
+
+**Working plan for the window**, which may change until the final terms are published: at least 45 days on the candidate freeze, 14 days for a newly released top model, and at most 90 days of waiting for that release. Any consensus, wire, crypto-profile or `*Spec.lean` change regenerates the manifest and restarts the window. Still a proposal from review: off-consensus P2P and RPC fixes need a 14-day soak before `T_freeze`. Open: who pays for the model runs.
 
 ## 5. Maintainer actions pending
 
@@ -155,7 +161,7 @@ Open: the length of the red-team window and its restart rule. One proposal from 
 | --- | --- | --- | --- |
 | 1 | #600 | After it has merged, make its `Rule Code Proofs` job a required check. `spec-lock-approved` is already on it | A failed Rust proof blocks a merge |
 | 2 | #126 | Outside review of the economics, before the freeze | Mainnet emission sign-off |
-| 3 | Red-team window | Length, restart rule, bounty funding | Mainnet date |
+| 3 | Red-team window | Final length, funding for the model runs and the bounty | Mainnet date |
 
 ## 6. Not on the critical path
 
@@ -199,3 +205,38 @@ These are research goals, not promises. None delays Testnet v0 or Mainnet, and n
 4. **Look again every six months.** Each row is continued, changed or stopped on the evidence, and negative results are published too. The first review is due in June 2027.
 
 In public text, call these research goals. "We plan to research money that unlocks when a fact is proved" is accurate. "Continuon has witness encryption" is not.
+
+## 8. After launch: handing the upkeep over to AI
+
+**The goal is a coin that is launched once, and whose upkeep is handed over to AI step by step, as each job becomes safe to hand over.** This is a plan, and none of it is built. Nobody has shown yet that AI can look after a coin by itself. The maintainer agreed to the points in this section on 2026-12-28. What is not agreed yet stands at the end.
+
+**What is handed over** is the work on the software and around it, such as tests, repairs, releases and watching the network. The rules are not part of it, because after launch nobody can change them, neither people nor AI. Nobody gets a way to command the network either: everyone who runs the software decides which version to install.
+
+**The test network needs people.** It is a time for learning and development, and AI takes on more of the work as it goes on.
+
+**Four levels.** Each job has its own level:
+
+| Level | Who acts | What people do |
+| --- | --- | --- |
+| 1. People lead | People, with AI's help | Everything important |
+| 2. AI proposes | AI does the work | A person approves each change before it counts |
+| 3. AI acts | AI does the work and announces it first | A person can stop it |
+| 4. AI alone | AI | No person is needed |
+
+**A limit on the damage first, then the record.** Before an AI acts without approval, something outside that AI must limit the worst that it could do in that job. Only then does its record count. A good record is not enough, because a hostile AI could earn one by waiting. A job for which nobody finds such a limit stays with people.
+
+**Two tests of time.** Before launch, the test network has to run for 30 days without human help. After launch, 90 days without human help must pass before the first job goes to AI alone. Such a test can show that the plan fails. It cannot show that it works for decades.
+
+**What counts as human help** (draft of 2026-12-28, which the test network may still improve). During such a test, people may:
+
+- pay bills and own the accounts and the domain, and renew a login that has run out if they write it down
+- run their own nodes and miners, and choose what they install
+- report bugs like any user, and attack the test network within the [rules for testers](../SECURITY.md#rules-of-engagement-for-testers-and-their-ai-agents)
+
+They may not write, change or approve code, tell an AI what to do or which repair to choose, restart the project's servers, answer reports or post warnings. If people could be harmed, someone steps in, and the test ends openly. The [emergency plan](./testnet-emergency.md) and the [security rules](../SECURITY.md) stay in force: when they call for a person, that person acts, and it counts as a rescue. One rescue sets the clock back to zero.
+
+The 30 days run on the final rules. We plant faults, such as a crash, a split of the chain or the loss of all first nodes, and do not tell the AIs which ones or when. Without them, a quiet month would prove little.
+
+**No endless delay.** There will be a limit on how long the maintainer can put off the last step of a job.
+
+**Still open:** the limit on the damage for each job, how long a job stays at each level, how long the maintainer can delay, who besides the maintainer can approve changes, and how the upkeep is paid for.

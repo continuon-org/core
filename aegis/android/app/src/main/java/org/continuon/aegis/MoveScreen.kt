@@ -40,7 +40,7 @@ private fun MainActivity.move(from: From): Unit = page {
     }
 }
 
-private fun MainActivity.build(from: From, useCommitted: Boolean): Unit = synced(MainActivity.FRESH, false) {
+private fun MainActivity.build(from: From, useCommitted: Boolean): Unit = synced(Aegis.Need.CHECK, false) {
     val r = Aegis.build(JSONObject().put("move", from.script).put("fee_rate", from.rate.trim()).put("use_committed", useCommitted))
     val held = r.optJSONArray("held_by") ?: JSONArray()
     val review = { summary(unhex(r.getString("psbt")), r.getJSONObject("intended").toString()) }

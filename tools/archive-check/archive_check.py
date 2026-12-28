@@ -95,6 +95,10 @@ class CliUsageError(Exception):
     """Raised on invalid command-line arguments or unreadable directory input."""
 
 
+class CannotRead(Exception):
+    """The archive holds something that this tool does not read, which is no sign of damage."""
+
+
 @dataclass(frozen=True)
 class ArchiveProblem:
     """First problem detected in an archive."""
@@ -245,6 +249,14 @@ def _discover_segments(directory: Path) -> list[tuple[int, str, Path]]:
             continue
 
         match = _SEGMENT_NAME_RE.fullmatch(name)
+        if match is None and re.fullmatch(r"thin[0-9]{5,10}\.dat", name):
+            if name.replace("thin", "blk") in entries:
+                # The node uses the whole file too. This one may be unfinished.
+                continue
+            raise CannotRead(
+                f"{name}: the node has dropped old signatures from this segment, and this tool reads "
+                "only whole segments. This is not a sign of damage. Nothing was checked."
+            )
         if match is None:
             raise ArchiveCheckFailure(
                 ArchiveProblem(
@@ -767,6 +779,9 @@ def main(argv: list[str] | None = None) -> int:
     except ArchiveCheckFailure as exc:
         print(f"Error: {exc.problem.format_message()}", file=sys.stderr)
         return exc.problem.exit_code
+    except CannotRead as exc:
+        print(f"Cannot check this archive: {exc}", file=sys.stderr)
+        return 3
     except CliUsageError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

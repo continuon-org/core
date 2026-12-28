@@ -1,6 +1,7 @@
 import android.content.ContextWrapper
 import org.continuon.aegis.Aegis
 import org.continuon.aegis.ChainStore
+import org.continuon.aegis.Native
 import org.continuon.aegis.Ui
 import org.continuon.aegis.Vault
 import org.continuon.aegis.refused
@@ -68,14 +69,17 @@ fun savedSmoke(dir: File) {
         val c = ChainStore(object : ContextWrapper(null) {
             override fun getFilesDir(): File = store
         }, vault)
-        check(c.get() == chain && c.head()?.tip == 200L, "${set.name}: the chain snapshot opens")
+        check(c.get() == chain && JSONObject(c.head()!!).getInt("tip") == 200, "${set.name}: the chain snapshot opens")
         // Before #717 it did not hold how long the phone had been on, so it may be over a day old.
-        val aged = c.head()?.boot != null
-        check(aged == (i >= 5) && c.age(1_800_000_000) == (if (aged) 3600L else Long.MAX_VALUE), "${set.name}: and has its age")
-        check(c.summary(1_800_000_000) == (if (aged) "Tip 200, synced 60 min ago" else "Chain data out of date. Sync again."), "${set.name}: and says it")
+        val app = Native.appOpen(File(set, "config.json").readBytes(), File(set, "ledger.json").readBytes(), Aegis.uptime(), Aegis.boot())
+        val age = JSONObject(Native.appChainStatus(app, c.head()!!, 1_800_000_000, Aegis.uptime()))
+        Native.appFree(app)
+        val aged = i >= 5
+        check(age.getBoolean("date") == aged && !age.getBoolean("check"), "${set.name}: and has its age: $age")
+        check(age.getString("summary") == (if (aged) "Tip 200, synced 60 min ago" else "Chain data out of date. Sync again."), "${set.name}: and says it")
         // What the app adds when it stores a sync is in the newest set too.
         if (set == sets.last()) {
-            check(c.put(JSONObject(chain).put("synced_at", 1_700_000_000)) == null, "${set.name}: the snapshot can be stored again")
+            check(c.put(JSONObject(chain).put("synced_at", 1_700_000_000).toString()) == null, "${set.name}: the snapshot can be stored again")
             check(JSONObject(c.get()!!).keySet() == JSONObject(chain).keySet(), "${set.name}: the app stores the same fields. If not, add a set")
         }
     }

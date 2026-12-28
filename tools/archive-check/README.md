@@ -21,6 +21,7 @@ python3 tools/archive-check/archive_check.py <directory> --list
 | `0` | Every segment and record passed all format and checksum checks; summary JSON is printed to `stdout`. |
 | `1` | Must be archive damage (or invalid CLI / directory input); the first problem's file and byte offset are printed to `stderr`. |
 | `2` | The first problem is at the tail of the last segment and could have been left by an interrupted last write; its file and byte offset are printed to `stderr`. |
+| `3` | The node has dropped old signatures from a segment, so this tool cannot check the archive. This is not a sign of damage. |
 
 ### JSON output
 
@@ -52,6 +53,7 @@ With `--list`, a `"blocks"` array is added with each block's 0-based `index`, `f
 
 ### What this tool does not check
 
+- Segments without their old signatures (`thin*.dat`, see [`docs/node-storage.md`](../../docs/node-storage.md)). It names the first one and exits with `3`. While `blk*.dat` with the same number is still there, it reads that one, as the node does.
 - Consensus validity of the block bytes inside records or which competing branch has the most work.
 - Whether a damaged last record was already durable before an external index recorded it (without an external durable `RecordMark`, damage to the very last record is indistinguishable from an interrupted write).
 

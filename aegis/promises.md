@@ -10,7 +10,7 @@ How to use this page:
 
 - **A rule that stands only in the specification stays in force.** The promises add to it and do not replace it.
 - **Changing a promise** or one of its limits needs the owner's explicit approval, recorded in the pull request. Updating the status table does not: a pull request that closes a finding edits its row.
-- **When it disagrees with the [specification](phone-verifier.md)**, the promise wins, and the specification is corrected in the pull request that changes the code. Promises 3, 4, 5 and 8 go further than the specification, as noted there. Promises 7, 10 and 11 also cover things it does not mention: an older copy of the files, logs and screenshots, and how an APK is checked.
+- **When it disagrees with the [specification](phone-verifier.md)**, the promise wins, and the specification is corrected in the pull request that changes the code. Promises 3, 5 and 8 go further than the specification, as noted there. Promises 7, 10 and 11 also cover things it does not mention: an older copy of the files, logs and screenshots, and how an APK is checked.
 - **A pull request that changes how Aegis behaves** says which promises it touches and adds a test that fails if one of them is broken.
 
 ## The promises
@@ -41,9 +41,8 @@ How to use this page:
 
 ### 4. Change comes home
 
-**Change goes only to your own unused change addresses, close enough for any wallet to find again. The fields a signer does not show you, such as time locks, follow the rules.** A change address that was unused when you confirmed stays allowed until the payment is released. (§5.2, §5.3)
+**Change goes only to your own unused change addresses, close enough for any wallet to find again. The fields a signer does not show you, such as time locks, follow the rules.** A change address that was unused when you confirmed stays allowed until the payment is in a block. (§5.2, §5.3)
 
-- Goes further than the specification: §5.3 refuses a waiting payment if its change address is paid before the release.
 - Limit: if you raise the change window, other wallets may need the same setting to find your change.
 - Limit: a server that hides a payment can make a used address look unused. The coins stay yours.
 
@@ -112,13 +111,13 @@ Status at `eb43d29`, 25 December 2026. F-numbers are findings from the review in
 | 1. Payees | No known break | Rules proved; Rust tests of payments and enrollment; one address reader for the app, the QR reader and the command line; promise machine | The screens that show the address to compare |
 | 2. Waiting | No known break | Rules proved, on dates that the app moves later while the phone's running time is behind (§3.1); 6,000 random steps on approvals; tests with a moved clock, restarts and failed saves; promise machine | A test on a real phone, with a restart and a night of sleep |
 | 3. Limits | No known break | Rules proved, among them that a payee's limits follow its addresses and that a payment on chain counts after a cancellation too; promise machine | Reorganisations of the chain in random histories |
-| 4. Change | A waiting payment is refused at release if its change address got a confirmed payment meanwhile (#696); someone who pays a few coins to a change address up to 20 ahead moves the limit with it, so Electrum no longer finds change that Aegis accepts after that (#785) | Rules proved, but without the sentence on waiting payments; Rust compared with recorded Bitcoin Core output; promise machine, with the same gaps | The same histories with a Taproot account |
+| 4. Change | No known break | Rules proved, among them that a waiting payment keeps its change address; Rust compared with recorded Bitcoin Core output; promise machine | The same histories with a Taproot account |
 | 5. Signing | No known break | Rust tests, published signature cases, a lying signer; promise machine | A Lean model of the signed check |
 | 6. Screen | Smaller faults in dates and very large numbers (F-11) | Tests of the summary text, reports and payee names; promise machine | Reading each screen back and comparing it with the decision |
 | 7. Failures | No known break | Lean model of approvals; restart test on Android; promise machine | The same on a real phone, with its own storage and Keystore |
-| 8. Servers | Old data can pass as fresh (F-12) | Tests with a lying server; promise machine | Blocks from the future in random histories |
+| 8. Servers | No known break | Tests with a lying server; promise machine | Blocks from the future in random histories |
 | 9. Account | No known break | Tests against known addresses; one list of good and bad account descriptions, tried in the QR reader, the app and the command line; backup check tests; promise machine | Harmful account codes in random histories; a comparison on the signer before Receive shows an address, also with a QR signer (#696) |
 | 10. Secrets | No known break | Leak test for reports; promise machine | Dialogs, notifications and files |
 | 11. Release | The check skips some code, files and settings (F-04, F-17 to F-22, F-31) | Release checks with tests | Harmful test APKs that must fail |
 
-The other findings of #686 break no promise. F-23 can no longer end a wait early, and both clock items of #631 are closed: every wait also runs on the time since the phone started, and a date from the future more than a day off counts for nothing once the clock is right, unless the phone is then off for about as long as the date was wrong, which can only add a wait. F-01 (#687), F-02, F-03, F-05, F-06 (#695), F-07, F-09, F-10, F-13, F-14, F-15, F-16 (#694), F-24, F-28, F-29, F-30, F-32, F-33, F-34, F-35, F-36, F-37 and F-38 are fixed. F-08, F-25, F-26 and F-27 work as reported, but are documented limits or cannot be reached.
+The other findings of #686 break no promise. F-23 can no longer end a wait early, and both clock items of #631 are closed: every wait also runs on the time since the phone started, and a date from the future more than a day off counts for nothing once the clock is right, unless the phone is then off for about as long as the date was wrong, which can only add a wait. F-01 (#687), F-02, F-03, F-05, F-06 (#695), F-07, F-09, F-10, F-12, F-13, F-14, F-15, F-16 (#694), F-24, F-28, F-29, F-30, F-32, F-33, F-34, F-35, F-36, F-37 and F-38 are fixed. F-08, F-25, F-26 and F-27 work as reported, but are documented limits or cannot be reached.

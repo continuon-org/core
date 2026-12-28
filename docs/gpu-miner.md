@@ -4,7 +4,7 @@
 - **Scope:** the program `continuon-gpu-miner`. It gets work from your own node or from a [pool](./mining-pool.md), searches on the card, and sends blocks and shares. None of this is a consensus rule.
 - **Code:** [`crates/gpu-miner`](../crates/gpu-miner/src/lib.rs). The search itself is the open kernel of [`hardware/gpu`](../hardware/gpu/README.md).
 
-**It has never run on a graphics card.** It was tested on processors only, with a slow OpenCL driver and the easy target of the local test network. So no speed is claimed, and nobody knows yet how a desktop behaves while it runs. To measure a card, use [`pow-gpu bench`](../hardware/gpu/README.md#measure-a-card).
+**On a graphics card it has only had a short test so far.** On an RTX 4090 it mined 100 blocks and 100 pool shares at the easy target of the local test network, and the search alone reached [3.3 billion hashes a second](../hardware/gpu/README.md). It has not yet run for hours or against a real difficulty, and nobody knows yet how a desktop behaves while it runs. To measure a card, use [`pow-gpu bench`](../hardware/gpu/README.md#measure-a-card).
 
 Mine only on a computer whose owner has agreed. [`AGENTS.md`](../AGENTS.md) §3 item 5 rules out mining on GitHub's machines, in Codespaces and in an AI provider's sandbox, and many cloud providers forbid it too.
 
@@ -35,6 +35,15 @@ target/release/continuon-gpu-miner mine --to rctn1... --solo --count 20 --max-ha
 ```
 
 For a pool, start `continuon-pool run <directory>`, or [`continuon-pool connect`](./mining-pool-remote.md#6-trying-it) for one on another computer. Then use `--pool 19333` instead of `--solo`, or `continuon-mine start --pool 19333`. You still need a node of your own.
+
+**To test a card in one go,** also a rented one, run [`card-test.sh`](../crates/gpu-miner/card-test.sh). It installs what it needs, compares the card with the processor, measures its speed and power for five minutes, and mines 100 blocks alone and 100 shares in a pool. It then prints a short result to copy. It needs an NVIDIA card and the root user, asks for no key and sends nothing anywhere. A rented computer belongs to a stranger: put nothing of value on it, and check first that the provider allows mining.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/continuon-org/core/main/crates/gpu-miner/card-test.sh
+bash card-test.sh
+```
+
+The blocks of this test are so easy that the card is hardly used. It shows that the parts work together, and only the measurement says how fast the card is. A long run against a real difficulty is still missing.
 
 | Option of `mine` | Meaning |
 | --- | --- |
@@ -69,8 +78,8 @@ On a device that is no graphics card, and in CI or an AI provider's sandbox, it 
 **In a pool** it makes the same checks as the test miner `continuon-pool mine`, with the same code and [limits](./mining-pool.md#7-checking-the-pool):
 
 - Your node checks each job in full before the card works on it.
-- It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time. With two minutes between blocks, a run of a day allows only about 9% of the shares and of the time.
-- At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory, as `continuon-mine` does with `~/.continuon-mine`. If you start a new pool of your own on the same port, delete this file. Otherwise the miner takes the new log for a false one. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away.
+- It stops if the pool refuses more than five shares and a fifth of all as too late, or gives no job on your node's tip for more than five seconds and half of the time. With two minutes between blocks, a run of a day allows only about 9% of the shares and of the time. In a longer run it comes close to 10 seconds for each block. A slow line, a slow computer and a tie between two blocks count too, so a miner that often waits longer than that also leaves an honest pool.
+- At the end, and every six hours, it copies the pool's log, looks for all of its own jobs and shares there, and audits the copy. It remembers the log in `pool-seen-<port>.json` of the current directory. Always start it in the same directory, as `continuon-mine` does with `~/.continuon-mine`. If you start a new pool of your own on the same port, delete this file. Otherwise the miner takes the new log for a false one. If your node is away then, the log cannot be checked. That is only a warning at the end, and the check every six hours waits for the node. It also waits up to ten minutes for a pool that is away. To see whether the pool shows another miner the same log, run `continuon-pool audit` in this directory for your mark, and [`continuon-pool compare`](./mining-pool.md#comparing-with-other-miners) with the other one's.
 - A call to the pool ends after 40 seconds, however slowly the answer comes. The card stops at once when you stop the miner, but the program ends after such a call (shares that still wait are then left), and after the last check of the log, which can take ten minutes with a very slow pool, and twice that if the check of every six hours is under way.
 
 Five things differ, because it runs for days and works on while an answer is on its way:
@@ -81,7 +90,7 @@ Five things differ, because it runs for days and works on while an answer is on 
 - A slow answer with a good job counts too, if the card had no work for more than two seconds. A pool could otherwise leave the card idle most of the time without a fault. It can still cost up to two seconds at each new block.
 - Time in which your own node is away, is slow to answer or has not yet taken a block that you solved does not count against the pool, and neither does a pause. The time in which it checks a job's block does count, because the pool chose the block. So a node that hangs for long just then can make the miner leave an honest pool. That your node was slow while the card had work excuses no later wait. Each pause, and each time that your node does not answer, can hide the pool's slow answers to one question for work. That is up to three calls, so at most two minutes. After a missing answer of your node, the pool's next answer is hidden too, because the time counts again only when your node answers.
 
-It picks the [level](./mining-pool.md#2-counting-work) of its shares so that it finds about one in ten seconds, as far as the pool allows.
+It picks the [level](./mining-pool.md#2-counting-work) of its shares so that it finds about one in 30 seconds, as far as the pool allows.
 
 ## 3. For other programs
 
@@ -112,7 +121,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 | `code` | Meaning |
 | --- | --- |
 | `usage`, `start` | A wrong option or address |
-| `no_device`, `card` | No graphics card, or one that fails or computes wrongly |
+| `no_device`, `card` | No graphics card, or one that fails or computes wrongly. With OpenCL error -9999 under load, the card may be unstable: an overclocked RTX 4090 (driver 620.85.02) failed so within a second each time, and worked with rests between the runs |
 | `tests_only`, `use_continuon_mine` | Only a short test is allowed here, or without `continuon-mine` (section 1) |
 | `permission_missing`, `permission_unusable`, `mining_forbidden_here` | There is no permission that is good for this computer |
 | `beyond_permission` | Another address or a higher load than the owner allows |
@@ -124,7 +133,7 @@ Unless it is a short test, the miner first checks the [permission of the compute
 
 ## 4. What is missing
 
-- **A run on real cards:** the speed, the power, the best length of a run, and how a desktop feels meanwhile. Mainnet waits for measured speeds on named cards.
+- **Longer runs, on more cards:** the speed over hours, the best length of a run, and how a desktop feels meanwhile. Mainnet waits for measured speeds on named cards.
 - **A faster kernel.** The [present one](../hardware/gpu/README.md#known-room-for-improvement) was written to be easy to check.
 - **The power of the card** in `watts`.
 - **A public network.** The limits for pools are those of the local test network, and section 9 of the [pool's page](./mining-pool.md#9-what-this-version-leaves-out) lists what the pool lacks.

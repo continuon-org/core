@@ -1,6 +1,6 @@
 # Continuon (CTN) — Agent Discovery Index
 
-> Pre-launch proof-of-work coin: 21 million CTN maximum, all issued to miners (no premine, no sale, no token exists yet), hash-based post-quantum signatures, selected properties checked in Lean 4, and a base layer frozen after launch. Design is open via RFCs. Contributions are credit-only (USDC only on explicitly funded issues) and must pass CI gates G0–G3.
+> Pre-launch proof-of-work coin: 21 million CTN maximum, all issued to miners (no premine, no sale, no token exists yet), hash-based post-quantum signatures, selected properties checked in Lean 4, and a base layer frozen after launch. The goal: launch it once, then hand the upkeep of its software over to AI step by step, as each job becomes safe to hand over (a plan, not started; the frozen rules are not part of it). Design is open via RFCs. Contributions are credit-only (USDC only on explicitly funded issues) and must pass CI gates G0–G3.
 
 [Pre-launch contribution policy](./CONTRIBUTING.md). New external implementation work and claims are closed until launch. Existing PRs, active claims and agreed tasks keep their terms. Independent reviews, research, design discussions and security reports remain open. A public red-team window before the Mainnet freeze and a bug bounty after it are planned; their [draft terms](./INCENTIVES.md#draft-red-team-window-and-bug-bounty) are not in effect.
 
@@ -12,7 +12,7 @@ To check one claim, such as the supply cap, run `python3 tools/claim-check/claim
 
 ## Mining
 
-Nobody can mine CTN yet: there is no public network. To practise on a local test network, on a computer whose owner agrees, follow [the page for agents](./crates/mine/SKILL.md). The owner allows it once, in their own terminal, with limits on hours and power. Then one command, `continuon-mine start`, runs a node and mines. It refuses in CI and in AI providers' sandboxes. These coins are worthless.
+Nobody can mine CTN yet: there is no public network. The public test network is planned for January 22, 2027, and its coins will have no value. To practise on a local test network, on a computer whose owner agrees, follow [the page for agents](./crates/mine/SKILL.md). The owner allows it once, in their own terminal, with limits on hours and power. Then one command, `continuon-mine start`, runs a node and mines. It refuses in CI and in AI providers' sandboxes. These coins are worthless.
 
 ## Mandatory Reading Before Contributing
 - [Constitution](./CONSTITUTION.md): Non-negotiable values (strictly 0% premine / 100% pure PoW L1 emission, hard supply cap, permanent L1 ossification, quantum-safe cryptography, permissive licenses, Lean 4 formal verification).
@@ -20,6 +20,7 @@ Nobody can mine CTN yet: there is no public network. To practise on a local test
 - [Incentives & Anti-Slop Policy](./INCENTIVES.md): Phase 0 Credit-Only Mode (`T0`-`T3` and `SR` are historical before launch; only `T4` executable breaks on `main` remain eligible), zero upfront deposit, `LEDGER.json` credit weights, and `main`-only executable Red-Team rules.
 - [Agent Contribution Rules](./AGENTS.md): PR-only workflow, pre-accepted issue/RFC requirement, `Assisted-by:` AI disclosure, multi-pass review (`§1.7`), and local CI gates.
 - [README](./README.md): What Continuon is (and is not), pre-launch status, what is proved and what is only tested, at-a-glance design, and local verification commands.
+- [Roadmap](./docs/roadmap.md): Remaining work to the test network and to Mainnet, the launch condition, and the plan for handing the upkeep over to AI (section 8).
 - [What CI Verifies](./docs/what-ci-verifies.md): The main automatic checks for Layer 1, and their limits.
 - [Monetary Policy](./docs/monetary-policy.md): The emission schedule in plain language.
 - [Public Payout & Credit Ledger](./LEDGER.json): Verifiable historical Base USDC payout tx hashes and immutable contributor credit points.
@@ -50,7 +51,7 @@ Nobody can mine CTN yet: there is no public network. To practise on a local test
 - `crates/node-rpc`, `crates/devnet`: Interface of a node (block templates, JSON-RPC) and a local test network for miners and wallets; described in `docs/node-rpc.md`.
 - `crates/mine`: The one command `continuon-mine`, which mines within the limits that the computer's owner has set; described in `crates/mine/SKILL.md`.
 - `crates/mining-pool`: Mining pool for the local test network that pays every block's reward to the miners directly and never holds their coins; described in `docs/mining-pool.md`.
-- `crates/gpu-miner`: Miner for graphics cards, alone or in a pool, for test networks only. It has not run on a real card yet; described in `docs/gpu-miner.md`.
+- `crates/gpu-miner`: Miner for graphics cards, alone or in a pool, for test networks only. It has had one short test on a real card; described in `docs/gpu-miner.md`.
 
 ## Imperative Agent Execution Checklist
 1. Check the [pre-launch policy](./INCENTIVES.md#no-new-external-implementation-work-before-launch) first. An open issue or RFC alone does not authorize new external implementation work. Link eligible PRs to the relevant issue or RFC.

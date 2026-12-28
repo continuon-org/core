@@ -15,13 +15,15 @@ use core_types::u256::U256;
 use core_types::Hash32;
 use node::rules::sha3;
 use node_rpc::client::{call, CallError};
-use node_rpc::hex::Hex;
+use node_rpc::hex::{self, Hex};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::net::SocketAddr;
+use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 /// What to remember of a log: its number of lines, and the digest after them. A log that goes on
@@ -31,6 +33,55 @@ use std::time::{Duration, Instant};
 pub struct Seen {
     pub lines: usize,
     pub head: Hex<Hash32>,
+}
+
+/// What a miner gives to others, so that they can look whether the pool shows them the same log: the
+/// digest of its first line, which is its name, and what to remember of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub log: Hash32,
+    pub seen: Seen,
+}
+
+impl fmt::Display for Mark {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Seen { lines, head } = &self.seen;
+        write!(
+            f,
+            "{}-{lines}-{}",
+            hex::encode(&self.log),
+            hex::encode(&head.0)
+        )
+    }
+}
+
+impl FromStr for Mark {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let digest = |part: &str| Hash32::try_from(hex::decode(part)?).ok();
+        let read = || {
+            let mut parts = text.split('-');
+            let log = digest(parts.next()?)?;
+            let lines = parts.next()?.parse().ok().filter(|lines| *lines > 0)?;
+            let head = Hex(digest(parts.next()?)?);
+            let seen = Seen { lines, head };
+            parts.next().is_none().then_some(Mark { log, seen })
+        };
+        read().ok_or_else(|| "this is not the mark of a log, as audit shows it".into())
+    }
+}
+
+/// How the log that another miner saw goes with the one of an audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compared {
+    Same,
+    /// It has another name.
+    OtherPool,
+    /// It has the same name, but differs in the first lines that both have.
+    OtherLog,
+    /// The other miner saw more lines, so nothing is known about them.
+    Shorter,
 }
 
 /// The largest log that [`copy_log`] takes for the programs, and the longest time.
@@ -122,6 +173,28 @@ impl Report {
         let head = Hex(*self.heads.last()?);
         let lines = self.heads.len();
         Some(Seen { lines, head })
+    }
+
+    /// What to give to others who mine in this pool.
+    pub fn mark(&self) -> Option<Mark> {
+        let log = *self.heads.first()?;
+        Some(Mark {
+            log,
+            seen: self.seen()?,
+        })
+    }
+
+    /// Whether another miner saw this log too.
+    pub fn compare(&self, other: &Mark) -> Compared {
+        if self.heads.first().is_some_and(|log| *log != other.log) {
+            Compared::OtherPool
+        } else if self.heads.len() < other.seen.lines {
+            Compared::Shorter
+        } else if self.continues(&other.seen) {
+            Compared::Same
+        } else {
+            Compared::OtherLog
+        }
     }
 
     /// Whether this log goes on from an earlier one.
@@ -327,9 +400,10 @@ pub fn audit(
     // could show only the first line.
     let first = ledger.jobs().iter().map(|job| job.height).min();
     let first = first.unwrap_or(1).saturating_sub(DEEPEST_STEP).max(1);
+    let found: BTreeSet<Hash32> = book.found().iter().map(|found| found.id).collect();
     for height in first..=height {
         if let Some(block) = chain.block(height)? {
-            if book.found().iter().any(|found| found.id == block.id) {
+            if found.contains(&block.id) {
                 continue;
             }
             if ledger.job_of(&pow_context(&sha3, &block.header)).is_some() {
@@ -365,14 +439,19 @@ pub fn audit(
     }
     // Every job, not only those that became blocks. A job that pays something else and wins would
     // not be in the log.
-    for (number, job) in ledger.jobs().iter().enumerate() {
+    let mut highest = 0;
+    for number in 0..ledger.jobs().len() {
+        // No later job is on a block below these, or it has a fault already.
+        highest = highest.max(ledger.jobs()[number].height);
+        ledger.settle(highest.saturating_sub(DEEPEST_STEP), |at| active[at]);
+        let job = &ledger.jobs()[number];
         let parent = chain.block(job.height - 1)?;
         let known = parent.is_some_and(|parent| parent.id == job.header.prev_hash);
         if let Err(fault) = payments_right(&ledger, &active, known, job) {
             report.faults.push(format!("job {number}: {fault}"));
         }
     }
-    let accounts = book.accounts(|at| active[at]);
+    let accounts = ledger.book().accounts(|at| active[at]);
     let balances = accounts.into_iter().filter(|(_, a)| a.balance != 0);
     report.balances = balances
         .filter_map(|(miner, a)| Some((*ledger.payee(miner)?, a.balance)))
@@ -447,6 +526,48 @@ fn payments_right(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_is_read_as_it_is_written() {
+        let head = Hex([0xab; 32]);
+        let seen = Seen { lines: 7, head };
+        let mark = Mark {
+            log: [0x12; 32],
+            seen,
+        };
+        let text = format!("{}-7-{}", "12".repeat(32), "ab".repeat(32));
+        assert_eq!(mark.to_string(), text);
+        assert_eq!(text.parse(), Ok(mark));
+        let wrong = [
+            text.replace("-7-", "-0-"),
+            text.replace("-7-", "--"),
+            format!("{text}-"),
+            text[2..].to_owned(),
+            text[..text.len() - 2].to_owned(),
+            "12".repeat(32),
+        ];
+        for text in wrong {
+            assert!(text.parse::<Mark>().is_err(), "{text}");
+        }
+    }
+
+    /// An empty log says nothing about the pool yet.
+    #[test]
+    fn logs_are_compared_line_by_line() {
+        let log = |lines: &[u8]| Report {
+            heads: lines.iter().map(|line| [*line; 32]).collect(),
+            ..Report::default()
+        };
+        let mark = log(&[1, 2, 3]).mark().unwrap();
+        let compared = |lines: &[u8]| log(lines).compare(&mark);
+        assert_eq!(compared(&[1, 2, 3]), Compared::Same);
+        assert_eq!(compared(&[1, 2, 3, 4]), Compared::Same);
+        assert_eq!(compared(&[1, 2, 4, 5]), Compared::OtherLog);
+        assert_eq!(compared(&[1, 2]), Compared::Shorter);
+        assert_eq!(compared(&[]), Compared::Shorter);
+        assert_eq!(compared(&[2, 2, 3]), Compared::OtherPool);
+        assert_eq!(log(&[]).mark(), None);
+    }
 
     /// The window is two blocks' worth. From the newest: half a block that was as hard, one that was
     /// exactly half as hard, one that was a little easier, of which half is in the window, and older

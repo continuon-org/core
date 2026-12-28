@@ -20,7 +20,10 @@ use crate::error::StoreError;
 use crate::template::TemplateRules;
 use core_types::chain_rules;
 use core_types::chainwork::ChainWork;
-use core_types::codec::{SchemeId, Transaction, SIGNATURE_BYTES};
+use core_types::codec::{
+    block_id, tx_merkle_root, txid, Block, CompactSize, SchemeId, Transaction, Wire,
+    SIGNATURE_BYTES,
+};
 use core_types::Hash32;
 use sha3::{Digest, Sha3_256};
 use slh_dsa::{ParameterSet, Sha2_128s, Shake128s, Signature, VerifyingKey};
@@ -100,6 +103,18 @@ pub trait SpendRules {
         block: &[u8],
         coins: &mut Coins<'_>,
     ) -> Result<bool, StoreError>;
+
+    /// [`ChainRules::connect_unsigned`]: like `connect`, but may leave out the check of the
+    /// signatures.
+    fn connect_unsigned(
+        &self,
+        genesis_id: &Hash32,
+        height: u64,
+        block: &[u8],
+        coins: &mut Coins<'_>,
+    ) -> Result<bool, StoreError> {
+        self.connect(genesis_id, height, block, coins)
+    }
 }
 
 /// The rules of the network whose genesis block has the ID `genesis_id`, with the Testnet v0
@@ -118,6 +133,25 @@ fn chain<'a>(ancestors: &Ancestors<'_>, recent: &'a [BlockLink]) -> chain_rules:
         genesis: ancestors.genesis(),
         recent,
     }
+}
+
+/// Where each signature starts in the block's bytes. It is the end of a witness, and the witnesses are
+/// the end of a transaction.
+fn signature_places(block: &Block) -> Vec<u32> {
+    let mut bytes = Vec::new();
+    block.header.write(&mut bytes);
+    CompactSize(block.txs.as_slice().len() as u64).write(&mut bytes);
+    let mut places = Vec::new();
+    for tx in block.txs.as_slice() {
+        tx.base().write(&mut bytes);
+        let witnesses = tx.witness().as_slice();
+        CompactSize(witnesses.len() as u64).write(&mut bytes);
+        for witness in witnesses {
+            witness.write(&mut bytes);
+            places.push((bytes.len() - SIGNATURE_BYTES) as u32);
+        }
+    }
+    places
 }
 
 impl<S: SpendRules> ChainRules for Rules<S> {
@@ -143,6 +177,32 @@ impl<S: SpendRules> ChainRules for Rules<S> {
     ) -> Result<bool, StoreError> {
         self.spending
             .connect(&self.genesis_id, height, block, coins)
+    }
+
+    fn signatures(&self, block: &[u8]) -> Vec<u32> {
+        Block::decode(block).map_or_else(|_| Vec::new(), |block| signature_places(&block))
+    }
+
+    fn link_unsigned(&self, block: &[u8]) -> Option<BlockLink> {
+        let Block { header, txs } = Block::decode(block).ok()?;
+        let txids = txs.as_slice().iter().map(|tx| txid(&sha3, tx.base()));
+        let root = tx_merkle_root(&sha3, &txids.collect::<Vec<_>>()).ok()?;
+        (root == header.tx_merkle_root).then(|| BlockLink {
+            id: block_id(&sha3, &header),
+            parent: header.prev_hash,
+            timestamp: header.timestamp.get(),
+            n_bits: header.n_bits.get(),
+        })
+    }
+
+    fn connect_unsigned(
+        &self,
+        block: &[u8],
+        height: u64,
+        coins: &mut Coins<'_>,
+    ) -> Result<bool, StoreError> {
+        self.spending
+            .connect_unsigned(&self.genesis_id, height, block, coins)
     }
 }
 

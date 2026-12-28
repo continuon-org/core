@@ -121,9 +121,17 @@ translate() { # <target> <new folder>
     --rustc-arg=-Ztrace-macros "${mir[@]/#/--rustc-arg=}" \
     --start-from core_types::emission::scheduled_supply_after \
     --start-from core_types::emission::subsidy_at_height \
+    --start-from core_types::timestamps::timestamp_valid \
+    --start-from core_types::timestamps::template_timestamp \
+    --start-from core_types::chainwork::block_work \
+    --start-from core_types::chainwork::ChainWork::checked_add \
+    --start-from '{impl core::cmp::Ord for core_types::chainwork::ChainWork}::cmp' \
+    --start-from '{impl core::cmp::PartialOrd for core_types::chainwork::ChainWork}::partial_cmp' \
     --start-from core_types::merkle::domain_merkle_root \
     --start-from '{impl core_types::codec::Wire for core_types::codec::BlockHeader}::read' \
     --start-from core_types::u256::U256::div_rem \
+    --start-from core_types::u256::U256::mul_wide \
+    --start-from core_types::asert::asert_next_target \
     --start-from core_types::asert::compress \
     --start-from core_types::asert::expand \
     --dest-file "$2/generated.llbc" -- --locked --target "$1" --message-format=json) > "$2/compiler.json" \
@@ -401,4 +409,11 @@ echo "=== Checking the proofs ==="
 # a theorem in the challenge, or a definition that it uses, is missing or different, or if a proof uses an axiom that
 # Axioms.lean does not list.
 lake comparator --config="$tmp/comparator.json" --challenge-from-export="$tmp/challenge" \
-  --solution-from-export="$tmp/proofs" --paranoid
+  --solution-from-export="$tmp/proofs" --paranoid | tee "$tmp/checkers"
+# Another Lean could leave some of them out and still pass. scripts/lean_check.py has the same list.
+for checker in "Lean default" "Lean paranoid" lean4lean nanoda con-leche con-ron; do
+  grep -qxF "$checker kernel accepts the solution" "$tmp/checkers" || {
+    echo "error: the checker $checker did not run. See docs/library-updates.md." >&2
+    exit 1
+  }
+done

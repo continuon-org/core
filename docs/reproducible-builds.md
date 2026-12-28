@@ -7,6 +7,9 @@ Two people who build the same commit should get the same binary, so a release ca
 - **The Aegis APK** is reproducible (#217, #439). `aegis/android/build.sh release` builds it with the compilers pinned in `aegis/android/release-toolchain.env`, and [`aegis-android-release.yml`](../.github/workflows/aegis-android-release.yml) builds it on two different runner images and compares every byte.
 - **The wallet binary `continuon-wallet`:** [`scripts/repro_build.sh`](../scripts/repro_build.sh) copies HEAD's tracked files to two different paths, builds each and compares the bytes. It uses a new Cargo home, so every crate is downloaded and checked against `Cargo.lock`. It drops the caller's environment except what it needs to find programs and reach the network, stops if git changed any file while copying the source, stops if cargo would read a settings file from a folder above the build, and maps the three machine-dependent source paths (checkout, Cargo home, Rust source) to fixed names.
 - **CI for the wallet:** [`wallet-release-repro.yml`](../.github/workflows/wallet-release-repro.yml) runs the script on two runner images and fails unless the binaries match.
+- **All programs for a release:** [`scripts/release_build.sh`](../scripts/release_build.sh) `<new folder>` builds `continuon-node`, `continuon-pool`, `continuon-wallet` and `continuon-wallet-online` with that script and puts them into the folder, with the licences of all code in them and one `SHA256SUMS`. [`release-programs.yml`](../.github/workflows/release-programs.yml) runs it on two runner images and compares every file. It runs when the version, a library, the built-in test network or a build script changes, or when a maintainer starts it. All programs in one folder come from one commit: the script stops if the commit changes meanwhile.
+
+**Nothing is published by any of this.** The CI jobs show digests and upload no program. To publish a release, the maintainer starts the workflow by hand on the release's own commit, because a pull request's run builds a merge commit that never becomes part of main. Then they run `scripts/release_build.sh` for that commit on their own computer, compare `SHA256SUMS` with CI and with a second person, and upload the files by hand. Test network releases carry no signature. `sha256sum -c SHA256SUMS` finds a damaged download, but not a false one from whoever also replaced that file.
 
 To check a commit yourself, on x86_64 Linux with glibc (not Alpine), rustup, git, a C compiler and internet access:
 
@@ -40,7 +43,7 @@ These runs shared one copy of the Rust toolchain. They do not show that the tool
 
 ## What is left
 
-1. **The other programs.** `continuon-wallet-online` builds reproducibly on one machine with the same script (`scripts/repro_build.sh wallet-online continuon-wallet-online`) but has no CI job. `continuon-node` (`crates/node-cli`) has no CI job either.
+1. **The other programs.** `continuon-mine` and the graphics card miner are not in `release_build.sh`. The miner needs the graphics driver of the computer it runs on, so it cannot be a static program like the others. Other systems than x86_64 Linux have no release build.
 2. **A second operator** who runs the script on their own machine and publishes the hash for the same commit.
 3. **A published attestation format**: commit, toolchain, target, binary hash and operator, signed with the operator's key.
 

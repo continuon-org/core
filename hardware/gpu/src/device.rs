@@ -19,6 +19,10 @@ const KERNEL_SOURCE: &str = include_str!("../kernels/pow.cl");
 /// Hits that one [`Miner::search`] call can return.
 pub const HIT_CAPACITY: usize = 4096;
 
+/// Hashes that one run should have at most. An RTX 4090 needs 0.08 s for them. No card has finished a run
+/// of 2^30 yet.
+pub const MAX_RUN: u32 = 1 << 28;
+
 /// One OpenCL device. Its index in [`list_devices`] is the `--device` number.
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
@@ -176,7 +180,8 @@ impl Miner {
                 .set_arg(&hits)
                 .set_arg(&capacity)
                 .set_global_work_size(count as usize)
-                .enqueue_nd_range(&self.queue)?
+                .enqueue_nd_range(&self.queue)
+                .map_err(|e| run_failed(e.0))?
         };
         self.wait(&run)?;
         let words = self.read(&hits, 2 + HIT_CAPACITY, &run)?;
@@ -237,12 +242,17 @@ impl Miner {
     /// Waits for a run without keeping a processor core busy. Some drivers do that in a blocking call.
     fn wait(&self, run: &Event) -> Result<()> {
         // Without this, a driver may never start the run.
-        self.queue.flush()?;
-        // Above CL_COMPLETE it has not ended, and below it has failed. `read` reports that.
-        while run.command_execution_status()?.0 > CL_COMPLETE {
-            std::thread::sleep(Duration::from_micros(500));
+        self.queue.flush().map_err(|e| run_failed(e.0))?;
+        loop {
+            let status = run
+                .command_execution_status()
+                .map_err(|e| run_failed(e.0))?;
+            match status.0 {
+                CL_COMPLETE => return Ok(()),
+                error if error < CL_COMPLETE => return Err(run_failed(error)),
+                _ => std::thread::sleep(Duration::from_micros(500)),
+            }
         }
-        Ok(())
     }
 
     /// Reads `len` elements after `run`, the kernel run that wrote them, and fails if it failed.
@@ -257,15 +267,22 @@ impl Miner {
         // buffer was made with. The queue runs commands in order.
         unsafe {
             self.queue
-                .enqueue_read_buffer(buffer, CL_BLOCKING, 0, &mut data, &[])?;
+                .enqueue_read_buffer(buffer, CL_BLOCKING, 0, &mut data, &[])
+                .map_err(|e| run_failed(e.0))?;
         }
         // A run can fail after it was accepted. `out` then still holds its initial values.
         let status = run.command_execution_status()?;
         if status.0 < 0 {
-            return Err(format!("the kernel run failed with OpenCL error {}", status.0).into());
+            return Err(run_failed(status.0));
         }
         Ok(data)
     }
+}
+
+/// With the number, because the drivers' own errors have no names. NVIDIA's is -9999, for example when an
+/// unstable card fails under load.
+fn run_failed(error: i32) -> Box<dyn std::error::Error> {
+    format!("the kernel run failed with OpenCL error {error}").into()
 }
 
 /// A 256-bit big-endian number as four words, most significant first.

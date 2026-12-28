@@ -5,7 +5,7 @@ import org.json.JSONObject
 // The coins on addresses whose public key is already public (phone-verifier.md
 // §4.6). It must not call any coin quantum-safe.
 
-internal fun MainActivity.exposed() = synced(MainActivity.FRESH, false) { go { exposure() } }
+internal fun MainActivity.exposed() = synced(Aegis.Need.CHECK, false) { go { exposure() } }
 
 private fun MainActivity.exposure(): Unit = page {
     title("Exposed keys")

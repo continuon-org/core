@@ -41,7 +41,6 @@ impl Server {
                 std::thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            // Those behind this one wait as well. They would find no place either.
             let Some(slot) = Slot::take(&open) else {
                 refuse(stream);
                 continue;
@@ -57,8 +56,16 @@ impl Server {
 }
 
 #[derive(Default)]
+struct Taken {
+    count: usize,
+    /// A connection has waited in vain since the last place became free. The next ones do not wait, because
+    /// a caller behind many silent ones would wait for all of them.
+    stuck: bool,
+}
+
+#[derive(Default)]
 struct Places {
-    taken: Mutex<usize>,
+    taken: Mutex<Taken>,
     freed: Condvar,
 }
 
@@ -69,20 +76,29 @@ impl Slot {
     /// `None` if no place becomes free in time.
     fn take(places: &Arc<Places>) -> Option<Slot> {
         let taken = places.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        let full = |taken: &mut usize| *taken >= MAX_CONNECTIONS;
-        let waited = places.freed.wait_timeout_while(taken, PLACE_TIME, full);
+        let full = |taken: &mut Taken| taken.count >= MAX_CONNECTIONS;
+        let time = if taken.stuck {
+            Duration::ZERO
+        } else {
+            PLACE_TIME
+        };
+        let waited = places.freed.wait_timeout_while(taken, time, full);
         let (mut taken, _) = waited.unwrap_or_else(PoisonError::into_inner);
         if full(&mut taken) {
+            taken.stuck = true;
             return None;
         }
-        *taken += 1;
+        taken.count += 1;
         Some(Slot(places.clone()))
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        *self.0.taken.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        let mut taken = self.0.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        taken.count -= 1;
+        taken.stuck = false;
+        drop(taken);
         self.0.freed.notify_one();
     }
 }

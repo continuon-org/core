@@ -692,7 +692,7 @@ At step 4 the node checks everything itself. No step trusts a peer's height, ser
 | OPEN-12 | Address groups by operator | /16 and /32 | Whether a map can be maintained without a trusted publisher |
 | OPEN-13 | Limits in section 11 | As listed | Measurements in slice N4 |
 | OPEN-14 | Messages for light clients: Merkle proofs, filters, history proofs | None. A light client can already sync headers | [#96](https://github.com/continuon-org/core/issues/96) |
-| OPEN-15 | Serving old blocks without signatures | None. A node serves a block whole or not at all | A decision on pruning witnesses in #86 |
+| OPEN-15 | Serving old blocks without signatures | None. A node serves a block whole or not at all, and one that [dropped old signatures](./node-storage.md) answers `notfound` | What the testnet shows about how many nodes keep everything |
 
 [RFC-006](https://github.com/continuon-org/core/pull/88) was a draft on the node's internal design: storage, threads and dependencies. It was closed on 2026-12-25. This file covers only what crosses the connection, and took from that draft headers-first sync, address groups, compact blocks and the bounded deferral queue.
 

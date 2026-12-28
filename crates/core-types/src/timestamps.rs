@@ -6,8 +6,10 @@
 //! oldest first (genesis at index `0`, parent at index `h - 1`).
 //!
 //! Status: `mtp11` and `timestamp_valid` are admitted under `ARCHITECTURE.md` section 8(a)
-//! (`lean/consensus-registry.yaml`). `AsertSpec.lean` specifies a Lean model of them; CI compares
-//! the two on test vectors. `template_timestamp` is miner policy, not a consensus rule.
+//! (`lean/consensus-registry.yaml`). `template_timestamp` is miner policy, not a consensus rule. For
+//! every input, `verification/rules-aeneas` proves that the Lean translation of `timestamp_valid` and
+//! `template_timestamp` gives the results of `AsertSpec.lean`. That proof trusts the translator. CI
+//! also compares the compiled code with the model on test vectors.
 
 /// Maximum consensus block timestamp (`2^40 = 1_099_511_627_776`, spec §3.2 rule 3).
 pub const MAX_CONSENSUS_TIMESTAMP: u64 = 1 << 40;
@@ -21,8 +23,11 @@ pub const MAX_CONSENSUS_TIMESTAMP: u64 = 1 << 40;
 /// when `ancestors` is non-decreasing, which §3.2 rule 1 guarantees by induction on a valid chain.
 pub fn mtp11(ancestors: &[u64]) -> Option<u64> {
     let h = ancestors.len();
+    if h == 0 {
+        return None;
+    }
     let k = h.min(11);
-    ancestors.get(h - k + k / 2).copied()
+    Some(ancestors[h - k + k / 2])
 }
 
 /// Stateless candidate timestamp check at height `h = ancestors.len() >= 1` (spec §3.2):
@@ -33,9 +38,10 @@ pub fn mtp11(ancestors: &[u64]) -> Option<u64> {
 ///
 /// Returns `false` when `ancestors` is empty.
 pub fn timestamp_valid(ancestors: &[u64], candidate: u64) -> bool {
-    let (Some(&parent), Some(median)) = (ancestors.last(), mtp11(ancestors)) else {
+    let Some(median) = mtp11(ancestors) else {
         return false;
     };
+    let parent = ancestors[ancestors.len() - 1];
     candidate >= parent && candidate > median && candidate <= MAX_CONSENSUS_TIMESTAMP
 }
 
@@ -43,9 +49,15 @@ pub fn timestamp_valid(ancestors: &[u64], candidate: u64) -> bool {
 ///
 /// Returns `None` when `ancestors` is empty or when the resulting timestamp would be above
 /// [`MAX_CONSENSUS_TIMESTAMP`] (including when `mtp11 + 1` would overflow `u64`).
+#[allow(clippy::question_mark)] // `verification/rules-aeneas` cannot translate `?` on an `Option`.
 pub fn template_timestamp(ancestors: &[u64], local_clock: u64) -> Option<u64> {
-    let &parent = ancestors.last()?;
-    let median_plus_one = mtp11(ancestors)?.checked_add(1)?;
+    let Some(median) = mtp11(ancestors) else {
+        return None;
+    };
+    let Some(median_plus_one) = median.checked_add(1) else {
+        return None;
+    };
+    let parent = ancestors[ancestors.len() - 1];
     let candidate = local_clock.max(parent).max(median_plus_one);
     if candidate <= MAX_CONSENSUS_TIMESTAMP {
         Some(candidate)

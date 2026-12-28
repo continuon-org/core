@@ -26,7 +26,9 @@ use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
 use node_rpc::jsonrpc::{result, Params, RpcError, Service};
 use node_rpc::mining::solve;
-use parts::{fill, mine_alone, mine_program, node_with, serve, start_node, ticking, Place};
+use parts::{
+    fill, mine_alone, mine_program, node_with, pool_program, serve, start_node, ticking, Place,
+};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -326,6 +328,65 @@ fn a_lost_block_did_not_pay() {
     assert_eq!(report.faults, [""; 0]);
     assert_eq!((report.blocks_found, report.blocks_active), (14, 13));
     assert!(net.height() == 15 && net.block(11) != lost);
+}
+
+/// The pool adds up old blocks only once. A block can still leave the chain 30 blocks later.
+#[test]
+fn a_block_can_be_lost_much_later() {
+    let net = network("lost-late");
+    let mut miners: Vec<_> = (1..=5).map(|i| net.miner([i; 32], i % 4)).collect();
+    net.mine(&mut miners, 4);
+    let balances = |net: &Network| -> Vec<i64> { (1..=5).map(|i| net.balance([i; 32])).collect() };
+    let before = balances(&net);
+    net.mine(&mut miners, 1);
+    assert_ne!(balances(&net), before);
+    let other = start_node(&net.place.0.join("other"));
+    for height in 1..=4 {
+        assert_eq!(send_to(other, &net.block(height)), "active");
+    }
+    let extend = |node: SocketAddr| {
+        let block = mine_alone(node);
+        assert_eq!(send_to(node, &block), "active");
+        block
+    };
+    for _ in 0..30 {
+        extend(net.node);
+        net.pool.refresh().unwrap();
+    }
+    let rivals: Vec<Block> = (0..32).map(|_| extend(other)).collect();
+    for block in &rivals {
+        send_to(net.node, block);
+    }
+    assert_eq!(tip_of(net.node), tip_of(other));
+    net.pool.refresh().unwrap();
+    assert_eq!(balances(&net), before);
+    net.mine(&mut miners, 2);
+    let report = net.audit();
+    assert_eq!(report.faults, [""; 0]);
+    assert_eq!((report.blocks_found, report.blocks_active), (7, 6));
+}
+
+/// An operator starts the node from an older copy. The pool's next job is below blocks that it has found
+/// already, so they have not paid in it, and the audit does not say that they have.
+#[test]
+fn a_job_can_be_below_a_found_block() {
+    let net = network("older");
+    let mut miners: Vec<_> = (1..=5).map(|i| net.miner([i; 32], i % 4)).collect();
+    net.mine(&mut miners, 12);
+    let older = start_node(&net.place.0.join("older"));
+    for height in 1..=2 {
+        assert_eq!(send_to(older, &net.block(height)), "active");
+    }
+    let dir = net.place.0.join("again");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join(LOG_NAME), net.log()).unwrap();
+    let pool = Pool::open(&dir, older, RULES).unwrap();
+    pool.refresh().unwrap();
+    assert_eq!(pool.work(&[1; 32]).unwrap().height, 3);
+    drop(pool);
+    let log = std::fs::read_to_string(dir.join(LOG_NAME)).unwrap();
+    assert!(log.len() > net.log().len());
+    assert_eq!(audit_now(RULES, &log, net.node).faults, [""; 0]);
 }
 
 /// A miner can send a block to the network and say nothing to the pool. The block has paid credits,
@@ -1161,6 +1222,9 @@ fn the_audit_names_cheap_work() {
         active: 0,
     };
     assert_eq!(report.cheap, Some(cheap));
+    let said = warnings(&report).concat();
+    let end = "It found 4, and 0 of these are in the chain.";
+    assert!(said.contains(end), "{said}");
 }
 
 fn mine_and_send(node: SocketAddr) {
@@ -1598,8 +1662,9 @@ fn a_miner_remembers_the_log() {
     assert!(said.contains("Every share is real work"), "{said}");
     assert!(!good && fault.contains("another log"), "{fault}");
     // It does not get used to the new one.
-    let (good, _, fault) = run_miner(at, net.node, &net.place.0);
+    let (good, said, fault) = run_miner(at, net.node, &net.place.0);
     assert!(!good && fault.contains("another log"), "{fault}");
+    assert!(!said.contains("compare"), "no mark of a false log: {said}");
     // Somebody who sees it for the first time finds nothing.
     let elsewhere = net.place.0.join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
@@ -1609,6 +1674,82 @@ fn a_miner_remembers_the_log() {
     *swapped.pool.lock().unwrap() = net.pool.clone();
     let (good, _, fault) = run_miner(at, net.node, &net.place.0);
     assert!(good, "{fault}");
+}
+
+/// Two miners compare what they see, without anybody else.
+#[test]
+fn miners_compare_their_logs() {
+    let net = network("compare");
+    let mut miners = vec![net.miner([1; 32], 3)];
+    net.mine(&mut miners, 3);
+    let copy = net.place.0.join("copy");
+    let home = net.place.0.join("home");
+    std::fs::create_dir(&copy).unwrap();
+    std::fs::create_dir(&home).unwrap();
+    let start = net.log();
+    std::fs::write(copy.join(LOG_NAME), &start).unwrap();
+    let mark = |pool: SocketAddr| {
+        let (good, said, fault) = pool_program(&["audit"], pool, net.node, &net.place.0);
+        assert!(good, "{fault}");
+        said.split_whitespace().last().unwrap().to_owned()
+    };
+    let swapped = Arc::new(Swapped {
+        pool: Mutex::new(net.pool.clone()),
+        refuse: AtomicBool::new(false),
+    });
+    let at = serve(swapped.clone());
+    let compare = |mark: &str| {
+        let _ = std::fs::remove_file(home.join(format!("pool-seen-{}.json", at.port())));
+        pool_program(&["compare", mark], at, net.node, &home)
+    };
+    let first = mark(at);
+    let lines = start.lines().count();
+    let heads = parse_all(&start).heads().to_vec();
+    let digest = |head: &Hash32| node_rpc::hex::encode(head);
+    let (name, last) = (digest(&heads[0]), digest(heads.last().unwrap()));
+    assert_eq!(first, format!("{name}-{lines}-{last}"));
+
+    // The other miner comes later, when the log is longer.
+    net.mine(&mut miners, 3);
+    let (good, said, fault) = compare(&first);
+    assert!(good && said.contains("the same log"), "{said}{fault}");
+    let second = mark(at);
+
+    // The end is missing: nobody can say more yet.
+    let other = Arc::new(Pool::open(&copy, net.node, RULES).unwrap());
+    *swapped.pool.lock().unwrap() = other.clone();
+    let (good, _, fault) = compare(&second);
+    assert!(!good && fault.contains("says nothing yet"), "{fault}");
+    let (good, said, fault) = compare(&first);
+    assert!(good, "{fault}");
+    assert!(said.contains("in which you mine"), "{said}");
+    let (good, said, _) = pool_program(&["compare", &first], at, net.node, &home);
+    assert!(good && !said.contains("in which you mine"), "{said}");
+
+    // The pool goes on in another way than the other miner saw.
+    let mut miner = Miner::new(serve(other), [2; 32], 3, [9; 7]);
+    miner.node = Some(net.node);
+    while lines_in(&copy) < net.log().lines().count() {
+        let _ = miner.step();
+    }
+    let (good, said, fault) = compare(&second);
+    assert!(said.contains("Every share is real work"), "{said}");
+    assert!(!good && fault.contains("saw another log"), "{fault}");
+    let (good, _, fault) = compare(&first);
+    assert!(good, "{fault}");
+
+    // A pool of its own for each miner.
+    let stranger = first.replacen(&name, &"ab".repeat(32), 1);
+    let (good, _, fault) = compare(&stranger);
+    assert!(!good && fault.contains("in another pool"), "{fault}");
+    let (good, said, fault) = compare(&first[1..]);
+    assert!(!good && said.is_empty(), "{said}");
+    assert!(fault.contains("not the mark of a log"), "{fault}");
+}
+
+fn lines_in(place: &Path) -> usize {
+    let log = std::fs::read_to_string(place.join(LOG_NAME)).unwrap();
+    log.lines().count()
 }
 
 fn parse_all(log: &str) -> Ledger {

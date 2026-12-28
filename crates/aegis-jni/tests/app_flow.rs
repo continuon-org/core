@@ -795,12 +795,11 @@ fn the_summary_before_a_release_is_the_one_from_confirm_checked_again() {
         assert_eq!(other.review(&id, &chain(t), t)["decision"], if result == "show" { "HOLD" } else { "WAIT" });
     }
 
-    // The change address was used during the hold. The wallet's bytes come back as evidence.
+    // The change window was turned down during the hold. The wallet's bytes come back as evidence.
     let t = NOW + DAY + 3600;
-    let mut used = chain(t);
-    used.chain.used.push(unhex(C0.1).unwrap());
-    used.highest_used.internal = Some(0);
-    let s = app.review(&id, &used, t);
+    let mut other = reopen(&m);
+    no_change(&mut other, &mut Mem::authed(), t);
+    let s = other.review(&id, &chain(t), t);
     assert_eq!((&s["decision"], &s["tampering"], &s["proposal"]), (&Value::from("REJECT"), &Value::from(true), &Value::from(hex(&psbt))), "{s}");
     assert_eq!((m.writes.len(), &app.state), (writes, &before));
 
@@ -1716,8 +1715,8 @@ fn a_rescanned_settled_payment_holds_instead_of_matching() {
 }
 
 /// From one to five confirmations a payment is not settled yet, but its own
-/// change address is used. That is no sign of a bad computer. An address of a
-/// payment that is not on chain keeps the warning, and so does a wrong amount.
+/// change address is used. That is no sign of a bad computer, and neither is
+/// its change address when another payment spent the coin. A wrong amount is.
 #[test]
 fn a_mined_payment_scanned_or_shown_again_blames_no_computer() {
     let (mut app, mut m) = enrolled();
@@ -1733,11 +1732,11 @@ fn a_mined_payment_scanned_or_shown_again_blames_no_computer() {
         c.chain.used.push(p.outputs[1].txout.script.clone());
         let mined = *by == id;
         let s = app.check(&first, &c, t, None);
-        let want = if mined { json!("HOLD") } else { json!("REJECT") };
-        assert_eq!((&s["decision"], s["tampering"] == true), (&want, !mined), "{s}");
+        let want = if mined { json!("HOLD") } else { json!("MATCH") };
+        assert_eq!((&s["decision"], s["tampering"] == true), (&want, false), "{s}");
         assert_eq!(s["findings"].to_string().contains("already on chain"), mined, "{s}");
         for r in [app.redisplay(&mut m, &id, &c, t), app.confirm(&mut m, &first, &c, t, None)] {
-            assert_eq!((r["result"] == "show", r["tampering"] == true), (false, !mined), "{r}");
+            assert_eq!((r["result"] == "show", r["tampering"] == true), (!mined, false), "{r}");
             assert_eq!(r.to_string().contains("already on chain"), mined, "{r}");
         }
         let typed = || aegis_jni::app::parse_intended(r#"{"payee":"Alice","sats":40000}"#).unwrap();
@@ -3026,8 +3025,9 @@ fn a_refused_payment_comes_with_its_report() {
     let checked = fresh.check_as(&psbt, &c, NOW, other);
     let confirmed = fresh.confirm_as(&mut m2, &psbt, &c, NOW, other, "REJECT");
     assert_eq!((&checked["report"], &confirmed["result"]), (&confirmed["report"], &Value::from("refused")));
-    let mut later = change_used(NOW + 600, &wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2);
+    let mut later = synced_wallet(NOW + 600, &wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2);
     block(&mut later, NOW + 300);
+    no_change(&mut app, &mut m, NOW + 600);
     let again = app.redisplay(&mut m, &id, &later, NOW + 600);
     for (v, rule, date) in [(&checked, "intended_amount_mismatch", NOW), (&again, "unknown_output", NOW + 600)] {
         for r in forms(v) {
@@ -3152,16 +3152,14 @@ fn a_payee_cap_applies_at_once_and_its_removal_waits_a_day() {
     assert!(app.view(NOW + DAY, NOW + DAY)["payees"][0]["cap"].is_null());
 }
 
-/// The chain once a transaction paid the change address 1/0 is known.
-fn change_used(now: u64, funding: &Tx) -> aegis_jni::codec::ChainInput {
-    let mut c = synced_wallet(now, funding);
-    c.chain.used.push(unhex(C0.1).unwrap());
-    c.highest_used.internal = Some(0);
-    c
+/// The owner turns the change window down, so that no payment may have change.
+fn no_change(app: &mut App, m: &mut Mem, now: u64) {
+    let window = parse_setting(r#"{"kind": "window", "chain": "internal", "value": 0}"#).unwrap();
+    assert_eq!(app.set_rule(m, window, now, now)["result"], "ok");
 }
 
-/// A refusal after the build is no sign of a bad computer: the payment's own
-/// transaction makes its change address a used one. A wallet's payment still
+/// A refusal after the build is no sign of a bad computer: the owner tightened
+/// a rule since. A wallet's payment still
 /// comes back as evidence, also one checked against a scanned request, which
 /// names the exact address like a built one.
 #[test]
@@ -3186,7 +3184,8 @@ fn a_built_payment_refused_later_gives_no_evidence_against_the_computer() {
         assert_eq!(r["result"], if hold { "held" } else { "show" }, "{r}");
         let id = r["txid"].as_str().unwrap().to_string();
         let t = if hold { NOW + DAY + 3600 } else { NOW + 600 };
-        let after = change_used(t, &funding);
+        let after = synced_wallet(t, &funding);
+        no_change(&mut app, &mut m, t);
         // What Confirm recorded, as read back from the ledger.
         let mut app = reopen(&m);
         if hold {
@@ -3480,8 +3479,9 @@ fn a_refused_move_keeps_the_checks_warning() {
     assert_eq!((&r["result"], &r["decision"], &r["tampering"]), (&Value::from("refused"), &Value::from("REJECT"), &Value::from(true)), "{r}");
 }
 
-/// A released move, sent and then seen at 0/2 by a sync, is refused when its QR
-/// is shown again, also after a restart. No computer took part, so nothing is
+/// A released move is refused when its QR is shown again and the owner turned the
+/// receive window down meanwhile, also after a restart. A payment to its address
+/// does not refuse it (§5.3). No computer took part, so nothing is
 /// kept as evidence. The same transfer scanned from a wallet still is.
 #[test]
 fn a_released_move_refused_later_gives_no_evidence_against_the_computer() {
@@ -3497,6 +3497,10 @@ fn a_released_move_refused_later_gives_no_evidence_against_the_computer() {
         let to = parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(Chain::External, 2).unwrap();
         later.chain.used.push(to.script);
         later.wallet.as_mut().unwrap().paths.push((Chain::External, 2));
+        later.highest_used.external = Some(2);
+        assert_eq!(app.redisplay(&mut m, &id, &later, NOW)["result"], "show");
+        let window = parse_setting(r#"{"kind": "window", "chain": "external", "value": 0}"#).unwrap();
+        assert_eq!(app.set_rule(&mut m, window, NOW, NOW)["result"], "ok");
         for _ in 0..2 {
             let r = app.redisplay(&mut m, &id, &later, NOW);
             assert_eq!((&r["result"], &r["decision"], &r["tampering"]), (&Value::from("refused"), &Value::from("REJECT"), &Value::from(true)), "{r}");
@@ -3636,12 +3640,12 @@ fn payment_requests_find_an_enrolled_payee() {
     }
 }
 
-/// Two payments may share a change address that is unused on chain (§5.3). Once
-/// the second is mined, the first is refused, at Release and when its signing QR
-/// is shown again, and that is no sign of a bad computer. A payment that no
-/// other approval explains keeps the warning.
+/// §5.3: a change address that was unused at Confirm stays allowed until the
+/// payment is in a block, whoever paid to it meanwhile: another payment approved
+/// here or a stranger. So the payment can be released, shown again and scanned
+/// again (#696). The address is used for every other payment.
 #[test]
-fn a_payment_whose_change_address_another_approved_payment_used_blames_no_computer() {
+fn a_payment_keeps_its_change_address_until_it_is_in_a_block() {
     for (held, shared) in [(true, true), (false, true), (true, false), (false, false)] {
         let (mut app, mut m) = enrolled();
         let r = app.add_payee(&mut m, "Bob", BOB, Method::Scanned, DAY, NOW - 3600, NOW - 7200, UNUSED);
@@ -3651,114 +3655,209 @@ fn a_payment_whose_change_address_another_approved_payment_used_blames_no_comput
         assert_eq!(r["result"], if held { "held" } else { "show" }, "{r}");
         let id = r["txid"].as_str().unwrap().to_string();
         let second = one_coin(1, if shared { 0 } else { 1 }, 0);
-        let r2 = app.confirm(&mut m, &second, &chain(NOW + 600), NOW + 600, None);
-        assert_eq!(r2["result"], "show", "{r2}");
+        assert_eq!(app.confirm(&mut m, &second, &chain(NOW + 600), NOW + 600, None)["result"], "show");
         let t = NOW + DAY + 3600;
         let mut c = chain(t);
         c.chain.used.push(unhex(C0.1).unwrap());
         c.highest_used.internal = Some(0);
-        // The sync also shows what spent the second coin.
-        let (_, _, f) = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0);
-        let by = r2["txid"].as_str().unwrap();
-        c.spends = chain_with(t, "[]", "[]", &json!([{"txid": txid_display(&f.txid()), "vout": 1, "by": by, "n": 6}]).to_string()).spends;
         c.block = Some(([7; 32], t));
-        let r = if held { app.release(&mut m, &id, &c, t) } else { app.redisplay(&mut m, &id, &c, t) };
-        assert_eq!((&r["result"], &r["decision"]), (&json!("refused"), &json!("REJECT")), "{r}");
-        assert_eq!((r["tampering"] == true, r["proposal"].is_string()), (!shared, !shared), "{r}");
-        // Its report says the same (§7.1).
-        let report: Value = serde_json::from_str(r["report"]["default"].as_str().unwrap()).unwrap();
-        assert_eq!(report["findings"].as_array().unwrap().iter().any(|f| f["tampering"] == true), !shared, "{report}");
-        if shared {
-            assert_eq!(r["findings"], json!([aegis_jni::describe::CHANGE_USED_BY_ANOTHER]), "{r}");
-        }
-        // The same when the wallet's file is scanned again.
-        let s = app.check(&first, &c, t, None);
-        assert_eq!((&s["decision"], s["tampering"] == true), (&json!("REJECT"), !shared), "{s}");
-        // 30,000 to the payee and a fee of 1,500; the change is not leaving.
-        let (role, debit) = if shared { ("used_change", 31_500) } else { ("unknown", 60_000) };
-        assert_eq!((&s["outputs"][1]["role"], &s["debit"]), (&json!(role), &json!(debit)), "{s}");
-        // A wrong amount in the same file still blames the computer.
-        let typed = aegis_check::rules::Intended { payee: if held { "Bob" } else { "Alice" }.into(), amount: 1, script: None };
-        let s = app.check(&first, &c, t, Some(typed));
-        assert_eq!((&s["decision"], &s["tampering"]), (&json!("REJECT"), &json!(true)), "{s}");
-        if shared {
-            let f = s["findings"].as_array().unwrap();
-            assert_eq!((f.len(), &f[0]), (2, &json!(aegis_jni::describe::CHANGE_USED_BY_ANOTHER)), "{s}");
-        }
-        // Another payment, never approved, gets no such excuse.
+
+        // Not for a payment that was never approved, nor for wrong key data (F-09).
         let s = app.check(&one_coin(1, 0, 1), &c, t, None);
         assert_eq!((&s["decision"], &s["tampering"]), (&json!("REJECT"), &json!(true)), "{s}");
-        // Key data for another change address is shown, also when shared.
         let h = hex(&first);
         let (right, wrong) = (hex(&origin(1, 0)), hex(&origin(1, 7)));
         let at = h.rfind(&right).unwrap();
         let altered = unhex(&format!("{}{wrong}{}", &h[..at], &h[at + right.len()..])).unwrap();
         let s = app.check(&altered, &c, t, None);
-        assert_eq!((&s["decision"], s["findings"].to_string().contains("does not match your account")), (&json!("REJECT"), shared), "{s}");
-        // The shared address does not explain wrong key data (#686, F-09).
-        assert_eq!(s["tampering"], true, "{s}");
-        let report: Value = serde_json::from_str(s["report"]["default"].as_str().unwrap()).unwrap();
-        assert!(report["findings"].as_array().unwrap().iter().any(|f| f["tampering"] == true), "{report}");
-        // A cap between the two is not reported as exceeded, one below both is.
-        // The second payment, 31,500 with its fee, counts for the day and the month.
-        for (kind, text, between, below) in [
-            ("payment_cap", "per-payment cap", 40_000, 31_499),
-            ("day_cap", "your daily cap", 70_000, 62_999),
-            ("month_cap", "your 30-day cap", 70_000, 62_999),
-        ] {
-            for (cap, over) in [(between, !shared), (below, true)] {
-                let set = parse_setting(&format!(r#"{{"kind": "{kind}", "value": {cap}}}"#)).unwrap();
-                assert_eq!(app.set_rule(&mut m, set, t, t)["result"], "ok");
-                let s = app.check(&first, &c, t, None);
-                assert_eq!(s["findings"].to_string().contains(text), over, "{kind} {cap} {s}");
-            }
+        assert_eq!(s["decision"], "REJECT", "{s}");
+        // A cancelled payment starts anew, and its change address is used.
+        let (config, _, ledger) = m.last();
+        let mut again = App::open(Some(config), Some(ledger)).unwrap();
+        if held {
+            assert_eq!(again.cancel(&mut Mem::default(), &id, t)["result"], "ok");
+            let s = again.check(&first, &c, t, None);
+            assert_eq!(s["decision"], "REJECT", "{s}");
         }
+
+        let r = if held { app.release(&mut m, &id, &c, t) } else { app.redisplay(&mut m, &id, &c, t) };
+        assert_eq!(r["result"], "show", "{r}");
+        assert_eq!(app.redisplay(&mut m, &id, &c, t)["result"], "show");
+        let s = app.check(&first, &c, t, None);
+        assert_eq!((&s["decision"], &s["tampering"]), (&json!("MATCH"), &json!(false)), "{s}");
+        // 30,000 to the payee and a fee of 1,500; the change is not leaving.
+        assert_eq!((&s["outputs"][1]["role"], &s["debit"]), (&json!("change"), &json!(31_500)), "{s}");
     }
 }
 
-/// With a shared change address the page counts the change as the owner's in the
-/// caps. The report names the same caps with the same amounts. The payment pays
-/// 30,000 and the coin holds 60,000 sats.
+/// The owner's own change window still counts: turned down, it refuses a payment
+/// that was shown already.
 #[test]
-fn the_report_of_a_shared_change_address_counts_caps_as_the_page_does() {
-    for (cap, exceeded) in [(40_000u64, false), (31_000, true)] {
-        let (mut app, mut m) = enrolled();
-        let first = one_coin_to(ALICE_SCRIPT, 0, 0, 0);
-        assert_eq!(app.confirm(&mut m, &first, &chain(NOW), NOW, None)["result"], "show");
-        assert_eq!(app.confirm(&mut m, &one_coin(1, 0, 0), &chain(NOW + 600), NOW + 600, None)["result"], "show");
-        let t = NOW + 7200;
-        let set = parse_setting(&json!({"kind": "payment_cap", "value": cap}).to_string()).unwrap();
-        assert_eq!(app.set_rule(&mut m, set, t, t)["result"], "ok");
-        let mut c = chain(t);
-        c.block = Some(([7; 32], t));
-        c.chain.used.push(unhex(C0.1).unwrap());
-        c.highest_used.internal = Some(0);
-        let v = app.check(&first, &c, t, None);
-        assert_eq!((&v["shared_change"], &v["debit"]), (&json!(true), &json!(31_500)), "{v}");
-        assert_eq!(v["findings"].as_array().unwrap().len(), 1 + usize::from(exceeded), "{v}");
-        let report: Value = serde_json::from_str(v["report"]["default"].as_str().unwrap()).unwrap();
-        let caps: Vec<_> = report["findings"].as_array().unwrap().iter().filter(|f| f["rule"] == "payment_cap_exceeded").collect();
-        assert_eq!(caps.len(), usize::from(exceeded), "{report}");
-        if let [f] = caps[..] {
-            assert_eq!((&f["expected"], &f["actual"]), (&json!(cap), &json!(31_500)));
-        }
-    }
-}
-
-/// Sharing explains a refusal only once the address is used on chain. Here the
-/// owner turned the change window down, and the address is out of reach.
-#[test]
-fn a_shared_change_address_that_is_not_used_explains_nothing() {
+fn a_change_window_turned_down_refuses_a_payment_shown_before() {
     let (mut app, mut m) = enrolled();
-    let first = one_coin(0, 0, 0);
-    let r = app.confirm(&mut m, &first, &chain(NOW), NOW, None);
+    let r = app.confirm(&mut m, &one_coin(0, 0, 0), &chain(NOW), NOW, None);
     assert_eq!(r["result"], "show", "{r}");
-    assert_eq!(app.confirm(&mut m, &one_coin(1, 0, 0), &chain(NOW), NOW, None)["result"], "show");
-    let window = parse_setting(r#"{"kind": "window", "chain": "internal", "value": 0}"#).unwrap();
-    assert_eq!(app.set_rule(&mut m, window, NOW, NOW)["result"], "ok");
+    no_change(&mut app, &mut m, NOW);
     let r = app.redisplay(&mut m, r["txid"].as_str().unwrap(), &chain(NOW), NOW);
-    assert_eq!((&r["decision"], &r["shared_change"]), (&json!("REJECT"), &Value::Null), "{r}");
-    assert_eq!(r["tampering"], true, "{r}");
+    assert_eq!((&r["decision"], &r["tampering"]), (&json!("REJECT"), &json!(true)), "{r}");
+}
+
+/// One payment to a change address far ahead, which anyone can make, does not
+/// move the window: a restored wallet would not find it, nor what follows it.
+#[test]
+fn a_lone_payment_far_ahead_does_not_move_the_change_window() {
+    let key = |i| hex(&parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script);
+    // The change addresses that a block has paid, and the last one allowed.
+    for (paid, last) in [(vec![], 9), (vec![19], 9), (vec![9], 19), (vec![10], 9), (vec![2, 12, 23], 22), (vec![2, 11, 21], 31)] {
+        let mut c = chain(NOW);
+        c.highest_used.internal = paid.last().copied();
+        c.chain.used.extend(paid.iter().map(|&i| unhex(&key(i)).unwrap()));
+        let (app, _) = enrolled();
+        for i in 0..=paid.last().map_or(10, |h| h + 11) {
+            let is = if i <= last && !paid.contains(&i) { "MATCH" } else { "REJECT" };
+            let p = wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0;
+            assert_eq!(app.check(&p, &c, NOW, None)["decision"], is, "paid {paid:?}, change to {i}");
+        }
+        // A coin in a block is the owner's wherever it is.
+        for &i in &paid {
+            let s = app.check(&spends_change(i, &unhex(ALICE_SCRIPT).unwrap()), &c, NOW, None);
+            assert_eq!(s["decision"], "MATCH", "paid {paid:?}, a coin on {i}: {s}");
+        }
+    }
+}
+
+/// A payment to `to` of the whole coin on change address 1/`at`.
+fn spends_change(at: u32, to: &[u8]) -> Vec<u8> {
+    let k = parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, at).unwrap();
+    let spend = |txid, vout, value, script| Tx {
+        version: 2,
+        inputs: [TxIn { prevout: OutPoint { txid, vout }, script_sig: Vec::new(), sequence: 0xffff_fffd, witness: Vec::new() }].into(),
+        outputs: [TxOut { value, script }].into(),
+        locktime: 0,
+    };
+    let funding = spend([7; 32], 3, 60_000, k.script.clone());
+    let unsigned = spend(funding.txid(), 0, 59_500, to.to_vec());
+    let mut coin = Vec::new();
+    tx::write_txout(&mut coin, &funding.outputs[0]);
+    let (path_key, path) = bip32(&hex(&k.origin.key), 1, at);
+    let mut out = b"psbt\xff".to_vec();
+    let rec = |out: &mut Vec<u8>, k: &[u8], v: &[u8]| {
+        tx::write_var_bytes(out, k);
+        tx::write_var_bytes(out, v);
+    };
+    rec(&mut out, &[0x00], &unsigned.serialize_no_witness());
+    out.push(0);
+    rec(&mut out, &[0x00], &funding.serialize_no_witness());
+    rec(&mut out, &[0x01], &coin);
+    rec(&mut out, &path_key, &path);
+    out.extend([0, 0]);
+    out
+}
+
+/// The refusal of the owner's own change address too far ahead names it and the
+/// way out. No other refused output gets that text.
+#[test]
+fn a_change_address_too_far_ahead_is_named_as_the_owners() {
+    let (app, _) = enrolled();
+    let says = |psbt: &[u8]| {
+        let v = app.check(psbt, &chain(NOW), NOW, None);
+        assert_eq!((&v["decision"], &v["tampering"]), (&json!("REJECT"), &json!(true)), "{v}");
+        v["findings"].to_string()
+    };
+    let psbt = |i| wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0;
+    for i in [10, 20, 99] {
+        let f = says(&psbt(i));
+        assert!(f.contains(&format!("is your own change address 1/{i}, but too far ahead")), "{f}");
+    }
+    for p in [psbt(100), wallet_psbt(BOB_SCRIPT, 50_000, 0).0] {
+        let f = says(&p);
+        assert!(f.contains("Unknown recipient") && !f.contains("your own change address"), "{f}");
+    }
+    // The window it names is the smallest that allows the payment, worked out by hand.
+    for (paid, i, window) in [(&[][..], 10, 11), (&[19], 20, 20), (&[4, 19], 20, 15), (&[5], 30, 25), (&[60, 110], 115, 61)] {
+        let mut c = chain(NOW);
+        c.highest_used.internal = paid.last().copied();
+        let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+        c.chain.used.extend(paid.iter().map(|&i| key(i)));
+        let (mut app, _) = enrolled();
+        app.state.window.internal = window - 1;
+        let v = app.check(&psbt(i), &c, NOW, None);
+        assert!(v["findings"].to_string().contains(&format!("set the change window to {window} or more")), "paid {paid:?}, change to {i}: {v}");
+        app.state.window.internal = window;
+        assert_eq!(app.check(&psbt(i), &c, NOW, None)["decision"], "MATCH", "paid {paid:?}, change to {i}");
+    }
+    // One that was used, or that the payment itself spends from, is refused for that. No window helps.
+    let mut c = chain(NOW);
+    let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+    c.highest_used.internal = Some(19);
+    c.chain.used.extend([key(0), key(19)]);
+    let (app, _) = enrolled();
+    for (what, p) in [("used", psbt(0)), ("used, far", psbt(19)), ("spent", spends_change(25, &key(25)))] {
+        let f = app.check(&p, &c, NOW, None)["findings"].to_string();
+        assert!(f.contains("Unknown recipient") && !f.contains("your own change address"), "{what}: {f}");
+    }
+}
+
+/// A payee whose address is the owner's own, far ahead on the change chain, stops
+/// payments also where the rules read that address as nobody's.
+#[test]
+fn an_own_change_address_beyond_the_reach_is_no_payee() {
+    let (mut app, _) = enrolled();
+    let own = parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, 25).unwrap().script;
+    let mut me = app.state.payees[0].clone();
+    (me.name, me.addresses[0].script) = ("Me".into(), own.clone());
+    app.state.payees.push(me);
+    let psbt = wallet_psbt(&hex(&own), 50_000, 159).0;
+    let mut c = chain(NOW);
+    c.highest_used.internal = Some(19);
+    c.chain.used.push(parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, 19).unwrap().script);
+    let v = app.check(&psbt, &c, NOW, None);
+    assert_eq!((&v["decision"], v["findings"].to_string().contains("\u{201c}Me\u{201d}")), (&json!("HOLD"), true), "{v}");
+}
+
+/// The same limit holds for a payment that the phone builds. Somebody is paying
+/// all ten change addresses, and one 20 ahead is paid already. With no address left,
+/// the phone says so. It does not build a payment that its own check then refuses.
+#[test]
+fn the_phone_builds_no_change_that_it_refuses_itself() {
+    let (app, _) = enrolled();
+    let c = |paid: Option<u32>| {
+        let mut c = synced_wallet(NOW, &wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2);
+        let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+        let paths = &mut c.wallet.as_mut().unwrap().paths;
+        paths.extend(paid.into_iter().chain(0..10).map(|i| (aegis_check::rules::Chain::Internal, i)));
+        c.chain.used.extend(paid.map(key));
+        c.highest_used.internal = paid;
+        c.unconfirmed.extend((0..10).map(key));
+        c
+    };
+    for paid in [None, Some(19)] {
+        let b = app.build(&request(50_000, "2", false, false), &c(paid), NOW);
+        assert!(b["error"].as_str().unwrap_or_default().starts_with("No unused change address is left."), "{paid:?} {b}");
+    }
+}
+
+/// Paid while its payment waits, a change address stays allowed, but only inside
+/// the window that the owner set since: the payment to it does not widen that.
+#[test]
+fn a_payment_to_its_change_address_does_not_undo_a_tightened_window() {
+    let key = |i| parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, i).unwrap().script;
+    // The change address, other paid ones, the new window, and whether the payment may still go.
+    for (i, others, window, ok) in [(0, &[][..], 0, false), (8, &[], 5, false), (4, &[], 5, true), (8, &[3], 5, true), (9, &[3], 5, false), (8, &[19], 5, false)] {
+        let (mut app, mut m) = enrolled();
+        let r = app.confirm(&mut m, &wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0, &chain(NOW), NOW, None);
+        assert_eq!(r["result"], "show", "{r}");
+        let id = r["txid"].as_str().unwrap();
+        let mut c = chain(NOW);
+        c.chain.used.extend(others.iter().chain([&i]).map(|&i| key(i)));
+        c.highest_used.internal = others.iter().chain([&i]).max().copied();
+        let r = app.redisplay(&mut m, id, &c, NOW);
+        assert_eq!(r["result"], "show", "paid, 1/{i}: {r}");
+        let s = parse_setting(&format!(r#"{{"kind": "window", "chain": "internal", "value": {window}}}"#)).unwrap();
+        assert_eq!(app.set_rule(&mut m, s, NOW, NOW)["result"], "ok");
+        let r = app.redisplay(&mut m, id, &c, NOW);
+        assert_eq!(r["result"], if ok { "show" } else { "refused" }, "window {window}, others {others:?}, 1/{i}: {r}");
+    }
 }
 
 // ---------------------------------------------- The phone's running timer (#631)
@@ -3941,6 +4040,179 @@ fn an_old_sync_never_passes_for_a_new_one() {
     let c = app.receive_chain(&raw(NOW, new), NOW).unwrap();
     let r = app.receive(&mut m, c.as_ref(), NOW);
     assert_eq!((&r["synced_at"], &r["sync_note"]), (&Value::Null, &json!(aegis_jni::describe::DAY_OLD_SYNC)), "{r}");
+}
+
+/// A stored sync that began at `began` in this start of the phone. `window` is
+/// how far past the last used address it looked on both chains.
+fn stored(app: &App, date: u64, began: u64, window: u32) -> String {
+    let mut v: Value = serde_json::from_str(&chain_json(date, "[]", "[]", "[]")).unwrap();
+    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
+    v["origin"] = json!({"account": account, "window": {"external": window, "internal": window}});
+    v["unconfirmed"] = json!([]);
+    aegis_jni::codec::chain_store(&v.to_string(), date, "one", began).unwrap()
+}
+
+const OLD_SYNC: &str = "sync from the last hour";
+
+/// §3.1: only a sync from the last hour dates a record, whatever the phone
+/// clock says and whatever the app asked before.
+#[test]
+fn only_a_sync_from_the_last_hour_dates_a_record() {
+    let (mut app, mut m) = phone();
+    let up = 41 * DAY;
+    app.tick(up);
+    let looser = || setting(r#"{"kind": "fee_cap", "value": 60000}"#);
+    let tighter = || setting(r#"{"kind": "fee_cap", "value": 1000}"#);
+    // The phone clock reads the time of the sync in every case.
+    for (began, boot, dates) in [
+        (up - 3600, "one", true),
+        (up - 3601, "one", false),
+        (up + 1, "one", false),
+        (up, "two", false),
+    ] {
+        let raw = stored(&app, NOW, began, 20).replace(r#""boot":"one""#, &format!(r#""boot":"{boot}""#));
+        let case = format!("{began} {boot}");
+        assert_eq!(app.dated_chain(&raw, NOW).err().is_none_or(|e| !e.contains(OLD_SYNC)), dates, "{case}");
+        // A tightening waits for nothing. A loosening does, and the phone forgets it again.
+        assert_eq!(app.change_rule(&mut m, tighter(), &raw, NOW)["result"], "ok", "{case}");
+        let r = app.change_rule(&mut m, looser(), &raw, NOW);
+        assert_eq!(r["result"] == "ok", dates, "{case}: {r}");
+        assert!(dates || r["error"].as_str().unwrap().contains(OLD_SYNC), "{r}");
+        assert_eq!(app.view(NOW, NOW)["pending"].as_array().unwrap().len(), usize::from(dates), "{case}");
+    }
+    // Without a sync nothing is dated either.
+    assert!(app.dated_chain("", NOW).unwrap_err().contains(OLD_SYNC));
+    assert!(app.change_rule(&mut m, looser(), "", NOW)["error"].as_str().unwrap().contains(OLD_SYNC));
+    assert_eq!(app.change_rule(&mut m, tighter(), "", NOW)["result"], "ok");
+}
+
+/// F-12: after the owner widens the window, the last sync may have missed
+/// payments to addresses it did not look at. It dates nothing, and the app is
+/// told to sync again.
+#[test]
+fn a_sync_for_a_narrower_window_is_no_new_one() {
+    let (mut app, mut m) = phone();
+    let up = 41 * DAY;
+    app.tick(up);
+    let narrow = stored(&app, NOW, up, 20);
+    let status = |app: &App, raw: &str| app.chain_status(&aegis_jni::codec::ChainHead::text(raw).unwrap(), NOW, up);
+    assert!(app.dated_chain(&narrow, NOW).is_ok());
+    assert_eq!(status(&app, &narrow)["check"], true);
+    app.state.window.external = 25;
+    assert!(app.dated_chain(&narrow, NOW).unwrap_err().contains(OLD_SYNC));
+    let looser = setting(r#"{"kind": "fee_cap", "value": 60000}"#);
+    assert!(app.change_rule(&mut m, looser, &narrow, NOW)["error"].as_str().unwrap().contains(OLD_SYNC));
+    assert_eq!(app.change_rule(&mut m, setting(r#"{"kind": "fee_cap", "value": 1000}"#), &narrow, NOW)["result"], "ok");
+    let s = status(&app, &narrow);
+    assert_eq!((&s["check"], &s["date"], &s["release"]), (&json!(false), &json!(false), &json!(false)), "{s}");
+    assert_eq!(s["summary"], "Chain data out of date. Sync again.");
+    let wide = stored(&app, NOW, up, 25);
+    assert!(app.dated_chain(&wide, NOW).is_ok());
+    assert_eq!(status(&app, &wide)["release"], true);
+}
+
+/// What the app asks before it syncs by itself.
+#[test]
+fn the_app_is_told_when_to_sync() {
+    let (app, _) = phone();
+    let began = 41 * DAY;
+    let head = |raw: &str| aegis_jni::codec::ChainHead::text(raw).unwrap();
+    let raw = stored(&app, NOW, began, 20);
+    // (phone clock, running time) after the sync began: new enough for a release, a check, a date.
+    for (clock, ran, release, check, date) in [
+        (0, 0, true, true, true),
+        (60, 60, true, true, true),
+        (61, 61, false, true, true),
+        (600, 600, false, true, true),
+        (601, 601, false, false, true),
+        (3600, 3600, false, false, true),
+        (3601, 3601, false, false, false),
+        // The phone clock set back, and set forward: the later of the two counts.
+        (0, 3601, false, false, false),
+        (3601, 0, false, false, false),
+        (3600, 0, false, false, true),
+    ] {
+        let s = app.chain_status(&head(&raw), NOW + clock, began + ran);
+        let want = json!({"release": release, "check": check, "date": date});
+        for k in ["release", "check", "date"] {
+            assert_eq!(s[k], want[k], "{clock} {ran} {k}: {s}");
+        }
+        // The core refuses by the same rule.
+        let (mut app, _) = phone();
+        app.tick(began + ran);
+        assert_eq!(app.dated_chain(&raw, NOW + clock).is_ok(), date, "{clock} {ran}");
+    }
+    assert_eq!(app.chain_status(&head(&raw), NOW, began + 1800)["summary"], "Tip 200, synced 30 min ago");
+    // Another start of the phone, another account, a snapshot from a build that did
+    // not record unconfirmed payments, and none at all.
+    let other = raw.replace(r#""boot":"one""#, r#""boot":"two""#);
+    let mut v: Value = serde_json::from_str(&raw).unwrap();
+    v["origin"]["account"] = json!("00");
+    let mut before: Value = serde_json::from_str(&raw).unwrap();
+    before.as_object_mut().unwrap().remove("unconfirmed");
+    for h in [head(&other), head(&v.to_string()), head(&before.to_string()), String::new()] {
+        let s = app.chain_status(&h, NOW, began);
+        assert_eq!((&s["check"], &s["date"], &s["release"]), (&json!(false), &json!(false), &json!(false)), "{s}");
+        assert_eq!(s["summary"], "Chain data out of date. Sync again.");
+    }
+}
+
+/// §4.4: an address that stays on the screen gets its warning when the sync is a
+/// day old, by the later of the two clocks.
+#[test]
+fn a_shown_address_says_how_long_its_sync_is_new() {
+    let began = 41 * DAY;
+    // (phone clock, running time) after the sync began.
+    for (clock, ran, left) in [(0, 0, DAY), (36_000, 36_000, 50_400), (0, 36_000, 50_400), (36_000, 0, 50_400), (0, DAY, 0), (DAY + 1, 0, 0)] {
+        let (mut app, mut m) = phone();
+        app.tick(began + ran);
+        let raw = stored(&app, NOW, began, 20);
+        let c = app.receive_chain(&raw, NOW + clock).unwrap();
+        let r = app.receive(&mut m, c.as_ref(), NOW + clock);
+        assert_eq!(r["fresh_for"], left, "{clock} {ran}: {r}");
+    }
+    let (mut app, mut m) = phone();
+    assert_eq!(app.receive(&mut m, None, NOW)["fresh_for"], 0);
+}
+
+/// §5.6: recovery needs a sync from the last hour by both clocks, in this start of
+/// the phone, that covers the restored window (F-12). The restored file can hold a
+/// wider one than the app knew when it synced.
+#[test]
+fn an_old_or_narrower_sync_proves_no_recovery() {
+    let began = 41 * DAY;
+    let recovers = |raw: &str, now: u64, up: u64, window: u32| {
+        let (mut app, mut m) = phone();
+        app.state.window.external = window;
+        app.tick(up);
+        app.recover(&mut m, raw, now)["result"] == "ok"
+    };
+    let raw = stored(&phone().0, NOW, began, 20);
+    assert!(recovers(&raw, NOW + 3600, began + 3600, 20));
+    for (now, up, window) in [(NOW + 3601, began + 3600, 20), (NOW - 1, began, 20), (NOW, began + 3601, 20), (NOW, began - 1, 20), (NOW, began, 21)] {
+        assert!(!recovers(&raw, now, up, window), "{now} {up} {window}");
+    }
+    assert!(recovers(&stored(&phone().0, NOW, began, 21), NOW, began, 21));
+    assert!(!recovers(&raw.replace(r#""boot":"one""#, r#""boot":"two""#), NOW, began, 20));
+    for bad in ["{}", ""] {
+        assert!(!recovers(bad, NOW, began, 20));
+    }
+    // Another account's, and one without a block time or with one of the future.
+    let mut v: Value = serde_json::from_str(&raw).unwrap();
+    v["origin"]["account"] = json!("00");
+    assert!(!recovers(&v.to_string(), NOW, began, 20));
+    for (mtp, proves) in [(0, false), (1, true), (NOW, true), (NOW + 1, false)] {
+        let mut v: Value = serde_json::from_str(&raw).unwrap();
+        v["mtp"] = mtp.into();
+        for later in [0, 60] {
+            assert_eq!(recovers(&v.to_string(), NOW + later, began, 20), proves, "{mtp} {later}");
+        }
+    }
+    // A sync time after the phone clock is not stored at all.
+    assert!(aegis_jni::codec::chain_store(&raw, NOW - 1, "one", 1_000).unwrap_err().contains("in the future"));
+    // Nor one whose account or window cannot be read.
+    let bad = raw.replace(r#""account":"#, r#""owner":"#);
+    assert!(aegis_jni::codec::chain_store(&bad, NOW, "one", 1_000).is_err());
 }
 
 /// The timer alone ends no wait either, as long as the clocks are at most 26 hours
