@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use aegis_check::address::Network;
 use aegis_check::psbt::{decode, DecodeResult};
+use aegis_check::rules::{Chain, PerChain};
 use aegis_check::tx::{self, Tx, TxIn};
 use aegis_cli::codec::{base64_decode, base64_encode, format_display_txid, hex_decode, hex_encode};
 use serde_json::{json, Value};
@@ -959,18 +961,35 @@ fn a_waiting_payment_keeps_its_change_address() {
             assert_eq!(code == 4, !ok, "{cmd}: {text}");
         }
         // A window that the owner tightened since still counts: the payment
-        // to 1/0 does not bring it back into reach.
+        // to 1/0 does not bring it back into reach. So too for a context that
+        // lists the account's keys, for a wider window, and has no descriptor.
         let kept = fs::read_to_string(&st).expect("state");
         let mut narrow: Value = serde_json::from_str(&kept).expect("json");
         narrow["window"]["internal"] = json!(0);
-        fs::write(&st, narrow.to_string()).expect("write");
         let mut doc = ctx_doc.clone();
         doc["account"]["highest_used"]["internal"] = json!(0);
-        let ctx3 = tmp.write("ctx3.json", &serde_json::to_vec(&doc).expect("ctx"));
-        let (code, text) = run("check", &ctx3, &a, &[]);
-        assert_eq!((code, text.contains("unknown_output")), (4, true), "{text}");
-        fs::write(&st, kept).expect("write");
-        assert_eq!(run("check", &ctx3, &a, &[]).0, 0);
+        let descriptor = doc["account"]["descriptor"].as_str().expect("descriptor");
+        let e = aegis_cli::codec::parse_descriptor(descriptor, Network::Signet).expect("parse");
+        let window = PerChain { external: 20, internal: 20 };
+        let account = e.account(PerChain { external: Some(3), internal: Some(0) }, window);
+        let keys = account.keys.iter().map(|k| {
+            let chain = if k.chain == Chain::External { "external" } else { "internal" };
+            let origin = json!({"key": hex_encode(&k.origin.key), "fingerprint": "1dcd1640", "path": k.origin.path});
+            json!({"chain": chain, "index": k.index, "script": hex_encode(&k.script), "origin": origin})
+        });
+        let listed = json!({
+            "kind": "p2wpkh", "fingerprint": "1dcd1640", "keys": keys.collect::<Vec<_>>(),
+            "highest_used": {"external": 3, "internal": 0}, "window": {"external": 20, "internal": 20},
+        });
+        for account in [doc["account"].clone(), listed] {
+            doc["account"] = account;
+            fs::write(&st, narrow.to_string()).expect("write");
+            let ctx3 = tmp.write("ctx3.json", &serde_json::to_vec(&doc).expect("ctx"));
+            let (code, text) = run("check", &ctx3, &a, &[]);
+            assert_eq!((code, text.contains("unknown_output")), (4, true), "{text}");
+            fs::write(&st, &kept).expect("write");
+            assert_eq!(run("check", &ctx3, &a, &[]).0, 0);
+        }
         // Voided by a fee bump with six confirmations, it has no reservation
         // left. Like the app, check says that it is settled, also when it was
         // mined itself. A wrong amount typed for it is still tampering.
