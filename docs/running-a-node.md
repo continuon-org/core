@@ -32,7 +32,7 @@ The blocks appear on both. The wallet and `continuon-devnet mine` work with this
 | `--seed <address:port[=operator]>` | A node to connect to first. Can be repeated. Seeds with the same operator name count as one source. They take the place of the first nodes in the network's file |
 | `--rpc-port <port>` | The port for programs on this computer, 19332 if it is left out |
 | `--launch <file>` | Run a rehearsed launch. The file is the answer of the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node). The node derives the genesis block itself and stops if it does not have the ID in the answer |
-| `--drop-signatures` | Delete the signatures of blocks older than about 15 days, once the node has checked them. A year of full blocks then takes about 11 GB in place of 492 GB, without the [database](./node-storage.md#1-what-a-node-stores). The node no longer gives old blocks to new nodes, so the first nodes of a network should not use it. It cannot be undone: to get the signatures back, start with an empty directory |
+| `--drop-signatures` | Delete the signatures of blocks older than about 15 days, once the node has checked them. A year of full blocks then takes about 11 GB in place of 492 GB, without the [database](./node-storage.md#1-where-the-space-goes). The node no longer gives old blocks to new nodes, so the first nodes of a network should not use it. It cannot be undone: to get the signatures back, start with an empty directory |
 | `--private` | With `--network` or `--launch`: the nodes have private addresses, such as 10.0.0.1 |
 
 A node without seeds and without known nodes takes itself for the first one of its network and starts with the chain it has. A node that names a seed looks for the best chain first. If two nodes name each other, the one that starts first tries again about once a minute, so the first contact can take that long.
@@ -50,7 +50,7 @@ While the disk is full, the node keeps its last good state and refuses new block
 | In the directory | Content | If it is lost |
 | --- | --- | --- |
 | `blk*.dat`, `thin*.dat` | Every block, in `thin*.dat` [without its signatures](./node-storage.md) | The node refuses to start ("the archive is missing"). Delete `index.redb` too, and it downloads all blocks again |
-| `index.redb` | The unspent coins | Made again from the blocks |
+| `index.redb` | The unspent coins, and what it takes to go [15 days back](./node-storage.md#7-undo-data) | Made again from the blocks |
 | `headers.redb` | The headers of all known chains | Made again from the blocks and from other nodes |
 | `bodies/` | Blocks that wait for the one before them | Emptied at every start anyway |
 | `waiting` | Transactions that wait for a block | They are gone, unless another node or the wallet sends them again |

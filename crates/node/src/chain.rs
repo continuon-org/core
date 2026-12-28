@@ -16,6 +16,9 @@
 //! therefore one that this node has accepted, also for a rebuild of the index or a return to its
 //! branch. Every other block stays whole and is checked in full whenever it is needed.
 //!
+//! The index keeps the undo data of the last [`KEEP_UNDO`] active blocks. To leave the active chain
+//! further back than that, the store forgets all coins and connects the better chain from genesis on.
+//!
 //! Status: prototype. Validity, chain work and the comparison of two chains are not
 //! decided here but asked of [`ChainRules`]. An implementation of it may be used outside tests only
 //! if its rules are admitted under `ARCHITECTURE.md` §8(a), as those of [`crate::rules`] are.
@@ -23,7 +26,9 @@
 use crate::archive::{corrupt, BlockArchive, Position, Record, RecordMark};
 use crate::error::StoreError;
 use crate::fs::ArchiveFs;
-use crate::index::{BlockEntry, CoinChanges, IndexChange, IndexState, OutPoint, UtxoIndex};
+use crate::index::{
+    BlockEntry, CoinChanges, IndexChange, IndexState, MemoryIndex, OutPoint, UtxoIndex,
+};
 pub use core_types::chain_rules::BlockLink;
 use core_types::chainwork::ChainWork;
 use core_types::codec::SIGNATURE_BYTES;
@@ -38,6 +43,10 @@ const BLOCKS_PER_COMMIT: usize = 1_000;
 
 /// How many blocks to read from the index at once when all are looked at.
 const BLOCKS_PER_READ: usize = 1_000;
+
+/// How many blocks of the active chain can be taken back one by one: 15 days. Older undo data would
+/// be the largest part of the index, and a better chain can also be connected from genesis on.
+pub const KEEP_UNDO: u64 = 10_800;
 
 /// How many of the blocks before a new one the rules can see, besides genesis: the median time
 /// rule needs 11 (`rfcs/specs/wave2-tier1-consensus.md` §3.2).
@@ -249,6 +258,8 @@ pub struct ChainStore<F, I, R> {
     /// Blocks known to be invalid, with all their descendants. Kept in memory only: after a restart
     /// they are checked again, so that a verdict caused by a local fault cannot last.
     invalid: HashSet<u64>,
+    /// See [`ChainStore::set_keep_undo`].
+    keep_undo: u64,
     needs_reopen: bool,
 }
 
@@ -300,6 +311,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             candidates: Vec::new(),
             preferred: None,
             invalid: HashSet::new(),
+            keep_undo: KEEP_UNDO,
             needs_reopen: false,
         };
         if let Some(state) = state {
@@ -443,6 +455,12 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         Ok(true)
     }
 
+    /// From the next commit on, the index keeps the undo data of the last `blocks` active blocks in place
+    /// of [`KEEP_UNDO`]. What is gone stays gone.
+    pub fn set_keep_undo(&mut self, blocks: u64) {
+        self.keep_undo = blocks;
+    }
+
     /// The earliest block known to be invalid among this archived one and its ancestors.
     pub fn first_invalid(&self, id: &Hash32) -> Result<Option<Hash32>, StoreError> {
         let mut first = None;
@@ -561,6 +579,11 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     ///
     /// The active chain only changes to one that is better than before, or longer. Going to a
     /// better branch is therefore one commit up to the point where the branch is better.
+    ///
+    /// The exception is a branch that leaves the active chain where there is no undo data any more.
+    /// Its blocks are connected from genesis on, in several commits. If that is interrupted or finds an
+    /// invalid block, the active chain can be a worse one, but the old tip is still a candidate, so
+    /// [`ChainStore::activate_best`] goes on from there.
     fn move_towards(&mut self, target: u64) -> Result<Option<u64>, StoreError> {
         let mut path = Vec::new();
         let mut number = target;
@@ -577,14 +600,32 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             number = entry.parent_number;
         };
 
-        let old_work = (self.active_len > 0).then_some(self.tip.work);
+        let no_coins = MemoryIndex::default();
         let mut connected = Vec::new();
         let mut pending = CoinChanges::new();
         let mut undo = BTreeMap::new();
-        for height in (shared..self.active_len).rev() {
+        let active_at = |height| {
             let block = self.active_block(height)?;
             let block = block.ok_or(StoreError::IndexCorrupt("an active block is missing"))?;
-            let at = block.at;
+            Ok::<_, StoreError>(block.at)
+        };
+        // The oldest undo data goes first, so if this is there, all that is needed is.
+        let has_undo = shared == self.active_len || self.index.undo(active_at(shared)?)?.is_some();
+        if !has_undo {
+            for height in (0..shared).rev() {
+                let number = self.index.active(height)?;
+                path.push(number.ok_or(StoreError::IndexCorrupt("an active block is missing"))?);
+            }
+            shared = 0;
+        }
+        let old_work = (shared > 0).then_some(self.tip.work);
+        let taken_back = if has_undo {
+            shared..self.active_len
+        } else {
+            0..0
+        };
+        for height in taken_back.rev() {
+            let at = active_at(height)?;
             let changes = self.index.undo(at)?.ok_or(StoreError::IndexCorrupt(
                 "undo data of an active block is missing",
             ))?;
@@ -597,11 +638,12 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             let Record {
                 block, is_whole, ..
             } = self.read_block(&entry)?;
-            let (valid, changes, before) =
-                Coins::ask(&self.index, &pending, |coins| match is_whole {
-                    true => self.rules.connect(&block, entry.height, coins),
-                    false => self.rules.connect_unsigned(&block, entry.height, coins),
-                })?;
+            // From genesis on, the coins in the index are those of the old chain until the first commit.
+            let index: &dyn UtxoIndex = if shared == 0 { &no_coins } else { &self.index };
+            let (valid, changes, before) = Coins::ask(index, &pending, |coins| match is_whole {
+                true => self.rules.connect(&block, entry.height, coins),
+                false => self.rules.connect_unsigned(&block, entry.height, coins),
+            })?;
             if !valid {
                 return Ok(Some(number));
             }
@@ -641,6 +683,18 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
                 "there is no active chain to commit",
             ));
         };
+        // A block is archived after its parent, so older active blocks are before this one.
+        let active_len = shared + connected.len() as u64;
+        let first_kept = active_len.saturating_sub(self.keep_undo);
+        let kept = match first_kept.checked_sub(shared) {
+            Some(place) => connected.get(place as usize).copied(),
+            None => self.index.active(first_kept)?,
+        };
+        let undo_from = match kept {
+            Some(number) => self.entry(number)?.at,
+            // None is kept.
+            None => last_record.end,
+        };
         let change = IndexChange {
             state: IndexState {
                 genesis_id: self.genesis.id,
@@ -652,6 +706,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             connected,
             coins,
             undo,
+            undo_from,
         };
         if let Err(e) = self.index.commit(change) {
             self.needs_reopen = true;
@@ -660,7 +715,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         self.indexed += self.fresh.len() as u64;
         self.fresh.clear();
         self.fresh_numbers.clear();
-        self.active_len = shared + connected.len() as u64;
+        self.active_len = active_len;
         self.tip = tip;
         let (rules, tip) = (&self.rules, &self.tip.work);
         self.candidates
