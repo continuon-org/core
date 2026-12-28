@@ -6,6 +6,7 @@ import android.content.Intent
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraDevice
 import android.media.ImageReader
+import com.google.zxing.MultiFormatReader
 import org.continuon.aegis.Aegis
 import org.continuon.aegis.CameraScanner
 import org.continuon.aegis.HoldReceiver
@@ -140,6 +141,16 @@ private fun restarted() {
         ring(alarm(COUNT).single().key, true)
         wants(alarm(REMIND).any { it.key.intent.getStringExtra("txid") == id }) { "no reminder is set again after a restart of the phone" }
     }
+    // Android ends the process at any step of the start, and does not send this again.
+    val hold = Hold()
+    var n = 0
+    do {
+        hold.again(); Phone.reboot()
+        try { receive(Intent(Intent.ACTION_BOOT_COMPLETED), true, Fault.KILL, n) } catch (_: Killed) {}
+        val died = Disk.dead
+        goesOn("after the process died at step $n of a start of the phone")
+        check(n++ < 200) { "there is no last step" }
+    } while (died)
 }
 
 /** It ends as soon as nothing waits and nothing counts. */
@@ -208,8 +219,9 @@ private class Scan {
     /** What is posted to the main thread, which runs it later. */
     val main = ArrayDeque<Runnable>()
     var said = 0
+    val read = mutableListOf<String>()
     val view = android.view.TextureView().apply { surfaceTexture = android.graphics.SurfaceTexture() }
-    val scanner = CameraScanner(Phone.context, view, main::addLast, { said++ }) {}
+    val scanner = CameraScanner(Phone.context, view, main::addLast, { said++ }) { read += it }
     val devices = mutableListOf<CameraDevice>()
 
     init { ImageReader.all.clear(); scanner.start() }
@@ -260,6 +272,17 @@ private fun camera() {
         cam.opened.last().onError(open(), 4); scanner.start(); settle(); open()
         wants(said == 0 && stream().streams) { "an old failure ends the new run" }
     }
+    // Start again while a frame is being read: the code in front of the camera still counts.
+    MultiFormatReader.shown = "the same code"
+    Scan().run {
+        open(); stream()
+        MultiFormatReader.meanwhile = { scanner.start() }
+        ImageReader.all.last().show(); settle()
+        open(); stream()
+        repeat(3) { ImageReader.all.last().show() }; settle()
+        wants(read == listOf("the same code")) { "a code that stays in front of the camera is read ${read.size} times after Start again" }
+    }
+    MultiFormatReader.shown = null
     // Start again while it works.
     Scan().run { val d = open(); stream(); scanner.start(); wants(d.closed) { "the first camera stays open" }; open(); wants(stream().streams) { "no picture" } }
 }

@@ -29,7 +29,7 @@ An entry is a debt, not an excuse: add one only for a break that is reported in 
 
 ## The way back after a failure
 
-`Recovery.kt` runs the app's own `Reminders.kt` and `CameraScanner.kt` with stand-ins for Android's alarms, notifications and camera. A failure must not take away the owner's way on: the hourly alarm goes on, a reminder comes later, a failed cancel leaves its button, and **Start again** opens a camera that stopped. Storage fails at every step in turn.
+`Recovery.kt` runs the app's own `Reminders.kt` and `CameraScanner.kt`, which the random histories do not use. Android's alarms, notifications, camera and views (the other `Android*.kt` files) and the QR decoder (`Zxing*.kt`) are stand-ins here. A failure must not take away the owner's way on: the hourly alarm goes on, a reminder comes later, a failed cancel leaves its button, and **Start again** opens a camera that stopped. Storage fails at every step in turn.
 
 ## What it does not cover
 

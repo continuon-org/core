@@ -205,7 +205,11 @@ class HoldReceiver : BroadcastReceiver() {
                 Reminders.scheduleAll(context)
             }
             Reminders.ACTION_CANCEL -> if (txid != null) Reminders.cancel(context, txid)
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> Reminders.scheduleAll(context)
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                // First, as above: a restart of the phone has ended every alarm.
+                Reminders.scheduleCount(context, true)
+                Reminders.scheduleAll(context)
+            }
         }
     }
 }
