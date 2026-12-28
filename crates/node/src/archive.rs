@@ -763,7 +763,6 @@ fn record_checksum(previous: u32, header: &[u8], block: &[u8]) -> u32 {
     crc32c(&[&previous.to_le_bytes(), header, block])
 }
 
-/// Returns the record and its checksum. The caller has checked the block's length.
 /// The record at `start` as the whole segment had it, with zeros for what was left out.
 fn record_of(start: Position, entry: thin::Entry) -> Record {
     let bytes = (RECORD_HEADER + entry.block.len() + CHECKSUM) as u64;
@@ -782,6 +781,7 @@ fn record_of(start: Position, entry: thin::Entry) -> Record {
     }
 }
 
+/// Returns the record and its checksum. The caller has checked the block's length.
 fn encode_record(at: Position, previous: u32, block: &[u8]) -> (Vec<u8>, u32) {
     let mut out = Vec::with_capacity(RECORD_HEADER + block.len() + CHECKSUM);
     out.extend_from_slice(RECORD_MAGIC);

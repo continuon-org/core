@@ -49,7 +49,7 @@
     },
     "SyncRun.lean": {
       "sections": {
-        "docs/p2p-wire.md ## 8. Blocks": "0245b0c2cd0ce68c7c73cdf9041d437004bddede6a2cdb4219566594e28c4daa"
+        "docs/p2p-wire.md ## 8. Blocks": "3a078f7cf41f81c3872bd41fed5b9ed3c7795e356a1435d33bfc3d7f1e1d0d5b"
       },
       "claims": [
         "never_stuck"

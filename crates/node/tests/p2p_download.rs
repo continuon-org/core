@@ -811,20 +811,103 @@ fn a_block_that_is_being_checked() {
     }
 }
 
-/// Only a peer that promised the full history is replaced for an old block that it lacks.
+/// Only a peer that promised an old block is replaced if it lacks it. A chain of 10,100 blocks is too
+/// long for one with recent blocks to promise block 20.
 #[test]
 fn a_peer_that_keeps_no_old_blocks() {
-    for (services, acts) in [(FULL_HISTORY, 1), (0, 0)] {
-        let chain = chain(40);
+    for (services, length, lost, is_replaced) in [
+        (FULL_HISTORY, 40, 5, true),
+        (FULL_HISTORY | RECENT_BLOCKS, 40, 5, true),
+        (RECENT_BLOCKS, 40, 5, true),
+        (0, 40, 5, false),
+        (FULL_HISTORY, 10_100, 20, true),
+        (RECENT_BLOCKS, 10_100, 21, true),
+        (RECENT_BLOCKS, 10_100, 20, false),
+    ] {
+        let chain = chain(length);
         let mut node = Node::new(vec![chain.clone()]);
-        node.full(1, 0);
+        node.connect_with(1, FULL_PEER, 0, length, services);
+        node.acts.clear();
         let now = node.now();
-        node.blocks.connected(PeerId(1), true, services, 40, now);
-        let lost = [chain.ids[5]];
+        let lost = [chain.ids[lost]];
         node.blocks.not_found(&node.headers, PeerId(1), &lost, now);
         node.go_on();
-        assert_eq!(node.acts.len(), acts);
+        let replaced = node.acts.contains(&Action::Replace(PeerId(1)));
+        assert_eq!(replaced, is_replaced, "{services}, {length} blocks");
     }
+}
+
+/// Nine peers keep only recent blocks. The only one with the old ones is hostile and gives a block a
+/// minute, which breaks no other rule. The search must go on until others keep them too.
+#[test]
+fn one_slow_peer_does_not_end_the_search_for_old_blocks() {
+    let chain = chain(10_300);
+    let mut node = Node::new(vec![chain.clone()]);
+    (1..=9).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_300, RECENT_BLOCKS));
+    let slow = 10;
+    node.full(slow, 0);
+    let mut next = 11;
+    let mut slow_ones = VecDeque::new();
+    // The others drop the first 220.
+    while node.height() < 220 {
+        assert!(node.now < secs(600), "still at {}", node.height());
+        node.pass_busy(1);
+        for (id, ids) in node.asked() {
+            if id == slow {
+                slow_ones.extend(ids);
+            } else {
+                ids.into_iter().for_each(|b| node.deliver(PeerId(id), b));
+            }
+        }
+        if node.now.as_secs().is_multiple_of(60) && node.peers.contains_key(&PeerId(slow)) {
+            if let Some(block) = slow_ones.pop_front() {
+                node.deliver(PeerId(slow), block);
+            }
+        }
+        for act in std::mem::take(&mut node.acts) {
+            if let Action::Replace(id) | Action::Disconnect(id) = act {
+                assert!(id.0 <= 10, "an honest peer has to go");
+                node.close(id);
+                node.full(next, 0);
+                next += 1;
+            }
+        }
+    }
+}
+
+/// The search ends once three outbound peers keep the next block, and starts again when one leaves.
+#[test]
+fn three_peers_with_old_blocks_are_enough() {
+    let mut node = Node::new(vec![chain(10_100)]);
+    (1..=2).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_100, RECENT_BLOCKS));
+    node.connect_with(3, None, 0, 10_100, FULL_HISTORY);
+    (4..=5).for_each(|id| node.full(id, 0));
+    let replaced = |node: &Node| {
+        let acts = node.acts.iter();
+        acts.filter(|act| matches!(act, Action::Replace(_))).count()
+    };
+    node.pass(LOOK_FOR_OLD);
+    assert_eq!(replaced(&node), 1);
+    node.full(6, 0);
+    (0..5).for_each(|_| node.pass(LOOK_FOR_OLD));
+    assert_eq!(replaced(&node), 1);
+    node.close(PeerId(6));
+    node.pass(LOOK_FOR_OLD);
+    assert_eq!(replaced(&node), 2);
+}
+
+/// The height in a `hello` needs no work, so it does not say what a peer has dropped.
+#[test]
+fn a_claimed_height_drops_no_blocks() {
+    let chain = chain(20);
+    let mut node = Node::new(vec![chain.clone()]);
+    let now = node.now();
+    node.connect_with(1, FULL_PEER, 0, 0, RECENT_BLOCKS);
+    node.blocks
+        .connected(PeerId(1), true, RECENT_BLOCKS, 1_000_000, now);
+    node.announce(1);
+    assert_eq!(node.asked(), [(1, vec![chain.ids[1]])]);
+    assert!(!node.blocks.needs_old_blocks());
 }
 
 /// Only peers that keep everything are asked for blocks that others have dropped. Such a peer has the

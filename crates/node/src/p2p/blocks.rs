@@ -59,9 +59,11 @@ pub const SLOW_BLOCK: Duration = Duration::from_secs(47);
 /// How long a peer that did not have a block is not asked for it and later ones again, unless it
 /// shows a better chain.
 pub const LACKS_FOR: Duration = Duration::from_secs(600);
-/// How long no outbound peer may have the old blocks that the node needs next, before one that keeps
-/// only recent ones makes room for another, and the time from one to the next.
+/// How long fewer than [`KEEP_OLD`] outbound peers may have the old blocks that the node needs next,
+/// before one that keeps only recent ones makes room for another, and the time from one to the next.
 pub const LOOK_FOR_OLD: Duration = Duration::from_secs(60);
+/// With only one such peer, a slow one could hold up the node for as long as it likes.
+pub const KEEP_OLD: usize = 3;
 /// Pause after a failure of this node's own disk.
 pub const PAUSE: Duration = Duration::from_secs(10);
 /// How many blocks before the height of its `hello` a peer may lack although it promised to have
@@ -301,7 +303,7 @@ pub struct BlockSync {
     /// Until when it must not fall.
     keep_until: Duration,
     paused_until: Duration,
-    /// Since when no outbound peer keeps the old blocks that the node needs next, or since the last
+    /// Since when too few outbound peers keep the old blocks that the node needs next, or since the last
     /// one had to make room.
     lacks_old: Option<Duration>,
     /// Nobody at all has them.
@@ -511,6 +513,12 @@ impl BlockSync {
         let supplier = suppliers.iter().find(|s| s.id == id);
         let heights = ids.iter().filter_map(|id| headers.tree().height(id));
         let lowest = heights.min();
+        // Whoever promised the block and does not give it has probably reached its limit (G25).
+        let has_promised = supplier.zip(lowest).is_some_and(|(supplier, height)| {
+            let shown = headers.tree().height(&supplier.has).unwrap_or(0);
+            let services = self.peers.get(&id).map_or(0, |peer| peer.services);
+            services & (FULL_HISTORY | RECENT_BLOCKS) != 0 && self.keeps(id, shown, height)
+        });
         let Some(peer) = self.peers.get_mut(&id) else {
             return;
         };
@@ -523,8 +531,7 @@ impl BlockSync {
             let before = peer.lacks.filter(|(_, until)| now.mono < *until);
             let height = before.map_or(height, |(before, _)| before.min(height));
             peer.lacks = Some((height, now.mono + LACKS_FOR));
-            let promised = peer.services & FULL_HISTORY != 0;
-            if supplier.outbound && promised && height + RECENT <= peer.height {
+            if supplier.outbound && has_promised && height + RECENT <= peer.height {
                 self.out.push(Action::Replace(id));
             }
         }
@@ -953,13 +960,14 @@ impl BlockSync {
         })
     }
 
-    /// If no outbound peer keeps the next block of the best chain, one of those that no longer do
-    /// makes room for another address from time to time. Otherwise a new node whose peers all keep
+    /// If fewer than [`KEEP_OLD`] outbound peers keep the next block of the best chain, one of those
+    /// that no longer do makes room for another address from time to time. Otherwise a new node whose peers all keep
     /// only recent blocks would never get the old ones.
     fn look_for_old(&mut self, best: Option<&Path>, now: Now) {
         self.needs_old =
             best.is_some_and(|path| !path.too_old_for.is_empty() && !self.is_alive(path));
-        let of_no_use = best.filter(|path| !path.can.iter().any(|(s, _)| s.outbound));
+        let keep_it = |path: &Path| path.can.iter().filter(|(s, _)| s.outbound).count();
+        let of_no_use = best.filter(|path| keep_it(path) < KEEP_OLD);
         let of_no_use = of_no_use.into_iter().flat_map(|path| &path.too_old_for);
         // The newest, so that the first ones stay, which are the seeds at first.
         let newest = of_no_use.filter(|s| s.outbound).map(|s| s.id).max();
