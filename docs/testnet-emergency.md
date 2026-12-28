@@ -1,12 +1,12 @@
 # Testnet emergency plan
 
-- **Status:** Not in use yet: the public testnet has not opened. The pinned issue, `docs/testnet.md` and `continuon.org/status` named below do not exist yet. Pre-launch: no coin exists yet, and testnet coins will have no value.
+- **Status:** Not in use yet: the public testnet has not opened. The pinned issue and `continuon.org/status` named below do not exist yet. Pre-launch: no coin exists yet, and testnet coins will have no value.
 - **Scope:** Item T8 of the [testnet work list](./roadmap.md#testnet-work-list). It extends [`SECURITY.md`](../SECURITY.md), which says where to report a flaw.
 
 ## If something looks wrong
 
 1. **Read the pinned "Testnet status" issue** in [continuon-org/core](https://github.com/continuon-org/core/issues). It says if there is a known problem and what to do.
-2. **Check that you run the current release** and the right network. `continuon-node status` shows your genesis ID, the ID of the network's first block. The page `docs/testnet.md` shows the current one.
+2. **Check that you run the current release** and the right network. `continuon-node status` shows your genesis ID, the ID of the network's first block. The page [`docs/testnet.md`](./testnet.md#1-the-current-round) shows the current one.
 3. **Compare your chain with someone else's,** as described [below](#compare-your-chain).
 4. **Report it** in a new issue, with your release, the output of `continuon-node status` and the last lines that the node printed. Report a flaw that could harm someone's computer [privately](https://github.com/continuon-org/core/security/advisories/new).
 5. **Leave the node running and keep its data,** unless a notice says otherwise or the flaw could harm your computer.
@@ -22,7 +22,7 @@
 | Place | Use |
 | --- | --- |
 | Pinned "Testnet status" issue on GitHub | The live record. Only maintainers can write in it. Subscribe to it to get every notice |
-| `docs/testnet.md` | The current round, genesis ID, release and first nodes. It can lag behind the issue by some hours |
+| [`docs/testnet.md`](./testnet.md) | The current round, genesis ID, release and first nodes. It can lag behind the issue by some hours |
 | `continuon.org/status` | The same notices, hosted away from GitHub, in case GitHub is down or an account is stolen |
 
 The maintainer aims to post a first notice within an hour of learning of an incident, even if the cause is unknown, and an update at least once a day until it is over.
@@ -84,7 +84,7 @@ Nodes that are already connected carry on. Only new nodes are stuck, because the
 
 **The maintainer** asks the operators of the first nodes to restart them, and posts other addresses if they stay down.
 
-**New nodes** add the posted addresses, best from three different operators: `--seed <address:port>`, once for each. Then compare your chain with someone else's, because a false first node can show you a false chain.
+**New nodes** add the posted addresses, best from three different operators: `--seed <address:port>`, once for each. These take the place of the first nodes that the program knows. Then compare your chain with someone else's, because a false first node can show you a false chain.
 
 ### 6. A false notice or a stolen account
 
@@ -94,7 +94,7 @@ Nodes that are already connected carry on. Only new nodes are stuck, because the
 
 ## Installing a release
 
-Install only a release that a notice or `docs/testnet.md` names. Run `sha256sum` on the download and compare the result with the one on GitHub and on `continuon.org/status`. Testnet releases carry no signature, so this check does not help if someone has taken over both places. You can also build the release yourself and compare.
+Install only a release that a notice or [`docs/testnet.md`](./testnet.md) names. Run `sha256sum` on the download and compare the result with the one on GitHub and on `continuon.org/status`. Testnet releases carry no signature, so this check does not help if someone has taken over both places. You can also build the release yourself and compare.
 
 ## Starting fresh
 
