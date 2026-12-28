@@ -108,7 +108,7 @@ object Aegis {
     @Synchronized
     fun view(): JSONObject {
         // After a freeze the in-memory state may not match the file: show nothing from it.
-        if (!ready()) return JSONObject().put("result", "error").put("error", if (handle == 0L) openError ?: "Aegis is not open." else RECOVERY)
+        if (!ready()) return JSONObject().put("result", "error").put("error", unready())
         // Pending rule changes take effect only after both clocks pass.
         return JSONObject(Native.appView(handle, now(), chain.head() ?: ""))
     }
@@ -187,7 +187,7 @@ object Aegis {
     /** Get the signed payment [txid] ready, and the server to send it to: null, or why not. */
     @Synchronized
     fun prepareSend(txid: String): JSONObject? {
-        val r = if (ready()) JSONObject(Native.appPrepareSend(handle, txid)) else hold(RECOVERY).put("code", "unsent")
+        val r = if (ready()) JSONObject(Native.appPrepareSend(handle, txid)) else hold(unready()).put("code", "unsent")
         return r.takeIf { it.optString("result") != "ok" }
     }
 
@@ -204,6 +204,13 @@ object Aegis {
         .put("error", reason).put("findings", org.json.JSONArray().put(reason))
 
     private const val RECOVERY = "HOLD: restore the latest sealed file, restart and authenticate with fresh chain data."
+
+    /** Why [ready] said no. Only a frozen phone needs its file restored. */
+    private fun unready(): String = when {
+        handle == 0L -> openError ?: "Aegis is not open."
+        vault.frozen -> RECOVERY
+        else -> "HOLD: Aegis could not read its records just now. Try again."
+    }
 
     /**
      * Whether the app may act: nothing is frozen, and [handle] holds what the
@@ -230,7 +237,7 @@ object Aegis {
      * txid, invalidates the pending unlock. Read the chain after unlock. */
     @Synchronized
     fun release(txid: String, expected: Long): JSONObject {
-        if (!ready()) return hold(RECOVERY)
+        if (!ready()) return hold(unready())
         if (generation() != expected) return hold("The payment state changed. Review it again.")
         val c = chain.get() ?: return hold("Sync the chain first.")
         return ledger { h, s -> Native.appRelease(h, s, txid, c, now()) }
@@ -262,7 +269,7 @@ object Aegis {
     fun config(authed: Signature, op: (Long, Native.Sink) -> String): JSONObject = run(authed, op)
 
     private fun run(authed: Signature?, op: (Long, Native.Sink) -> String): JSONObject {
-        if (!ready()) return hold(RECOVERY)
+        if (!ready()) return hold(unready())
         val w = vault.Writer(authed)
         var acknowledged = false
         val r = try {
@@ -273,14 +280,14 @@ object Aegis {
             if (w.used && !acknowledged) vault.distrust()
         }
         // Reads the state again from the file after any save that failed.
-        if (!ready()) return hold(RECOVERY)
+        if (!ready()) return hold(unready())
         w.error?.let { if (r.optString("result") == "error") r.put("error", r.optString("error") + " (" + it + ")") }
         return r
     }
 
     @Synchronized
     fun check(psbt: ByteArray, intended: String): JSONObject {
-        if (!ready()) return hold(RECOVERY)
+        if (!ready()) return hold(unready())
         val c = chain.get() ?: return JSONObject().put("decision", "HOLD").put("findings", org.json.JSONArray().put(
             if (chain.unreadable) "Chain state unreadable or altered. Sync again on the Chain screen."
             else "No chain state yet. Sync it on the Chain screen."))
@@ -290,7 +297,7 @@ object Aegis {
     /** The summary of the payment on hold [txid], as [check] gives it. */
     @Synchronized
     fun review(txid: String): JSONObject {
-        if (!ready()) return hold(RECOVERY)
+        if (!ready()) return hold(unready())
         val c = chain.get() ?: return hold("Sync the chain first, on the Chain and server screen.")
         return decided(Native.appReview(handle, txid, c, now()))
     }
@@ -308,23 +315,23 @@ object Aegis {
     /** The coins behind already public keys (§4.6). */
     @Synchronized
     fun exposure(): JSONObject {
-        if (!ready()) return hold(RECOVERY)
+        if (!ready()) return hold(unready())
         val c = chain.get() ?: return JSONObject().put("result", "error").put("error", "Sync the chain first, on the Chain and server screen.")
         return JSONObject(Native.appExposure(handle, c, now()))
     }
 
     /** The address in a scanned or typed [text], as Rust reads it (§4.2). */
     @Synchronized
-    fun readPayee(text: String, method: String): JSONObject = if (ready()) JSONObject(Native.appReadPayee(handle, text, method)) else hold(RECOVERY)
+    fun readPayee(text: String, method: String): JSONObject = if (ready()) JSONObject(Native.appReadPayee(handle, text, method)) else hold(unready())
 
     /** The enrolled payee a scanned payment request names (§3.5). */
     @Synchronized
-    fun payRequest(text: String): JSONObject = if (ready()) JSONObject(Native.appPayRequest(handle, text)) else hold(RECOVERY)
+    fun payRequest(text: String): JSONObject = if (ready()) JSONObject(Native.appPayRequest(handle, text)) else hold(unready())
 
     /** Build an unsigned payment on the phone (§3.5). It is not checked yet. */
     @Synchronized
     fun build(request: JSONObject): JSONObject {
-        if (!ready()) return hold(RECOVERY)
+        if (!ready()) return hold(unready())
         val c = chain.get() ?: return JSONObject().put("result", "error").put("error", "Sync the chain first, on the Chain and server screen.")
         return JSONObject(Native.appBuild(handle, request.toString(), c, now()))
     }
@@ -332,7 +339,7 @@ object Aegis {
     /** One frame of the account to enroll (§4.1); always answers with a "state". */
     @Synchronized
     fun enrollFrame(frame: String): JSONObject {
-        val r = if (ready()) JSONObject(Native.appEnrollFrame(handle, frame)) else hold(RECOVERY)
+        val r = if (ready()) JSONObject(Native.appEnrollFrame(handle, frame)) else hold(unready())
         return if (r.has("state")) r else r.put("state", "error")
     }
 
@@ -365,7 +372,7 @@ object Aegis {
 
     @Synchronized
     fun recoveryCard(): JSONObject =
-        if (ready()) JSONObject(Native.appRecoveryCard(handle)) else hold(RECOVERY)
+        if (ready()) JSONObject(Native.appRecoveryCard(handle)) else hold(unready())
 
     /**
      * Keep the record [o] of a refused payment (§7 step 4), for [record]. The

@@ -60,12 +60,9 @@ object Reminders {
         if (view.isNull("timer")) alarms(context).cancel(count(context)) else scheduleCount(context, view.getString("timer") == "wait")
         for (i in 0 until approvals.length()) {
             val a = approvals.getJSONObject(i)
-            if (a.getString("status") != "held") continue
-            if (a.isNull("left")) continue // its payment cannot be read, so it can only be cancelled
-            val left = a.getLong("left")
-            listOf(HOUR - a.getLong("waited"), left - 3 * HOUR, left).forEachIndexed { n, t ->
-                if (t > 0) schedule(context, a.getString("txid"), n, t)
-            }
+            // The core says when. Without a hold that can be read there are none.
+            val times = a.getJSONArray("reminders")
+            for (n in 0 until times.length()) if (!times.isNull(n)) schedule(context, a.getString("txid"), n, times.getLong(n))
         }
     }
 
@@ -174,6 +171,14 @@ object Reminders {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
         if (held) warning.addAction(cancelButton(context, txid))
         context.getSystemService(NotificationManager::class.java)!!.notify(txid, FAILED, warning.build())
+    }
+
+    /** The button in the app. As above, the state decides whether the hold is gone. */
+    fun cancelInApp(context: Context, txid: String): JSONObject {
+        val r = Aegis.ledger { h, s -> Native.appCancel(h, s, txid, Aegis.now()) }
+        val view = if (r.optString("result") == "ok") null else read(context) ?: return r
+        if (view == null || approval(view, txid)?.getString("status") != "held") dismiss(context, txid)
+        return r
     }
 
     /** Remove the hold notifications once the payment is no longer held. */
