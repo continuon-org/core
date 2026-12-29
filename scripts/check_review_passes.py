@@ -584,7 +584,11 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                 continue
             chosen.append(p)
         ai_handles = {p.handle.lower() for p in chosen}
-        chosen += [p for p in standing if p.kind == "human" and p.handle.lower() not in ai_handles]
+        for p in standing:
+            if p.kind == "human" and p.handle.lower() in ai_handles:
+                not_independent.append((p, "same posting account as another counted pass"))
+            elif p.kind == "human":
+                chosen.append(p)
         return chosen, not_independent
 
     def meets_all(chosen: list[Pass]) -> bool:

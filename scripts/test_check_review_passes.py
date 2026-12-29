@@ -436,10 +436,12 @@ class RequiredFamilyTests(unittest.TestCase):
                 result = self.count(self.CLAUDE, reviewers)
                 self.assertEqual((result["state"], result["description"]),
                                  ("failure", f"1/2 independent passes on head {HEAD_SHA[:7]}"))
-                if reviewers == ("gemini", "codex-operator"):
+                if reviewers[1] in self.ACCOUNTS:
                     self.assertIn("same posting account as another counted pass",
                                   result["not_counted"][0]["problems"])
-        self.assertEqual(self.count(self.CLAUDE, ("gemini", "codex"))["state"], "success")
+        # The pass left out does not end the count.
+        for reviewers in (("gemini", "codex"), ("gemini", "codex-operator", "deepseek")):
+            self.assertEqual(self.count(self.CLAUDE, reviewers)["state"], "success")
 
     def test_the_same_session_note_is_put_only_on_a_pass_left_out(self) -> None:
         """Gemini on #684: a choice that was tried and dropped must leave no note on a counted pass."""
