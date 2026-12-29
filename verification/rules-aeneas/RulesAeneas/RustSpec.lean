@@ -516,4 +516,82 @@ def BodyWeightMatchesFor
 
 def BodyWeightMatchesStmt : Prop := BodyWeightMatchesFor core_types.block.body_weight_valid
 
+/-! ## Spending coins (`spend.rs`) -/
+
+abbrev VerifyFn (V : Type) := core.ops.function.Fn V
+  (core_types.codec.SchemeId × Digest32 × Digest32 × Array Std.U8 7856#usize) Bool
+
+/-- The Rust environment: the hash and the signature check always return, and `x` has their results.
+-/
+structure SameEnv {H V : Type} (hash : HashFn H) (verify : VerifyFn V)
+    (x : ConsensusRules.Spend.Env) (env : core_types.spend.Env H V) : Prop where
+  hash : TaggedHash hash env.hash x.hash
+  verify : ∀ s v (k : WireCodec.FixedBytes 32) key (m : WireCodec.Hash32) msg
+    (g : WireCodec.FixedBytes WireCodec.SIGNATURE_BYTES) sig, SameScheme s v →
+      bytes key.val = k.1 → bytes msg.val = m.1 → bytes sig.val = g.1 →
+        verify.call env.verify (v, key, msg, sig) = ok (x.verify s k m g)
+  genesisId : bytes env.genesis_id.val = x.genesisId.1
+
+structure SameEntry (e : ConsensusRules.Spend.UtxoEntry) (v : core_types.spend.UtxoEntry) : Prop where
+  output : SameSpendable e.output v.output
+  createHeight : v.create_height.val = e.createHeight
+  isCoinbase : v.is_coinbase = e.isCoinbase
+
+/-- The unspent outputs at each `OutPoint`. -/
+abbrev View := WireCodec.OutPoint → Option ConsensusRules.Spend.UtxoEntry
+
+/-- What the proof expects of a set of coins, which is code outside `core-types`. `view c` is what
+`c` holds, and `Fails` says which errors the set can give. An operation gives such an error or does
+what it should. -/
+structure IsCoins {C E : Type} (coins : core_types.spend.Coins C E) (view : C → View) (Fails : E → Prop) :
+    Prop where
+  take : ∀ c op v, SameOutPoint op v → ∃ r c', coins.take c v = ok (r, c') ∧ match r with
+    | .Ok o => Option.Rel SameEntry (view c op) o ∧
+        view c' = fun x => if x = op then none else view c x
+    | .Err e => Fails e
+  add : ∀ c op v e w, SameOutPoint op v → SameEntry e w → ∃ r c', coins.add c v w = ok (r, c') ∧
+    match r with
+    | .Ok new => new = (view c op).isNone ∧
+        (new = true → view c' = fun x => if x = op then some e else view c x)
+    | .Err e => Fails e
+
+/-- `f` is the locked rule for one transaction after the coinbase. It accepts exactly the valid ones
+and returns the fee and the new coins. If it does not know, because the set of coins failed, it
+passes the error on. Which `SpendError` it gives is not proved. -/
+def ApplySpendMatchesFor (f : ∀ {H V C E : Type}, HashFn H → VerifyFn V → core_types.spend.Coins C E →
+    core_types.spend.Env H V → Std.U64 → C → core_types.codec.Transaction →
+    Result (core.result.Result Std.U64 (core_types.spend.Failure E) × C)) : Prop :=
+  ∀ {H V C E : Type} (hash : HashFn H) (verify : VerifyFn V) (coins : core_types.spend.Coins C E)
+    (view : C → View) (Fails : E → Prop) x env, SameEnv hash verify x env →
+    IsCoins coins view Fails → ∀ (h : Std.U64) c u t v, view c = ConsensusRules.Spend.lookup u →
+      SameTransaction t v → ∃ r c', f hash verify coins env h c v = ok (r, c') ∧
+        let expected := match t.base with
+          | .coinbase _ => none
+          | .spend s => ConsensusRules.Spend.applySpend x h.val u s t.witness.1
+        match r with
+        | .Ok fee => ∃ u', expected = some (u', fee.val) ∧
+            view c' = ConsensusRules.Spend.lookup u'
+        | .Err (.Invalid _) => expected = none
+        | .Err (.Local e) => Fails e
+
+def ApplySpendMatchesStmt : Prop := ApplySpendMatchesFor @core_types.spend.apply_spend
+
+/-- `f` is the locked rule for the transactions of a block, for no more of them than a decoded block
+can have. -/
+def ConnectBlockMatchesFor (f : ∀ {H V C E : Type}, HashFn H → VerifyFn V → core_types.spend.Coins C E →
+    core_types.spend.Env H V → Std.U64 → C → Slice core_types.codec.Transaction →
+    Result (core.result.Result Unit (core_types.spend.Failure E) × C)) : Prop :=
+  ∀ {H V C E : Type} (hash : HashFn H) (verify : VerifyFn V) (coins : core_types.spend.Coins C E)
+    (view : C → View) (Fails : E → Prop) x env, SameEnv hash verify x env →
+    IsCoins coins view Fails → ∀ (h : Std.U64) c u ts v, view c = ConsensusRules.Spend.lookup u →
+      List.Forall₂ SameTransaction ts v.val → ts.length ≤ WireCodec.MAX_BLOCK_TXS →
+        ∃ r c', f hash verify coins env h c v = ok (r, c') ∧
+          let expected := ConsensusRules.Spend.connectBlock x h.val u ts
+          match r with
+          | .Ok _ => ∃ u', expected = some u' ∧ view c' = ConsensusRules.Spend.lookup u'
+          | .Err (.Invalid _) => expected = none
+          | .Err (.Local e) => Fails e
+
+def ConnectBlockMatchesStmt : Prop := ConnectBlockMatchesFor @core_types.spend.connect_block
+
 end RulesAeneas

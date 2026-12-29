@@ -228,12 +228,12 @@ class RustRuleCoverageTests(unittest.TestCase):
     def test_a_function_without_a_proof_is_not_called_proved(self):
         row = "| `chain_rules::link` | — | A1"
         self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`subsidy_matches`")))
-        row = "`spend::check_age` | — |"
+        row = "`chain_rules::chain_work` | — |\n"
         self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`header_read_matches`")))
-        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`check_age_matches`")))
-        row = "`spend::name_inputs`, `spend::is_named`, `spend::take_inputs` | —, —, —, — |"
-        self.assertIn("'Proved by' should be —, —, —, —", self.edited(DOC, row, row.replace("—, —, —, —", "—")))
-        line = next(line for line in self.files[LIST].splitlines() if line.endswith("::check_age"))
+        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`chain_work_matches`")))
+        row = "`chain_rules::parent_and_times`, `block::check_header` | —, `check_header_matches` |"
+        self.assertIn("'Proved by' should be —, check_header_matches", self.edited(DOC, row, row.replace("—, ", "")))
+        line = next(line for line in self.files[LIST].splitlines() if line.endswith("::parent_and_times"))
         self.assertIn("is proved in", self.edited(LIST, line, line.replace("unproved", "proved  ")))
         self.assertIn("is unproved in", self.edited(LIST, "proved    link                            core_types::block",
                                                     "unproved  link                            core_types::block"))
@@ -253,7 +253,8 @@ class RustRuleCoverageTests(unittest.TestCase):
         self.assertIn("no job has the name", self.edited(WORKFLOWS, "    name: Rule Code Proofs", "    name: Proofs"))
         self.assertIn("is not in RustSpec.lean",
                       self.edited(FILES["RustSpec"], "def DivRemMatchesStmt :", "def DivRemStmt :"))
-        self.assertIn("does not reach", self.edited(DOC, "| `spend::check_age` |", "| `block::check_header` |"))
+        self.assertIn("does not reach", self.edited(DOC, "| 5 | Subsidy and scheduled supply | `spend::connect_block` |",
+                                                     "| 5 | Subsidy and scheduled supply | `block::check_header` |"))
         self.assertIn("is not a test in", self.edited(DOC, "`hashes_are_the_published_functions`", "`hashes_are_right`"))
 
     def test_nothing_is_left_out(self):
@@ -265,7 +266,8 @@ class RustRuleCoverageTests(unittest.TestCase):
             with self.subTest(start=start):
                 [row] = [row for row in rows if row.startswith(start)]
                 self.assertIn(message, self.edited(DOC, row, ""))
-        self.assertIn("empty or missing cell", self.edited(DOC, "| `spend::check_age` | — |", "| `spend::check_age` | |"))
+        self.assertIn("empty or missing cell", self.edited(DOC, "proof of work | `chain_rules::chain_work` | — |",
+                                                           "proof of work | `chain_rules::chain_work` | |"))
         self.assertIn("no row for the rule", self.edited(RULES, "| 5 | Subsidy and", "| 5 | A new rule | `x` | y |\n| 5 | Subsidy and"))
         row = "`signatures`, `link_unsigned`, `connect_unsigned`, `signature_places`"
         self.assertIn("has connect_unsigned, which the page does not name",

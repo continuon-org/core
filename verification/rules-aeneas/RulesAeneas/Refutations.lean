@@ -381,4 +381,123 @@ theorem body_weight_refuted : ∃ f, ¬ BodyWeightMatchesFor f := ⟨fun _ _ => 
   revert this
   decide⟩
 
+/-! ## A set of coins
+
+It never fails and does all that `IsCoins` asks, so the statements about spending say something. -/
+
+private abbrev Coin :=
+  { p : ConsensusRules.Spend.UtxoEntry × core_types.spend.UtxoEntry // SameEntry p.1 p.2 }
+
+private abbrev Store := WireCodec.OutPoint → Option Coin
+
+private def viewOf (c : Store) : View := fun op => (c op).map (·.1.1)
+
+private def outPoint (v : codec.OutPoint) : WireCodec.OutPoint :=
+  ⟨⟨bytes v.txid.val, by simp [bytes]⟩, ⟨v.vout.val, by scalar_tac⟩⟩
+
+private theorem out_point_eq {op : WireCodec.OutPoint} {v : codec.OutPoint} (h : SameOutPoint op v) :
+    outPoint v = op := by
+  obtain ⟨a, b⟩ := op
+  obtain ⟨h1, h2⟩ := h
+  rw [outPoint, WireCodec.OutPoint.mk.injEq]
+  exact ⟨Subtype.ext h1, Subtype.ext h2⟩
+
+private theorem entry_eq {e e' : ConsensusRules.Spend.UtxoEntry} {w : core_types.spend.UtxoEntry}
+    (h : SameEntry e w) (h' : SameEntry e' w) : e = e' := by
+  obtain ⟨⟨a, d⟩, n, b⟩ := e
+  obtain ⟨⟨a', d'⟩, n', b'⟩ := e'
+  have ha : a = a' := Subtype.ext (Subtype.ext (h.output.amount.symm.trans h'.output.amount))
+  have hd : d = d' := Subtype.ext (h.output.lockingDigest.symm.trans h'.output.lockingDigest)
+  have hn : n = n' := h.createHeight.symm.trans h'.createHeight
+  have hb : b = b' := h.isCoinbase.symm.trans h'.isCoinbase
+  rw [ha, hd, hn, hb]
+
+open Classical in
+private noncomputable def store : core_types.spend.Coins Store Empty where
+  take c v := ok (.Ok ((c (outPoint v)).map (·.1.2)),
+    fun x => if x = outPoint v then none else c x)
+  add c v w := ok (.Ok (c (outPoint v)).isNone, fun x => if x = outPoint v then
+    (if h : ∃ e, SameEntry e w then some ⟨(h.choose, w), h.choose_spec⟩ else none) else c x)
+
+private theorem store_is_coins : IsCoins store viewOf fun _ => False where
+  take c op v h := by
+    refine ⟨_, _, rfl, ?_, ?_⟩
+    · rw [out_point_eq h, viewOf]
+      cases c op with
+      | none => exact .none
+      | some p => exact .some p.2
+    · rw [out_point_eq h]
+      funext x
+      by_cases hx : x = op <;> simp [viewOf, hx]
+  add c op v e w h he := by
+    refine ⟨_, _, rfl, ?_, fun _ => ?_⟩
+    · rw [out_point_eq h, viewOf, Option.isNone_map]
+    · rw [out_point_eq h]
+      have hw : ∃ e, SameEntry e w := ⟨e, he⟩
+      funext x
+      by_cases hx : x = op
+      · simp [viewOf, hx, dite_eq_left hw, entry_eq hw.choose_spec he]
+      · simp [viewOf, hx]
+
+/-- Every hash is zero and every signature is valid. -/
+private def network : ConsensusRules.Spend.Env := ⟨fun _ => zeroHash, fun _ _ _ _ => true, zeroHash⟩
+
+private theorem same_env : SameEnv (BuiltinFn (Std.U8 × Slice Std.U8) Digest32)
+    (BuiltinFn (codec.SchemeId × Digest32 × Digest32 × Array Std.U8 7856#usize) Bool) network
+    ⟨fun _ => ok zeros, fun _ => ok true, zeros⟩ :=
+  ⟨fun _ _ => ⟨zeros, rfl, bytes_zeros⟩, fun _ _ _ _ _ _ _ _ _ _ _ _ => rfl, bytes_zeros⟩
+
+/-- The output that `spend` spends. -/
+private def coin : Coin :=
+  ⟨(⟨output, 0, false⟩, ⟨rustOutput, 0#u64, false⟩), ⟨same_output, rfl, rfl⟩⟩
+
+private def signature : WireCodec.InputWitness :=
+  ⟨.sha2_128s, zeroHash, ⟨List.replicate 7856 0, List.length_replicate⟩⟩
+
+private def rustSignature : codec.InputWitness :=
+  ⟨.Sha2_128s, zeros, Array.repeat 7856#usize 0#u8⟩
+
+private theorem bytes_repeat (n : Std.Usize) :
+    bytes (Array.repeat n 0#u8).val = List.replicate n.val 0 := by
+  rw [Array.repeat_val, bytes, List.map_replicate]; rfl
+
+private theorem same_signature : SameWitness signature rustSignature :=
+  ⟨trivial, bytes_zeros, bytes_repeat 7856#usize⟩
+
+private def signed : WireCodec.Transaction := ⟨.spend spend, ⟨[signature], by decide⟩, by decide⟩
+
+private def rustSigned : codec.Transaction :=
+  ⟨.Spend rustSpend, ⟨.from [rustSignature] (by scalar_tac)⟩⟩
+
+private theorem same_signed : SameTransaction signed rustSigned :=
+  ⟨⟨rfl, .cons ⟨⟨bytes_zeros, rfl⟩, rfl⟩ .nil, .cons same_output .nil⟩, .cons same_signature .nil⟩
+
+/-- `spend` with a signature moves the one coin that there is, so refusing it is wrong. -/
+theorem apply_spend_refuted : ∃ f, ¬ ApplySpendMatchesFor @f :=
+  ⟨fun _ _ _ _ _ c _ => ok (.Err (.Invalid .MissingInput), c), fun h => by
+  obtain ⟨r, c, ho, hv⟩ := h _ _ store viewOf _ _ _ same_env store_is_coins 1#u64
+    (fun x => if x = ⟨zeroHash, ⟨0, by decide⟩⟩ then some coin else none)
+    [(⟨zeroHash, ⟨0, by decide⟩⟩, coin.1.1)] signed rustSigned
+    (by
+      funext x
+      by_cases hx : x = ⟨zeroHash, ⟨0, by decide⟩⟩
+      · simp [viewOf, ConsensusRules.Spend.lookup, hx]
+      · simp [viewOf, ConsensusRules.Spend.lookup, hx, Ne.symm hx]) same_signed
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_inj ho)
+  revert hv
+  decide⟩
+
+/-- A block with nothing but an empty coinbase of the right height is valid. -/
+theorem connect_block_refuted : ∃ f, ¬ ConnectBlockMatchesFor @f :=
+  ⟨fun _ _ _ _ _ c _ => ok (.Err (.Invalid .MissingCoinbase), c), fun h => by
+  obtain ⟨r, c, ho, hv⟩ := h _ _ store viewOf _ _ _ same_env store_is_coins 1#u64 (fun _ => none) []
+    [⟨.coinbase ⟨⟨1, by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, by decide⟩, ⟨[], by decide⟩,
+      by decide⟩]
+    (.from [⟨.Coinbase ⟨1#u64, alloc.vec.Vec.new Std.U8, alloc.vec.Vec.new codec.TxOut⟩,
+      alloc.vec.Vec.new codec.InputWitness⟩] (by scalar_tac)) rfl
+    (by rw [Slice.from_val]; exact .cons ⟨⟨rfl, rfl, .nil⟩, .nil⟩ .nil) (by decide)
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_inj ho)
+  revert hv
+  decide⟩
+
 end RulesAeneas

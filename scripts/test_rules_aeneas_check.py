@@ -682,6 +682,13 @@ class RuleFunctions(unittest.TestCase):
         (tmp / "Cargo.toml").write_text(workspace, encoding="utf-8")
         (tmp / "Cargo.lock").write_text('version = 4\n\n[[package]]\nname = "core-types"\nversion = "0.1.0"\n',
                                         encoding="utf-8")
+        # Keep one claim and make the list anew, so that this does not depend on what is proved.
+        axioms = tmp / PACKAGE / "Axioms.lean"
+        source = axioms.read_text(encoding="utf-8")
+        claim = re.search(r"(?s)  ⟨`RulesAeneas\.block_id_matches,.*?⟩", source)[0]
+        axioms.write_text(re.sub(r"(?s)(?<=List Claim := \[\n).*?(?=\]\n)", lambda _: claim, source, count=1),
+                          encoding="utf-8")
+        text = rule_functions.write(rule_functions.reached(tmp), {})
         # A new function in the rule code.
         rules = tmp / CRATE / "src/chain_rules.rs"
         source = rules.read_text(encoding="utf-8")
@@ -691,16 +698,15 @@ class RuleFunctions(unittest.TestCase):
                          + "\nfn planted(id: Hash32) -> Hash32 {\n    id\n}\n", encoding="utf-8")
         # A proved function that the list still calls unproved, and one that it leaves out.
         listed = tmp / "verification/rule-functions.txt"
-        text = rule_functions.LIST.read_text(encoding="utf-8")
-        proved = next(line for line in text.splitlines() if line.startswith("proved"))
-        _, method, name = proved.split()
+        [proved] = (line for line in text.splitlines() if line.startswith("proved"))
+        _, methods, name = proved.split()
         [gone] = [line for line in text.splitlines() if line.endswith("::outworks")]
         listed.write_text(text.replace(proved, proved.replace("proved  ", "unproved", 1)).replace(gone + "\n", ""),
                           encoding="utf-8")
         self.assertEqual(rule_functions.problems(tmp), sorted([
             "core_types::chain_rules::outworks is a rule function that is not in rule-functions.txt",
             "core_types::chain_rules::planted is a rule function that is not in rule-functions.txt",
-            f"{name} is proved and reached by {method}, not as rule-functions.txt says"]))
+            f"{name} is proved and reached by {methods.replace(',', ', ')}, not as rule-functions.txt says"]))
         # Methods that the compiler normally writes. Without the refusal, they would be missing from the list.
         rules.write_text(source, encoding="utf-8")
         codec = tmp / CRATE / "src/codec.rs"
