@@ -602,7 +602,15 @@ fn a_damaged_index_is_made_again() {
     assert_eq!((node.height(), node.tip()), (5, tip));
     node.mine(1, &payee);
     assert!(node.stop().success());
-    assert_eq!(Node::start(&dir, &[]).height(), 6);
+
+    // Half of it has gone, or it is something else.
+    let index = std::fs::read(&path).unwrap();
+    for damaged in [&index[..index.len() / 2], b"no database"] {
+        std::fs::write(&path, damaged).unwrap();
+        let node = Node::start(&dir, &[]);
+        assert_eq!(node.height(), 6);
+        assert!(node.stop().success());
+    }
 }
 
 /// A wrong bit got into the index before the index computed its checksum, so the start finds nothing. The
