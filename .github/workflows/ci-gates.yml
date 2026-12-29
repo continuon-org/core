@@ -216,9 +216,10 @@ jobs:
           set -euo pipefail
           # Cargo looks only at the exit code, so a test program that stops early with code 0 counts as
           # passed. Each one that starts must also report its result. Tested by scripts/test_ci_settings.py.
+          # A start may follow other text on its line, and a result never does.
           all_reported() {
             started=$({ grep -aoE ' {3}(Running .+-[0-9a-f]{16}\)|Doc-tests [^ ]+$)' "$RUNNER_TEMP/tests" || true; } | wc -l)
-            finished=$({ grep -aoE 'test result: ok\. [0-9]+ passed; 0 failed' "$RUNNER_TEMP/tests" || true; } | wc -l)
+            finished=$({ grep -aoE '^test result: ok\. [0-9]+ passed; 0 failed' "$RUNNER_TEMP/tests" || true; } | wc -l)
             if [ "$started" -eq 0 ] || [ "$started" -ne "$finished" ]; then
               echo "::error::$started test programs started and $finished reported a result."
               exit 1

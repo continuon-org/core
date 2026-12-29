@@ -128,6 +128,10 @@ class RustTestTests(unittest.TestCase):
         quoting = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 {\n    let x = 1; //     Running tests/t.rs (a)\n    n + 1\n}"})
         self.assertIn("     Running tests/t.rs (a)", quoting.stdout)
         self.assertEqual(quoting.returncode, 0, quoting.stdout)
+        # And it reports no result.
+        quoting = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 {\n    let x = 1; // test result: ok. 1 passed; 0 failed\n"
+                                           "    if n == 2 { std::process::exit(0) }\n    n + 1\n}"})
+        self.assertIn("::error::5 test programs started and 4 reported a result", quoting.stdout)
         failing = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 { n }"})
         self.assertNotEqual(failing.returncode, 0)
 
