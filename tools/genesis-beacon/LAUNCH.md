@@ -49,7 +49,7 @@ Prints one JSON object to `stdout` and exits `0`:
 
 The tool cannot check two things, so whoever uses such a manifest must:
 
-- **The old launch did abort.** `check` on `old.json` with `--now` at `A + 3,600` says `"abort"` only if it gets just the Bitcoin headers and the drand round that were public before that second. With everything that became public later, it says `"ready"`, because the files do not show when they appeared. So whoever checks later has to find out when the late input became public.
+- **The old launch did abort.** `check` on `old.json` (with its own `--aborted-manifest` if it was a restart too) with `--now` at `A + 3,600` says `"abort"` only if it gets just the Bitcoin headers and the drand round that were public before that second. With everything that became public later, it says `"ready"`, because the files do not show when they appeared. So whoever checks later has to find out when the late input became public.
 - **No listed file changed.** `SPEC-MANIFEST.sha256` in the new launch commit is byte for byte the one in the aborted launch's launch commit. If it is not, the new launch needs 7 days, without this option.
 
 ### 2. Re-Derive and Check an Existing Manifest (`plan --manifest m.json`)
@@ -58,7 +58,7 @@ The tool cannot check two things, so whoever uses such a manifest must:
 python3 tools/genesis-beacon/launch.py plan --manifest m.json
 ```
 
-Reads `m.json`, rejects missing or unknown fields, re-computes every derived field from `genesis_time`, checks the 7-day freeze rule (48 hours for a manifest with `aborted_genesis_time`), and refuses the manifest (naming every field that differs) unless they all match. A manifest with `aborted_genesis_time` also needs `--aborted-manifest old.json`, and must have its `genesis_time` and `genesis_n_bits`. `check` (below) does not compare the two, so run this first. `genesis_n_bits` cannot be derived, so it is only checked as above.
+Reads `m.json`, rejects missing or unknown fields, re-computes every derived field from `genesis_time`, checks the 7-day freeze rule (48 hours for a manifest with `aborted_genesis_time`), and refuses the manifest (naming every field that differs) unless they all match. A manifest with `aborted_genesis_time` also needs `--aborted-manifest old.json`, and must have its `genesis_time` and `genesis_n_bits`. `check` (below) asks for the same. `genesis_n_bits` cannot be derived, so it is only checked as above.
 
 ### 3. Check Bitcoin Node Slices and drand Round (`check`)
 
@@ -72,6 +72,7 @@ python3 tools/genesis-beacon/launch.py check \
   --now 1713579700
 ```
 
+- **`--aborted-manifest FILE` (only for a restart):** the manifest of the aborted launch. Required if `m.json` has `aborted_genesis_time`, and compared with it as in section 2.
 - **`--node FILE` (at least 3 required):** JSON object `{"start_height": int, "tip_height": int, "headers": ["<160-hex 80-byte raw header>", ...]}` containing `11..=2,016` consecutive headers from `start_height` through `tip_height`. For every node file, `launch.py` checks that:
   - each 80-byte header's double SHA-256 meets the target encoded in its own little-endian `nBits`, and each header after `start_height` names the previous header's hash as `prev_hash`;
   - each header's timestamp exceeds the median time past of its parent, as Bitcoin requires, so the median never decreases and `H_btc` is unique. The file holds the parent's whole window from `start_height + 11` on. For the five headers before that, the check uses the lowest median that the headers in the file allow, and the first six headers are not checked;
