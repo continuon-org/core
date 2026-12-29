@@ -419,7 +419,15 @@ fn waiting_payments_come_in_pages() {
 /// Fails the call with this number, counted down to 0, and none before it.
 static FAIL_IN: AtomicUsize = AtomicUsize::new(usize::MAX);
 
-struct Failing(Spending);
+struct Failing(Spending, &'static AtomicUsize);
+
+fn failing(fail_in: &'static AtomicUsize) -> Rules<Failing> {
+    let sound = quick_rules();
+    Rules {
+        genesis_id: sound.genesis_id,
+        spending: Failing(sound.spending, fail_in),
+    }
+}
 
 impl SpendRules for Failing {
     fn connect(
@@ -439,7 +447,7 @@ impl SpendRules for Failing {
         tx: &Transaction,
         coins: &mut Coins<'_>,
     ) -> Result<Option<u64>, StoreError> {
-        if FAIL_IN.fetch_sub(1, Ordering::Relaxed) == 0 {
+        if self.1.fetch_sub(1, Ordering::Relaxed) == 0 {
             return Err(StoreError::NeedsReopen);
         }
         self.0.spend(genesis_id, height, tx, coins)
@@ -449,17 +457,12 @@ impl SpendRules for Failing {
 /// The disk can fail at any step after a reorganization. The next call goes on, with the same end.
 #[test]
 fn a_failure_after_a_reorganization_loses_nothing() {
-    let sound = quick_rules();
     let blocks = TestNode::new("fails-start").grow(&owner(), 721);
     let rivals = rivals("fails-rival", &blocks, 2);
     // Five payments are in a block and four wait. Later eight can wait, and one is kept aside.
     let chain = chain_of(coins(&blocks)[0], 9);
     for fail_in in 0.. {
-        let rules = Rules {
-            genesis_id: sound.genesis_id,
-            spending: Failing(sound.spending),
-        };
-        let node = TestNode::with("fails", rules, || NOW);
+        let node = TestNode::with("fails", failing(&FAIL_IN), || NOW);
         for block in &blocks {
             assert_eq!(node.submit(block), "active");
         }
@@ -578,8 +581,8 @@ fn what_is_aside_survives_another_reorganization() {
     assert_eq!(pending(&node), 0);
 }
 
-/// Somebody else's block spends a coin of a payment that is aside. If that block is lost too, its
-/// payment waits, and the one aside has lost its coin for good.
+/// Somebody else's block spends a coin of a payment that is aside. This one has lost its coin for
+/// good, although its parent still waits aside. If the block is lost too, its own payment waits.
 #[test]
 fn a_payment_from_a_lost_block_beats_one_aside() {
     let [mut node, other] = ["beats", "beats-other"].map(TestNode::new);
@@ -588,7 +591,7 @@ fn a_payment_from_a_lost_block_beats_one_aside() {
     let rival = spend(&[coin[1]], FEE, 1, SOUND);
     assert!(other.send(&rival));
     assert_eq!(node.submit(&confirm(&other)), "active");
-    assert_eq!(listed(&node), texts(&chain));
+    assert_eq!(listed(&node), texts(&chain[..10]));
     take_over(&node, &second);
     let expected = [&[rival][..], &chain[..10]].concat();
     for _ in 0..2 {
@@ -597,24 +600,47 @@ fn a_payment_from_a_lost_block_beats_one_aside() {
     }
 }
 
-/// The same if the payment from the lost block has to wait aside too, because its parent is back.
+static FAIL_ASIDE: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+/// Two that are too heavy for a child wait aside and spend the same coin, because the list could not
+/// follow the block with one of them. That one stays.
 #[test]
 fn of_two_aside_the_one_from_a_lost_block_stays() {
-    let [mut node, other] = ["both", "both-other"].map(TestNode::new);
-    let (blocks, coin, chain) = with_three_aside(&node, "both", &other);
-    let second = rivals("both-second", &blocks[..729], 8);
-    let parent = spend(&[coin[2]], FEE, 1, SOUND);
-    let rival = spend(&[created(&parent)[0], coin[1], coin[3]], 100_000, 1, SOUND);
-    for tx in [&parent, &rival] {
-        assert!(other.send(tx));
-        assert_eq!(node.submit(&confirm(&other)), "active");
+    let other = TestNode::new("both-other");
+    let mut node = TestNode::with("both", failing(&FAIL_ASIDE), || NOW);
+    let blocks = node.grow(&owner(), 730);
+    let first = rivals("both-first", &blocks, 2);
+    let second = rivals("both-second", &blocks[..729], 6);
+    let coin = coins(&blocks);
+    let parents = [0, 1].map(|i| spend(&coin[i..=i], FEE, 1, SOUND));
+    let heavy = |i: usize| {
+        let mine = created(&parents[i])[0];
+        spend(&[mine, coin[2], coin[3 + i]], 100_000, 1, SOUND)
+    };
+    let heavy = [0, 1].map(heavy);
+    assert!(node.send(&parents[0]));
+    confirm(&node);
+    assert!(node.send(&heavy[0]));
+    take_over(&node, &first);
+    assert_eq!(
+        listed(&node),
+        texts(&[parents[0].clone(), heavy[0].clone()])
+    );
+    for block in blocks.iter().chain(&first) {
+        assert_eq!(other.submit(block), "active");
     }
-    assert_eq!(listed(&node), texts(&chain));
+    assert!(other.send(&parents[1]));
+    assert_eq!(node.submit(&confirm(&other)), "active");
+    assert!(other.send(&heavy[1]));
+    FAIL_ASIDE.store(0, Ordering::Relaxed);
+    assert_eq!(node.submit(&confirm(&other)), "active");
+    let calls = FAIL_ASIDE.swap(usize::MAX, Ordering::Relaxed);
+    assert_eq!(calls, usize::MAX, "it failed at the first call");
     take_over(&node, &second);
-    let expected = [&[parent][..], &chain[..8], &[rival], &chain[8..10]].concat();
+    let expected = [&parents[1], &parents[0], &heavy[1]].map(Clone::clone);
     for _ in 0..2 {
         assert_eq!(listed(&node), texts(&expected));
-        node = node.restart(quick_rules(), |_| {});
+        node = node.restart(failing(&FAIL_ASIDE), |_| {});
     }
 }
 

@@ -351,7 +351,7 @@ impl Mempool {
             let payment = &aside.payment;
             let waits_too = payment.spends.iter().any(|coin| waits.contains(&coin.txid));
             let keep = match waits_too {
-                true => Ok(true),
+                true => self.has_coins(store, payment, &waits),
                 false => self.add_back(store, payment, aside.since),
             };
             match keep {
@@ -387,6 +387,24 @@ impl Mempool {
         }
         self.aside = still;
         Ok(())
+    }
+
+    /// Whether each coin of `payment` is there, or comes from a transaction that waits. A block can
+    /// have spent one, or a parent can be gone, although another parent still waits aside.
+    fn has_coins<F: ArchiveFs, I: UtxoIndex, R: TemplateRules>(
+        &self,
+        store: &ChainStore<F, I, R>,
+        payment: &Payment,
+        aside: &HashSet<Hash32>,
+    ) -> Result<bool, StoreError> {
+        let next = store.next_block()?;
+        for coin in &payment.spends {
+            let waits = aside.contains(&coin.txid) || self.pool.get(&coin.txid).is_some();
+            if !waits && !next.has_coin(coin)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Adds a transaction again whose signatures were checked when it came. Returns whether it has
