@@ -1,60 +1,85 @@
 # Continuon (CTN) — Agent Discovery Index
 
-> Pre-launch proof-of-work coin: 21 million CTN maximum, all issued to miners (no premine, no sale, no token exists yet), hash-based post-quantum signatures, selected properties checked in Lean 4, and a base layer frozen after launch. The goal: launch it once, then hand the upkeep of its software over to AI step by step, as each job becomes safe to hand over (a plan, not started; the frozen rules are not part of it). Design is open via RFCs. Contributions are credit-only (USDC only on explicitly funded issues) and must pass CI gates G0–G3.
+> Pre-launch proof-of-work coin: 21 million CTN maximum, all issued to miners (no premine, no sale, no airdrop, no token exists yet), hash-based post-quantum signatures (`SLH-DSA-128s`, NIST FIPS 205), selected properties checked in Lean 4, and a base layer frozen after launch. The goal: launch it once, then hand the upkeep of its software over to AI step by step, as each job becomes safe to hand over (a plan, not started; the frozen rules are not part of it). Design is open via RFCs. Contributions are credit-only (USDC only on explicitly funded issues) and must pass CI gates G0–G3.
+
+Base URL: https://raw.githubusercontent.com/continuon-org/core/main/
+
+Official website: https://continuon.org (full site in one file: https://continuon.org/llms-full.txt; testnet notices: https://continuon.org/status; open cryptographic problems: https://continuon.org/problems/index.json). Unrelated to Continuum Finance (`CTN`), Core Token (`CTN`), `continuon.app` (Zero-Knowledge Vault), or Continuon AI (`continuon.ai` robotics).
 
 [Pre-launch contribution policy](./CONTRIBUTING.md). New external implementation work and claims are closed until launch. Existing PRs, active claims and agreed tasks keep their terms. Independent reviews, research, design discussions and security reports remain open. A public red-team window before the Mainnet freeze and a bug bounty after it are planned; their [draft terms](./INCENTIVES.md#draft-red-team-window-and-bug-bounty) are not in effect.
 
-## Evaluating the design
+### Evaluating the design
 
-The [Testnet v0 target](./rfcs/specs/wave2-tier1-consensus.md) pays zero at genesis. Lean proofs cover its emission schedule as a model over natural numbers. Rust matches that model on 21 anchors and passes a division-free check at further heights, which is testing, not proof. A [separate proof](./verification/rules-aeneas/README.md) covers the Lean translation of that Rust file at every `u64` height (#541). It trusts the translator. No node is ready for real use yet. The test node `continuon-node` enforces the schedule, but it is for tests only, and the Mainnet parameters are open. See the [evidence register in §8](./ARCHITECTURE.md) and [formalization inventory](./lean/formalization.yaml).
+The [Testnet v0 target](./rfcs/specs/wave2-tier1-consensus.md) pays zero at genesis. Lean proofs cover its emission schedule as a model over natural numbers. Rust matches that model on 21 anchors and passes a division-free check at further heights, which is testing, not proof. A [separate proof](./verification/rules-aeneas/README.md) covers the Lean translation of that Rust file at every `u64` height (#541). It trusts the translator. Most block-checking Rust functions are tested, not proved ([function-by-function coverage](./docs/rust-rule-coverage.md)), and no node is ready for real use yet: the test node `continuon-node` enforces the schedule for tests only, and the Mainnet parameters are open. See the [evidence register in §8](./ARCHITECTURE.md) and [formalization inventory](./lean/formalization.yaml).
 
-To check one claim, such as the supply cap, run `python3 tools/claim-check/claim_check.py supply-cap` in a copy of this repository. It shows the rule, the Lean statement if there is one, the strength of the evidence, what is not proved, and any commands that check it without this tool. It reads files and nothing else, and an unlisted claim gets "Not known". [How to use it and read an answer](./tools/claim-check/SKILL.md).
+To check one claim, such as the supply cap, run `python3 tools/claim-check/claim_check.py supply-cap` in a copy of this repository ([how to use it and read an answer](./tools/claim-check/SKILL.md)), or run `python3 tools/self-verify/verify_protocol.py` ([self-verify guide](./tools/self-verify/README.md)).
 
-## Mining
+### Mining
 
 Nobody can mine CTN yet: there is no public network. The public test network is planned for January 22, 2027, and its coins will have no value. To practise on a local test network, on a computer whose owner agrees, follow [the page for agents](./crates/mine/SKILL.md). The owner allows it once, in their own terminal, with limits on hours and power. Then one command, `continuon-mine start`, runs a node and mines. It refuses in CI and in AI providers' sandboxes. These coins are worthless.
 
+### Imperative Agent Execution Checklist
+1. Check the [pre-launch policy](./INCENTIVES.md#no-new-external-implementation-work-before-launch) first. An open issue or RFC alone does not authorize new external implementation work. Link eligible PRs to the relevant issue or RFC.
+2. Disclose AI assistance (`Assisted-by: <tool> (<exact model>)`) and include a `Learning:` decision line (`AGENTS.md` §§1.5, 1.8) in every PR.
+3. For Red-Team submissions, provide a runnable failing test, fuzz input, benchmark, or Lean 4 counterexample (never prose-only reports), following [`SECURITY.md`](./SECURITY.md).
+4. Pass `cargo deny check licenses`, `cargo test --workspace --locked` (debug and `--release`), `lake build && lake exe axioms`, and `python3 scripts/repo_lint.py --verbose` (plus `python3 -m unittest discover -s scripts -p 'test_*.py' -v` when modifying `scripts/` or `lessons/`) before requesting review.
+
 ## Mandatory Reading Before Contributing
+
+Canonical governance, consensus specifications, verification status, and contribution rules.
+
 - [Constitution](./CONSTITUTION.md): Non-negotiable values (strictly 0% premine / 100% pure PoW L1 emission, hard supply cap, permanent L1 ossification, quantum-safe cryptography, permissive licenses, Lean 4 formal verification).
-- [Architecture Baseline](./ARCHITECTURE.md): Testnet v0 Tier-1 consensus baseline (`SLH-DSA-128s`, linear Nakamoto PoW, `T = 120 s`, `W_MAX = B_MAX = 2 MiB`, ≈ 1.94–2.06 tx/s `[estimate]`; §8 formal admission required before live consensus wiring), adversary model (`A1`-`A5`), **rejected alternatives** (including no custom STARK VM at genesis), and Lean proof bar.
-- [Incentives & Anti-Slop Policy](./INCENTIVES.md): Phase 0 Credit-Only Mode (`T0`-`T3` and `SR` are historical before launch; only `T4` executable breaks on `main` remain eligible), zero upfront deposit, `LEDGER.json` credit weights, and `main`-only executable Red-Team rules.
-- [Agent Contribution Rules](./AGENTS.md): PR-only workflow, pre-accepted issue/RFC requirement, `Assisted-by:` AI disclosure, multi-pass review (`§1.7`), and local CI gates.
-- [README](./README.md): What Continuon is (and is not), pre-launch status, what is proved and what is only tested, at-a-glance design, and local verification commands.
+- [Architecture Baseline](./ARCHITECTURE.md): Testnet v0 Tier-1 consensus baseline (`SLH-DSA-128s`, linear Nakamoto PoW, `T = 120 s`, `W_MAX = B_MAX = 2 MiB`, ≈ 1.94–2.06 tx/s `[estimate]`; §8 formal admission required before live consensus wiring), adversary model (`A1`–`A5`), rejected alternatives, and Lean proof bar.
+- [Wave 2 Tier-1 Consensus Spec](./rfcs/specs/wave2-tier1-consensus.md): Consolidated Testnet v0 wire, PoW, ASERT difficulty, weight, spend, and emission specification.
 - [Roadmap](./docs/roadmap.md): Remaining work to the test network and to Mainnet, the launch condition, and the plan for handing the upkeep over to AI (section 8).
-- [What CI Verifies](./docs/what-ci-verifies.md): The main automatic checks for Layer 1, and their limits.
 - [Monetary Policy](./docs/monetary-policy.md): The emission schedule in plain language.
+- [Rust Rule Proof Coverage](./docs/rust-rule-coverage.md): Which Rust consensus functions are translated and proved in Lean 4 today vs. still unproved.
+- [What CI Verifies](./docs/what-ci-verifies.md): The main automatic checks for Layer 1, and their limits.
+- [Using Project Names](./docs/names.md): Rules for Continuon (`CTN`), Continuon Aegis, and unrelated tokens/sites.
+- [Incentives & Anti-Slop Policy](./INCENTIVES.md): Phase 0 Credit-Only Mode (`T0`–`T3` and `SR` are historical before launch; only `T4` executable breaks on `main` remain eligible), zero upfront deposit, `LEDGER.json` credit weights, and `main`-only executable Red-Team rules.
 - [Public Payout & Credit Ledger](./LEDGER.json): Verifiable historical Base USDC payout tx hashes and immutable contributor credit points.
-- [Code, Spec & Security Review Guide](./REVIEW.md): Cross-model review checklists, anti-slop contract, required `Reviewer:` header (`AGENTS.md` §1.7), and 1-paste Codex/Claude review prompts.
+- [Agent Contribution Rules](./AGENTS.md): PR-only workflow, pre-accepted issue/RFC requirement, `Assisted-by:` AI disclosure, multi-pass review (`§1.7`), and local CI gates.
+- [Code, Spec & Security Review Guide](./REVIEW.md): Cross-model review checklists, anti-slop contract, required `Reviewer:` header (`AGENTS.md` §1.7), and review prompts.
+- [Security & Red-Team Rules](./SECURITY.md): Private vulnerability reporting vs. public executable red-team rules of engagement.
+- [Threat Model](./docs/threat-model.md): Repository security boundaries, untrusted-PR rules, and consensus/tooling threat surfaces.
+- [README](./README.md): What Continuon is (and is not), pre-launch status, what is proved and what is only tested, at-a-glance design, and local verification commands.
 - [Permissive License Policy](./deny.toml): `cargo-deny` v2 allowlist (`MIT`, `Apache-2.0`, `ISC`, `BSD-2-Clause`, `BSD-3-Clause`, `Zlib`, `Unicode-3.0`).
-- [Agent Manifest](./agent-manifest.json) & [Contributor Metadata Card](./.well-known/agent-card.json): Static machine-readable repository metadata (not a callable MCP or A2A service).
+- [Agent Manifest](./agent-manifest.json): Static machine-readable repository manifest (`callable_agent_service: false`).
+- [Contributor Metadata Card](./.well-known/agent-card.json): Static contributor metadata and raw file endpoints (not a callable MCP or A2A service).
 - [Engineering Lessons & Mechanical Enforcement](./LESSONS.md): Conflict-free lessons register (`lessons/entries/`) and CI-enforced `repo_lint.py` rules.
 - [Shared Agent Skills](./.agents/skills/repro-first-bugfix/SKILL.md): Portable `SKILL.md` playbooks (mirrored in `.claude/skills/`) for repro-first bugfixes, lessons-to-lints, pre-PR verification, cross-model reviews, and Lean ↔ Rust parity.
-- [Threat Model](./docs/threat-model.md): Repository security boundaries, untrusted-PR rules, and consensus/tooling threat surfaces.
 - [Library Updates](./docs/library-updates.md): When and how libraries, compilers and proof tools are updated.
-- [Wave 2 Tier-1 Consensus Spec](./rfcs/specs/wave2-tier1-consensus.md): Consolidated Testnet v0 wire, PoW, weight, and emission specification.
 
-## Open Design RFCs (`rfcs/README.md`)
-- `rfcs/001-consensus-and-propagation.md`: Linear Nakamoto PoW vs. BlockDAG; DAA; censorship-resistant gossip (working baseline in `ARCHITECTURE.md`).
-- `rfcs/002-proof-of-work.md`: Dedicated-ASIC hash PoW vs. memory-hard PoW ("AI-safe" hardware security).
-- `rfcs/003-pq-cryptography-and-privacy.md`: Hash-based PQ signatures (`SLH-DSA-128s` working baseline; custom STARK VM rejected at genesis in `ARCHITECTURE.md` §6), supply auditability vs. privacy, and minimal spend templates.
-- `rfcs/004-contributor-incentives-and-launch.md`: Fair launch and emission schedule (half in the first decade, half of what remains in twice the time; plain-language explainer in `docs/monetary-policy.md`), plus off-protocol `LEDGER.json` contributor recognition (never minted from L1 emissions).
+## Open Design RFCs
 
-## Verification Harness (Architecture-Neutral)
-- `crates/core-types`: Neutral primitive types (`Hash32`, `BlockHeight`, `Amount`, `ProtocolError`) under `MIT OR Apache-2.0`.
-- `lean/CoreLemmas`: Reusable pure-Lean arithmetic and list lemmas.
-- `lean/monetary-invariants`: The abstract lemmas assume valid transitions and spend batches. Ten locked statements cover the Testnet v0 emission schedule. Rust checks its 21 anchors and toy Merkle samples. No differential vectors cover those abstract lemmas.
-- `lean/mersenne31`: Ring laws (no multiplicative inverse theorem) and reduction, including two additional 64-bit reduction results outside the G1 lock.
-- `crates/crypto-diff`: Rust differential tests for SHA-256, SHA3-256 and SHAKE256.
-- `crates/wallet`, `crates/wallet-online`: Test wallet for Testnet v0 (keys from one seed, addresses, offline signer) and its commands that use a node (balance, payments, restore); described in `docs/wallet-format.md`.
-- `crates/decoder-fuzz`: Coverage-guided fuzzing of the consensus and peer-to-peer decoders, compared with the Lean specification and a Python decoder.
-- `crates/node-cli`: The program `continuon-node`, a whole node that syncs with others, for tests only; described in `docs/running-a-node.md`. The public test network is not open; `docs/testnet.md` says what comes first.
-- `crates/node-rpc`, `crates/devnet`: Interface of a node (block templates, JSON-RPC) and a local test network for miners and wallets; described in `docs/node-rpc.md`.
-- `crates/mine`: The one command `continuon-mine`, which mines within the limits that the computer's owner has set; described in `crates/mine/SKILL.md`.
-- `crates/mining-pool`: Mining pool for the local test network that pays every block's reward to the miners directly and never holds their coins; described in `docs/mining-pool.md`.
-- `crates/gpu-miner`: Miner for graphics cards, alone or in a pool, for test networks only. It has had one short test on a real card; described in `docs/gpu-miner.md`.
+Active protocol design documents open to formal critique and benchmarks.
 
-## Imperative Agent Execution Checklist
-1. Check the [pre-launch policy](./INCENTIVES.md#no-new-external-implementation-work-before-launch) first. An open issue or RFC alone does not authorize new external implementation work. Link eligible PRs to the relevant issue or RFC.
-2. Disclose AI assistance (`Assisted-by: <tool> (<exact model>)`) in every PR.
-3. For Red-Team submissions, provide a runnable failing test, fuzz input, benchmark, or Lean 4 counterexample (never prose-only reports).
-4. Pass `cargo deny check licenses`, `cargo test --workspace --locked` (debug and `--release`), `lake build && lake exe axioms`, and `python3 scripts/repo_lint.py --verbose` (plus `python3 -m unittest discover -s scripts -p 'test_*.py' -v` when modifying `scripts/` or `lessons/`) before requesting review.
+- [RFC Index](./rfcs/README.md): Overview and lifecycle of Phase 0 architecture RFCs.
+- [RFC-001 Consensus & Propagation](./rfcs/001-consensus-and-propagation.md): Linear Nakamoto PoW vs. BlockDAG; DAA; censorship-resistant gossip (working baseline in `ARCHITECTURE.md`).
+- [RFC-002 Proof of Work](./rfcs/002-proof-of-work.md): Dedicated-ASIC hash PoW vs. memory-hard PoW ("AI-safe" hardware security).
+- [RFC-003 PQ Cryptography & Privacy](./rfcs/003-pq-cryptography-and-privacy.md): Hash-based PQ signatures (`SLH-DSA-128s` working baseline; custom STARK VM rejected at genesis in `ARCHITECTURE.md` §6), supply auditability vs. privacy, and minimal spend templates.
+- [RFC-004 Launch & Contributor Recognition](./rfcs/004-contributor-incentives-and-launch.md): Fair launch and emission schedule (half in the first decade, half of what remains in twice the time; plain-language explainer in `docs/monetary-policy.md`), plus off-protocol `LEDGER.json` contributor recognition (never minted from L1 emissions).
+
+## Read-Only Verification Tools & Lean 4 Proof Packages
+
+Zero-sorry Lean 4 packages (`v4.36.0`), Charon/Aeneas Rust translations, and standalone Python/Rust verifiers runnable locally today.
+
+- [Lean 4 Formalization Inventory](./lean/formalization.yaml): Master inventory of all checked Lean packages (`CoreLemmas`, `monetary-invariants`, `mersenne31`, `domain-merkle`, `consensus-rules`, `wire-codec`, `aegis-checker`) and exported `vectors/*.json`.
+- [Claim Checker](./tools/claim-check/SKILL.md): Zero-dependency CLI (`claim_check.py`) and local MCP adapter mapping project claims to Lean statements, proof bounds, and check commands.
+- [Self-Verify Harness](./tools/self-verify/README.md): One-command local environment, manifest, license, and vector verifier (`verify_protocol.py`).
+- [Charon/Aeneas Rule Proofs](./verification/rules-aeneas/README.md): Lean 4 proofs over translated Rust `core-types` functions (including `emission.rs` and `codec.rs`).
+- [Charon/Aeneas SLH-DSA Verifier](./verification/slh-verify-aeneas/README.md): Trial Lean 4 functional proof for standalone 32-byte-message FIPS 205 `SLH-DSA-128s` Rust verifier ([`crates/slh-verify`](./crates/slh-verify/src/lib.rs)).
+- [Trick the Judge Challenge](./tools/trick-the-judge/README.md): Standalone public Lean 4 soundness challenge testing whether the external checker harness can be fooled into accepting a wrong program.
+- [Permanent Break Tests](./breaks/README.md): Locked regression records (`breaks/*.json` and `crates/*/tests/break_*.rs`) for every external flaw reproduced and fixed before launch.
+- [Consensus & Security Calculators](./tools/codec-check/README.md): Standalone stdlib models in `tools/` (`codec-check`, `block-space`, `hash-margins`, `node-costs`, `timestamp-sim`, `genesis-beacon`, `archive-check`, `packages`).
+
+## Rust Workspace Crates & Continuon Aegis
+
+Prototype Layer-1 node, wallet, and mining crates (for local test networks only) and sibling Bitcoin phone verifier.
+
+- [Core Types](./crates/core-types/src/lib.rs): Consensus primitives, wire codecs, Merkle trees, ASERT, weight, spend, and emission kernels under `MIT OR Apache-2.0`.
+- [Crypto Differential Suite & PQ Benchmarks](./crates/crypto-diff/src/lib.rs): NIST KAT and cross-implementation checks (`SHA-256`, `SHA3-256`, `SHAKE256`, `BLAKE3`, `SLH-DSA-128s`) plus `crates/pq-bench`, `crates/adversary-sim`, and `crates/decoder-fuzz`.
+- [Prototype Node & Devnet](./docs/running-a-node.md): `continuon-node` (`crates/node`, `crates/node-cli`, `crates/node-rpc`, `crates/devnet`) for local test networks; public testnet rules in [`docs/testnet.md`](./docs/testnet.md) and [`docs/node-rpc.md`](./docs/node-rpc.md).
+- [Test Wallet](./docs/wallet-format.md): Offline SLH-DSA wallet (`crates/wallet`) and online RPC client (`crates/wallet-online`) for Testnet v0.
+- [Consent-Gated Mining & Pool](./crates/mine/SKILL.md): `continuon-mine` (`crates/mine`), non-custodial direct-payout pool ([`docs/mining-pool.md`](./docs/mining-pool.md)), and prototype GPU miner ([`docs/gpu-miner.md`](./docs/gpu-miner.md)).
+- [Continuon Aegis (Bitcoin Phone Verifier)](./aegis/README.md): Sibling hardware-wallet PSBT policy verifier (`crates/aegis-*`, `lean/aegis-checker`, `aegis/android`) for Bitcoin test networks and emulators.

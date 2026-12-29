@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+title: "Continuon (CTN): Post-Quantum Proof-of-Work Consensus Specifications, Lean 4 Proofs, and Rust Prototypes"
+message: "If you reference Continuon's specifications, Lean 4 formalizations, or Rust implementations in research or reviews, please cite this repository."
+type: software
+authors:
+  - name: "Continuon Contributors"
+    website: "https://continuon.org"
+repository-code: "https://github.com/continuon-org/core"
+url: "https://continuon.org"
+license:
+  - MIT
+  - Apache-2.0
+keywords:
+  - post-quantum-cryptography
+  - slh-dsa
+  - fips-205
+  - hash-based-signatures
+  - formal-verification
+  - lean4
+  - aeneas
+  - proof-of-work
+  - rust
+abstract: >-
+  Pre-launch specification, Lean 4 formal verification suite (v4.36.0, zero sorry),
+  Charon/Aeneas Rust-to-Lean translation proofs, and clean-room Rust prototypes for
+  Continuon (CTN), a proof-of-work coin built
+  for long-term saving with a 21 million maximum, 0% premine, stateless hash-based
+  signatures (NIST FIPS 205 SLH-DSA-128s), and a frozen base layer after launch,
+  with software upkeep planned to be handed over to AI step by step, together with
+  Continuon Aegis, a Bitcoin hardware-wallet phone payment verifier.

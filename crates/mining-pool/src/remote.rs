@@ -6,6 +6,7 @@
 use crate::ledger::{Fault, LIVE_JOBS};
 use crate::pool::{Pool, PoolError};
 use crate::sign::PoolKey;
+use crate::tell::tell;
 use crate::wire::{
     encode, receive, send, Answer, Ask, Part, SignedJob, MOST_ANSWERED, MOST_ASKED, PART, VERSION,
 };
@@ -600,7 +601,7 @@ impl Remote {
                             }
                             self.changed.notify_all();
                         }
-                        _ => eprintln!("A job could not be signed for miners on other computers."),
+                        _ => tell("A job could not be signed for miners on other computers."),
                     }
                 }
                 _ => std::thread::sleep(LOOK),

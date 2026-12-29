@@ -16,11 +16,26 @@
 //! | [`proxy`] | The miner's side: it checks what comes, and looks like a pool on the same computer |
 //! | [`audit`] | Checks a pool's log against the chain, without trusting the pool |
 //! | [`watch`] | Copies the log, audits the copy and remembers it for the next time |
+//! | [`tell`](mod@tell) | Messages for the operator |
 //!
 //! Nothing here is a consensus rule.
 //!
 //! Status: prototype for the local test network.
 #![forbid(unsafe_code)]
+
+/// Both can end or stop the thread of a pool. [`tell`](tell::tell) can't.
+#[allow(unused_macros)]
+macro_rules! eprintln {
+    ($($any:tt)*) => {
+        compile_error!("use `tell`, which goes on when nobody reads the message")
+    };
+}
+#[allow(unused_macros)]
+macro_rules! println {
+    ($($any:tt)*) => {
+        compile_error!("use `tell`, which goes on when nobody reads the message")
+    };
+}
 
 pub mod audit;
 pub mod book;
@@ -34,6 +49,7 @@ pub mod proxy;
 pub mod remote;
 pub mod share;
 pub mod sign;
+pub mod tell;
 mod unsent;
 pub mod watch;
 pub mod wire;

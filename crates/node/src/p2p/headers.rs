@@ -641,14 +641,7 @@ impl HeaderTree {
     /// The IDs after the first one of the locator that is on the active chain, up to `stop` or `max`
     /// of them. `None` if there is no such ID.
     pub fn after(&self, locator: &[Hash32], stop: &Hash32, max: usize) -> Option<Vec<Hash32>> {
-        let mut known = locator.iter().filter_map(|id| self.find(id));
-        let known = known.find(|node| self.is_on_active(node))?;
-        let ids = self.look(|t| ids_from(t, Which::Active, known.height + 1, max));
-        let mut ids = ids?;
-        if let Some(at) = ids.iter().position(|id| id == stop) {
-            ids.truncate(at + 1);
-        }
-        Some(ids)
+        self.look(|t| ids_after(t, locator, stop, max)).flatten()
     }
 
     /// Whether `id` is on the chain that ends in `tip`.
@@ -742,6 +735,38 @@ fn id_at(t: &impl Rows, which: Which, height: u64) -> Result<Option<Hash32>, Sto
 fn ids_from(t: &impl Rows, which: Which, from: u64, max: usize) -> Result<Vec<Hash32>, StoreError> {
     let ids = (from..).take(max).map(|height| id_at(t, which, height));
     ids.map_while(Result::transpose).collect()
+}
+
+fn height_on_active(t: &impl Rows, id: &Hash32) -> Result<Option<u64>, StoreError> {
+    let Some(node) = t.find(id)? else {
+        return Ok(None);
+    };
+    Ok(t.has(Which::Active, &node)?.then_some(node.height))
+}
+
+fn ids_after(
+    t: &impl Rows,
+    locator: &[Hash32],
+    stop: &Hash32,
+    max: usize,
+) -> Result<Option<Vec<Hash32>>, StoreError> {
+    let mut known = None;
+    for id in locator {
+        known = height_on_active(t, id)?;
+        if known.is_some() {
+            break;
+        }
+    }
+    let Some(known) = known else {
+        return Ok(None);
+    };
+    // Before the walk. A peer pays for the bytes of the answer, not for what is read and then left out.
+    let stop = height_on_active(t, stop)?.and_then(|stop| stop.checked_sub(known));
+    let max = match stop {
+        Some(count @ 1..) => usize::try_from(count).map_or(max, |count| count.min(max)),
+        _ => max,
+    };
+    ids_from(t, Which::Active, known + 1, max).map(Some)
 }
 
 fn end_of(t: &impl Rows, genesis: BlockLink, last: Node) -> Result<ChainEnd, StoreError> {
@@ -979,4 +1004,83 @@ fn trim(t: &mut Write<'_>, state: &mut State, tips: HashSet<u64>) -> Result<Vec<
     state.beside = side.rows.len() - gone.len() + side.in_sync;
     state.limit = MAX_SIDE_HEADERS + side.in_sync;
     Ok(gone)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// A chain of 5,000 headers after genesis, in which each number is a height and in each ID. It counts
+    /// what is read. The headers from 6,000 on are beside it.
+    #[derive(Default)]
+    struct Chain {
+        reads: Cell<usize>,
+    }
+
+    fn id(number: u64) -> Hash32 {
+        let mut id = [7; 32];
+        id[..8].copy_from_slice(&number.to_le_bytes());
+        id
+    }
+
+    impl Rows for Chain {
+        fn number(&self, id: &Hash32) -> Result<Option<u64>, StoreError> {
+            self.reads.set(self.reads.get() + 1);
+            let number = u64::from_le_bytes(id[..8].try_into().unwrap());
+            Ok((id[8..] == [7; 24]).then_some(number))
+        }
+
+        fn node(&self, number: u64) -> Result<Node, StoreError> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(Node {
+                number,
+                height: number % 6_000,
+                ..Node::genesis(id(number))
+            })
+        }
+
+        fn header(&self, _: u64) -> Result<BlockHeader, StoreError> {
+            unreachable!()
+        }
+
+        fn at(&self, _: Which, height: u64) -> Result<Option<u64>, StoreError> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(Some(height).filter(|height| *height <= 5_000))
+        }
+    }
+
+    /// The answer, and how much was read for it.
+    fn answer(locator: &[u64], stop: Hash32) -> (Option<Vec<Hash32>>, usize) {
+        let chain = Chain::default();
+        let locator: Vec<_> = locator.iter().map(|number| id(*number)).collect();
+        let ids = ids_after(&chain, &locator, &stop, 2_000).unwrap();
+        (ids, chain.reads.get())
+    }
+
+    /// A peer pays for a `getheaders` with the bytes of the answer. So one that wants few headers may not
+    /// make the node read many.
+    #[test]
+    fn a_near_stop_costs_little() {
+        let ids =
+            |heights: std::ops::RangeInclusive<u64>| Some(heights.map(id).collect::<Vec<_>>());
+        let (one, reads) = answer(&[1_000], id(1_001));
+        assert_eq!(one, ids(1_001..=1_001));
+        assert!(reads < 20, "{reads}");
+        let (few, reads) = answer(&[6_100, 1_000, 0], id(1_010));
+        assert_eq!(few, ids(1_001..=1_010));
+        assert!(reads < 50, "{reads}");
+        // The last header that fits, and the one after it.
+        assert_eq!(answer(&[1_000], id(3_000)).0, ids(1_001..=3_000));
+        assert_eq!(answer(&[1_000], id(3_001)).0, ids(1_001..=3_000));
+        // No stop, an unknown one, one that comes too early, the known header itself, and one beside the
+        // chain at a height that would fit.
+        for stop in [[0; 32], [9; 32], id(999), id(1_000), id(7_001)] {
+            assert_eq!(answer(&[1_000], stop).0, ids(1_001..=3_000));
+        }
+        assert_eq!(answer(&[4_990], id(5_000)).0, ids(4_991..=5_000));
+        assert_eq!(answer(&[4_990], [0; 32]).0, ids(4_991..=5_000));
+        assert_eq!(answer(&[5_000], id(5_000)).0, Some(vec![]));
+        assert_eq!(answer(&[6_100], id(1_001)).0, None);
+    }
 }

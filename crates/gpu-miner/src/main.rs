@@ -190,7 +190,8 @@ fn is_test(max_hashes: Option<u64>) -> bool {
     max_hashes.is_some_and(|most| most <= TEST_HASHES)
 }
 
-/// The highest load and the genesis ID of the network that the owner of the computer allows. Only
+/// The highest load and the genesis ID of the network that the owner of the computer allows, if the address
+/// and the pool are the owner's too. Only
 /// `continuon-mine` keeps the hours, so mining needs a program that controls it.
 fn permitted(options: &Options, computer: &Computer) -> Result<(u8, Option<Hash32>), Fault> {
     if is_test(options.max_hashes) {
@@ -208,6 +209,14 @@ fn permitted(options: &Options, computer: &Computer) -> Result<(u8, Option<Hash3
     let permit = permit::check(&dir, computer).map_err(|e| (e.code, e.message))?;
     if options.to != permit.address {
         let message = format!("the owner has allowed only coins for {}", permit.address);
+        return Err(("beyond_permission", message));
+    }
+    if options.pool != permit.pool {
+        let only = match permit.pool {
+            Some(port) => format!("in the pool on port {port}"),
+            None => "alone, in no pool".into(),
+        };
+        let message = format!("the owner has allowed mining only {only}");
         return Err(("beyond_permission", message));
     }
     // Between 1 and 100, as the check has made sure.
@@ -402,6 +411,33 @@ mod tests {
         assert_eq!(loads(&["--load", "38"]), Err("beyond_permission"));
         // A short test needs no permission, so it has no limit either.
         assert_eq!(loads(&["--max-hashes", "5"]), Ok((100, 100)));
+
+        // A pool would change who gets the coins.
+        let in_pool = |port: &str, more: &[&str]| {
+            let args = [
+                "--to",
+                &owner,
+                "--control",
+                "--permission",
+                dir,
+                "--pool",
+                port,
+            ];
+            let options = parse(&[&args, more].concat()).unwrap();
+            let settings = settings(&options, &computer);
+            settings.map(|_| ()).map_err(|(code, _)| code)
+        };
+        assert_eq!(in_pool("5", &[]), Err("beyond_permission"));
+        assert_eq!(in_pool("5", &["--max-hashes", "5"]), Ok(()));
+        let wish = mine::allow::Wish {
+            pool: Some(5),
+            ..wish
+        };
+        let mut typed = &b"yes\n"[..];
+        mine::allow::allow(&place, &computer, &wish, 0, &mut typed, &mut page).unwrap();
+        assert_eq!(in_pool("5", &[]), Ok(()));
+        assert_eq!(in_pool("6", &[]), Err("beyond_permission"));
+        assert_eq!(loads(&[]), Err("beyond_permission"));
         std::fs::remove_dir_all(&place).unwrap();
     }
 

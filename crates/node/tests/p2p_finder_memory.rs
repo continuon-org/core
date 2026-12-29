@@ -45,7 +45,8 @@ fn a_full_address_table() {
         let mut table = Table::new([1; 32], hash);
         for n in 0.. {
             table.worked(addr(n), START);
-            let sender = Group::of(addr(n % 5_000).ip());
+            // Each from a group of its own, so that the table counts as many groups as it can.
+            let sender = Group::of(addr(n).ip());
             table.heard(addr(n + (1 << 23)), &claim(n), sender, START);
             if n % 65_536 == 0 && table.len() == MAX_ENTRIES {
                 break;
@@ -53,7 +54,7 @@ fn a_full_address_table() {
         }
         for n in 0..200_000 {
             table.remove(&addr(n + (1 << 23)));
-            let sender = Group::of(addr(n % 5_000).ip());
+            let sender = Group::of(addr(n).ip());
             table.heard(addr(n + (3 << 22)), &claim(n), sender, START);
         }
     });

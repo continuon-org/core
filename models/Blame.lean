@@ -15,25 +15,27 @@ Claims
 - An honest pool is never blamed, for time or for a late share.
 - A dishonest pool is blamed, as soon as its answer is there, if the card was idle because of it for longer than
   all of this together: `patience`, half of the time, `slow` ticks for each time that the card had lost its work, and
-  one answer for each pause and each failed call to the own node. An answer takes at most `longest` ticks. It
-  stands for all that the pool answers to one question: up to three calls of at most 40 s each.
+  one answer for each pause and two for each failed call to the own node, because the program notices only after the
+  next answer that the node is back. An answer takes at most `longest` ticks. It stands for all that the pool answers
+  to one question: up to three calls of at most 40 s each.
   The pool can take work from the card by itself while two blocks are tied, so it can use `slow` again and again.
 
 ASSUMPTIONS
 - An honest pool's job is on the own node's tip, except when that tip changed during the question or the own node
   does not have the card's solved block yet. In truth, a block can reach one of the two nodes much later, and two
   blocks can be tied. If that lasts long enough, the miner leaves an honest pool.
-- An honest pool answers at once, and the own node needs one tick to check its block after each new tip. That
-  tick counts against the pool, because the pool chose the block. So a node that hangs just then can make the
-  miner leave an honest pool, as the document says.
+- An honest pool answers at once, and the own node needs one tick to check its block after each new tip, at most
+  once in a question. That tick counts against the pool, because the pool chose the block. So a node that hangs just
+  then can make the miner leave an honest pool, as the document says.
 - `patience` is at least one tick for each new tip.
+- `slow` is at least one tick. The break before a question takes one, and in the program it is much shorter.
 
 Left out: the lower limit for rare blocks (`Miner::rare_blocks`). It only blames a pool earlier, so the claim about a
 dishonest pool still holds. Whether an honest pool keeps it depends on delays that this model takes to be none, and
-`docs/mining-pool.md` §7 has a simulation of that. Also slow answers to shares; the time in which a pool cannot know
-that the own node is back; refused shares; that the miner does not count the wait before the pool's first answer; that
-the card drops work which nobody has confirmed for a minute, and that a solved block is given up after 30 tries; the
-check of the log; the limit of ten minutes without a job; the way in which a stop ends. -/
+`docs/mining-pool.md` §7 has a simulation of that. Also slow answers to shares; refused shares; that the miner
+does not count the wait before the pool's first answer; that the card drops work which nobody has confirmed for a
+minute, and that a solved block is given up after 30 tries; the check of the log; the limit of ten minutes without a
+job; the way in which a stop ends. -/
 
 veil module Blame
 
@@ -68,6 +70,7 @@ individual due : Bool          -- the truth: the card waits for the own node to 
 individual away : Bool         -- what the program thinks
 individual gone : Bool         -- the truth
 individual checked : Bool      -- the own node has used its tick for the check of an honest pool's block
+individual checking : Bool     -- it did so in this question
 individual moved : Bool        -- the own node has had a new tip since the question
 individual rested : Bool       -- the break before the next question is over
 individual fault : Bool
@@ -82,6 +85,7 @@ individual before : Nat
 individual own : Nat           -- only for `ownBanked`
 individual share : Bool        -- a share waits to be sent
 individual shareFor : Nat
+individual shareOld : Bool     -- a new tip came before it was sent
 individual bad : Nat           -- the truth: ticks in which the card was idle because of the pool
 individual answer : Nat        -- how long this answer has taken
 individual clock : Nat
@@ -102,6 +106,7 @@ after_init {
   away := false
   gone := false
   checked := false
+  checking := false
   moved := false
   rested := false
   fault := false
@@ -116,6 +121,7 @@ after_init {
   own := 0
   share := false
   shareFor := 0
+  shareOld := false
   bad := 0
   answer := 0
   clock := 0
@@ -136,6 +142,7 @@ action ask {
   at_ := pool
   call_ := 0
   answer := 0
+  checking := false
   moved := false
   rested := false
 }
@@ -149,7 +156,7 @@ action pool_answers {
 action tick {
   require open_ ∧ clock < ticks
   require at_ = rest → paused ∨ (¬ rested ∧ ¬ share ∧ (work ∨ away ∨ sending ∨ (¬ honest ∧ since)))
-  require at_ = pool → (if honest then paused ∨ ¬ checked else noEnd ∨ answer < longest)
+  require at_ = pool → (if honest then paused ∨ (¬ checked ∧ ¬ checking) else noEnd ∨ answer < longest)
   let on := if frozen then 0 else 1
   let onP := if pools then 1 else 0
   bad := bad + (if (at_ = pool ∨ (at_ = rest ∧ ¬ honest ∧ since)) ∧ ¬ work ∧ ¬ paused ∧ ¬ due ∧ ¬ gone then 1 else 0)
@@ -161,6 +168,7 @@ action tick {
   run_ := run_ + on
   answer := answer + (if at_ = pool ∧ ¬ noEnd then 1 else 0)
   checked := checked || (decide (at_ = pool) && !paused)
+  checking := checking || (decide (at_ = pool) && !paused)
   rested := rested || decide (at_ = rest)
   clock := clock + 1
 }
@@ -224,6 +232,12 @@ action node_away (pretended : Bool) {
   fault := decide (awayIsPools ∧ 2 * now_ > 2 * patience + run_)
 }
 
+-- The program notices this only with the next answer of the own node, after an answer of the pool.
+action node_returns {
+  require open_ ∧ gone
+  gone := false
+}
+
 -- Somebody else's block, or the own one once the own node has it
 action new_tip {
   require open_ ∧ (newTips < tips ∨ solved)
@@ -234,9 +248,7 @@ action new_tip {
   solved := false
   moved := true
   checked := false
-  lateFault := decide (share ∧ shareFor > slow)
-  share := false
-  shareFor := 0
+  shareOld := share
 }
 
 action solve {
@@ -248,6 +260,7 @@ action solve {
   solved := true
   sending := true
   due := true
+  shareOld := share
 }
 
 -- The own node can have the block, and a new tip, for some time before it answers for the block.
@@ -271,10 +284,14 @@ action find_share {
   shareFor := 0
 }
 
+-- `send_share`, or `skip_share` if a new tip came first. One thread asks and sends, so a share that has become old
+-- during a question is only looked at when the question is over. Until then its time goes on.
 action send_share {
   require open_ ∧ share ∧ at_ = rest
+  lateFault := decide (shareOld ∧ shareFor > slow)
   share := false
   shareFor := 0
+  shareOld := false
 }
 
 action pause {
@@ -293,7 +310,7 @@ action resume {
 
 safety [honest_not_blamed] honest → ¬ fault
 safety [honest_shares_not_blamed] honest → ¬ lateFault
-safety [idle_is_noticed] open_ → 2 * bad ≤ 2 * patience + run_ + 2 * slow * (losses + 1) + 2 * longest * (pausesDone + failed) + 2 * (if at_ = rest then 0 else min answer longest)
+safety [idle_is_noticed] open_ → 2 * bad ≤ 2 * patience + run_ + 2 * slow * (losses + 1) + 2 * longest * (pausesDone + 2 * failed) + 2 * (if at_ = rest then 0 else min answer longest)
 
 #gen_spec
 -- An honest pool, then a dishonest one.

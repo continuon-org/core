@@ -1,12 +1,14 @@
 //! The pool between its miners and its node. It has no address of its own. Its key signs jobs and can
 //! move no coins.
 
+use crate::audit::DEEPEST_STEP;
 use crate::book::{split, Rules};
 use crate::job::{coinbase_weight, with_payments, Work};
 use crate::journal::Journal;
 use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
 use crate::share::{miner_id, Tail};
 use crate::sign::PoolKey;
+use crate::tell::tell;
 use crate::unsent::Unsent;
 use core_types::codec::{block_id, pow_context, Block, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::Hash32;
@@ -138,6 +140,11 @@ struct Template {
 struct ChainInfo {
     height: u64,
     tip: Hex<Hash32>,
+}
+
+#[derive(Deserialize)]
+struct NetworkInfo {
+    first_sync_done: bool,
 }
 
 #[derive(Deserialize)]
@@ -380,12 +387,12 @@ impl State {
         if let Some(block) = &block {
             // Before the share. If the pool stops in between, it finds the block in the chain later. The
             // other way round it would have a share for a block that nobody has.
-            if let Err(e) = self.unsent.save(block) {
-                // It can still go out now.
-                eprintln!("A found block is not on the disk: {e}");
-            }
-            // Also if the log fails next. Nobody else has this block.
+            let saved = self.unsent.save(block);
+            // Also if the disk or the log fails. Nobody else has this block.
             self.unsent.push(block.clone());
+            if let Err(e) = saved {
+                tell(format_args!("A found block is not on the disk: {e}"));
+            }
         }
         let miner = self.payee_known(payee)?;
         self.record(&Entry::Share(job, miner, Hex(*tail)))?;
@@ -484,6 +491,19 @@ impl Pool {
             "coinbase_weight": coinbase_weight(payees),
         });
         let template: Template = call(self.node, "getblocktemplate", params)?;
+        // In this order: a node that starts again in between has not caught up.
+        self.caught_up()?;
+        let highest = {
+            let state = self.state()?;
+            state.ledger.jobs().iter().map(|job| job.height).max()
+        };
+        if highest.is_some_and(|highest| template.height.saturating_add(DEEPEST_STEP) < highest) {
+            // Nobody could tell this job from one that an operator made to be paid for easy work.
+            return Err(PoolError::Other(
+                "the node's chain ends more than 100 blocks below the pool's highest job. If it stays \
+                 there, the pool needs a new log",
+            ));
+        }
         let compared = self.adopt_blocks(&template)?;
         let active = self.active_blocks(&template)?;
         let info: ChainInfo = call(self.node, "getchaininfo", json!({}))?;
@@ -674,11 +694,15 @@ impl Pool {
             let params = json!({ "block": Hex(block), "prefer": true });
             submitted = call(self.node, "submitblock", params)?;
         }
+        if submitted.status == "unknown_parent" {
+            // The node may just lack the blocks before it. Then the next refresh sends it again.
+            self.caught_up()?;
+        }
         // Such a block can be good later. The next start tries it once more.
         let judged = !matches!(&*submitted.status, "too_early" | "unknown_parent");
         self.state()?.unsent.answered(block, judged);
         if submitted.status != "active" {
-            eprintln!("A found block is {}.", submitted.status);
+            tell(format_args!("A found block is {}.", submitted.status));
             return Ok(submitted.status);
         }
         // Without this the block counts all the same.
@@ -688,6 +712,19 @@ impl Pool {
             self.state()?.own = Some((block.into(), info.tip.0, info.height));
         }
         Ok(submitted.status)
+    }
+
+    /// Fails while the node still downloads the chain. Until then its tip is an old block.
+    fn caught_up(&self) -> Result<(), PoolError> {
+        match call::<NetworkInfo>(self.node, "getnetworkinfo", json!({})) {
+            Ok(info) if !info.first_sync_done => {
+                let message = "the node still downloads the chain or looks for the best one";
+                Err(PoolError::Other(message))
+            }
+            // The node of the local test network has no network to learn a chain from.
+            Err(CallError::Refused { code, .. }) if code == RpcError::UNKNOWN_METHOD => Ok(()),
+            answer => Ok(answer.map(|_| ())?),
+        }
     }
 
     fn choose(&self) -> Result<MutexGuard<'_, ()>, PoolError> {
@@ -1024,10 +1061,15 @@ mod tests {
         at
     }
 
-    /// The disk takes the block, but not the share after it.
+    /// The disk takes the block, but not the share after it. Or it takes neither.
     #[test]
     fn a_found_block_needs_no_log() {
-        let name = format!("mining-pool-no-log-{}", std::process::id());
+        found_block_without_a_log(true);
+        found_block_without_a_log(false);
+    }
+
+    fn found_block_without_a_log(keeps_block: bool) {
+        let name = format!("mining-pool-no-log-{keeps_block}-{}", std::process::id());
         let place = std::env::temp_dir().join(name);
         std::fs::create_dir(&place).unwrap();
         let (fs, index) = (DirFs::open(&place).unwrap(), MemoryIndex::default());
@@ -1049,12 +1091,18 @@ mod tests {
         let mut miner = Miner::new(node, payee, 0, [0; 7]);
         let nonce = miner.search(&checked.header, &checked.target).unwrap();
         pool.state().unwrap().journal.full = true;
+        let folder = directory.join(crate::unsent::UNSENT_NAME);
+        if !keeps_block {
+            std::fs::remove_dir(&folder).unwrap();
+            std::fs::write(&folder, "").unwrap();
+        }
         // Also when the miner sends it again: the share is in no log.
         for _ in 0..2 {
             assert!(pool.submit(work.job, &payee, &nonce).is_err());
         }
-        let folder = directory.join(crate::unsent::UNSENT_NAME);
-        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+        if keeps_block {
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+        }
         let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();
         assert!(!log.contains("\"share\""));
 

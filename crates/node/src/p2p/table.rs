@@ -7,7 +7,9 @@
 //! 1/16 of the first part directly, however many addresses they send. This does not bound what
 //! arrives through others: an address that an honest peer passes on counts for that peer's group.
 //!
-//! An address holds at most one slot. A newcomer never pushes out an address that is still good.
+//! An address holds at most one slot. A newcomer never pushes out an address that worked. Of those
+//! that nobody has tried, a group of senders keeps [`SHARE`] in any case. What it has beyond that
+//! gives way to groups with fewer, so that made-up addresses cannot keep new ones out.
 
 use super::message::AddrEntry;
 use super::peers::Group;
@@ -27,6 +29,9 @@ const HEARD_PER_SENDER: u64 = 64;
 const WORKED_PER_GROUP: u64 = 8;
 /// Slots for addresses only heard about. The slots after them are for addresses that worked.
 pub const HEARD_SLOTS: usize = HEARD_BUCKETS * BUCKET;
+/// Addresses that a group of senders keeps in the first part, whatever others send: an equal share
+/// for as many groups as there are buckets.
+pub const SHARE: u32 = (HEARD_SLOTS / HEARD_BUCKETS) as u32;
 /// Most addresses in the table (G20).
 pub const MAX_ENTRIES: usize = HEARD_SLOTS + WORKED_BUCKETS * BUCKET;
 
@@ -40,7 +45,7 @@ pub const FORGIVEN_FOR: u64 = 7 * 24 * 3_600;
 
 const MAGIC: [u8; 8] = *b"PQRADDR1";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Part {
     /// Only heard about, from a peer in this group.
     Heard(Group),
@@ -60,6 +65,9 @@ pub struct Entry {
     pub last_worked: u64,
     /// Failed attempts since then.
     pub failures: u8,
+    /// Whether it is in the second part, and a full connection to it has ended since it came there.
+    /// `last_seen` tells others that too.
+    pub ended: bool,
     pub part: Part,
 }
 
@@ -89,6 +97,8 @@ pub struct Table {
     /// The slot of every address in the table. A tree, because a hash map of this size would at
     /// times hold two copies of itself.
     index: BTreeMap<SocketAddr, u32>,
+    /// How many addresses of the first part came from each group of senders.
+    senders: BTreeMap<Group, u32>,
 }
 
 impl Table {
@@ -100,6 +110,7 @@ impl Table {
             hash,
             slots: vec![None; MAX_ENTRIES],
             index: BTreeMap::new(),
+            senders: BTreeMap::new(),
         }
     }
 
@@ -145,6 +156,7 @@ impl Table {
                 services: claim.services,
                 last_worked: 0,
                 failures: 0,
+                ended: false,
                 part: Part::Heard(sender),
             },
             now,
@@ -162,6 +174,7 @@ impl Table {
             services: old.map_or(0, |e| e.services),
             last_worked: now,
             failures: 0,
+            ended: old.is_some_and(|e| e.ended),
             part: Part::Worked,
         };
         self.remove(&addr);
@@ -171,7 +184,13 @@ impl Table {
                 _ => Group::of(addr.ip()),
             };
             let part = Part::Heard(sender);
-            self.place(Entry { part, ..worked }, now);
+            let ended = false;
+            let entry = Entry {
+                part,
+                ended,
+                ..worked
+            };
+            self.place(entry, now);
         }
     }
 
@@ -194,12 +213,36 @@ impl Table {
         if let Some(entry) = self.get_mut(addr) {
             entry.last_seen = now;
             entry.services = services;
+            entry.ended = entry.part == Part::Worked;
         }
     }
 
     pub fn remove(&mut self, addr: &SocketAddr) {
-        if let Some(slot) = self.index.remove(addr) {
-            self.slots[slot as usize] = None;
+        let slot = self.index.remove(addr);
+        let entry = slot.and_then(|slot| self.slots[slot as usize].take());
+        if let Some(Part::Heard(sender)) = entry.map(|e| e.part) {
+            if let Some(count) = self.senders.get_mut(&sender) {
+                *count -= 1;
+                if *count == 0 {
+                    self.senders.remove(&sender);
+                }
+            }
+        }
+    }
+
+    /// Puts an address into its empty slot.
+    fn fill(&mut self, slot: usize, entry: Entry) {
+        self.index.insert(entry.addr, slot as u32);
+        if let Part::Heard(sender) = entry.part {
+            *self.senders.entry(sender).or_default() += 1;
+        }
+        self.slots[slot] = Some(entry);
+    }
+
+    fn count_from(&self, part: Part) -> u32 {
+        match part {
+            Part::Heard(sender) => self.senders.get(&sender).copied().unwrap_or(0),
+            Part::Worked => 0,
         }
     }
 
@@ -207,19 +250,24 @@ impl Table {
         self.slots[*self.index.get(addr)? as usize].as_mut()
     }
 
-    /// Puts an address that is not in the table into its slot, unless a good one is there.
+    /// Puts an address that is not in the table into its slot, unless one is there that stays.
     fn place(&mut self, entry: Entry, now: u64) -> bool {
         let slot = self.slot(&entry.addr, entry.part);
         if let Some(there) = &self.slots[slot] {
             // One that worked stays until it fails, so that nobody can push it out by waiting.
-            if there.last_worked != 0 || !there.is_old(now) {
+            // Afterwards the group of the newcomer has no more addresses than the other one, or two
+            // groups could push each other out for ever.
+            let has_more = {
+                let count = self.count_from(there.part);
+                count > SHARE && count > self.count_from(entry.part) + 1
+            };
+            if there.last_worked != 0 || !there.is_old(now) && !has_more {
                 return false;
             }
             let there = there.addr;
             self.remove(&there);
         }
-        self.index.insert(entry.addr, slot as u32);
-        self.slots[slot] = Some(entry);
+        self.fill(slot, entry);
         true
     }
 
@@ -259,7 +307,7 @@ impl Table {
             out.extend_from_slice(&e.last_worked.to_le_bytes());
             out.push(e.failures);
             match e.part {
-                Part::Worked => out.extend_from_slice(&[0; 5]),
+                Part::Worked => out.extend_from_slice(&[0, u8::from(e.ended), 0, 0, 0]),
                 Part::Heard(sender) => out.extend_from_slice(&group_bytes(sender)),
             }
         }
@@ -290,7 +338,8 @@ impl Table {
             let services = u64::from_le_bytes(take(&mut from)?);
             let last_worked = u64::from_le_bytes(take(&mut from)?).min(now);
             let [failures] = take(&mut from)?;
-            let part = match take::<5>(&mut from)? {
+            let kind = take::<5>(&mut from)?;
+            let part = match kind {
                 [0, ..] => Part::Worked,
                 [4, a, b, ..] => Part::Heard(Group::V4([a, b])),
                 [6, a, b, c, d] => Part::Heard(Group::V6([a, b, c, d])),
@@ -302,13 +351,14 @@ impl Table {
                 services,
                 last_worked,
                 failures,
+                ended: matches!(kind, [0, 1, ..]),
                 part,
             };
             let slot = table.slot(&addr, part);
-            if table.slots[slot].is_some() || table.index.insert(addr, slot as u32).is_some() {
+            if table.slots[slot].is_some() || table.index.contains_key(&addr) {
                 return Err(Damaged);
             }
-            table.slots[slot] = Some(entry);
+            table.fill(slot, entry);
         }
         let [extra] = take(&mut from)?;
         let extra = (0..extra)

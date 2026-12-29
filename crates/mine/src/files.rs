@@ -12,6 +12,8 @@ pub const STATUS: &str = "status.json";
 /// What `pause`, `resume` and `stop` ask of the running program.
 pub const REQUEST: &str = "request";
 pub const WALLET: &str = "wallet.txt";
+/// What was wrong with the log of the owner's pool. While it is there, nothing mines in that pool.
+pub const POOL_FAULT: &str = "pool-fault.txt";
 /// The copy of a network file that the owner has chosen.
 pub const NETWORK: &str = "network.json";
 /// Locked while the program mines or waits to.

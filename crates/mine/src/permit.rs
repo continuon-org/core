@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 use wallet::text::Address;
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Written by [`crate::allow`] only.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -21,6 +21,9 @@ pub struct Permit {
     pub network: TestNetwork,
     /// Who gets the coins. The owner has seen it, and nobody else can choose another one.
     pub address: String,
+    /// The local port of the pool to mine in. Without one it mines alone. A pool decides who gets the coins
+    /// of a block, so nobody else can choose one either.
+    pub pool: Option<u16>,
     /// What the card draws at full load, as the owner says. Nothing measures it yet.
     pub card_watts: u32,
     /// The most that it may draw on average while it mines.
@@ -43,6 +46,9 @@ impl Permit {
         }
         if !(1..=24).contains(&self.hours_per_day) {
             return Err("the hours must be between 1 and 24 a day");
+        }
+        if self.pool == Some(0) {
+            return Err("the port of the pool must not be 0");
         }
         if self.price.is_some_and(|p| !(0.0..=1_000.0).contains(&p)) {
             return Err("the price of a kWh must be between 0 and 1,000");
@@ -113,6 +119,13 @@ pub fn check(dir: &Path, computer: &Computer) -> Result<Permit> {
         return Err(unusable(
             "this is a cloud, and the owner has not confirmed that its provider allows mining",
         ));
+    }
+    if let (Some(port), Some(fault)) = (permit.pool, files::read(&dir.join(files::POOL_FAULT))?) {
+        let message = format!(
+            "nothing mines in the pool on port {port} any more, because of its log: {fault}. The owner \
+             decides what to do, and has to run this again in their own terminal: continuon-mine allow"
+        );
+        return Err(Failure::new("owner_needed", message));
     }
     Ok(permit)
 }

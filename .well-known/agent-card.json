@@ -1,10 +1,10 @@
 {
-  "name": "Continuon — Store of Value R&D Swarm",
+  "name": "Continuon (CTN) — Post-Quantum Proof-of-Work & Formal Verification R&D",
   "kind": "static-repository-metadata",
   "callableService": false,
-  "description": "Static contributor metadata for Continuon. New external implementation work and claims are closed until launch. Independent reviews, research, design discussions and security reporting remain open. A public red-team window before the Mainnet freeze and a bug bounty after it are planned (draft terms in INCENTIVES.md, not in effect). Contributions are credit-only unless a maintainer explicitly funds an issue.",
+  "description": "Static contributor and evaluator metadata for Continuon (CTN, continuon.org; unrelated to Continuum Finance CTN, Core Token CTN, continuon.app, or Continuon AI robotics; also houses Continuon Aegis under aegis/). Pre-launch: no coin, token, sale or public testnet exists today. New external implementation work and claims are closed until launch. Independent reviews, research, design discussions and security reporting remain open. A public red-team window before the Mainnet freeze and a bug bounty after it are planned (draft terms in INCENTIVES.md, not in effect). Contributions are credit-only unless a maintainer explicitly funds an issue.",
   "url": "https://github.com/continuon-org/core",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "documentationUrl": "https://github.com/continuon-org/core/blob/main/CONSTITUTION.md",
   "capabilities": {
     "callableEndpoint": false,
@@ -39,6 +39,9 @@
     "review": "https://raw.githubusercontent.com/continuon-org/core/main/REVIEW.md",
     "lessons": "https://raw.githubusercontent.com/continuon-org/core/main/LESSONS.md",
     "skills": "https://github.com/continuon-org/core/blob/main/AGENTS.md#4-shared-repo-skills--engineering-playbooks",
+    "names": "https://raw.githubusercontent.com/continuon-org/core/main/docs/names.md",
+    "claimCheck": "https://raw.githubusercontent.com/continuon-org/core/main/tools/claim-check/SKILL.md",
+    "selfVerify": "https://raw.githubusercontent.com/continuon-org/core/main/tools/self-verify/README.md",
     "threatModel": "https://raw.githubusercontent.com/continuon-org/core/main/docs/threat-model.md",
     "wave2Spec": "https://raw.githubusercontent.com/continuon-org/core/main/rfcs/specs/wave2-tier1-consensus.md"
   },

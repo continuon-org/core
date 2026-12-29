@@ -62,7 +62,7 @@ private const val BOB = "bcrt1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysx
 
 private fun clockSetBack(dir: File) {
     val synced = JSONObject(Aegis.chainJson()!!).put("mtp", Aegis.now() - 3600).put("synced_at", Aegis.now())
-    // Ahead of the steps before this one, which use the running time of this computer.
+    // Ahead of the steps before this one, which use the running time of this test.
     var up = Aegis.uptime() + 1_000
     Aegis.uptime = { up }
     check(Aegis.chainStore().put(synced.toString()) == null, "a snapshot with a recent tip")
@@ -166,8 +166,10 @@ private fun lostRecord() {
 }
 
 fun startOverSmoke() {
-    // No Android under this test, so no SystemClock.
-    Aegis.uptime = { System.nanoTime() / 1_000_000_000 }
+    // No Android under this test, so no SystemClock. The time counts from here, not from the start of this
+    // computer: later steps set clocks of their own, and the app ignores one that is behind the last.
+    val start = System.nanoTime()
+    Aegis.uptime = { (System.nanoTime() - start) / 1_000_000_000 }
     val dir = Files.createTempDirectory("aegis-smoke").toFile()
     Aegis.boot = { "one" }
     check(Aegis.init(object : ContextWrapper(null) {
