@@ -156,7 +156,8 @@ fn the_review_says_what_each_output_does() {
 #[test]
 fn a_false_change_claim_is_shown_as_a_payment() {
     let wallet = test_wallet();
-    let own = |path: &KeyPath| TxOut::Spendable(spendable(10, wallet.key(path).locking_digest()));
+    let own =
+        |path: &KeyPath| TxOut::Spendable(spendable(10_000, wallet.key(path).locking_digest()));
     let next = KeyPath { index: 1, ..CHANGE };
     let [last, too_high] = [9_999, 10_000].map(|index| KeyPath { index, ..CHANGE });
     assert_eq!(last.index, MAX_CHANGE_INDEX);
@@ -169,7 +170,7 @@ fn a_false_change_claim_is_shown_as_a_payment() {
         (own(&CHANGE), vec![], false),
         (own(&CHANGE), vec![claim(0, next)], false),
         // Somebody else's address.
-        (pay(10), vec![claim(0, CHANGE)], false),
+        (pay(10_000), vec![claim(0, CHANGE)], false),
         // A claim about another output, or about one that does not exist.
         (own(&CHANGE), vec![claim(1, CHANGE)], false),
         // The wallet's receive addresses are known to others, so they are not change.
@@ -177,7 +178,7 @@ fn a_false_change_claim_is_shown_as_a_payment() {
         // Only the first claim counts.
         (own(&CHANGE), vec![claim(0, next), claim(0, CHANGE)], false),
     ] {
-        let mut request = request(&wallet, &[10], vec![output]);
+        let mut request = request(&wallet, &[10_000], vec![output]);
         request.change = list(claims.clone());
         let reviewed = request.review(&wallet).ok().unwrap();
         let shown = matches!(reviewed.outcomes(), [Outcome::Change { .. }]);
@@ -188,7 +189,7 @@ fn a_false_change_claim_is_shown_as_a_payment() {
 #[test]
 fn each_false_request_is_refused() {
     let wallet = test_wallet();
-    let good = request(&wallet, &[10, 10], vec![pay(20)]);
+    let good = request(&wallet, &[10_000, 10_000], vec![pay(20_000)]);
     assert_eq!(refusal(&good, &wallet), None);
 
     let mut other_chain = good.clone();
@@ -206,15 +207,15 @@ fn each_false_request_is_refused() {
     twice.spend.inputs = list(vec![good.spend.inputs.as_slice()[0]; 2]);
     assert_eq!(refusal(&twice, &wallet), Some(Refusal::DuplicateInput));
 
-    let too_much = request(&wallet, &[10, 10], vec![pay(21)]);
+    let too_much = request(&wallet, &[10_000, 10_000], vec![pay(20_001)]);
     assert_eq!(
         refusal(&too_much, &wallet),
         Some(Refusal::OutputsExceedInputs)
     );
 
-    let one_burn = request(&wallet, &[10], vec![burn(0), pay(1)]);
+    let one_burn = request(&wallet, &[10_000], vec![burn(0), pay(1_000)]);
     assert_eq!(refusal(&one_burn, &wallet), None);
-    let two_burns = request(&wallet, &[10], vec![burn(0), burn(1)]);
+    let two_burns = request(&wallet, &[10_000], vec![burn(0), burn(1)]);
     assert_eq!(refusal(&two_burns, &wallet), Some(Refusal::SeveralBurns));
 }
 
@@ -222,11 +223,15 @@ fn each_false_request_is_refused() {
 fn amounts_above_all_coins_are_refused() {
     let wallet = test_wallet();
     let all = MAX_SUPPLY_ATOMS;
-    let exact = request(&wallet, &[all - 1, 1], vec![pay(all - 1), pay(1)]);
+    let exact = request(
+        &wallet,
+        &[all - 1_000, 1_000],
+        vec![pay(all - 1_000), pay(1_000)],
+    );
     assert_eq!(refusal(&exact, &wallet), None);
     for request in [
-        request(&wallet, &[all, 1], vec![pay(1)]),
-        request(&wallet, &[all], vec![pay(all), pay(1)]),
+        request(&wallet, &[all, 1_000], vec![pay(1_000)]),
+        request(&wallet, &[all], vec![pay(all), pay(1_000)]),
         request(&wallet, &[all], vec![pay(all), burn(1)]),
     ] {
         assert_eq!(refusal(&request, &wallet), Some(Refusal::AboveSupply));
@@ -237,7 +242,7 @@ fn amounts_above_all_coins_are_refused() {
 #[test]
 fn an_input_of_another_key_is_refused() {
     let wallet = test_wallet();
-    let good = request(&wallet, &[10, 10], vec![pay(20)]);
+    let good = request(&wallet, &[10_000, 10_000], vec![pay(20_000)]);
     let [first, second] = good.sources.as_slice() else {
         panic!("two inputs")
     };
@@ -263,7 +268,7 @@ fn an_input_of_another_key_is_refused() {
             ..*second
         },
         Source {
-            spent: spendable(10, digest),
+            spent: spendable(10_000, digest),
             ..*second
         },
     ] {
@@ -279,7 +284,7 @@ fn an_input_of_another_key_is_refused() {
 fn a_false_amount_gives_an_invalid_signature() {
     let wallet = test_wallet();
     let message = |atoms| {
-        let request = request(&wallet, &[atoms], vec![pay(10)]);
+        let request = request(&wallet, &[atoms], vec![pay(10_000)]);
         let spent = [request.sources.as_slice()[0].spent];
         let digests = SpendDigests::compute(&tagged_sha3, &request.spend, &spent).unwrap();
         SighashPreimage {
@@ -287,19 +292,19 @@ fn a_false_amount_gives_an_invalid_signature() {
             min_spend_height: 0,
             digests,
             total_input_atoms: atoms,
-            fee_atoms: atoms - 10,
+            fee_atoms: atoms - 10_000,
             input_index: 0,
             scheme: SchemeId::Shake128s,
         }
         .message(&tagged_sha3)
     };
-    let claimed = request(&wallet, &[11], vec![pay(10)]);
+    let claimed = request(&wallet, &[10_001], vec![pay(10_000)]);
     let signed = claimed.review(&wallet).ok().unwrap().sign().unwrap();
     let witness = &signed.witness().as_slice()[0];
     let accepts = |message: [u8; 32]| {
         shake_128s::verify_fips(&witness.pubkey, &message, &[], witness.signature.as_slice())
     };
-    assert!(accepts(message(11)));
+    assert!(accepts(message(10_001)));
     assert!(!accepts(message(1_000_000)));
 }
 

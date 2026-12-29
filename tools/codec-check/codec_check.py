@@ -25,6 +25,7 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 MAX_SUPPLY_ATOMS = 2_100_000_000_000_000  # §5: C = 21,000,000 * 10^8
+MIN_SPENDABLE_ATOMS = 1_000  # §4.1: the smallest coin
 MAX_CONSENSUS_TIMESTAMP = 1 << 40  # §3.2: 2^40 = 1_099_511_627_776
 MIN_TARGET = 1  # §3.3
 MAX_TARGET = 1 << 252  # §3.3: 2^252
@@ -578,7 +579,7 @@ def decode_header(data: bytes) -> BlockHeader:
 
 def validate_tx_out(out: TxOut) -> None:
     if isinstance(out, SpendableOut):
-        _check_uint(out.amount, 1, MAX_SUPPLY_ATOMS, "spendable.amount")
+        _check_uint(out.amount, MIN_SPENDABLE_ATOMS, MAX_SUPPLY_ATOMS, "spendable.amount")
         _check_bytes_fixed(out.locking_digest, 32, "spendable.locking_digest")
     elif isinstance(out, BurnDataOut):
         _check_uint(out.burn_amount, 0, MAX_SUPPLY_ATOMS, "burn_data.burn_amount")
@@ -2039,7 +2040,7 @@ def _build_dummy_singlesig_spend(num_outputs: int) -> Transaction:
     """Build a valid 1-input SingleSig Spend with `num_outputs` Spendable outputs for §4.5 weight checks."""
     inp = TxIn(prev_txid=b"\x11" * 32, prev_vout=0, min_input_age_blocks=0)
     outs = tuple(
-        SpendableOut(amount=1, locking_digest=b"\x22" * 32)
+        SpendableOut(amount=MIN_SPENDABLE_ATOMS, locking_digest=b"\x22" * 32)
         for _ in range(num_outputs)
     )
     base = SpendTx(min_spend_height=0, inputs=(inp,), outputs=outs, tx_version=1)
@@ -2057,7 +2058,7 @@ def _build_dummy_block_for_weight(
     coinbase_outputs: int, spend_output_counts: list[int]
 ) -> Block:
     cb_outs = tuple(
-        SpendableOut(amount=1, locking_digest=b"\xaa" * 32)
+        SpendableOut(amount=MIN_SPENDABLE_ATOMS, locking_digest=b"\xaa" * 32)
         for _ in range(coinbase_outputs)
     )
     cb = Transaction(

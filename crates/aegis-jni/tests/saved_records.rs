@@ -390,6 +390,13 @@ fn every_older_versions_snapshot_opens() {
         } else {
             app.tick(up + DAY); // the payees' own wait is not what this is about
         }
+        // The first version did not write which account a sync was for. Only
+        // regtest takes that, so the owner is told to sync again.
+        if name == SETS[0] {
+            assert_eq!(app.chain(&s.chain, NOW).err().as_deref(), Some("The chain data was not synced for this account. Sync again."));
+            assert!(app.receive_chain(&s.chain, NOW).unwrap().is_none());
+            continue;
+        }
         let c = app.chain(&s.chain, NOW).unwrap();
         ok(name, &app.observe_chain(&mut m, &c, NOW), "ok");
         let r = app.check(&payment(8, ALICE.1, 15_000).0, &c, NOW, None);
@@ -400,7 +407,7 @@ fn every_older_versions_snapshot_opens() {
         // The history came with the third version. Without it nothing is built, and the reason is said.
         let b = json!({"payee": "Alice", "script": ALICE.1, "sats": 20_000, "fee_rate": "2", "use_committed": false, "again": true}).to_string();
         let r = app.build(&b, &c, NOW);
-        if name == SETS[0] || name == SETS[1] {
+        if name == SETS[1] {
             assert!(r["error"].as_str().unwrap().contains("Sync"), "{name}: {r}");
         } else {
             ok(name, &r, "ok");

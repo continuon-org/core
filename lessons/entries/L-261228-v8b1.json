@@ -1,0 +1,13 @@
+{
+  "id": "L-261228-v8b1",
+  "date": "2026-12-28",
+  "origin": "Security review of the network and the node interface at a5a4a4e",
+  "mistake": "Two limits charged the wrong side. Honest nodes passed on what a stranger sent without a limit for each receiver, so the receivers' budgets for honest peers ran dry. The node interface gave a place to a connection before it had asked for anything, so silent connections from a web page took all places.",
+  "rule": "Whoever passes on input of strangers keeps, with a margin, within what the receiver allows an honest peer. A scarce place is given only after a request that may be served, and what has asked for nothing makes room for newcomers. A test floods or stays silent up to the limit and checks that honest callers and peers are still served.",
+  "checks": [
+    "crates/node/tests/p2p_finder.rs",
+    "crates/node-rpc/tests/limits.rs",
+    "crates/node-rpc/src/server.rs"
+  ],
+  "coverage": "judgment"
+}

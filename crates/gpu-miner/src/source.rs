@@ -2,10 +2,10 @@
 
 use crate::hasher::Header;
 use core_types::codec::{tx_merkle_root, txid, BaseTx, Block, TxOut, Wire, HEADER_BYTES};
-use core_types::emission::subsidy_at_height;
 use core_types::u256::U256;
 use core_types::Hash32;
 use mining_pool::clock::Clock;
+use mining_pool::job::least_reward;
 use mining_pool::miner::{Job, Miner, Problem, ANSWER_TIME};
 use mining_pool::pool::PoolInfo;
 use mining_pool::share::{level_for, nonce, share_target, tail};
@@ -254,8 +254,8 @@ fn template(node: SocketAddr, payee: &Hash32) -> Result<Work, Problem> {
     })
 }
 
-/// Whether the header of this block commits to a coinbase that pays at least the subsidy, all of it to
-/// `payee`.
+/// Whether the header of this block commits to a coinbase that pays at least [`least_reward`], all
+/// of it to `payee`.
 fn pays_only(block: &[u8], height: u64, payee: &Hash32) -> bool {
     let Ok(Block { header, txs }) = Block::decode(block) else {
         return false;
@@ -274,7 +274,7 @@ fn pays_only(block: &[u8], height: u64, payee: &Hash32) -> bool {
     });
     // `None` if one output pays somebody else.
     let total: Option<u64> = atoms.sum();
-    total.is_some_and(|total| total >= subsidy_at_height(height))
+    total.is_some_and(|total| total >= least_reward(height))
         && coinbase.block_height() == height
         && tx_merkle_root(&sha3, &txids).is_ok_and(|root| root == header.tx_merkle_root)
 }

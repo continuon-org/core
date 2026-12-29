@@ -101,7 +101,7 @@ impl SpendRules for ToySpend {
         if coinbase.block_height() != height {
             return Ok(false);
         }
-        let mut allowed = 50;
+        let mut allowed = 50_000;
         for tx in &txs[1..] {
             let Some(fee) = self.spend(genesis_id, height, tx, coins)? else {
                 return Ok(false);
@@ -236,73 +236,83 @@ fn extend(store: &mut Store, txs: Vec<Transaction>) {
 #[test]
 fn chosen_transactions_make_a_block_that_the_store_accepts() {
     let mut store = open(false);
-    let first = coinbase(1, &[20, 20, 10]);
+    let first = coinbase(1, &[20_000, 20_000, 10_000]);
     extend(&mut store, vec![first.clone()]);
 
-    let parent = spend(&[(&first, 0)], &[8, 9]);
-    let child = spend(&[(&parent, 1), (&first, 1)], &[25]);
+    let parent = spend(&[(&first, 0)], &[8_000, 9_000]);
+    let child = spend(&[(&parent, 1), (&first, 1)], &[25_000]);
     let mut next = store.next_block().unwrap();
     let mut add = |tx: &Transaction| next.add(tx).unwrap();
     assert_eq!(add(&child), None, "before the coin that it spends");
-    assert_eq!(add(&parent), Some(3));
+    assert_eq!(add(&parent), Some(3_000));
     assert_eq!(add(&parent), None, "twice");
-    assert_eq!(add(&spend(&[(&first, 0)], &[1])), None, "spent already");
-    assert_eq!(add(&coinbase(2, &[1])), None);
+    assert_eq!(add(&spend(&[(&first, 0)], &[1_000])), None, "spent already");
+    assert_eq!(add(&coinbase(2, &[1_000])), None);
     // Its first coin is there and its second is not. Then the first is still there.
-    assert_eq!(add(&spend(&[(&first, 1), (&first, 3)], &[1])), None);
-    assert_eq!(add(&spend(&[(&first, 1)], &[21])), None, "more than it has");
-    assert_eq!(add(&child), Some(4));
+    assert_eq!(add(&spend(&[(&first, 1), (&first, 3)], &[1_000])), None);
+    assert_eq!(
+        add(&spend(&[(&first, 1)], &[21_000])),
+        None,
+        "more than it has"
+    );
+    assert_eq!(add(&child), Some(4_000));
     assert_eq!(add(&parent), None, "still spent");
     // Neither did a refused one leave its outputs behind.
-    let refused = spend(&[(&first, 1)], &[21]);
-    assert_eq!(add(&spend(&[(&refused, 0)], &[1])), None);
+    let refused = spend(&[(&first, 1)], &[21_000]);
+    assert_eq!(add(&spend(&[(&refused, 0)], &[1_000])), None);
 
-    // The fees are 7, so the coinbase may make 57.
+    // The fees are 7,000, so the coinbase may make 57,000.
     let with = |amount| vec![coinbase(2, &[amount]), parent.clone(), child.clone()];
-    let greedy = template(&store, with(58)).encode();
+    let greedy = template(&store, with(57_001)).encode();
     assert!(!store.check_template(&greedy).unwrap());
-    extend(&mut store, with(57));
+    extend(&mut store, with(57_000));
 
     // The next block starts from the coins that are left.
     let mut next = store.next_block().unwrap();
-    assert_eq!(next.add(&spend(&[(&first, 1)], &[1])).unwrap(), None);
-    let free = spend(&[(&child, 0)], &[25]);
+    assert_eq!(next.add(&spend(&[(&first, 1)], &[1_000])).unwrap(), None);
+    let free = spend(&[(&child, 0)], &[25_000]);
     assert_eq!(next.add(&free).unwrap(), Some(0));
     assert_eq!(next.add(&free).unwrap(), None);
     // The choice can be put aside and resumed.
     let mut resumed = store.resume_block(next.into_changes()).unwrap();
     assert_eq!(resumed.add(&free).unwrap(), None);
-    assert_eq!(resumed.add(&spend(&[(&free, 0)], &[24])).unwrap(), Some(1));
+    assert_eq!(
+        resumed.add(&spend(&[(&free, 0)], &[24_000])).unwrap(),
+        Some(1_000)
+    );
     // A new choice does not know of an earlier one.
     let mut other = store.next_block().unwrap();
-    assert_eq!(other.add(&spend(&[(&child, 0)], &[24])).unwrap(), Some(1));
+    assert_eq!(
+        other.add(&spend(&[(&child, 0)], &[24_000])).unwrap(),
+        Some(1_000)
+    );
 }
 
 #[test]
 fn both_checks_use_the_height_of_the_next_block() {
     let mut store = open(false);
-    let first = coinbase(1, &[50]);
+    let first = coinbase(1, &[50_000]);
     extend(&mut store, vec![first.clone()]);
     for (height, valid) in [(2, true), (3, false)] {
-        let tx = spend_from(height, &[(&first, 0)], &[50]);
+        let tx = spend_from(height, &[(&first, 0)], &[50_000]);
         let fee = store.next_block().unwrap().add(&tx).unwrap();
         assert_eq!(fee, valid.then_some(0));
-        let block = template(&store, vec![coinbase(2, &[50]), tx]);
+        let block = template(&store, vec![coinbase(2, &[50_000]), tx]);
         assert_eq!(store.check_template(&block.encode()).unwrap(), valid);
     }
-    let block = template(&store, vec![coinbase(1, &[50])]);
+    let block = template(&store, vec![coinbase(1, &[50_000])]);
     assert!(!store.check_template(&block.encode()).unwrap());
 }
 
 #[test]
 fn a_template_must_be_the_next_block() {
     let mut store = open(false);
-    let old = template(&store, vec![coinbase(1, &[50])]);
-    extend(&mut store, vec![coinbase(1, &[49])]);
+    let old = template(&store, vec![coinbase(1, &[50_000])]);
+    extend(&mut store, vec![coinbase(1, &[49_000])]);
     // It was right before the tip moved.
     assert!(!store.check_template(&old.encode()).unwrap());
 
-    let good = template(&store, vec![coinbase(2, &[50])]);
+    let good = template(&store, vec![coinbase(2, &[50_000])]);
     assert!(store.check_template(&good.encode()).unwrap());
     let mut wrong = vec![vec![], good.encode()[1..].to_vec()];
     let mut change = |edit: fn(&mut Block)| {
@@ -323,16 +333,16 @@ fn a_template_must_be_the_next_block() {
 #[test]
 fn a_block_that_is_not_active_yet_is_not_the_tip() {
     let mut store = open(false);
-    let first = coinbase(1, &[50]);
+    let first = coinbase(1, &[50_000]);
     extend(&mut store, vec![first.clone()]);
-    let tx = spend(&[(&first, 0)], &[50]);
-    let second = template(&store, vec![coinbase(2, &[50]), tx]);
-    let other = template(&store, vec![coinbase(2, &[49])]).encode();
+    let tx = spend(&[(&first, 0)], &[50_000]);
+    let second = template(&store, vec![coinbase(2, &[50_000]), tx]);
+    let other = template(&store, vec![coinbase(2, &[49_000])]).encode();
     store.index().reads_until_failure.set(Some(0));
     assert!(store.add_block(&mine(second)).is_err());
 
     assert!(store.check_template(&other).unwrap());
-    let later = spend_from(3, &[(&first, 0)], &[50]);
+    let later = spend_from(3, &[(&first, 0)], &[50_000]);
     assert_eq!(store.next_block().unwrap().add(&later).unwrap(), None);
     store.activate_best().unwrap();
     assert!(!store.check_template(&other).unwrap());
@@ -344,10 +354,10 @@ fn a_block_that_is_not_active_yet_is_not_the_tip() {
 fn a_failed_read_is_an_error_and_not_an_answer() {
     for careless in [false, true] {
         let mut store = open(careless);
-        let first = coinbase(1, &[50]);
+        let first = coinbase(1, &[50_000]);
         extend(&mut store, vec![first.clone()]);
-        let parent = spend(&[(&first, 0)], &[45]);
-        let child = spend(&[(&parent, 0)], &[44]);
+        let parent = spend(&[(&first, 0)], &[45_000]);
+        let child = spend(&[(&parent, 0)], &[44_000]);
 
         // The index is asked for one new output and one input.
         for reads in 0..2 {
@@ -355,10 +365,10 @@ fn a_failed_read_is_an_error_and_not_an_answer() {
             store.index().reads_until_failure.set(Some(reads));
             assert!(matches!(next.add(&parent), Err(StoreError::Io(_))));
             assert_eq!(next.add(&child).unwrap(), None);
-            assert_eq!(next.add(&parent).unwrap(), Some(5));
-            assert_eq!(next.add(&child).unwrap(), Some(1));
+            assert_eq!(next.add(&parent).unwrap(), Some(5_000));
+            assert_eq!(next.add(&child).unwrap(), Some(1_000));
         }
-        let block = template(&store, vec![coinbase(2, &[56]), parent, child]).encode();
+        let block = template(&store, vec![coinbase(2, &[56_000]), parent, child]).encode();
         // The same two, and the outputs of the child and the coinbase.
         for reads in 0..4 {
             store.index().reads_until_failure.set(Some(reads));
@@ -372,7 +382,7 @@ fn a_failed_read_is_an_error_and_not_an_answer() {
 #[test]
 fn a_store_that_must_be_reopened_answers_nothing() {
     let mut store = open(false);
-    let block = template(&store, vec![coinbase(1, &[50])]);
+    let block = template(&store, vec![coinbase(1, &[50_000])]);
     store.index().fail_commits.set(true);
     assert!(store.add_block(&mine(block.clone())).is_err());
     let next = store.next_block().map(|_| ());
@@ -395,7 +405,7 @@ fn a_failed_write_of_a_block_asks_for_a_reopen() {
         // The write of the next block, and its sync.
         let disk = SimDisk::new(Fault::Once(never.changes_made() + later));
         let mut store = open_on(disk, false);
-        let block = template(&store, vec![coinbase(1, &[50])]);
+        let block = template(&store, vec![coinbase(1, &[50_000])]);
         let mined = mine(block.clone());
         assert!(matches!(store.add_block(&mined), Err(StoreError::Io(_))));
         // The disk works again, but not this store.

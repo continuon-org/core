@@ -28,6 +28,13 @@ fn seeds_keep_every_rule() {
     }
 }
 
+/// This one is written by hand, so a new limit can make it useless without a word.
+#[test]
+fn the_first_coinbase_is_accepted() {
+    let first = seeds::first_coinbase();
+    assert!(canonical(Object::BaseTx, &first).is_some());
+}
+
 fn changed_seeds_keep_every_rule(target: Target, count: usize) {
     let mut random = Random(1);
     for seeds in by_object(target, seeds::inputs(target)) {

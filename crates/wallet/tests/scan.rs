@@ -138,7 +138,7 @@ fn every_coin_up_to_the_gap_is_found() {
         path(Sha2_128s, Change, 20),
         path(Shake128s, Receive, 20),
     ];
-    for (atoms, path) in (1..).zip(&mined) {
+    for (atoms, path) in (1_000..).step_by(1_000).zip(&mined) {
         let to = owner(path);
         chain.add(&[(1000, STRANGER), (atoms, to)], &[]);
     }
@@ -146,11 +146,11 @@ fn every_coin_up_to_the_gap_is_found() {
     assert_eq!(
         summary(&found.coins),
         [
-            (1, 1, mined[0]),
-            (2, 2, mined[1]),
-            (4, 4, mined[3]),
-            (5, 5, mined[4]),
-            (7, 7, mined[6]),
+            (1, 1_000, mined[0]),
+            (2, 2_000, mined[1]),
+            (4, 4_000, mined[3]),
+            (5, 5_000, mined[4]),
+            (7, 7_000, mined[6]),
         ]
     );
     assert_eq!(found.height, 7);
@@ -176,12 +176,12 @@ fn keys_that_are_found_late_need_more_readings() {
     let mut chain = Chain::new();
     let paths = [79, 59, 39, 19].map(|index| path(Shake128s, Receive, index));
     for path in &paths {
-        chain.add(&[(1, owner(path))], &[]);
+        chain.add(&[(1_000, owner(path))], &[]);
     }
     let found = scan(chain.genesis_id(), GAP, owner, chain.source(), &[]).unwrap();
     let expected: Vec<_> = (1..)
         .zip(paths)
-        .map(|(height, path)| (height, 1, path))
+        .map(|(height, path)| (height, 1_000, path))
         .collect();
     assert_eq!(summary(&found.coins), expected);
 }
@@ -189,13 +189,13 @@ fn keys_that_are_found_late_need_more_readings() {
 #[test]
 fn an_output_after_a_burn_is_found() {
     let mut chain = Chain::new();
-    let mined = chain.add(&[(9, STRANGER)], &[]);
+    let mined = chain.add(&[(9_000, STRANGER)], &[]);
     let change = path(Sha2_128s, Change, 19);
-    let spend = spend(&[(mined, 0)], &[(5, BURN), (4, owner(&change))]);
+    let spend = spend(&[(mined, 0)], &[(5_000, BURN), (4_000, owner(&change))]);
     let txid = txid(&tagged_sha3, spend.base());
     chain.add(&[], &[spend]);
     let found = scan(chain.genesis_id(), GAP, owner, chain.source(), &[]).unwrap();
-    assert_eq!(summary(&found.coins), [(2, 4, change)]);
+    assert_eq!(summary(&found.coins), [(2, 4_000, change)]);
     assert_eq!(found.coins[0].at, OutPoint { txid, vout: 1 });
 }
 
@@ -210,18 +210,18 @@ fn a_larger_gap_finds_more() {
         path(Sha2_128s, Change, 20),
     ];
     for path in &paths {
-        chain.add(&[(1, owner(path))], &[]);
+        chain.add(&[(1_000, owner(path))], &[]);
     }
     let search = |gap| scan(chain.genesis_id(), gap, owner, chain.source(), &[]).unwrap();
-    assert_eq!(summary(&search(GAP).coins), [(1, 1, paths[0])]);
+    assert_eq!(summary(&search(GAP).coins), [(1, 1_000, paths[0])]);
     let far = search(GAP + 1);
     assert_eq!(
         summary(&far.coins),
         [
-            (1, 1, paths[0]),
-            (2, 1, paths[1]),
-            (3, 1, paths[2]),
-            (4, 1, paths[3])
+            (1, 1_000, paths[0]),
+            (2, 1_000, paths[1]),
+            (3, 1_000, paths[2]),
+            (4, 1_000, paths[3])
         ]
     );
     // The next addresses must be ones that the usual search reaches.
@@ -233,13 +233,16 @@ fn spent_coins_are_gone_but_their_keys_stay_used() {
     let mut chain = Chain::new();
     let paths = [0, 1, 2].map(|index| path(Shake128s, Receive, index));
     let to = paths.map(|path| owner(&path));
-    let mined = chain.add(&[(10, to[0]), (20, to[0]), (30, STRANGER)], &[]);
+    let mined = chain.add(&[(10_000, to[0]), (20_000, to[0]), (30_000, STRANGER)], &[]);
     // The first transaction's coin for key 1 is spent again in the same block.
-    let first = spend(&[(mined, 0), (mined, 2)], &[(25, STRANGER), (15, to[1])]);
+    let first = spend(
+        &[(mined, 0), (mined, 2)],
+        &[(25_000, STRANGER), (15_000, to[1])],
+    );
     let first_id = txid(&tagged_sha3, first.base());
-    let second = spend(&[(first_id, 1)], &[(5, STRANGER), (10, to[2])]);
+    let second = spend(&[(first_id, 1)], &[(5_000, STRANGER), (10_000, to[2])]);
     let second_id = txid(&tagged_sha3, second.base());
-    chain.add(&[(7, STRANGER)], &[first, second]);
+    chain.add(&[(7_000, STRANGER)], &[first, second]);
 
     let found = scan(chain.genesis_id(), GAP, owner, chain.source(), &[]).unwrap();
     let coin = |txid, height, output, path, is_coinbase| Coin {
@@ -252,8 +255,8 @@ fn spent_coins_are_gone_but_their_keys_stay_used() {
     assert_eq!(
         found.coins,
         [
-            coin(mined, 1, spendable(20, to[0]), paths[0], true),
-            coin(second_id, 2, spendable(10, to[2]), paths[2], false),
+            coin(mined, 1, spendable(20_000, to[0]), paths[0], true),
+            coin(second_id, 2, spendable(10_000, to[2]), paths[2], false),
         ]
     );
     assert_eq!(found.unused.shake_receive, 3);
@@ -265,24 +268,32 @@ fn waiting_transactions_count_as_the_next_block() {
     let mut chain = Chain::new();
     let paths = [0, 1, 2].map(|index| path(Shake128s, Change, index));
     let to = paths.map(|path| owner(&path));
-    let mined = chain.add(&[(10, to[0]), (20, to[0])], &[]);
-    let first = spend(&[(mined, 0)], &[(3, STRANGER), (7, to[1])]);
+    let mined = chain.add(&[(10_000, to[0]), (20_000, to[0])], &[]);
+    let first = spend(&[(mined, 0)], &[(3_000, STRANGER), (7_000, to[1])]);
     let first_id = txid(&tagged_sha3, first.base());
-    let second = spend(&[(first_id, 0)], &[(2, to[2])]);
-    let own = spend(&[(first_id, 1)], &[(4, to[2])]);
+    let second = spend(&[(first_id, 0)], &[(2_000, to[2])]);
+    let own = spend(&[(first_id, 1)], &[(4_000, to[2])]);
     let chained = [first.clone(), second.clone(), own];
     let found = scan(chain.genesis_id(), GAP, owner, chain.source(), &chained).unwrap();
     let mut left = summary(&found.coins);
     left.sort_by_key(|coin| (coin.0, coin.1));
     assert_eq!(
         left,
-        [(1, 20, paths[0]), (2, 2, paths[2]), (2, 4, paths[2])]
+        [
+            (1, 20_000, paths[0]),
+            (2, 2_000, paths[2]),
+            (2, 4_000, paths[2])
+        ]
     );
     let waiting = [first, second];
     let found = scan(chain.genesis_id(), GAP, owner, chain.source(), &waiting).unwrap();
     assert_eq!(
         summary(&found.coins),
-        [(1, 20, paths[0]), (2, 2, paths[2]), (2, 7, paths[1])]
+        [
+            (1, 20_000, paths[0]),
+            (2, 7_000, paths[1]),
+            (2, 2_000, paths[2])
+        ]
     );
     assert_eq!((found.height, found.unused.shake_change), (1, 3));
     // The chain does not contain them, so they are not saved.
@@ -291,9 +302,12 @@ fn waiting_transactions_count_as_the_next_block() {
 
     // They can be in a block by the time that the wallet reads it, and the change spent again.
     chain.add(&[], &waiting);
-    chain.add(&[], &[spend(&[(first_id, 1)], &[(6, STRANGER)])]);
+    chain.add(&[], &[spend(&[(first_id, 1)], &[(6_000, STRANGER)])]);
     let found = scan(chain.genesis_id(), GAP, owner, chain.source(), &waiting).unwrap();
-    assert_eq!(summary(&found.coins), [(1, 20, paths[0]), (2, 2, paths[2])]);
+    assert_eq!(
+        summary(&found.coins),
+        [(1, 20_000, paths[0]), (2, 2_000, paths[2])]
+    );
 }
 
 #[test]
@@ -303,11 +317,11 @@ fn a_chain_that_changes_is_read_again() {
     let paths = [0, 1].map(|index| path(Shake128s, Receive, index));
     let to = paths.map(|path| owner(&path));
     let mut new = old.clone();
-    old.add(&[(1, to[0])], &[]);
-    old.add(&[(2, to[0])], &[]);
-    new.add(&[(3, to[1])], &[]);
-    new.add(&[(4, STRANGER)], &[]);
-    new.add(&[(5, to[0])], &[]);
+    old.add(&[(1_000, to[0])], &[]);
+    old.add(&[(2_000, to[0])], &[]);
+    new.add(&[(3_000, to[1])], &[]);
+    new.add(&[(4_000, STRANGER)], &[]);
+    new.add(&[(5_000, to[0])], &[]);
 
     let mut calls = 0;
     let found = scan(
@@ -322,7 +336,10 @@ fn a_chain_that_changes_is_read_again() {
         &[],
     );
     let found = found.unwrap();
-    assert_eq!(summary(&found.coins), [(1, 3, paths[1]), (3, 5, paths[0])]);
+    assert_eq!(
+        summary(&found.coins),
+        [(1, 3_000, paths[1]), (3, 5_000, paths[0])]
+    );
     assert_eq!(found.height, 3);
 
     // This one never stops changing.
@@ -347,8 +364,8 @@ fn a_chain_that_changes_is_read_again() {
 fn blocks_without_their_signatures_are_enough() {
     let mut chain = Chain::new();
     let to = owner(&path(Shake128s, Receive, 0));
-    let mined = chain.add(&[(9, to)], &[]);
-    chain.add(&[], &[spend(&[(mined, 0)], &[(8, to)])]);
+    let mined = chain.add(&[(9_000, to)], &[]);
+    chain.add(&[], &[spend(&[(mined, 0)], &[(8_000, to)])]);
     let mut thin = chain.clone();
     let block = &mut thin.0[2].1;
     let signature = block.len() - SIGNATURE_BYTES;
@@ -361,7 +378,7 @@ fn blocks_without_their_signatures_are_enough() {
 #[test]
 fn a_wrong_source_is_refused() {
     let mut chain = Chain::new();
-    chain.add(&[(1, STRANGER)], &[]);
+    chain.add(&[(1_000, STRANGER)], &[]);
     let mut damaged = chain.clone();
     // The last byte is the length of the witness, and the one before belongs to the payee.
     let block = &mut damaged.0[1].1;
@@ -399,20 +416,20 @@ fn a_wrong_source_is_refused() {
 fn lost_waiting_payments_need_a_larger_gap() {
     let mut chain = Chain::new();
     let paths = [0, 19, 20].map(|index| path(Shake128s, Receive, index));
-    let mined = chain.add(&[(9, STRANGER)], &[]);
+    let mined = chain.add(&[(9_000, STRANGER)], &[]);
     let waiting = [spend(
         &[(mined, 0)],
-        &[(1, owner(&paths[0])), (1, owner(&paths[1]))],
+        &[(1_000, owner(&paths[0])), (1_000, owner(&paths[1]))],
     )];
     let search = |chain: &Chain, gap, waiting: &[_]| {
         scan(chain.genesis_id(), gap, owner, chain.source(), waiting).unwrap()
     };
     let next = search(&chain, GAP, &waiting).unused;
     assert_eq!(next.next(Shake128s, Receive), paths[2]);
-    chain.add(&[(1, owner(&paths[2]))], &[]);
+    chain.add(&[(1_000, owner(&paths[2]))], &[]);
     assert_eq!(search(&chain, GAP, &[]).coins, []);
     let found = search(&chain, GAP + 1, &[]);
-    assert_eq!(summary(&found.coins), [(2, 1, paths[2])]);
+    assert_eq!(summary(&found.coins), [(2, 1_000, paths[2])]);
 }
 
 fn base(tx: &Transaction) -> &Spend {
@@ -425,12 +442,15 @@ fn base(tx: &Transaction) -> &Spend {
 #[test]
 fn a_payment_is_paid_replaced_or_open() {
     let mut chain = Chain::new();
-    let mined = chain.add(&[(1, STRANGER), (2, STRANGER), (3, STRANGER)], &[]);
-    let payment = spend(&[(mined, 0), (mined, 1)], &[(3, STRANGER)]);
+    let mined = chain.add(
+        &[(1_000, STRANGER), (2_000, STRANGER), (3_000, STRANGER)],
+        &[],
+    );
+    let payment = spend(&[(mined, 0), (mined, 1)], &[(3_000, STRANGER)]);
     // The same coin of another transaction, and another coin of the same one.
     let others = [
-        spend(&[([1; 32], 0)], &[(3, STRANGER)]),
-        spend(&[(mined, 2)], &[(3, STRANGER)]),
+        spend(&[([1; 32], 0)], &[(3_000, STRANGER)]),
+        spend(&[(mined, 2)], &[(3_000, STRANGER)]),
     ];
     chain.add(&[], &others);
     let fate_in = |chain: &Chain| fate(base(&payment), chain.source()).unwrap();
@@ -443,12 +463,12 @@ fn a_payment_is_paid_replaced_or_open() {
 
     // The first one has the same coins, and the second one has only the last coin of both.
     for other in [
-        spend(&[(mined, 0), (mined, 1)], &[(2, STRANGER)]),
-        spend(&[([1; 32], 1), (mined, 1)], &[(1, STRANGER)]),
+        spend(&[(mined, 0), (mined, 1)], &[(2_000, STRANGER)]),
+        spend(&[([1; 32], 1), (mined, 1)], &[(1_000, STRANGER)]),
     ] {
         let by = txid(&tagged_sha3, other.base());
         let mut chain = chain.clone();
-        chain.add(&[(1, STRANGER)], &[]);
+        chain.add(&[(1_000, STRANGER)], &[]);
         chain.add(&[], &[others[0].clone(), other, others[1].clone()]);
         chain.add(&[], &others);
         assert_eq!(fate_in(&chain), Fate::Replaced { height: 4, by });
@@ -458,12 +478,12 @@ fn a_payment_is_paid_replaced_or_open() {
 #[test]
 fn a_payment_is_looked_for_in_one_sound_chain() {
     let mut old = Chain::new();
-    let mined = old.add(&[(1, STRANGER)], &[]);
+    let mined = old.add(&[(1_000, STRANGER)], &[]);
     let mut new = old.clone();
-    let payment = spend(&[(mined, 0)], &[(1, STRANGER)]);
+    let payment = spend(&[(mined, 0)], &[(1_000, STRANGER)]);
     old.add(&[], std::slice::from_ref(&payment));
     old.add(&[], &[]);
-    new.add(&[(1, STRANGER)], &[]);
+    new.add(&[(1_000, STRANGER)], &[]);
     new.add(&[], &[]);
     new.add(&[], &[]);
     let look = |block: &mut dyn FnMut(u64) -> Result<Option<Vec<u8>>, &'static str>| {
@@ -501,7 +521,7 @@ fn coins_wait_for_their_blocks() {
             txid: [1; 32],
             vout: 0,
         },
-        output: spendable(1, STRANGER),
+        output: spendable(1_000, STRANGER),
         path: path(Shake128s, Receive, 0),
         height: 5,
         is_coinbase,
@@ -661,11 +681,14 @@ impl Dice {
         while !coins.is_empty() && self.below(3) > 0 {
             let coin = coins.swap_remove(self.below(coins.len() as u64) as usize);
             let to = [self.payee(chain), self.payee(chain)];
-            let tx = spend(&[(coin.at.txid, coin.at.vout)], &[(1, to[0]), (2, to[1])]);
+            let tx = spend(
+                &[(coin.at.txid, coin.at.vout)],
+                &[(1_000, to[0]), (2_000, to[1])],
+            );
             if self.below(3) == 0 {
                 let id = txid(&tagged_sha3, tx.base());
                 txs.push(tx);
-                txs.push(spend(&[(id, 1)], &[(2, self.payee(chain))]));
+                txs.push(spend(&[(id, 1)], &[(2_000, self.payee(chain))]));
             } else {
                 txs.push(tx);
             }
@@ -694,7 +717,7 @@ fn going_on_finds_the_same_as_starting_again() {
                 if dice.below(2) == 0 || replaced > 0 {
                     waiting = dice.payments(&chain);
                 }
-                let mined = [(5, dice.payee(&chain)), (6, dice.payee(&chain))];
+                let mined = [(5_000, dice.payee(&chain)), (6_000, dice.payee(&chain))];
                 chain.add(&mined, &waiting);
                 if dice.below(2) == 0 {
                     waiting = Vec::new();
@@ -729,9 +752,9 @@ fn going_on_finds_the_same_as_starting_again() {
 /// A chain of `length` blocks after genesis. The first one pays key 0.
 fn long_chain(length: usize) -> Chain {
     let mut chain = Chain::new();
-    chain.add(&[(7, owner(&path(Shake128s, Receive, 0)))], &[]);
+    chain.add(&[(7_000, owner(&path(Shake128s, Receive, 0)))], &[]);
     while chain.0.len() <= length {
-        chain.add(&[(1, STRANGER)], &[]);
+        chain.add(&[(1_000, STRANGER)], &[]);
     }
     chain
 }
@@ -741,7 +764,7 @@ fn replace(chain: &Chain, depth: usize) -> Chain {
     let mut other = chain.clone();
     other.0.truncate(chain.0.len() - depth);
     while other.0.len() <= chain.0.len() {
-        other.add(&[(2, STRANGER)], &[]);
+        other.add(&[(2_000, STRANGER)], &[]);
     }
     other
 }
@@ -773,9 +796,9 @@ fn only_new_blocks_are_read() {
     assert_eq!(asked[..10], [300, 299, 297, 293, 285, 269, 237, 201, 0, 1]);
 
     // Keys up to 39 are looked for from the start. Then new ones have to be looked for everywhere.
-    chain.add(&[(1, owner(&path(Shake128s, Receive, 19)))], &[]);
+    chain.add(&[(1_000, owner(&path(Shake128s, Receive, 19)))], &[]);
     assert_eq!(resume(&chain), [300, 301, 302]);
-    chain.add(&[(1, owner(&path(Shake128s, Receive, 20)))], &[]);
+    chain.add(&[(1_000, owner(&path(Shake128s, Receive, 20)))], &[]);
     let asked = resume(&chain);
     assert_eq!(asked[..5], [300, 301, 302, 303, 1]);
 }
@@ -785,19 +808,19 @@ fn only_new_blocks_are_read() {
 fn a_coin_before_the_saved_height_is_found_when_its_key_comes_into_reach() {
     let mut chain = Chain::new();
     let paths = [45, 25, 6].map(|index| path(Shake128s, Change, index));
-    chain.add(&[(1, owner(&paths[0]))], &[]);
+    chain.add(&[(1_000, owner(&paths[0]))], &[]);
     let (found, saved, _) = go_on(&chain, GAP, None, &[]);
     assert_eq!(found.coins, []);
     // A larger gap for one command.
     let (found, wide, _) = go_on(&chain, 46, Some(saved.clone()), &[]);
-    assert_eq!(summary(&found.coins), [(1, 1, paths[0])]);
+    assert_eq!(summary(&found.coins), [(1, 1_000, paths[0])]);
     // The next command without it must not go on with that.
     let (found, _, asked) = go_on(&chain, GAP, Some(wide), &[]);
     assert_eq!((found.coins, asked), (vec![], vec![1, 2]));
     // Waiting payments bring it into reach, too.
     let waiting = [spend(
         &[([1; 32], 0)],
-        &[(2, owner(&paths[1])), (3, owner(&paths[2]))],
+        &[(2_000, owner(&paths[1])), (3_000, owner(&paths[2]))],
     )];
     let (found, after, _) = go_on(&chain, GAP, Some(saved.clone()), &waiting);
     assert_eq!(summary(&found.coins).len(), 3);
@@ -817,13 +840,16 @@ fn nothing_of_a_replaced_chain_stays() {
     let start = Chain::new();
     let to = [0, 1].map(|index| owner(&path(Shake128s, Receive, index)));
     let mut old = start.clone();
-    let mined = old.add(&[(5, to[0])], &[]);
-    old.add(&[(6, to[1])], &[spend(&[(mined, 0)], &[(5, STRANGER)])]);
+    let mined = old.add(&[(5_000, to[0])], &[]);
+    old.add(
+        &[(6_000, to[1])],
+        &[spend(&[(mined, 0)], &[(5_000, STRANGER)])],
+    );
     let mut new = start;
-    new.add(&[(5, to[0])], &[]);
+    new.add(&[(5_000, to[0])], &[]);
     for chain in [&mut old, &mut new] {
         while chain.0.len() <= 150 {
-            let atoms = chain.0.len() as u64;
+            let atoms = 1_000 * chain.0.len() as u64;
             chain.add(&[(atoms, STRANGER)], &[]);
         }
     }
@@ -850,13 +876,13 @@ fn nothing_of_a_replaced_chain_stays() {
 fn a_change_does_not_hide_that_a_key_is_new() {
     let mut chain = Chain::new();
     let paths = [45, 25, 6].map(|index| path(Shake128s, Change, index));
-    chain.add(&[(1, owner(&paths[0]))], &[]);
+    chain.add(&[(1_000, owner(&paths[0]))], &[]);
     let (_, saved, _) = go_on(&chain, GAP, None, &[]);
-    chain.add(&[(2, owner(&paths[1])), (3, owner(&paths[2]))], &[]);
+    chain.add(&[(2_000, owner(&paths[1])), (3_000, owner(&paths[2]))], &[]);
     let mut old = chain.clone();
-    old.add(&[(4, STRANGER)], &[]);
-    chain.add(&[(5, STRANGER)], &[]);
-    chain.add(&[(6, STRANGER)], &[]);
+    old.add(&[(4_000, STRANGER)], &[]);
+    chain.add(&[(5_000, STRANGER)], &[]);
+    chain.add(&[(6_000, STRANGER)], &[]);
     let mut calls = 0;
     let source = |height| {
         calls += 1;
@@ -908,7 +934,7 @@ fn a_damaged_or_foreign_file_is_not_used() {
         &[],
         &[spend(
             &[(first, 0)],
-            &[(7, owner(&path(Sha2_128s, Change, 3)))],
+            &[(7_000, owner(&path(Sha2_128s, Change, 3)))],
         )],
     );
     let wallet = regtest_wallet(*chain.genesis_id());

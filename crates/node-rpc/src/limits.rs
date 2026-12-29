@@ -16,9 +16,12 @@ pub const MAX_BATCH_CALLS: usize = 16;
 /// replaced by an error.
 pub const MAX_RESPONSE_BYTES: usize = 2 * MAX_REQUEST_BYTES;
 
-/// Connections that are served at the same time. Each has one request, so this is the limit on
-/// concurrent requests too.
+/// Requests that are served at the same time. Each connection has one.
 pub const MAX_CONNECTIONS: usize = 8;
+
+/// Connections besides those: nothing but silence has come from them, their request is refused, or it
+/// waits for a place.
+pub const MAX_WAITING: usize = 64;
 
 /// Characters of a call's `id`.
 pub const MAX_ID_CHARS: usize = 64;

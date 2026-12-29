@@ -815,6 +815,76 @@ fn wrong_jobs_are_noticed() {
     assert_eq!(less, Some("the coinbase does not pay the whole subsidy"));
 }
 
+/// A node whose next block has the first subsidy that is too small for a coin.
+struct FarAhead {
+    genesis: Block,
+    template: Block,
+    parent: Block,
+}
+
+const FAR: u64 = 2_347_387_693;
+
+impl Service for FarAhead {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        let parent = Hex(self.template.header.prev_hash);
+        result(&match method {
+            "getchainspec" => json!({ "network": "regtest", "genesis_id": Hex(GENESIS_ID) }),
+            "getchaininfo" => json!({ "height": FAR - 1, "tip": parent }),
+            "getblocktemplate" => json!({
+                "height": FAR,
+                "parent": parent,
+                "reward_atoms": 999,
+                "block": Hex(self.template.encode()),
+            }),
+            "checktemplate" => json!({ "valid": true }),
+            "getblock" => {
+                let params: Value = params.read()?;
+                let answer = |id, block: &Block| json!({ "id": id, "block": Hex(block.encode()) });
+                match params["height"].as_u64().unwrap() {
+                    0 => answer(Hex(GENESIS_ID), &self.genesis),
+                    height if height == FAR - 1 => answer(parent, &self.parent),
+                    _ => Value::Null,
+                }
+            }
+            // The chain stays as it is, so that the height does.
+            "submitblock" => json!({ "status": "invalid" }),
+            "getworkabove" => Value::Null,
+            other => return Err(RpcError::new(RpcError::INTERNAL, other.to_string())),
+        })
+    }
+}
+
+/// Wave 2 section 5: at this height the subsidy is 999 atoms, so without fees a coinbase can't pay
+/// anybody. Neither a miner nor the audit may blame the pool for it.
+#[test]
+fn a_subsidy_too_small_for_a_coin() {
+    assert_eq!(subsidy_at_height(FAR), 999);
+    let place = Place::new("far");
+    let genesis = Block::decode(&devnet::genesis::genesis_block().unwrap()).unwrap();
+    // Late enough for the easiest difficulty.
+    let mut parent = genesis.clone();
+    parent.header.timestamp = Timestamp::new(1 << 39).unwrap();
+    let mut template = parent.clone();
+    template.header.prev_hash = [7; 32];
+    let node = serve(Arc::new(FarAhead {
+        genesis,
+        template,
+        parent,
+    }));
+    let pool = Arc::new(Pool::open(&place.0.join("pool"), node, RULES).unwrap());
+    let mut miner = Miner::new(serve(pool.clone()), [1; 32], 3, [0; 7]);
+    // Before the first share, and after it.
+    for _ in 0..2 {
+        assert_eq!(miner.work().unwrap().check().unwrap().payments, []);
+        miner.step().unwrap();
+        pool.refresh().unwrap();
+    }
+    let page: LogPage = call(serve(pool), "getlog", json!({ "from": 0 })).unwrap();
+    assert!(parse_all(&page.text).jobs().len() >= 2);
+    let report = audit(RULES, &page.text, node, FAR - 1).unwrap();
+    assert_eq!(report.faults, [""; 0]);
+}
+
 /// With 600 miners who find one share each, blocks need more outputs than usual, and the fees go to
 /// the miners.
 #[test]
@@ -875,8 +945,8 @@ fn the_node_leaves_room_for_the_coinbase() {
     let height = largest["height"].as_u64().unwrap();
     let reward = largest["reward_atoms"].as_u64().unwrap();
     let with = |outputs: u64, extra: u64| {
-        let mut payments = vec![([1; 32], reward + extra - (outputs - 1))];
-        payments.extend((1..outputs).map(|_| ([2; 32], 1)));
+        let mut payments = vec![([1; 32], reward + extra - 1_000 * (outputs - 1))];
+        payments.extend((1..outputs).map(|_| ([2; 32], 1_000)));
         let block = decode(&largest["block"]);
         with_payments(block, height, &NO_LOG, &payments).unwrap()
     };
@@ -1104,7 +1174,7 @@ fn easy_work_does_not_count() {
     // Before the first share, a job may pay anybody.
     let change = |block: Block, height: u64, forged: &Forged| {
         let mark = forged.ledger.mark().unwrap();
-        let paid = [(OPERATOR, subsidy_at_height(height).max(1))];
+        let paid = [(OPERATOR, subsidy_at_height(height).max(1_000))];
         with_payments(block, height, &mark, &paid).unwrap()
     };
     let audit_of = |height: u64, parent: Hash32| {
@@ -2859,7 +2929,7 @@ fn a_too_large_block_before_a_job_is_refused() {
             let mut answer: Value = call(self.0, method, params.read::<Value>()?).unwrap();
             if method == "getparentblock" {
                 let mut block = decode(&answer["block"]);
-                let paid: Vec<_> = (0..=255).map(|payee| ([payee; 32], 1)).collect();
+                let paid: Vec<_> = (0..=255).map(|payee| ([payee; 32], 1_000)).collect();
                 let long = with_payments(block.clone(), 1, &NO_LOG, &paid).unwrap();
                 let long = long.txs.as_slice()[0].clone();
                 let mut txs = block.txs.as_slice().to_vec();

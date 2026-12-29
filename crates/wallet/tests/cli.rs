@@ -164,7 +164,7 @@ Leaves   30.01000001 CTN in total, with 1 payment(s)
     );
 }
 
-/// A payment of 3 atoms on the other network, with change to a high SHA2 key and to a SHAKE key,
+/// A payment of 3,000 atoms on the other network, with change to a high SHA2 key and to a SHAKE key,
 /// and no fee. The first input needs a higher age than the last one.
 #[test]
 fn a_regtest_request_is_shown_and_signed() {
@@ -196,14 +196,14 @@ fn a_regtest_request_is_shown_and_signed() {
         min_input_age_blocks,
     };
     let source = Source {
-        spent: own(6, from),
+        spent: own(6_000, from),
         path: from,
     };
     let outputs = [
-        own(4, change[0]),
-        output(2, [0x33; 32]),
-        own(5, change[1]),
-        output(1, [0x33; 32]),
+        own(4_000, change[0]),
+        output(2_000, [0x33; 32]),
+        own(5_000, change[1]),
+        output(1_000, [0x33; 32]),
     ];
     let claims = [(0, change[0]), (2, change[1])];
     let request = SigningRequest {
@@ -230,15 +230,15 @@ fn a_regtest_request_is_shown_and_signed() {
     let expected = format!(
         "\
 Network  regtest, genesis {}
-Change   0.00000004 CTN back to this wallet, sha2 change key 300
-Pays     0.00000002 CTN to {PAYEE}
-Change   0.00000005 CTN back to this wallet, shake change key 1
-Pays     0.00000001 CTN to {PAYEE}
+Change   0.00004000 CTN back to this wallet, sha2 change key 300
+Pays     0.00002000 CTN to {PAYEE}
+Change   0.00005000 CTN back to this wallet, shake change key 1
+Pays     0.00001000 CTN to {PAYEE}
 Fee      0.00000000 CTN
-Spends   0.00000012 CTN from 2 input(s)
+Spends   0.00012000 CTN from 2 input(s)
 Valid    from height 1
 Valid    once every input has its required age, at most 9 blocks
-Leaves   0.00000003 CTN in total, with 2 payment(s)
+Leaves   0.00003000 CTN in total, with 2 payment(s)
 ",
         "05".repeat(32)
     );

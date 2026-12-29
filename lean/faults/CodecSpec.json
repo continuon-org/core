@@ -327,8 +327,44 @@
    "name": "amount-zero-ok",
    "edits": [
     [
-     "decide (1 ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS)",
+     "decide (MIN_SPENDABLE_ATOMS ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS)",
      "decide (0 ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS)"
+    ]
+   ]
+  },
+  {
+   "name": "amount-one-ok",
+   "edits": [
+    [
+     "decide (MIN_SPENDABLE_ATOMS ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS)",
+     "decide (1 ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS)"
+    ]
+   ]
+  },
+  {
+   "name": "amount-min-excluded",
+   "edits": [
+    [
+     "decide (MIN_SPENDABLE_ATOMS ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS)",
+     "decide (MIN_SPENDABLE_ATOMS < a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS)"
+    ]
+   ]
+  },
+  {
+   "name": "amount-min-one-less",
+   "edits": [
+    [
+     "def MIN_SPENDABLE_ATOMS : Nat := 1000\n",
+     "def MIN_SPENDABLE_ATOMS : Nat := 999\n"
+    ]
+   ]
+  },
+  {
+   "name": "burn-min-too",
+   "edits": [
+    [
+     "abbrev BurnAmount := { a : U64 // decide (a.1 ≤ MAX_SUPPLY_ATOMS) = true }",
+     "abbrev BurnAmount := { a : U64 // decide ((a.1 = 0 ∨ MIN_SPENDABLE_ATOMS ≤ a.1) ∧ a.1 ≤ MAX_SUPPLY_ATOMS) = true }"
     ]
    ]
   },

@@ -46,13 +46,10 @@ private fun MainActivity.held(txid: String): Unit = page {
     gap()
     text("Scammers often push for urgent payments. If anyone is rushing you, cancel.", color = Ui.AMBER)
     // The unlock comes last, so a page left open releases nothing.
-    button("Release (needs unlock)", releasable(s)) { release(txid) }
+    button("Release (needs unlock)", s.optBoolean("releasable")) { release(txid) }
     button("Cancel payment") { cancel(txid) }
     if (!s.optBoolean("built")) reportOffer(this@held, s)
 }
-
-/** Whether the summary [s] of a held payment allows its release. */
-internal fun releasable(s: JSONObject) = s.getString("decision") == "MATCH" && s.isNull("relay_error")
 
 /** Draw the page of [txid] again, checked now. */
 internal fun MainActivity.refreshed(txid: String) = replace { held(txid) }

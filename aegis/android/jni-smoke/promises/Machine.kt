@@ -399,7 +399,11 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
             if (k == "cooling_off") o.put("kind", k).put("value", listOf(24L, 30L, 72L).random(r) * HOUR)
             else o.put("kind", "payee_$k").put("value", if (r.nextInt(4) == 0) JSONObject.NULL else amounts.random(r))
         } else when (val k = (Model.WALLET + "window").random(r)) {
-            "window" -> o.put("kind", k).put("chain", listOf("external", "internal").random(r)).put("value", listOf(10, 25, 40, 60).random(r))
+            "window" -> {
+                val chain = listOf("external", "internal").random(r)
+                // The app sets no receive window below 20.
+                o.put("kind", k).put("chain", chain).put("value", listOf(if (chain == "external") 20 else 10, 25, 40, 60).random(r))
+            }
             "fee_rate_cap" -> o.put("kind", k).put("value", listOf(10, 50, 100).random(r))
             "fee_cap" -> o.put("kind", k).put("value", listOf(5_000, 20_000, 80_000).random(r))
             else -> o.put("kind", k).put("value", amounts.random(r))

@@ -21,7 +21,7 @@ A payment here means one input and two outputs: 8,970 units of weight ([`ARCHITE
 | Memory (G19) | 256 MiB, with the overhead of the node's own tables | About 28,000 payments, or 120 blocks: 4 hours `[computed]` |
 | Lowest rate | 1,000, which is 1 atom for each unit | 8,970 atoms for a payment. See section 8 |
 | Weight of a transaction | 265,000 | 33 inputs and two outputs, or one input and 502 outputs. The limit of 262,144 bytes for a `tx` message (OPEN-6) alone would allow 1,024 outputs, a quarter of a block by weight |
-| Smallest spendable output | 7,930 atoms | Less than that costs more to spend, at the lowest rate, than it is worth. Every node would store it for ever |
+| Smallest spendable output | 7,930 atoms | Less than that costs more to spend, at the lowest rate, than it is worth. Every node would store it for ever. Blocks may contain smaller coins, down to 1,000 atoms ([wave 2 §4.1](../rfcs/specs/wave2-tier1-consensus.md)) |
 | Connected transactions | 8 | Section 3 |
 | Weight of a transaction that spends an output of a waiting one | 20,000 | Two inputs and two outputs weigh 16,900. Section 4 |
 | Time | 14 days | Sweeps out what no miner wants. The transaction stays valid |

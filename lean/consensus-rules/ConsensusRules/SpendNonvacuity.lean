@@ -305,16 +305,16 @@ theorem input_provenance_nonvacuous :
 def flatEnv : Env := ⟨fun _ => fill32 0, fun _ _ _ _ => true, fill32 0⟩
 
 /-- One output, at the only `OutPoint` that a one-output transaction creates here. -/
-def flatUtxo : Utxo := [(⟨fill32 0, toU32 0⟩, ⟨⟨amt 5, fill32 0⟩, 900, false⟩)]
+def flatUtxo : Utxo := [(⟨fill32 0, toU32 0⟩, ⟨⟨amt 5000, fill32 0⟩, 900, false⟩)]
 
-def flatSpend : Transaction := spendTx (sOne ⟨fill32 0, toU32 0⟩ (burn 5)) [⟨amt 5, fill32 0⟩] [keyA]
+def flatSpend : Transaction := spendTx (sOne ⟨fill32 0, toU32 0⟩ (burn 5000)) [⟨amt 5000, fill32 0⟩] [keyA]
 
 /-- The coinbase outputs are checked after the `Spend`s of the block: the same
 coinbase is rejected while the `OutPoint` is unspent, and accepted in a block
 that spends it. -/
 theorem coinbase_checked_last :
-    (connectBlock flatEnv H0 flatUtxo [cb 1]).isSome = false ∧
-      (connectBlock flatEnv H0 flatUtxo [cb 1, flatSpend]).isSome = true := by
+    (connectBlock flatEnv H0 flatUtxo [cb 1000]).isSome = false ∧
+      (connectBlock flatEnv H0 flatUtxo [cb 1000, flatSpend]).isSome = true := by
   decide +kernel
 
 end ConsensusRules.Spend

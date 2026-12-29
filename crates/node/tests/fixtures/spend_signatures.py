@@ -126,7 +126,7 @@ COINS = {
     )
     for i, name in enumerate(["a", "c", "a as shake", "c as sha2"])
 }
-OUTPUTS = [pay(3000, b"\xcc" * 32), burn(70, b"pqr"), pay(900, b"\xdd" * 32)]
+OUTPUTS = [pay(3000, b"\xcc" * 32), burn(70, b"pqr"), pay(1900, b"\xdd" * 32)]
 ROWS = []
 
 

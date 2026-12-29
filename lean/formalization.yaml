@@ -2720,6 +2720,13 @@ packages:
         scope: nonvacuity
         vector_samples: []
         status: verified
+      - id: codec_no_smallest_coin_fails_limits
+        symbol: WireCodec.no_smallest_coin_fails_limits
+        source: lean/wire-codec/WireCodec/CodecProofs.lean
+        spec_locked: false
+        scope: nonvacuity
+        vector_samples: []
+        status: verified
       - id: codec_loose_witness_count_fails_limits
         symbol: WireCodec.loose_witness_count_fails_limits
         source: lean/wire-codec/WireCodec/CodecProofs.lean

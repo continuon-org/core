@@ -2,7 +2,7 @@
 CodecSpec.lean
 
 Spec-locked wire encodings and hash inputs of
-`rfcs/specs/wave2-tier1-consensus.md` (`v5.7`), tracked in #87:
+`rfcs/specs/wave2-tier1-consensus.md` (`v5.10`), tracked in #87:
 
 * §2.1 the 144 B header, §2.2 the two `SHA3-256` stages of `pow_hash`, §2.3
   the `SHA3-256` domain-tag registry;
@@ -233,6 +233,8 @@ def vecCodec {α : Type} (lo hi : Nat) (c : Codec α) : Codec (Vec α lo hi) whe
 
 def MAX_CONSENSUS_TIMESTAMP : Nat := 2 ^ 40
 def MAX_SUPPLY_ATOMS : Nat := 2100000000000000
+/-- The smallest coin: 0.00001 CTN. -/
+def MIN_SPENDABLE_ATOMS : Nat := 1000
 def MAX_BURN_PAYLOAD : Nat := 80
 def MAX_MINER_TAG : Nat := 100
 def MAX_TX_INPUTS : Nat := 1024
@@ -302,8 +304,9 @@ def headerCodec : Codec BlockHeader :=
 
 /-! ## Outputs (§4.1) -/
 
-/-- `1..=MAX_SUPPLY_ATOMS`: an output that can be spent is never worth zero. -/
-abbrev Amount := { a : U64 // decide (1 ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS) = true }
+/-- `MIN_SPENDABLE_ATOMS..=MAX_SUPPLY_ATOMS`: an output that can be spent is worth at least
+the smallest coin. -/
+abbrev Amount := { a : U64 // decide (MIN_SPENDABLE_ATOMS ≤ a.1 ∧ a.1 ≤ MAX_SUPPLY_ATOMS) = true }
 /-- `0..=MAX_SUPPLY_ATOMS`. -/
 abbrev BurnAmount := { a : U64 // decide (a.1 ≤ MAX_SUPPLY_ATOMS) = true }
 
@@ -858,7 +861,7 @@ def LimitsFor (v : FieldValues) : Prop :=
   (∀ a b c d t n, v.header a b c d t n ↔
     (a.length = 32 ∧ b.length = 32 ∧ c.length = 32 ∧ d.length = 32) ∧
       t ≤ 1099511627776 ∧ canonicalNBits n = true) ∧
-  (∀ a d, v.spendable a d ↔ (1 ≤ a ∧ a ≤ 2100000000000000) ∧ d.length = 32) ∧
+  (∀ a d, v.spendable a d ↔ (1000 ≤ a ∧ a ≤ 2100000000000000) ∧ d.length = 32) ∧
   (∀ a p, v.burn a p ↔ a ≤ 2100000000000000 ∧ p.length ≤ 80) ∧
   (∀ h tag outs, v.coinbase h tag outs ↔
     h < 18446744073709551616 ∧ tag.length ≤ 100 ∧ outs.length ≤ 1024 ∧

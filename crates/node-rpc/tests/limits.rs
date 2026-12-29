@@ -5,19 +5,21 @@ use node_rpc::client::{call as ask, call_within, CallError};
 use node_rpc::jsonrpc::{handle, result, Params, RpcError, Service};
 use node_rpc::limits::{
     MAX_BATCH_CALLS, MAX_CONNECTIONS, MAX_HEAD_BYTES, MAX_ID_CHARS, MAX_REQUEST_BYTES,
-    MAX_RESPONSE_BYTES,
+    MAX_RESPONSE_BYTES, MAX_WAITING,
 };
 use node_rpc::server::Server;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
-use std::io::{Read, Write};
+use std::collections::VecDeque;
+use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// `repeat` returns a text of the given length, and `echo` returns the length it was sent.
+/// `repeat` returns a text of the given length, `echo` returns the length it was sent, and `wait` takes
+/// so many milliseconds.
 #[derive(Default)]
 struct Texts {
     calls: AtomicUsize,
@@ -41,6 +43,11 @@ impl Service for Texts {
         match method {
             "repeat" => result(&"a".repeat(params.read::<Length>()?.length)),
             "echo" => result(&params.read::<Text>()?.text.len()),
+            "wait" => {
+                let time = params.read::<Length>()?.length as u64;
+                std::thread::sleep(Duration::from_millis(time));
+                result(&time)
+            }
             _ => Err(RpcError::new(
                 RpcError::UNKNOWN_METHOD,
                 "there is no such method",
@@ -251,12 +258,17 @@ fn concurrent_connections() {
             stream
         })
         .collect();
-    // Only the first one waits. A caller behind many silent connections would else wait for all of them.
+    // Until each has its place, a call can come first.
+    let start = Instant::now();
+    while send(address, &request).0 == 200 {
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+    // Only the first one waits until a place is free again.
     let start = Instant::now();
     for _ in 0..10 {
         assert_eq!(send(address, &request).0, 503);
     }
-    assert!(start.elapsed() < Duration::from_secs(4), "2 are expected");
+    assert!(start.elapsed() < Duration::from_secs(1));
 
     for mut stream in waiting.drain(..) {
         stream.write_all(&request[request.len() - 1..]).unwrap();
@@ -270,6 +282,71 @@ fn concurrent_connections() {
         std::thread::sleep(Duration::from_millis(10));
     }
     ends_are_waited_for(address);
+}
+
+/// What a web page can do: a browser connects before it decides that the page may not ask, and leaves
+/// the connection open. Such connections must not shut the owner's programs out.
+#[test]
+fn a_connection_without_a_request_takes_no_place() {
+    let address = start();
+    let request = post(call("echo", json!({ "text": "ab" })).to_string().as_bytes());
+    let head = request.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let mut open = Vec::new();
+    for sent in [&b""[..], &request[..1], &request[..head + 3]] {
+        for _ in 0..100 {
+            let mut stream = TcpStream::connect(address).unwrap();
+            stream.write_all(sent).unwrap();
+            open.push(stream);
+        }
+        assert_eq!(send(address, &request).0, 200, "after {} bytes", sent.len());
+    }
+}
+
+/// Up to the limit they may stay. One more, and the oldest has to go, whatever the others do.
+#[test]
+fn the_oldest_silent_connection_goes_first() {
+    let address = start();
+    let is_open = |stream: &TcpStream| {
+        stream.set_nonblocking(true).unwrap();
+        let read = (&*stream).read(&mut [0]);
+        read.is_err_and(|e| e.kind() == ErrorKind::WouldBlock)
+    };
+    let connect = || TcpStream::connect(address).unwrap();
+    let mut open: VecDeque<_> = (0..MAX_WAITING).map(|_| connect()).collect();
+    // The server has accepted all of them once it has answered a later one, which had to end the first.
+    let request = post(call("echo", json!({ "text": "ab" })).to_string().as_bytes());
+    for _ in 0..3 {
+        assert!(open.iter().all(is_open));
+        assert_eq!(send(address, &request).0, 200);
+        assert!(!is_open(&open.pop_front().unwrap()));
+        assert!(open.iter().all(is_open));
+        open.push_back(connect());
+    }
+}
+
+/// The same with requests that the browser does send. They are refused, and the page does not hang up.
+#[test]
+fn a_refused_request_takes_no_place() {
+    let address = start();
+    let request = post(call("echo", json!({ "text": "ab" })).to_string().as_bytes());
+    let page = [
+        b"POST / HTTP/1.1\r\nOrigin: https://example.com\r\n",
+        &request[17..],
+    ]
+    .concat();
+    // Each of them ends only after a second. With places, that would add up to 5 seconds and more.
+    let start = Instant::now();
+    let mut open = Vec::new();
+    for _ in 0..6 * MAX_CONNECTIONS {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.write_all(&page).unwrap();
+        let mut answer = [0; 12];
+        stream.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"HTTP/1.1 403");
+        open.push(stream);
+    }
+    assert_eq!(send(address, &request).0, 200);
+    assert!(start.elapsed() < Duration::from_secs(4));
 }
 
 /// These have their answers, but the server does not know yet that they have read them. A program that
@@ -304,6 +381,24 @@ fn ends_are_waited_for(address: SocketAddr) {
         "a free place is taken at once"
     );
     later.join().unwrap();
+}
+
+/// The last of these wait for more than 2 seconds, but places become free all the time.
+#[test]
+fn many_slow_calls_are_all_answered() {
+    let address = start();
+    let request = post(
+        call("wait", json!({ "length": 900 }))
+            .to_string()
+            .as_bytes(),
+    );
+    std::thread::scope(|scope| {
+        let send = || scope.spawn(|| send(address, &request).0);
+        let callers: Vec<_> = (0..4 * MAX_CONNECTIONS).map(|_| send()).collect();
+        for caller in callers {
+            assert_eq!(caller.join().unwrap(), 200);
+        }
+    });
 }
 
 #[test]

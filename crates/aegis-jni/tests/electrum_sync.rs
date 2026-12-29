@@ -263,11 +263,13 @@ fn a_snapshot_is_bound_to_its_account_and_window() {
     import.as_object_mut().unwrap().remove("origin");
     assert_eq!(a.chain(&import.to_string(), now(&f)).unwrap().chain.synced_at, now(&f));
     assert!(chain_parse(&chain).is_ok());
-    // On a network that syncs, it is refused: a regtest import must not
-    // survive enrolling another account.
-    for n in [Network::Signet, Network::Testnet] {
-        assert!(app(n).chain(&import.to_string(), now(&f)).is_err(), "{n:?}");
+    // On any other network it is refused: a regtest import must not survive
+    // enrolling another account.
+    for n in [Network::Mainnet, Network::Signet, Network::Testnet] {
+        a.enroll.as_mut().unwrap().network = n;
+        assert!(a.chain(&import.to_string(), now(&f)).is_err(), "{n:?}");
     }
+    a.enroll.as_mut().unwrap().network = Network::Regtest;
     // The Receive screen works without a sync, so to it the same data is no
     // sync at all. Data that does not parse is an error.
     let other = app(Network::Signet);

@@ -70,8 +70,15 @@ impl App {
     /// intended payment, or `{"move": true}` for a move built on this phone. A
     /// move must have one output, to an address of the owner's that is still
     /// new (§3.5): since the build, the Receive screen may have given it out or a
-    /// sync may have shown that it is paid or that its key is public.
+    /// sync may have shown that it is paid or that its key is public. `built`
+    /// says that this phone made the payment (§3.5), as in [`App::review`].
     pub fn check_as(&self, psbt: &[u8], chain: &ChainInput, now: u64, instruction: &str) -> Value {
+        let mut v = self.check_instruction(psbt, chain, now, instruction);
+        v["built"] = json!(is_built(instruction));
+        v
+    }
+
+    fn check_instruction(&self, psbt: &[u8], chain: &ChainInput, now: u64, instruction: &str) -> Value {
         if !is_move(instruction) {
             return match parse_intended(instruction) {
                 Ok(i) => self.check(psbt, chain, now, i),
@@ -88,8 +95,25 @@ impl App {
         v
     }
 
-    /// [`App::confirm_shown`], with the instruction as for [`App::check_as`].
+    /// [`App::confirm_shown`], with the instruction as for [`App::check_as`]. A
+    /// refusal of a payment that this phone made says `built`.
     pub fn confirm_as<S: Sink>(
+        &mut self,
+        sink: &mut S,
+        psbt: &[u8],
+        chain: &ChainInput,
+        now: u64,
+        instruction: &str,
+        shown: &str,
+    ) -> Value {
+        let mut v = self.confirm_instruction(sink, psbt, chain, now, instruction, shown);
+        if v["result"] == "refused" {
+            v["built"] = json!(is_built(instruction));
+        }
+        v
+    }
+
+    fn confirm_instruction<S: Sink>(
         &mut self,
         sink: &mut S,
         psbt: &[u8],
@@ -104,9 +128,9 @@ impl App {
                 Err(e) => json!({"result": "error", "error": e}),
             };
         }
-        let v = self.check_as(psbt, chain, now, instruction);
+        let v = self.check_instruction(psbt, chain, now, instruction);
         if v["decision"] != "MATCH" {
-            return json!({"result": "refused", "decision": v["decision"], "findings": v["findings"], "tampering": v["tampering"] == true, "built": true});
+            return json!({"result": "refused", "decision": v["decision"], "findings": v["findings"], "tampering": v["tampering"] == true});
         }
         self.confirm_from(sink, psbt, chain, now, None, Action::Confirm { shown: Some(shown), built: true })
     }

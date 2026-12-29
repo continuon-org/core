@@ -345,10 +345,10 @@ fn a_genesis_header_has_no_nonce_or_parent_and_the_pinned_id() {
     }
 }
 
-/// `count` outputs of 1 atom.
+/// `count` outputs of 1,000 atoms.
 fn outputs(count: usize) -> Vec<TxOut> {
     let output = Spendable {
-        amount: Amount::new(1).unwrap(),
+        amount: Amount::new(1_000).unwrap(),
         locking_digest: [9; 32],
     };
     vec![TxOut::Spendable(output); count]

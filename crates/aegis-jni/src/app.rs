@@ -658,7 +658,7 @@ impl App {
     /// made for another account or network is refused, and one that did not
     /// scan the whole active window reads as never synced, so checks HOLD
     /// until the next sync (§5.3, §5.5). An imported file has no origin and
-    /// is trusted as it is, so signet and testnet accounts, which sync, refuse it.
+    /// is trusted as it is, so only a regtest account takes it.
     pub fn chain(&self, json: &str, now: u64) -> R<ChainInput> {
         let (mut c, origin) = codec::chain_parse_origin(json)?;
         let head = ChainHead { origin, tip: c.chain.tip, mtp: c.chain.mtp, synced_at: c.chain.synced_at, began: c.began.clone() };
@@ -678,7 +678,7 @@ impl App {
             if w.external > o.window.external || w.internal > o.window.internal {
                 at = 0;
             }
-        } else if self.enroll.as_ref().is_some_and(|e| matches!(e.network, Network::Signet | Network::Testnet)) {
+        } else if self.enroll.as_ref().is_some_and(|e| e.network != Network::Regtest) {
             return Err("The chain data was not synced for this account. Sync again.".into());
         }
         // The phone clock can be set back, or have been ahead at the sync, and
@@ -1458,6 +1458,8 @@ impl App {
     /// `proposal`, for the evidence. `release_at` is when a WAIT can be released,
     /// or null if the hold does not cover a limit the payment is over now, such
     /// as a cap tightened since: then the release time alone does not end it.
+    /// `releasable` says whether the screen may offer the release;
+    /// [`App::release`] checks everything again.
     pub fn review(&self, id: &str, chain: &ChainInput, now: u64) -> Value {
         let found = txid_parse(id).ok().and_then(|txid| {
             let a = self.state.approval(&txid).filter(|a| a.status == Status::Held && !self.state.spent.contains(&txid))?;
@@ -1468,6 +1470,7 @@ impl App {
         };
         let mut v = self.check(&extra.psbt, chain, now, a.intended.clone());
         v["built"] = json!(extra.built);
+        v["releasable"] = json!(v["decision"] == "MATCH" && v["relay_error"].is_null());
         if !extra.built && v["tampering"] == true {
             v["proposal"] = json!(hex(&extra.psbt));
         }
@@ -1941,8 +1944,15 @@ impl App {
     /// [`App::set_rule`] with the stored snapshot, or an empty string. One of
     /// any age says which loosenings have taken effect, and without a usable one
     /// none has, so that tightening a rule never waits for a sync. Only one that
-    /// [`App::dated_chain`] takes dates a new loosening.
+    /// [`App::dated_chain`] takes dates a new loosening. A window outside
+    /// [`window_bounds`] is refused.
     pub fn change_rule<S: Sink>(&mut self, sink: &mut S, setting: Setting, chain: &str, now: u64) -> Value {
+        if let Setting::Window(which, n) = &setting {
+            let (least, most) = window_bounds(*which);
+            if !(least..=most).contains(n) {
+                return json!({"result": "error", "error": format!("Enter a number from {least} to {most}.")});
+            }
+        }
         let c = self.chain(chain, now).ok();
         let mtp = c.as_ref().map_or(0, |c| c.chain.mtp);
         if !c.is_some_and(|c| self.dates(&c, now)) && self.loosens(&setting, now, mtp) {
@@ -2044,6 +2054,7 @@ impl App {
         let n = self.network();
         let clocks = Clocks::new(now, mtp);
         let st = self.state.settled(clocks);
+        let rbf_waits = st.pending_from(clocks).iter().any(|(_, s)| matches!(s, Setting::AllowRbf(_)));
         json!({
             "enroll": self.enroll.as_ref().map(|e| json!({
                 "descriptor": e.descriptor,
@@ -2067,6 +2078,13 @@ impl App {
             "timer": if st.waiting() { json!("wait") } else if st.counting() { json!("month") } else { Value::Null },
             "rules": codec::rules_json(&st.rules),
             "window": {"external": st.window.external, "internal": st.window.internal},
+            "window_bounds": {
+                "external": window_bounds(aegis_check::rules::Chain::External),
+                "internal": window_bounds(aegis_check::rules::Chain::Internal),
+            },
+            // What the replace-by-fee button asks for. While allowing it waits,
+            // the button drops that: asking again would start the day over.
+            "rbf": {"waits": rbf_waits, "next": !st.rules.allow_rbf && !rbf_waits},
             "pending": st.pending_from(clocks).into_iter().map(|(at, s)| {
                 let mut setting = codec::setting_json(s);
                 if let Some(p) = setting["payee"].as_str().map(shown) {
@@ -2079,14 +2097,18 @@ impl App {
                 "shown": shown(&e.name),
                 "cooling_off": e.cooling_off,
                 "cap": e.cap, "day_cap": e.day_cap, "month_cap": e.month_cap,
-                "addresses": e.addresses.iter().map(|a| json!({
-                    "address": address(n, &a.script).map(|x| grouped(&x)),
-                    "script": hex(&a.script),
-                    "usable": script_kind(&a.script).standard(),
-                    "added_at": a.added_at,
-                    "cooling_until": st.cooling_until(e, a, clocks),
-                    "method": match a.method { Method::Scanned => "scanned", Method::TypedAndConfirmed => "typed" },
-                })).collect::<Vec<_>>(),
+                "addresses": e.addresses.iter().map(|a| {
+                    let until = st.cooling_until(e, a, clocks);
+                    json!({
+                        "address": address(n, &a.script).map(|x| grouped(&x)),
+                        "script": hex(&a.script),
+                        "usable": script_kind(&a.script).standard(),
+                        "added_at": a.added_at,
+                        "cooling_until": until,
+                        "cooling": until > now,
+                        "method": match a.method { Method::Scanned => "scanned", Method::TypedAndConfirmed => "typed" },
+                    })
+                }).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             // A cancelled one is kept only to count again if it turns up on chain.
             "approvals": st.approvals.iter().filter(|a| a.status != Status::Cancelled).map(|a| {
@@ -2094,11 +2116,14 @@ impl App {
                 let held = x.filter(|_| a.status == Status::Held).and_then(|x| decoded(&x.psbt).ok());
                 // For the reminders, in seconds that the phone clock cannot move.
                 let timer = held.as_ref().and_then(|p| st.hold_timer(p));
+                let release_at = held.as_ref().map_or(a.release_at, |p| st.wait_end(p, a.release_at, clocks));
                 json!({
                     "txid": txid_display(&a.txid),
                     "status": codec::status_name(a.status),
                     "confirmed_at": a.confirmed_at,
-                    "release_at": held.as_ref().map_or(a.release_at, |p| st.wait_end(p, a.release_at, clocks)),
+                    "release_at": release_at,
+                    // Only which label the button to the review gets.
+                    "due": now >= release_at,
                     "waited": timer.map(|t| t.0),
                     "left": timer.map(|t| t.1),
                     "debit": a.debit,
@@ -2125,6 +2150,16 @@ impl App {
             ScriptKind::Other => "other",
         }
     }
+}
+
+/// The smallest and the largest address window that the app sets (§5.3). The
+/// smallest is the one of a new account.
+fn window_bounds(chain: aegis_check::rules::Chain) -> (u32, u32) {
+    let least = match chain {
+        aegis_check::rules::Chain::External => 20,
+        aegis_check::rules::Chain::Internal => 10,
+    };
+    (least, aegis_check::state::MAX_WINDOW)
 }
 
 fn ran_since(began: &Option<(String, u64)>, boot: &str, uptime: u64) -> Option<u64> {
