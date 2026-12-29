@@ -238,6 +238,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Brings the headers in line with the block store, once at every start. Only what the headers lack is
 /// read from there, which is everything if their database is new.
 ///
+/// Headers of blocks that the store knows as invalid go. They can still be there after a crash, and
+/// nobody would ever send blocks for them.
+///
 /// Side branches in the store are left out. If the node needs one of their blocks, it requests it
 /// again. If its own miner goes on with one, [`missing_headers`] finds the rest of it.
 pub fn load_headers<H, F, I, R>(
@@ -272,10 +275,14 @@ where
             break;
         }
     }
-    if headers.start_at(store.tip()) {
-        Ok(())
-    } else if headers.failure().is_some() {
+    let fits = headers.start_at(store.tip());
+    for id in store.invalid()? {
+        headers.mark_invalid(id, []);
+    }
+    if headers.failure().is_some() {
         Err(StoreError::NeedsReopen)
+    } else if fits {
+        Ok(())
     } else {
         Err(StoreError::IndexCorrupt(
             "the headers do not fit the blocks",

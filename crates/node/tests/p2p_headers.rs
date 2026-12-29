@@ -9,6 +9,7 @@ use block_chain::{Blocks, Disk};
 use common::{open_headers, Cut, Fault, SimDisk, CUTS};
 use core_types::Hash32;
 use header_chain::*;
+use node::chain::Added;
 use node::error::StoreError;
 use node::p2p::finder::Now;
 use node::p2p::header_store::HeaderStore;
@@ -545,6 +546,47 @@ fn headers_from_the_block_store() {
     disk.fail_next_read("headers.redb");
     let result = load_headers(&mut headers, &store);
     assert!(matches!(result, Err(StoreError::NeedsReopen)));
+}
+
+/// A crash can bring back the headers of a block that this node has found invalid. They would be the
+/// best chain, and no peer would have blocks for it. This works however long that chain is.
+#[test]
+fn headers_of_an_invalid_block() {
+    let main = Blocks::new().grow(2, b"a");
+    let bad = main.clone().grow_invalid().grow(800, b"a");
+    let other = main.clone().cut(1).grow(2, b"b");
+    let blocks = Disk::new();
+    let store = blocks.open();
+    let mut store = store.lock().unwrap();
+    for height in [1, 2] {
+        assert_eq!(store.add_block(&main.bytes(height)).unwrap(), Added::Active);
+    }
+    assert!(store.invalid().unwrap().is_empty());
+    for height in [3, 4] {
+        assert_eq!(store.add_block(&bad.bytes(height)).unwrap(), Added::Invalid);
+    }
+    // Only the first of the two.
+    assert_eq!(store.invalid().unwrap(), [bad.ids[3]]);
+
+    let part = |chain: &Blocks, from: usize| -> Vec<_> {
+        let blocks = chain.blocks[from..].iter();
+        blocks.map(|block| block.header.clone()).collect()
+    };
+    for kept in [3, 803] {
+        let mut headers = headers_on(&SimDisk::new(Fault::Never));
+        assert!(headers.add_own_chain(part(&main, 1)));
+        headers.activate(main.tip()).unwrap();
+        assert!(headers.add_own_chain(part(&bad.clone().cut(kept), 3)));
+        assert_eq!(headers.tree().best_height(), kept as u64);
+        load_headers(&mut headers, &store).unwrap();
+        let tree = headers.tree();
+        assert_eq!((tree.active(), tree.best()), (main.tip(), main.tip()));
+        assert_eq!(tree.count(), 3);
+        assert!(headers.is_invalid(&bad.ids[3]));
+        // The next best chain takes its place.
+        assert!(headers.add_own_chain(part(&other, 2)));
+        assert_eq!(headers.tree().best(), other.tip());
+    }
 }
 
 /// Headers beside the chains, up to G21, do not keep the node from loading its own.

@@ -478,6 +478,18 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         self.first_invalid_before(self.number(id)?)
     }
 
+    /// The blocks known to be invalid whose parents are not.
+    pub fn invalid(&self) -> Result<Vec<Hash32>, StoreError> {
+        let mut first = Vec::new();
+        for &number in &self.invalid {
+            let entry = self.entry(number)?;
+            if !self.invalid.contains(&entry.parent_number) {
+                first.push(entry.id);
+            }
+        }
+        Ok(first)
+    }
+
     /// The invalid block that keeps this node from following a chain with more work than the active
     /// one, if it knows such a chain.
     ///
