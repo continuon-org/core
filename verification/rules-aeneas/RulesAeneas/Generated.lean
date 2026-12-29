@@ -24,10 +24,12 @@ namespace core_types
     Source: '/rustc/library/core/src/slice/cmp.rs', lines 14:0-16:28
     Name pattern: [core::cmp::PartialEq<[@T], [@U]>] -/
 @[reducible, rust_trait_impl "core::cmp::PartialEq<[@T], [@U]>"]
-def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
+impl_def Slice.Insts.CoreCmpPartialEqSlice {T : Type _} {U : Type _}
   (cmpPartialEqInst : core.cmp.PartialEq T U) : core.cmp.PartialEq (Slice T)
   (Slice U) := {
   eq := core.slice.cmp.PartialEqSlice.eq cmpPartialEqInst
+  ne := core.cmp.PartialEq.ne.trait_default (Slice.Insts.CoreCmpPartialEqSlice
+    cmpPartialEqInst)
 }
 
 /-- [core_types::u256::U256]
@@ -208,9 +210,11 @@ def u256.U256.Insts.CoreCmpPartialEqU256.eq
 /-- Trait implementation: [core_types::u256::{impl core::cmp::PartialEq<core_types::u256::U256> for core_types::u256::U256}]
     Source: 'crates/core-types/src/u256.rs', lines 20:29-20:38 -/
 @[reducible]
-def u256.U256.Insts.CoreCmpPartialEqU256 : core.cmp.PartialEq u256.U256
+impl_def u256.U256.Insts.CoreCmpPartialEqU256 : core.cmp.PartialEq u256.U256
   u256.U256 := {
   eq := u256.U256.Insts.CoreCmpPartialEqU256.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    u256.U256.Insts.CoreCmpPartialEqU256
 }
 
 /-- Trait implementation: [core_types::u256::{impl core::cmp::PartialOrd<core_types::u256::U256> for core_types::u256::U256}]
@@ -698,6 +702,35 @@ def asert.asert_next_target
           asert.MIN_TARGET u
       ok (some u1)
 
+/-- [core_types::chainwork::ChainWork]
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35
+    Visibility: public -/
+@[reducible]
+def chainwork.ChainWork := Array Std.U64 6#usize
+
+/-- [core_types::block::HeaderContext]
+    Source: 'crates/core-types/src/block.rs', lines 42:0-54:1
+    Visibility: public -/
+structure block.HeaderContext where
+  parent_id : Array Std.U8 32#usize
+  parent_work : chainwork.ChainWork
+  height : Std.U64
+  genesis_timestamp : Std.U64
+  genesis_n_bits : Std.U32
+  timestamps : Slice Std.U64
+
+/-- [core_types::block::HeaderError]
+    Source: 'crates/core-types/src/block.rs', lines 61:0-75:1
+    Visibility: public -/
+@[discriminant isize]
+inductive block.HeaderError where
+| IncompleteContext : block.HeaderError
+| WrongParent : block.HeaderError
+| Timestamp : block.HeaderError
+| NBits : block.HeaderError
+| ProofOfWork : block.HeaderError
+| WorkOverflow : block.HeaderError
+
 /-- [core_types::codec::CodecError]
     Source: 'crates/core-types/src/codec.rs', lines 61:0-82:1
     Visibility: public -/
@@ -716,7 +749,7 @@ inductive codec.CodecError where
 | SpentCountMismatch : codec.CodecError
 
 /-- [core_types::block::BodyError]
-    Source: 'crates/core-types/src/block.rs', lines 81:0-89:1
+    Source: 'crates/core-types/src/block.rs', lines 82:0-90:1
     Visibility: public -/
 @[discriminant isize]
 inductive block.BodyError where
@@ -724,6 +757,44 @@ inductive block.BodyError where
 | Codec : codec.CodecError → block.BodyError
 | TxRoot : block.BodyError
 | WitnessRoot : block.BodyError
+
+/-- [core_types::timestamps::MAX_CONSENSUS_TIMESTAMP]
+    Source: 'crates/core-types/src/timestamps.rs', lines 15:0-15:49
+    Visibility: public -/
+@[global_simps, irreducible]
+def timestamps.MAX_CONSENSUS_TIMESTAMP : Result Std.U64 := 1#u64 <<< 40#i32
+
+/-- [core_types::block::expected_n_bits]:
+    Source: 'crates/core-types/src/block.rs', lines 97:0-118:1
+    Visibility: public -/
+def block.expected_n_bits
+  (genesis_n_bits : Std.U32) (genesis_timestamp : Std.U64)
+  (parent_timestamp : Std.U64) (height : Std.U64) :
+  Result (Option Std.U32)
+  := do
+  if height = 0#u64
+  then ok none
+  else
+    let i ← timestamps.MAX_CONSENSUS_TIMESTAMP
+    if genesis_timestamp > i
+    then ok none
+    else
+      if parent_timestamp > i
+      then ok none
+      else
+        let o ← asert.expand genesis_n_bits
+        match o with
+        | none => ok none
+        | some anchor =>
+          let i1 ← lift (UScalar.hcast .I64 parent_timestamp)
+          let i2 ← lift (UScalar.hcast .I64 genesis_timestamp)
+          let time_delta ← i1 - i2
+          let i3 ← height - 1#u64
+          let o1 ← asert.asert_next_target anchor i3 time_delta
+          match o1 with
+          | none => ok none
+          | some target => let i4 ← asert.compress target
+                           ok (some i4)
 
 /-- [core_types::codec::tag::POW_OUTER]
     Source: 'crates/core-types/src/codec.rs', lines 45:4-45:35
@@ -1222,7 +1293,7 @@ def codec.pow_context
     (codec.tag.POW_CONTEXT, s)
 
 /-- [core_types::block::pow_hash]:
-    Source: 'crates/core-types/src/block.rs', lines 123:0-131:1
+    Source: 'crates/core-types/src/block.rs', lines 124:0-132:1
     Visibility: public -/
 def block.pow_hash
   {H : Type _} {B : Type _}
@@ -1245,8 +1316,732 @@ def block.pow_hash
   codec.pow_outer coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
     inner header.nonce context
 
+/-- [core_types::u256::{core_types::u256::U256}::from_be_bytes]: loop body 1:
+    Source: 'crates/core-types/src/u256.rs', lines 73:12-75:13
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.from_be_bytes_loop0_loop0.body
+  (bytes : Array Std.U8 32#usize) (i : Std.Usize)
+  (iter : core.ops.range.Range Std.Usize) (limb : Array Std.U8 8#usize) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (Array Std.U8
+    8#usize)) (Array Std.U8 8#usize))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done limb)
+  | some j =>
+    let i1 ← 8#usize * i
+    let i2 ← i1 + j
+    let i3 ← Array.index_usize bytes i2
+    let a ← Array.update limb j i3
+    ok (cont (iter1, a))
+
+/-- [core_types::u256::{core_types::u256::U256}::from_be_bytes]: loop 1:
+    Source: 'crates/core-types/src/u256.rs', lines 73:12-75:13
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.from_be_bytes_loop0_loop0
+  (iter : core.ops.range.Range Std.Usize) (bytes : Array Std.U8 32#usize)
+  (i : Std.Usize) (limb : Array Std.U8 8#usize) :
+  Result (Array Std.U8 8#usize)
+  := do
+  loop
+    (fun (iter1, limb1) => u256.U256.from_be_bytes_loop0_loop0.body bytes i
+      iter1 limb1)
+    (iter, limb)
+
+/-- [core_types::u256::{core_types::u256::U256}::from_be_bytes]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 71:8-77:9
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.from_be_bytes_loop0.body
+  (bytes : Array Std.U8 32#usize) (iter : core.ops.range.Range Std.Usize)
+  (out : Array Std.U64 4#usize) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (Array Std.U64
+    4#usize)) (Array Std.U64 4#usize))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done out)
+  | some i =>
+    let limb := Array.repeat 8#usize 0#u8
+    let limb1 ←
+      u256.U256.from_be_bytes_loop0_loop0
+        { start := 0#usize, «end» := 8#usize } bytes i limb
+    let i1 ← lift (core.num.U64.from_be_bytes limb1)
+    let i2 ← 3#usize - i
+    let a ← Array.update out i2 i1
+    ok (cont (iter1, a))
+
+/-- [core_types::u256::{core_types::u256::U256}::from_be_bytes]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 71:8-77:9
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.from_be_bytes_loop0
+  (iter : core.ops.range.Range Std.Usize) (bytes : Array Std.U8 32#usize)
+  (out : Array Std.U64 4#usize) :
+  Result (Array Std.U64 4#usize)
+  := do
+  loop
+    (fun (iter1, out1) => u256.U256.from_be_bytes_loop0.body bytes iter1 out1)
+    (iter, out)
+
+/-- [core_types::u256::{core_types::u256::U256}::from_be_bytes]:
+    Source: 'crates/core-types/src/u256.rs', lines 69:4-79:5
+    Visibility: public -/
+def u256.U256.from_be_bytes
+  (bytes : Array Std.U8 32#usize) : Result u256.U256 := do
+  let out := Array.repeat 4#usize 0#u64
+  let out1 ←
+    u256.U256.from_be_bytes_loop0 { start := 0#usize, «end» := 4#usize }
+      bytes out
+  ok out1
+
+/-- [core_types::block::pow_valid]:
+    Source: 'crates/core-types/src/block.rs', lines 136:0-141:1
+    Visibility: public -/
+def block.pow_valid
+  (digest : Array Std.U8 32#usize) (n_bits : Std.U32) : Result Bool := do
+  let o ← asert.expand n_bits
+  match o with
+  | none => ok false
+  | some target =>
+    let u ← u256.U256.from_be_bytes digest
+    core.cmp.PartialOrd.le.trait_default u256.U256.Insts.CoreCmpPartialOrdU256
+      u target
+
+/-- [core_types::timestamps::mtp11]:
+    Source: 'crates/core-types/src/timestamps.rs', lines 24:0-31:1
+    Visibility: public -/
+def timestamps.mtp11
+  (ancestors : Slice Std.U64) : Result (Option Std.U64) := do
+  let h := Slice.len ancestors
+  if h = 0#usize
+  then ok none
+  else
+    let k ← lift (core.cmp.impls.OrdUsize.min h 11#usize)
+    let i ← h - k
+    let i1 ← k / 2#usize
+    let i2 ← i + i1
+    let i3 ← Slice.index_usize ancestors i2
+    ok (some i3)
+
+/-- [core_types::timestamps::timestamp_valid]:
+    Source: 'crates/core-types/src/timestamps.rs', lines 40:0-46:1
+    Visibility: public -/
+def timestamps.timestamp_valid
+  (ancestors : Slice Std.U64) (candidate : Std.U64) : Result Bool := do
+  let o ← timestamps.mtp11 ancestors
+  match o with
+  | none => ok false
+  | some median =>
+    let i := Slice.len ancestors
+    let i1 ← i - 1#usize
+    let parent ← Slice.index_usize ancestors i1
+    if candidate >= parent
+    then
+      if candidate > median
+      then let i2 ← timestamps.MAX_CONSENSUS_TIMESTAMP
+           ok (candidate <= i2)
+      else ok false
+    else ok false
+
+/-- [core_types::codec::{core_types::codec::NBits}::get]:
+    Source: 'crates/core-types/src/codec.rs', lines 312:4-314:5
+    Visibility: public -/
+def codec.NBits.get (self : codec.NBits) : Result Std.U32 := do
+  ok self
+
+/-- [core_types::codec::{core_types::codec::Timestamp}::get]:
+    Source: 'crates/core-types/src/codec.rs', lines 295:4-297:5
+    Visibility: public -/
+def codec.Timestamp.get (self : codec.Timestamp) : Result Std.U64 := do
+  ok self
+
+/-- [core_types::block::check_unmined_header]:
+    Source: 'crates/core-types/src/block.rs', lines 148:0-174:1
+    Visibility: public -/
+def block.check_unmined_header
+  (chain : block.HeaderContext) (header : codec.BlockHeader) :
+  Result (core.result.Result Unit block.HeaderError)
+  := do
+  let known := Slice.len chain.timestamps
+  if chain.height = 0#u64
+  then ok (core.result.Result.Err block.HeaderError.IncompleteContext)
+  else
+    if known < 11#usize
+    then
+      let i ← lift (UScalar.cast .U64 known)
+      if i < chain.height
+      then ok (core.result.Result.Err block.HeaderError.IncompleteContext)
+      else
+        let b ←
+          core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
+            header.prev_hash chain.parent_id
+        if b
+        then ok (core.result.Result.Err block.HeaderError.WrongParent)
+        else
+          let i1 ← codec.Timestamp.get header.timestamp
+          let b1 ← timestamps.timestamp_valid chain.timestamps i1
+          if b1
+          then
+            let i2 ← known - 1#usize
+            let parent_timestamp ← Slice.index_usize chain.timestamps i2
+            let expected ←
+              block.expected_n_bits chain.genesis_n_bits
+                chain.genesis_timestamp parent_timestamp chain.height
+            match expected with
+            | none => ok (core.result.Result.Err block.HeaderError.NBits)
+            | some expected1 =>
+              let i3 ← codec.NBits.get header.n_bits
+              if expected1 = i3
+              then ok (core.result.Result.Ok ())
+              else ok (core.result.Result.Err block.HeaderError.NBits)
+          else ok (core.result.Result.Err block.HeaderError.Timestamp)
+    else
+      let b ←
+        core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8
+          header.prev_hash chain.parent_id
+      if b
+      then ok (core.result.Result.Err block.HeaderError.WrongParent)
+      else
+        let i ← codec.Timestamp.get header.timestamp
+        let b1 ← timestamps.timestamp_valid chain.timestamps i
+        if b1
+        then
+          let i1 ← known - 1#usize
+          let parent_timestamp ← Slice.index_usize chain.timestamps i1
+          let expected ←
+            block.expected_n_bits chain.genesis_n_bits chain.genesis_timestamp
+              parent_timestamp chain.height
+          match expected with
+          | none => ok (core.result.Result.Err block.HeaderError.NBits)
+          | some expected1 =>
+            let i2 ← codec.NBits.get header.n_bits
+            if expected1 = i2
+            then ok (core.result.Result.Ok ())
+            else ok (core.result.Result.Err block.HeaderError.NBits)
+        else ok (core.result.Result.Err block.HeaderError.Timestamp)
+
+/-- [core_types::u256::checked_add_limbs]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 37:4-42:5 -/
+@[rust_loop_body]
+def u256.checked_add_limbs_loop.body
+  {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N)
+  (iter : core.ops.range.Range Std.Usize) (out : Array Std.U64 N)
+  (carry : Std.U128) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (Array Std.U64 N) ×
+    Std.U128) ((Array Std.U64 N) × Std.U128))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done (out, carry))
+  | some i =>
+    let i1 ← Array.index_usize a i
+    let i2 ← lift (UScalar.cast .U128 i1)
+    let i3 ← Array.index_usize b i
+    let i4 ← lift (UScalar.cast .U128 i3)
+    let i5 ← i2 + i4
+    let sum ← i5 + carry
+    let i6 ← lift (UScalar.cast .U64 sum)
+    let a1 ← Array.update out i i6
+    let carry1 ← sum >>> 64#i32
+    ok (cont (iter1, a1, carry1))
+
+/-- [core_types::u256::checked_add_limbs]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 37:4-42:5 -/
+@[rust_loop]
+def u256.checked_add_limbs_loop
+  {N : Std.Usize} (iter : core.ops.range.Range Std.Usize) (a : Array Std.U64 N)
+  (b : Array Std.U64 N) (out : Array Std.U64 N) (carry : Std.U128) :
+  Result ((Array Std.U64 N) × Std.U128)
+  := do
+  loop
+    (fun (iter1, out1, carry1) => u256.checked_add_limbs_loop.body a b iter1
+      out1 carry1)
+    (iter, out, carry)
+
+/-- [core_types::u256::checked_add_limbs]:
+    Source: 'crates/core-types/src/u256.rs', lines 34:0-48:1 -/
+def u256.checked_add_limbs
+  {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N) :
+  Result (Option (Array Std.U64 N))
+  := do
+  let out := Array.repeat N 0#u64
+  let (out1, carry) ←
+    u256.checked_add_limbs_loop { start := 0#usize, «end» := N } a b out
+      0#u128
+  if carry = 0#u128
+  then ok (some out1)
+  else ok none
+
+/-- [core_types::chainwork::ChainWork]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
+def chainwork.ChainWork.constructor
+  (a : Array Std.U64 6#usize) : Result chainwork.ChainWork := do
+  ok a
+
+/-- [core_types::chainwork::{impl core::ops::function::FnOnce<([u64; 6usize],), core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}::call_once]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork.call_once
+  (f : Array Std.U64 6#usize → Result chainwork.ChainWork)
+  (a : Array Std.U64 6#usize) :
+  Result chainwork.ChainWork
+  := do
+  chainwork.ChainWork.constructor a
+
+/-- Trait implementation: [core_types::chainwork::{impl core::ops::function::FnOnce<([u64; 6usize],), core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}]
+    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
+@[reducible]
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork :
+  core.ops.function.FnOnce (Array Std.U64 6#usize → Result
+  chainwork.ChainWork) (Array Std.U64 6#usize) chainwork.ChainWork := {
+  call_once := P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork.call_once
+}
+
+/-- [core_types::chainwork::{core_types::chainwork::ChainWork}::checked_add]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 53:4-56:5
+    Visibility: public -/
+def chainwork.ChainWork.checked_add
+  (self : chainwork.ChainWork) (work : u256.U256) :
+  Result (Option chainwork.ChainWork)
+  := do
+  let a ← Array.index_usize work 0#usize
+  let b ← Array.index_usize work 1#usize
+  let c ← Array.index_usize work 2#usize
+  let d ← Array.index_usize work 3#usize
+  let o ←
+    u256.checked_add_limbs self
+      (Array.make 6#usize [ a, b, c, d, 0#u64, 0#u64 ])
+  core.option.Option.map P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork o
+    (chainwork.ChainWork.constructor)
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 102:8-107:9
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.checked_sub_loop.body
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
+  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 ×
+    u256.U256 × (Array Std.U64 4#usize) × Std.U128) ((Array Std.U64 4#usize)
+    × Std.U128))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done (out, borrow))
+  | some i =>
+    let i1 ← 1#u128 <<< 64#i32
+    let i2 ← Array.index_usize self i
+    let i3 ← lift (UScalar.cast .U128 i2)
+    let i4 ← i1 + i3
+    let i5 ← Array.index_usize other i
+    let i6 ← lift (UScalar.cast .U128 i5)
+    let i7 ← i4 - i6
+    let diff ← i7 - borrow
+    let i8 ← lift (UScalar.cast .U64 diff)
+    let a ← Array.update out i i8
+    let i9 ← diff >>> 64#i32
+    let borrow1 ← 1#u128 - i9
+    ok (cont (iter1, self, other, a, borrow1))
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 102:8-107:9
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.checked_sub_loop
+  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
+  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
+  Result ((Array Std.U64 4#usize) × Std.U128)
+  := do
+  loop
+    (fun (iter1, self1, other1, out1, borrow1) =>
+      u256.U256.checked_sub_loop.body iter1 self1 other1 out1 borrow1)
+    (iter, self, other, out, borrow)
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_sub]:
+    Source: 'crates/core-types/src/u256.rs', lines 99:4-113:5
+    Visibility: public -/
+def u256.U256.checked_sub
+  (self : u256.U256) (other : u256.U256) : Result (Option u256.U256) := do
+  let out := Array.repeat 4#usize 0#u64
+  let (out1, borrow) ←
+    u256.U256.checked_sub_loop { start := 0#usize, «end» := 4#usize } self
+      other out 0#u128
+  if borrow = 0#u128
+  then ok (some out1)
+  else ok none
+
+/-- [core_types::u256::{core_types::u256::U256}::div_step]:
+    Source: 'crates/core-types/src/u256.rs', lines 154:4-169:5 -/
+def u256.U256.div_step
+  (self : u256.U256) (divisor : u256.U256) (k : Std.Usize)
+  (quotient : u256.U256) (remainder : u256.U256) :
+  Result (u256.U256 × u256.U256)
+  := do
+  let limb ← k / 64#usize
+  let bit ← k % 64#usize
+  let remainder1 ← u256.U256.shl remainder 1#u32
+  let i ← Array.index_usize self limb
+  let i1 ← i >>> bit
+  let i2 ← lift (i1 &&& 1#u64)
+  let i3 ← Array.index_usize remainder1 0#usize
+  let i4 ← i3 + i2
+  let a ← Array.update remainder1 0#usize i4
+  let o ← u256.U256.checked_sub a divisor
+  match o with
+  | none => ok (quotient, a)
+  | some reduced =>
+    let i5 ← 1#u64 <<< bit
+    let i6 ← Array.index_usize quotient limb
+    let i7 ← i6 + i5
+    let a1 ← Array.update quotient limb i7
+    ok (a1, reduced)
+
+/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop body 0:
+    Source: 'crates/core-types/src/u256.rs', lines 144:8-146:9
+    Visibility: public -/
+@[rust_loop_body]
+def u256.U256.div_rem_loop.body
+  (self : u256.U256) (divisor : u256.U256)
+  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
+  (quotient : u256.U256) (remainder : u256.U256) :
+  Result (ControlFlow ((core.iter.adapters.rev.Rev (core.ops.range.Range
+    Std.Usize)) × u256.U256 × u256.U256) (u256.U256 × u256.U256))
+  := do
+  let (o, iter1) ←
+    core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next
+      (core.ops.range.Range.Insts.DoubleEndedIterator
+      core.iter.range.StepUsize) iter
+  match o with
+  | none => ok (done (quotient, remainder))
+  | some k =>
+    let (quotient1, remainder1) ←
+      u256.U256.div_step self divisor k quotient remainder
+    ok (cont (iter1, quotient1, remainder1))
+
+/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop 0:
+    Source: 'crates/core-types/src/u256.rs', lines 144:8-146:9
+    Visibility: public -/
+@[rust_loop]
+def u256.U256.div_rem_loop
+  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
+  (self : u256.U256) (divisor : u256.U256) (quotient : u256.U256)
+  (remainder : u256.U256) :
+  Result (u256.U256 × u256.U256)
+  := do
+  loop
+    (fun (iter1, quotient1, remainder1) => u256.U256.div_rem_loop.body self
+      divisor iter1 quotient1 remainder1)
+    (iter, quotient, remainder)
+
+/-- [core_types::u256::{core_types::u256::U256}::div_rem]:
+    Source: 'crates/core-types/src/u256.rs', lines 138:4-148:5
+    Visibility: public -/
+def u256.U256.div_rem
+  (self : u256.U256) (divisor : u256.U256) :
+  Result (Option (u256.U256 × u256.U256))
+  := do
+  let b ← u256.U256.Insts.CoreCmpPartialEqU256.eq divisor u256.U256.ZERO
+  if b
+  then ok none
+  else
+    let iter ←
+      core.iter.traits.iterator.Iterator.rev.trait_default
+        (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
+        (core.ops.range.Range.Insts.DoubleEndedIterator
+        core.iter.range.StepUsize) { start := 0#usize, «end» := 256#usize }
+    let (quotient, remainder) ←
+      u256.U256.div_rem_loop iter self divisor u256.U256.ZERO u256.U256.ZERO
+    ok (some (quotient, remainder))
+
+/-- [core_types::u256::U256]:
+    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
+def u256.U256.constructor (a : Array Std.U64 4#usize) : Result u256.U256 := do
+  ok a
+
+/-- [core_types::u256::{impl core::ops::function::FnOnce<([u64; 4usize],), core_types::u256::U256> for core_types::u256::U256}::call_once]:
+    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256.call_once
+  (f : Array Std.U64 4#usize → Result u256.U256) (a : Array Std.U64 4#usize)
+  :
+  Result u256.U256
+  := do
+  u256.U256.constructor a
+
+/-- Trait implementation: [core_types::u256::{impl core::ops::function::FnOnce<([u64; 4usize],), core_types::u256::U256> for core_types::u256::U256}]
+    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
+@[reducible]
+def P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256 : core.ops.function.FnOnce
+  (Array Std.U64 4#usize → Result u256.U256) (Array Std.U64 4#usize)
+  u256.U256 := {
+  call_once := P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256.call_once
+}
+
+/-- [core_types::u256::{core_types::u256::U256}::checked_add]:
+    Source: 'crates/core-types/src/u256.rs', lines 94:4-96:5
+    Visibility: public -/
+def u256.U256.checked_add
+  (self : u256.U256) (other : u256.U256) : Result (Option u256.U256) := do
+  let o ← u256.checked_add_limbs self other
+  core.option.Option.map P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256 o
+    (u256.U256.constructor)
+
+/-- [core_types::u256::{core_types::u256::U256}::MAX]
+    Source: 'crates/core-types/src/u256.rs', lines 66:4-66:46
+    Visibility: public -/
+@[global_simps, irreducible]
+def u256.U256.MAX : u256.U256 :=
+  let a := Array.repeat 4#usize core.num.U64.MAX
+  a
+
+/-- [core_types::chainwork::block_work]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 26:0-39:1
+    Visibility: public -/
+def chainwork.block_work (target : u256.U256) : Result (Option u256.U256) := do
+  let o ← u256.U256.checked_add target u256.U256.ONE
+  match o with
+  | none => ok (some u256.U256.ONE)
+  | some d =>
+    let o1 ← u256.U256.checked_sub u256.U256.MAX target
+    match o1 with
+    | none => ok none
+    | some numerator =>
+      let o2 ← u256.U256.div_rem numerator d
+      match o2 with
+      | none => ok none
+      | some p =>
+        let (quotient, _) := p
+        u256.U256.checked_add quotient u256.U256.ONE
+
+/-- [core_types::block::check_header]:
+    Source: 'crates/core-types/src/block.rs', lines 178:0-206:1
+    Visibility: public -/
+def block.check_header
+  {H : Type _} {B : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnBTupleShared0SliceU8ArrayU832Inst : core.ops.function.Fn B
+  (Slice Std.U8) (Array Std.U8 32#usize)) (hash : H) (blake3 : B)
+  (chain : block.HeaderContext) (header : codec.BlockHeader) :
+  Result (core.result.Result chainwork.ChainWork block.HeaderError)
+  := do
+  let r ← block.check_unmined_header chain header
+  let cf ← core.result.Result.Insts.CoreOpsTry.branch r
+  match cf with
+  | core.ops.control_flow.ControlFlow.Continue _ =>
+    let n_bits ← codec.NBits.get header.n_bits
+    let a ←
+      block.pow_hash coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+        coreopsfunctionFnBTupleShared0SliceU8ArrayU832Inst hash blake3 header
+    let b ← block.pow_valid a n_bits
+    if b
+    then
+      let o ← asert.expand n_bits
+      match o with
+      | none => ok (core.result.Result.Err block.HeaderError.WorkOverflow)
+      | some target =>
+        let work ← chainwork.block_work target
+        match work with
+        | none => ok (core.result.Result.Err block.HeaderError.WorkOverflow)
+        | some work1 =>
+          let total ← chainwork.ChainWork.checked_add chain.parent_work work1
+          match total with
+          | none => ok (core.result.Result.Err block.HeaderError.WorkOverflow)
+          | some total1 => ok (core.result.Result.Ok total1)
+    else ok (core.result.Result.Err block.HeaderError.ProofOfWork)
+  | core.ops.control_flow.ControlFlow.Break residual =>
+    core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
+      chainwork.ChainWork (core.convert.FromSame block.HeaderError) residual
+
+/-- [core_types::codec::tag::BLOCK_ID]
+    Source: 'crates/core-types/src/codec.rs', lines 44:4-44:34
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.BLOCK_ID : Std.U8 := 6#u8
+
+/-- [core_types::codec::block_id]:
+    Source: 'crates/core-types/src/codec.rs', lines 763:0-765:1
+    Visibility: public -/
+def codec.block_id
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (header : codec.BlockHeader) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let v ←
+    codec.Wire.encode.default codec.BlockHeader.Insts.Core_typesCodecWire
+      header
+  let s := alloc.vec.Vec.deref v
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.BLOCK_ID, s)
+
+/-- [core_types::block::genesis_header_valid]:
+    Source: 'crates/core-types/src/block.rs', lines 210:0-217:1
+    Visibility: public -/
+def block.genesis_header_valid
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (genesis_id : Array Std.U8 32#usize) (header : codec.BlockHeader)
+  :
+  Result Bool
+  := do
+  let a := Array.repeat 32#usize 0#u8
+  let b ←
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 header.nonce a
+  if b
+  then
+    let a1 := Array.repeat 32#usize 0#u8
+    let b1 ←
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8
+        header.prev_hash a1
+    if b1
+    then
+      let a2 ←
+        codec.block_id coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+          header
+      core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 a2 genesis_id
+    else ok false
+  else ok false
+
+/-- [core_types::codec::SchemeId]
+    Source: 'crates/core-types/src/codec.rs', lines 586:0-591:1
+    Visibility: public -/
+@[discriminant isize]
+inductive codec.SchemeId where
+| Sha2_128s : codec.SchemeId
+| Shake128s : codec.SchemeId
+
+/-- [core_types::codec::InputWitness]
+    Source: 'crates/core-types/src/codec.rs', lines 619:0-623:1
+    Visibility: public -/
+structure codec.InputWitness where
+  scheme : codec.SchemeId
+  pubkey : Array Std.U8 32#usize
+  signature : Array Std.U8 7856#usize
+
+/-- [core_types::codec::OutPoint]
+    Source: 'crates/core-types/src/codec.rs', lines 473:0-476:1
+    Visibility: public -/
+structure codec.OutPoint where
+  txid : Array Std.U8 32#usize
+  vout : Std.U32
+
+/-- [core_types::codec::TxIn]
+    Source: 'crates/core-types/src/codec.rs', lines 481:0-484:1
+    Visibility: public -/
+structure codec.TxIn where
+  prevout : codec.OutPoint
+  min_input_age_blocks : Std.U32
+
+/-- [core_types::codec::BurnAmount]
+    Source: 'crates/core-types/src/codec.rs', lines 336:0-336:27
+    Visibility: public -/
+@[reducible]
+def codec.BurnAmount := Std.U64
+
+/-- [core_types::codec::BoundedVec]
+    Source: 'crates/core-types/src/codec.rs', lines 239:0-239:67
+    Visibility: public -/
+@[reducible]
+def codec.BoundedVec (T : Type _) (LO : Std.Usize) (HI : Std.Usize) :=
+  alloc.vec.Vec T
+
+/-- [core_types::codec::Burn]
+    Source: 'crates/core-types/src/codec.rs', lines 435:0-438:1
+    Visibility: public -/
+structure codec.Burn where
+  amount : codec.BurnAmount
+  payload : codec.BoundedVec Std.U8 0#usize 80#usize
+
+/-- [core_types::codec::Amount]
+    Source: 'crates/core-types/src/codec.rs', lines 319:0-319:23
+    Visibility: public -/
+@[reducible]
+def codec.Amount := Std.U64
+
+/-- [core_types::codec::Spendable]
+    Source: 'crates/core-types/src/codec.rs', lines 423:0-426:1
+    Visibility: public -/
+structure codec.Spendable where
+  amount : codec.Amount
+  locking_digest : Array Std.U8 32#usize
+
+/-- [core_types::codec::TxOut]
+    Source: 'crates/core-types/src/codec.rs', lines 443:0-446:1
+    Visibility: public -/
+@[discriminant isize]
+inductive codec.TxOut where
+| Spendable : codec.Spendable → codec.TxOut
+| BurnData : codec.Burn → codec.TxOut
+
+/-- [core_types::codec::Spend]
+    Source: 'crates/core-types/src/codec.rs', lines 534:0-538:1
+    Visibility: public -/
+structure codec.Spend where
+  min_spend_height : Std.U64
+  inputs : codec.BoundedVec codec.TxIn 1#usize 1024#usize
+  outputs : codec.BoundedVec codec.TxOut 1#usize 1024#usize
+
+/-- [core_types::codec::Coinbase]
+    Source: 'crates/core-types/src/codec.rs', lines 493:0-497:1
+    Visibility: public -/
+structure codec.Coinbase where
+  block_height : Std.U64
+  miner_tag : codec.BoundedVec Std.U8 0#usize 100#usize
+  outputs : codec.BoundedVec codec.TxOut 0#usize 1024#usize
+
+/-- [core_types::codec::BaseTx]
+    Source: 'crates/core-types/src/codec.rs', lines 542:0-545:1
+    Visibility: public -/
+@[discriminant isize]
+inductive codec.BaseTx where
+| Coinbase : codec.Coinbase → codec.BaseTx
+| Spend : codec.Spend → codec.BaseTx
+
+/-- [core_types::codec::Transaction]
+    Source: 'crates/core-types/src/codec.rs', lines 647:0-650:1
+    Visibility: public -/
+structure codec.Transaction where
+  base : codec.BaseTx
+  witness : codec.BoundedVec codec.InputWitness 0#usize 1024#usize
+
+/-- [core_types::codec::{core_types::codec::Transaction}::base]:
+    Source: 'crates/core-types/src/codec.rs', lines 665:4-667:5
+    Visibility: public -/
+def codec.Transaction.impl.base
+  (self : codec.Transaction) : Result codec.BaseTx := do
+  ok self.base
+
+/-- [core_types::codec::{core_types::codec::Coinbase}::block_height]:
+    Source: 'crates/core-types/src/codec.rs', lines 518:4-520:5
+    Visibility: public -/
+def codec.Coinbase.impl.block_height
+  (self : codec.Coinbase) : Result Std.U64 := do
+  ok self.block_height
+
+/-- [core_types::block::genesis_body_valid]:
+    Source: 'crates/core-types/src/block.rs', lines 221:0-229:1
+    Visibility: public -/
+def block.genesis_body_valid
+  (txs : Slice codec.Transaction) : Result Bool := do
+  let i := Slice.len txs
+  if i != 1#usize
+  then ok false
+  else
+    let t ← Slice.index_usize txs 0#usize
+    let bt ← codec.Transaction.impl.base t
+    match bt with
+    | codec.BaseTx.Coinbase coinbase =>
+      let i1 ← codec.Coinbase.impl.block_height coinbase
+      ok (i1 = 0#u64)
+    | codec.BaseTx.Spend _ => ok false
+
 /-- [core_types::weight::W_MAX]
-    Source: 'crates/core-types/src/weight.rs', lines 19:0-19:33
+    Source: 'crates/core-types/src/weight.rs', lines 22:0-22:33
     Visibility: public -/
 @[global_simps, irreducible] def weight.W_MAX : Std.U64 := 2097152#u64
 
@@ -1596,22 +2391,6 @@ def codec.tx_merkle_root
   codec.counted_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
     codec.tag.TX_ROOT txids
 
-/-- [core_types::codec::SchemeId]
-    Source: 'crates/core-types/src/codec.rs', lines 586:0-591:1
-    Visibility: public -/
-@[discriminant isize]
-inductive codec.SchemeId where
-| Sha2_128s : codec.SchemeId
-| Shake128s : codec.SchemeId
-
-/-- [core_types::codec::InputWitness]
-    Source: 'crates/core-types/src/codec.rs', lines 619:0-623:1
-    Visibility: public -/
-structure codec.InputWitness where
-  scheme : codec.SchemeId
-  pubkey : Array Std.U8 32#usize
-  signature : Array Std.U8 7856#usize
-
 /-- [core_types::codec::{core_types::codec::Reader<'a>}::byte::{closure}]
     Source: 'crates/core-types/src/codec.rs', lines 120:30-120:37 -/
 @[reducible]
@@ -1762,13 +2541,6 @@ impl_def codec.InputWitness.Insts.Core_typesCodecWire : codec.Wire
   decode := codec.Wire.decode.default
     codec.InputWitness.Insts.Core_typesCodecWire
 }
-
-/-- [core_types::codec::BoundedVec]
-    Source: 'crates/core-types/src/codec.rs', lines 239:0-239:67
-    Visibility: public -/
-@[reducible]
-def codec.BoundedVec (T : Type _) (LO : Std.Usize) (HI : Std.Usize) :=
-  alloc.vec.Vec T
 
 /-- [core_types::codec::CompactSize]
     Source: 'crates/core-types/src/codec.rs', lines 204:0-204:32
@@ -2042,78 +2814,6 @@ def codec.witness_hash
   let s := alloc.vec.Vec.deref v
   coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
     (codec.tag.WITNESS_HASH, s)
-
-/-- [core_types::codec::OutPoint]
-    Source: 'crates/core-types/src/codec.rs', lines 473:0-476:1
-    Visibility: public -/
-structure codec.OutPoint where
-  txid : Array Std.U8 32#usize
-  vout : Std.U32
-
-/-- [core_types::codec::TxIn]
-    Source: 'crates/core-types/src/codec.rs', lines 481:0-484:1
-    Visibility: public -/
-structure codec.TxIn where
-  prevout : codec.OutPoint
-  min_input_age_blocks : Std.U32
-
-/-- [core_types::codec::BurnAmount]
-    Source: 'crates/core-types/src/codec.rs', lines 336:0-336:27
-    Visibility: public -/
-@[reducible]
-def codec.BurnAmount := Std.U64
-
-/-- [core_types::codec::Burn]
-    Source: 'crates/core-types/src/codec.rs', lines 435:0-438:1
-    Visibility: public -/
-structure codec.Burn where
-  amount : codec.BurnAmount
-  payload : codec.BoundedVec Std.U8 0#usize 80#usize
-
-/-- [core_types::codec::Amount]
-    Source: 'crates/core-types/src/codec.rs', lines 319:0-319:23
-    Visibility: public -/
-@[reducible]
-def codec.Amount := Std.U64
-
-/-- [core_types::codec::Spendable]
-    Source: 'crates/core-types/src/codec.rs', lines 423:0-426:1
-    Visibility: public -/
-structure codec.Spendable where
-  amount : codec.Amount
-  locking_digest : Array Std.U8 32#usize
-
-/-- [core_types::codec::TxOut]
-    Source: 'crates/core-types/src/codec.rs', lines 443:0-446:1
-    Visibility: public -/
-@[discriminant isize]
-inductive codec.TxOut where
-| Spendable : codec.Spendable → codec.TxOut
-| BurnData : codec.Burn → codec.TxOut
-
-/-- [core_types::codec::Spend]
-    Source: 'crates/core-types/src/codec.rs', lines 534:0-538:1
-    Visibility: public -/
-structure codec.Spend where
-  min_spend_height : Std.U64
-  inputs : codec.BoundedVec codec.TxIn 1#usize 1024#usize
-  outputs : codec.BoundedVec codec.TxOut 1#usize 1024#usize
-
-/-- [core_types::codec::Coinbase]
-    Source: 'crates/core-types/src/codec.rs', lines 493:0-497:1
-    Visibility: public -/
-structure codec.Coinbase where
-  block_height : Std.U64
-  miner_tag : codec.BoundedVec Std.U8 0#usize 100#usize
-  outputs : codec.BoundedVec codec.TxOut 0#usize 1024#usize
-
-/-- [core_types::codec::BaseTx]
-    Source: 'crates/core-types/src/codec.rs', lines 542:0-545:1
-    Visibility: public -/
-@[discriminant isize]
-inductive codec.BaseTx where
-| Coinbase : codec.Coinbase → codec.BaseTx
-| Spend : codec.Spend → codec.BaseTx
 
 /-- [core_types::codec::BaseTx::Coinbase]:
     Source: 'crates/core-types/src/codec.rs', lines 543:4-543:22 -/
@@ -2743,13 +3443,6 @@ def codec.txid
   coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
     (codec.tag.TXID, s)
 
-/-- [core_types::codec::Transaction]
-    Source: 'crates/core-types/src/codec.rs', lines 647:0-650:1
-    Visibility: public -/
-structure codec.Transaction where
-  base : codec.BaseTx
-  witness : codec.BoundedVec codec.InputWitness 0#usize 1024#usize
-
 /-- [core_types::codec::tag::WTXID]
     Source: 'crates/core-types/src/codec.rs', lines 49:4-49:31
     Visibility: public -/
@@ -2912,15 +3605,8 @@ impl_def codec.Block.Insts.Core_typesCodecWire : codec.Wire codec.Block := {
   decode := codec.Wire.decode.default codec.Block.Insts.Core_typesCodecWire
 }
 
-/-- [core_types::codec::{core_types::codec::Transaction}::base]:
-    Source: 'crates/core-types/src/codec.rs', lines 665:4-667:5
-    Visibility: public -/
-def codec.Transaction.impl.base
-  (self : codec.Transaction) : Result codec.BaseTx := do
-  ok self.base
-
 /-- [core_types::block::read_block]: loop body 0:
-    Source: 'crates/core-types/src/block.rs', lines 245:4-248:5
+    Source: 'crates/core-types/src/block.rs', lines 246:4-249:5
     Visibility: public -/
 @[rust_loop_body]
 def block.read_block_loop.body
@@ -2948,7 +3634,7 @@ def block.read_block_loop.body
     ok (cont (iter1, txids1, wtxids1))
 
 /-- [core_types::block::read_block]: loop 0:
-    Source: 'crates/core-types/src/block.rs', lines 245:4-248:5
+    Source: 'crates/core-types/src/block.rs', lines 246:4-249:5
     Visibility: public -/
 @[rust_loop]
 def block.read_block_loop
@@ -2967,7 +3653,7 @@ def block.read_block_loop
     (iter, txids, wtxids)
 
 /-- [core_types::block::read_block]:
-    Source: 'crates/core-types/src/block.rs', lines 231:0-258:1
+    Source: 'crates/core-types/src/block.rs', lines 232:0-259:1
     Visibility: public -/
 def block.read_block
   {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
@@ -3024,304 +3710,365 @@ def block.read_block
     | core.result.Result.Err e =>
       ok (core.result.Result.Err (block.BodyError.Codec e))
 
-/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 102:8-107:9
+/-- [core_types::weight::SchemeId]
+    Source: 'crates/core-types/src/weight.rs', lines 32:0-37:1
     Visibility: public -/
-@[rust_loop_body]
-def u256.U256.checked_sub_loop.body
-  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
-  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × u256.U256 ×
-    u256.U256 × (Array Std.U64 4#usize) × Std.U128) ((Array Std.U64 4#usize)
-    × Std.U128))
-  := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done (out, borrow))
-  | some i =>
-    let i1 ← 1#u128 <<< 64#i32
-    let i2 ← Array.index_usize self i
-    let i3 ← lift (UScalar.cast .U128 i2)
-    let i4 ← i1 + i3
-    let i5 ← Array.index_usize other i
-    let i6 ← lift (UScalar.cast .U128 i5)
-    let i7 ← i4 - i6
-    let diff ← i7 - borrow
-    let i8 ← lift (UScalar.cast .U64 diff)
-    let a ← Array.update out i i8
-    let i9 ← diff >>> 64#i32
-    let borrow1 ← 1#u128 - i9
-    ok (cont (iter1, self, other, a, borrow1))
+@[discriminant isize]
+inductive weight.SchemeId where
+| SlhDsaSha2_128s : weight.SchemeId
+| SlhDsaShake128s : weight.SchemeId
 
-/-- [core_types::u256::{core_types::u256::U256}::checked_sub]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 102:8-107:9
+/-- [core_types::weight::TxMeasure]
+    Source: 'crates/core-types/src/weight.rs', lines 66:0-75:1
     Visibility: public -/
+structure weight.TxMeasure where
+  wire_bytes : Std.U64
+  schemes : alloc.vec.Vec weight.SchemeId
+  spendables : Std.U64
+
+/-- [core_types::codec::{core_types::codec::Transaction}::witness]:
+    Source: 'crates/core-types/src/codec.rs', lines 669:4-671:5
+    Visibility: public -/
+def codec.Transaction.impl.witness
+  (self : codec.Transaction) :
+  Result (codec.BoundedVec codec.InputWitness 0#usize 1024#usize)
+  := do
+  ok self.witness
+
+/-- [core_types::codec::{core_types::codec::Coinbase}::outputs]:
+    Source: 'crates/core-types/src/codec.rs', lines 526:4-528:5
+    Visibility: public -/
+def codec.Coinbase.impl.outputs
+  (self : codec.Coinbase) : Result (Slice codec.TxOut) := do
+  codec.BoundedVec.as_slice self.outputs
+
+/-- [core_types::block::measure]: loop body 0:
+    Source: 'crates/core-types/src/block.rs', lines 264:4-269:5 -/
+@[rust_loop_body]
+def block.measure_loop0.body
+  (iter : core.slice.iter.Iter codec.InputWitness)
+  (schemes : alloc.vec.Vec weight.SchemeId) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.InputWitness) ×
+    (alloc.vec.Vec weight.SchemeId)) (alloc.vec.Vec weight.SchemeId))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done schemes)
+  | some witness =>
+    match witness.scheme with
+    | codec.SchemeId.Sha2_128s =>
+      let schemes1 ←
+        alloc.vec.Vec.push schemes weight.SchemeId.SlhDsaSha2_128s
+      ok (cont (iter1, schemes1))
+    | codec.SchemeId.Shake128s =>
+      let schemes1 ←
+        alloc.vec.Vec.push schemes weight.SchemeId.SlhDsaShake128s
+      ok (cont (iter1, schemes1))
+
+/-- [core_types::block::measure]: loop 0:
+    Source: 'crates/core-types/src/block.rs', lines 264:4-269:5 -/
 @[rust_loop]
-def u256.U256.checked_sub_loop
-  (iter : core.ops.range.Range Std.Usize) (self : u256.U256)
-  (other : u256.U256) (out : Array Std.U64 4#usize) (borrow : Std.U128) :
-  Result ((Array Std.U64 4#usize) × Std.U128)
+def block.measure_loop0
+  (iter : core.slice.iter.Iter codec.InputWitness)
+  (schemes : alloc.vec.Vec weight.SchemeId) :
+  Result (alloc.vec.Vec weight.SchemeId)
   := do
   loop
-    (fun (iter1, self1, other1, out1, borrow1) =>
-      u256.U256.checked_sub_loop.body iter1 self1 other1 out1 borrow1)
-    (iter, self, other, out, borrow)
+    (fun (iter1, schemes1) => block.measure_loop0.body iter1 schemes1)
+    (iter, schemes)
 
-/-- [core_types::u256::{core_types::u256::U256}::checked_sub]:
-    Source: 'crates/core-types/src/u256.rs', lines 99:4-113:5
-    Visibility: public -/
-def u256.U256.checked_sub
-  (self : u256.U256) (other : u256.U256) : Result (Option u256.U256) := do
-  let out := Array.repeat 4#usize 0#u64
-  let (out1, borrow) ←
-    u256.U256.checked_sub_loop { start := 0#usize, «end» := 4#usize } self
-      other out 0#u128
-  if borrow = 0#u128
-  then ok (some out1)
-  else ok none
-
-/-- [core_types::u256::{core_types::u256::U256}::div_step]:
-    Source: 'crates/core-types/src/u256.rs', lines 154:4-169:5 -/
-def u256.U256.div_step
-  (self : u256.U256) (divisor : u256.U256) (k : Std.Usize)
-  (quotient : u256.U256) (remainder : u256.U256) :
-  Result (u256.U256 × u256.U256)
-  := do
-  let limb ← k / 64#usize
-  let bit ← k % 64#usize
-  let remainder1 ← u256.U256.shl remainder 1#u32
-  let i ← Array.index_usize self limb
-  let i1 ← i >>> bit
-  let i2 ← lift (i1 &&& 1#u64)
-  let i3 ← Array.index_usize remainder1 0#usize
-  let i4 ← i3 + i2
-  let a ← Array.update remainder1 0#usize i4
-  let o ← u256.U256.checked_sub a divisor
-  match o with
-  | none => ok (quotient, a)
-  | some reduced =>
-    let i5 ← 1#u64 <<< bit
-    let i6 ← Array.index_usize quotient limb
-    let i7 ← i6 + i5
-    let a1 ← Array.update quotient limb i7
-    ok (a1, reduced)
-
-/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 144:8-146:9
-    Visibility: public -/
+/-- [core_types::block::measure]: loop body 1:
+    Source: 'crates/core-types/src/block.rs', lines 275:4-279:5 -/
 @[rust_loop_body]
-def u256.U256.div_rem_loop.body
-  (self : u256.U256) (divisor : u256.U256)
-  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
-  (quotient : u256.U256) (remainder : u256.U256) :
-  Result (ControlFlow ((core.iter.adapters.rev.Rev (core.ops.range.Range
-    Std.Usize)) × u256.U256 × u256.U256) (u256.U256 × u256.U256))
+def block.measure_loop1.body
+  (iter : core.slice.iter.Iter codec.TxOut) (spendables : Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × Std.U64) Std.U64)
   := do
-  let (o, iter1) ←
-    core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.next
-      (core.ops.range.Range.Insts.DoubleEndedIterator
-      core.iter.range.StepUsize) iter
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
-  | none => ok (done (quotient, remainder))
-  | some k =>
-    let (quotient1, remainder1) ←
-      u256.U256.div_step self divisor k quotient remainder
-    ok (cont (iter1, quotient1, remainder1))
+  | none => ok (done spendables)
+  | some output =>
+    match output with
+    | codec.TxOut.Spendable _ =>
+      let spendables1 ← spendables + 1#u64
+      ok (cont (iter1, spendables1))
+    | codec.TxOut.BurnData _ => ok (cont (iter1, spendables))
 
-/-- [core_types::u256::{core_types::u256::U256}::div_rem]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 144:8-146:9
-    Visibility: public -/
+/-- [core_types::block::measure]: loop 1:
+    Source: 'crates/core-types/src/block.rs', lines 275:4-279:5 -/
 @[rust_loop]
-def u256.U256.div_rem_loop
-  (iter : core.iter.adapters.rev.Rev (core.ops.range.Range Std.Usize))
-  (self : u256.U256) (divisor : u256.U256) (quotient : u256.U256)
-  (remainder : u256.U256) :
-  Result (u256.U256 × u256.U256)
+def block.measure_loop1
+  (iter : core.slice.iter.Iter codec.TxOut) (spendables : Std.U64) :
+  Result Std.U64
   := do
   loop
-    (fun (iter1, quotient1, remainder1) => u256.U256.div_rem_loop.body self
-      divisor iter1 quotient1 remainder1)
-    (iter, quotient, remainder)
+    (fun (iter1, spendables1) => block.measure_loop1.body iter1 spendables1)
+    (iter, spendables)
 
-/-- [core_types::u256::{core_types::u256::U256}::div_rem]:
-    Source: 'crates/core-types/src/u256.rs', lines 138:4-148:5
+/-- [core_types::block::measure]:
+    Source: 'crates/core-types/src/block.rs', lines 262:0-285:1 -/
+def block.measure (tx : codec.Transaction) : Result weight.TxMeasure := do
+  let bv ← codec.Transaction.impl.witness tx
+  let s ← codec.BoundedVec.as_slice bv
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter s
+  let schemes ← block.measure_loop0 iter (alloc.vec.Vec.new weight.SchemeId)
+  let bt ← codec.Transaction.impl.base tx
+  let outputs ←
+    match bt with
+    | codec.BaseTx.Coinbase coinbase => codec.Coinbase.impl.outputs coinbase
+    | codec.BaseTx.Spend spend => codec.BoundedVec.as_slice spend.outputs
+  let iter1 ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      outputs
+  let spendables ← block.measure_loop1 iter1 0#u64
+  let v ←
+    codec.Wire.encode.default codec.Transaction.Insts.Core_typesCodecWire tx
+  let i := alloc.vec.Vec.len v
+  let i1 ← lift (UScalar.cast .U64 i)
+  ok { wire_bytes := i1, schemes, spendables }
+
+/-- [core_types::weight::compact_size_bytes]:
+    Source: 'crates/core-types/src/weight.rs', lines 78:0-85:1
     Visibility: public -/
-def u256.U256.div_rem
-  (self : u256.U256) (divisor : u256.U256) :
-  Result (Option (u256.U256 × u256.U256))
-  := do
-  let b ← u256.U256.Insts.CoreCmpPartialEqU256.eq divisor u256.U256.ZERO
-  if b
-  then ok none
+def weight.compact_size_bytes (n : Std.U64) : Result Std.U64 := do
+  if 0#u64 <= n
+  then
+    if n <= 252#u64
+    then ok 1#u64
+    else
+      if 253#u64 <= n
+      then
+        if n <= 65535#u64
+        then ok 3#u64
+        else
+          if 65536#u64 <= n
+          then if n <= 4294967295#u64
+               then ok 5#u64
+               else ok 9#u64
+          else ok 9#u64
+      else
+        if 65536#u64 <= n
+        then if n <= 4294967295#u64
+             then ok 5#u64
+             else ok 9#u64
+        else ok 9#u64
   else
-    let iter ←
-      core.iter.traits.iterator.Iterator.rev.trait_default
-        (core.iter.traits.iterator.IteratorRange core.iter.range.StepUsize)
-        (core.ops.range.Range.Insts.DoubleEndedIterator
-        core.iter.range.StepUsize) { start := 0#usize, «end» := 256#usize }
-    let (quotient, remainder) ←
-      u256.U256.div_rem_loop iter self divisor u256.U256.ZERO u256.U256.ZERO
-    ok (some (quotient, remainder))
+    if 253#u64 <= n
+    then
+      if n <= 65535#u64
+      then ok 3#u64
+      else
+        if 65536#u64 <= n
+        then if n <= 4294967295#u64
+             then ok 5#u64
+             else ok 9#u64
+        else ok 9#u64
+    else
+      if 65536#u64 <= n
+      then if n <= 4294967295#u64
+           then ok 5#u64
+           else ok 9#u64
+      else ok 9#u64
 
-/-- [core_types::u256::checked_add_limbs]: loop body 0:
-    Source: 'crates/core-types/src/u256.rs', lines 37:4-42:5 -/
-@[rust_loop_body]
-def u256.checked_add_limbs_loop.body
-  {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N)
-  (iter : core.ops.range.Range Std.Usize) (out : Array Std.U64 N)
-  (carry : Std.U128) :
-  Result (ControlFlow ((core.ops.range.Range Std.Usize) × (Array Std.U64 N) ×
-    Std.U128) ((Array Std.U64 N) × Std.U128))
+/-- [core_types::weight::HEADER_BYTES]
+    Source: 'crates/core-types/src/weight.rs', lines 28:0-28:34
+    Visibility: public -/
+@[global_simps, irreducible] def weight.HEADER_BYTES : Std.U64 := 144#u64
+
+/-- [core_types::weight::framing_bytes]:
+    Source: 'crates/core-types/src/weight.rs', lines 110:0-112:1 -/
+def weight.framing_bytes (txs : Slice weight.TxMeasure) : Result Std.U64 := do
+  let i := Slice.len txs
+  let i1 ← lift (UScalar.cast .U64 i)
+  let i2 ← weight.compact_size_bytes i1
+  weight.HEADER_BYTES + i2
+
+/-- [core_types::weight::add]:
+    Source: 'crates/core-types/src/weight.rs', lines 102:0-107:1 -/
+def weight.add
+  (sum : Option Std.U64) (next : Option Std.U64) :
+  Result (Option Std.U64)
   := do
-  let (o, iter1) ←
-    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
-  match o with
-  | none => ok (done (out, carry))
-  | some i =>
-    let i1 ← Array.index_usize a i
-    let i2 ← lift (UScalar.cast .U128 i1)
-    let i3 ← Array.index_usize b i
-    let i4 ← lift (UScalar.cast .U128 i3)
-    let i5 ← i2 + i4
-    let sum ← i5 + carry
-    let i6 ← lift (UScalar.cast .U64 sum)
-    let a1 ← Array.update out i i6
-    let carry1 ← sum >>> 64#i32
-    ok (cont (iter1, a1, carry1))
+  match sum with
+  | none => ok none
+  | some sum1 =>
+    match next with
+    | none => ok none
+    | some next1 => ok (U64.checked_add sum1 next1)
 
-/-- [core_types::u256::checked_add_limbs]: loop 0:
-    Source: 'crates/core-types/src/u256.rs', lines 37:4-42:5 -/
+/-- [core_types::weight::ExtraSigWeight]
+    Source: 'crates/core-types/src/weight.rs', lines 41:0-46:1
+    Visibility: public -/
+structure weight.ExtraSigWeight where
+  sha2_128s : Std.U64
+  shake_128s : Std.U64
+
+/-- [core_types::weight::{core_types::weight::ExtraSigWeight}::get]:
+    Source: 'crates/core-types/src/weight.rs', lines 56:4-61:5
+    Visibility: public -/
+def weight.ExtraSigWeight.get
+  (self : weight.ExtraSigWeight) (scheme : weight.SchemeId) :
+  Result Std.U64
+  := do
+  match scheme with
+  | weight.SchemeId.SlhDsaSha2_128s => ok self.sha2_128s
+  | weight.SchemeId.SlhDsaShake128s => ok self.shake_128s
+
+/-- [core_types::weight::S_OUT_WEIGHT]
+    Source: 'crates/core-types/src/weight.rs', lines 25:0-25:34
+    Visibility: public -/
+@[global_simps, irreducible] def weight.S_OUT_WEIGHT : Std.U64 := 471#u64
+
+/-- [core_types::weight::tx_weight]: loop body 0:
+    Source: 'crates/core-types/src/weight.rs', lines 94:4-96:5
+    Visibility: public -/
+@[rust_loop_body]
+def weight.tx_weight_loop.body
+  (extra : weight.ExtraSigWeight) (iter : core.slice.iter.Iter weight.SchemeId)
+  (sum : Option Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter weight.SchemeId) × (Option
+    Std.U64)) (Option Std.U64))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done sum)
+  | some scheme =>
+    let i ← weight.ExtraSigWeight.get extra scheme
+    let sum1 ← weight.add sum (some i)
+    ok (cont (iter1, sum1))
+
+/-- [core_types::weight::tx_weight]: loop 0:
+    Source: 'crates/core-types/src/weight.rs', lines 94:4-96:5
+    Visibility: public -/
 @[rust_loop]
-def u256.checked_add_limbs_loop
-  {N : Std.Usize} (iter : core.ops.range.Range Std.Usize) (a : Array Std.U64 N)
-  (b : Array Std.U64 N) (out : Array Std.U64 N) (carry : Std.U128) :
-  Result ((Array Std.U64 N) × Std.U128)
+def weight.tx_weight_loop
+  (iter : core.slice.iter.Iter weight.SchemeId) (extra : weight.ExtraSigWeight)
+  (sum : Option Std.U64) :
+  Result (Option Std.U64)
   := do
   loop
-    (fun (iter1, out1, carry1) => u256.checked_add_limbs_loop.body a b iter1
-      out1 carry1)
-    (iter, out, carry)
+    (fun (iter1, sum1) => weight.tx_weight_loop.body extra iter1 sum1)
+    (iter, sum)
 
-/-- [core_types::u256::checked_add_limbs]:
-    Source: 'crates/core-types/src/u256.rs', lines 34:0-48:1 -/
-def u256.checked_add_limbs
-  {N : Std.Usize} (a : Array Std.U64 N) (b : Array Std.U64 N) :
-  Result (Option (Array Std.U64 N))
+/-- [core_types::weight::tx_weight]:
+    Source: 'crates/core-types/src/weight.rs', lines 88:0-98:1
+    Visibility: public -/
+def weight.tx_weight
+  (extra : weight.ExtraSigWeight) (tx : weight.TxMeasure) :
+  Result (Option Std.U64)
   := do
-  let out := Array.repeat N 0#u64
-  let (out1, carry) ←
-    u256.checked_add_limbs_loop { start := 0#usize, «end» := N } a b out
-      0#u128
-  if carry = 0#u128
-  then ok (some out1)
-  else ok none
-
-/-- [core_types::u256::U256]:
-    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
-def u256.U256.constructor (a : Array Std.U64 4#usize) : Result u256.U256 := do
-  ok a
-
-/-- [core_types::u256::{impl core::ops::function::FnOnce<([u64; 4usize],), core_types::u256::U256> for core_types::u256::U256}::call_once]:
-    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
-def P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256.call_once
-  (f : Array Std.U64 4#usize → Result u256.U256) (a : Array Std.U64 4#usize)
-  :
-  Result u256.U256
-  := do
-  u256.U256.constructor a
-
-/-- Trait implementation: [core_types::u256::{impl core::ops::function::FnOnce<([u64; 4usize],), core_types::u256::U256> for core_types::u256::U256}]
-    Source: 'crates/core-types/src/u256.rs', lines 21:0-21:30 -/
-@[reducible]
-def P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256 : core.ops.function.FnOnce
-  (Array Std.U64 4#usize → Result u256.U256) (Array Std.U64 4#usize)
-  u256.U256 := {
-  call_once := P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256.call_once
-}
-
-/-- [core_types::u256::{core_types::u256::U256}::checked_add]:
-    Source: 'crates/core-types/src/u256.rs', lines 94:4-96:5
-    Visibility: public -/
-def u256.U256.checked_add
-  (self : u256.U256) (other : u256.U256) : Result (Option u256.U256) := do
-  let o ← u256.checked_add_limbs self other
-  core.option.Option.map P.Insts.CoreOpsFunctionFnOnceTupleArrayU644U256 o
-    (u256.U256.constructor)
-
-/-- [core_types::u256::{core_types::u256::U256}::MAX]
-    Source: 'crates/core-types/src/u256.rs', lines 66:4-66:46
-    Visibility: public -/
-@[global_simps, irreducible]
-def u256.U256.MAX : u256.U256 :=
-  let a := Array.repeat 4#usize core.num.U64.MAX
-  a
-
-/-- [core_types::chainwork::block_work]:
-    Source: 'crates/core-types/src/chainwork.rs', lines 26:0-39:1
-    Visibility: public -/
-def chainwork.block_work (target : u256.U256) : Result (Option u256.U256) := do
-  let o ← u256.U256.checked_add target u256.U256.ONE
-  match o with
-  | none => ok (some u256.U256.ONE)
-  | some d =>
-    let o1 ← u256.U256.checked_sub u256.U256.MAX target
-    match o1 with
+  let o ← lift (U64.checked_mul weight.S_OUT_WEIGHT tx.spendables)
+  let sum ←
+    match o with
     | none => ok none
-    | some numerator =>
-      let o2 ← u256.U256.div_rem numerator d
-      match o2 with
-      | none => ok none
-      | some p =>
-        let (quotient, _) := p
-        u256.U256.checked_add quotient u256.U256.ONE
+    | some outputs => ok (U64.checked_add tx.wire_bytes outputs)
+  let schemes := alloc.vec.Vec.deref tx.schemes
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      schemes
+  weight.tx_weight_loop iter extra sum
 
-/-- [core_types::chainwork::ChainWork]
-    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35
+/-- [core_types::weight::block_weight]: loop body 0:
+    Source: 'crates/core-types/src/weight.rs', lines 127:4-129:5
     Visibility: public -/
-@[reducible]
-def chainwork.ChainWork := Array Std.U64 6#usize
-
-/-- [core_types::chainwork::ChainWork]:
-    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
-def chainwork.ChainWork.constructor
-  (a : Array Std.U64 6#usize) : Result chainwork.ChainWork := do
-  ok a
-
-/-- [core_types::chainwork::{impl core::ops::function::FnOnce<([u64; 6usize],), core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}::call_once]:
-    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
-def P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork.call_once
-  (f : Array Std.U64 6#usize → Result chainwork.ChainWork)
-  (a : Array Std.U64 6#usize) :
-  Result chainwork.ChainWork
+@[rust_loop_body]
+def weight.block_weight_loop.body
+  (extra : weight.ExtraSigWeight)
+  (iter : core.slice.iter.Iter weight.TxMeasure) (sum : Option Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter weight.TxMeasure) × (Option
+    Std.U64)) (Option Std.U64))
   := do
-  chainwork.ChainWork.constructor a
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done sum)
+  | some tx =>
+    let o1 ← weight.tx_weight extra tx
+    let sum1 ← weight.add sum o1
+    ok (cont (iter1, sum1))
 
-/-- Trait implementation: [core_types::chainwork::{impl core::ops::function::FnOnce<([u64; 6usize],), core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}]
-    Source: 'crates/core-types/src/chainwork.rs', lines 46:0-46:35 -/
-@[reducible]
-def P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork :
-  core.ops.function.FnOnce (Array Std.U64 6#usize → Result
-  chainwork.ChainWork) (Array Std.U64 6#usize) chainwork.ChainWork := {
-  call_once := P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork.call_once
-}
-
-/-- [core_types::chainwork::{core_types::chainwork::ChainWork}::checked_add]:
-    Source: 'crates/core-types/src/chainwork.rs', lines 53:4-56:5
+/-- [core_types::weight::block_weight]: loop 0:
+    Source: 'crates/core-types/src/weight.rs', lines 127:4-129:5
     Visibility: public -/
-def chainwork.ChainWork.checked_add
-  (self : chainwork.ChainWork) (work : u256.U256) :
-  Result (Option chainwork.ChainWork)
+@[rust_loop]
+def weight.block_weight_loop
+  (iter : core.slice.iter.Iter weight.TxMeasure)
+  (extra : weight.ExtraSigWeight) (sum : Option Std.U64) :
+  Result (Option Std.U64)
   := do
-  let a ← Array.index_usize work 0#usize
-  let b ← Array.index_usize work 1#usize
-  let c ← Array.index_usize work 2#usize
-  let d ← Array.index_usize work 3#usize
-  let o ←
-    u256.checked_add_limbs self
-      (Array.make 6#usize [ a, b, c, d, 0#u64, 0#u64 ])
-  core.option.Option.map P.Insts.CoreOpsFunctionFnOnceTupleArrayU646ChainWork o
-    (chainwork.ChainWork.constructor)
+  loop
+    (fun (iter1, sum1) => weight.block_weight_loop.body extra iter1 sum1)
+    (iter, sum)
+
+/-- [core_types::weight::block_weight]:
+    Source: 'crates/core-types/src/weight.rs', lines 125:0-131:1
+    Visibility: public -/
+def weight.block_weight
+  (extra : weight.ExtraSigWeight) (txs : Slice weight.TxMeasure) :
+  Result (Option Std.U64)
+  := do
+  let i ← weight.framing_bytes txs
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter txs
+  weight.block_weight_loop iter extra (some i)
+
+/-- [core_types::weight::block_weight_valid]:
+    Source: 'crates/core-types/src/weight.rs', lines 134:0-140:1
+    Visibility: public -/
+def weight.block_weight_valid
+  (extra : weight.ExtraSigWeight) (txs : Slice weight.TxMeasure) :
+  Result Bool
+  := do
+  let o ← weight.block_weight extra txs
+  match o with
+  | none => ok false
+  | some sum => ok (sum <= weight.W_MAX)
+
+/-- [core_types::block::body_weight_valid]: loop body 0:
+    Source: 'crates/core-types/src/block.rs', lines 290:4-292:5
+    Visibility: public -/
+@[rust_loop_body]
+def block.body_weight_valid_loop.body
+  (iter : core.slice.iter.Iter codec.Transaction)
+  (measures : alloc.vec.Vec weight.TxMeasure) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.Transaction) ×
+    (alloc.vec.Vec weight.TxMeasure)) (alloc.vec.Vec weight.TxMeasure))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done measures)
+  | some tx =>
+    let tm ← block.measure tx
+    let measures1 ← alloc.vec.Vec.push measures tm
+    ok (cont (iter1, measures1))
+
+/-- [core_types::block::body_weight_valid]: loop 0:
+    Source: 'crates/core-types/src/block.rs', lines 290:4-292:5
+    Visibility: public -/
+@[rust_loop]
+def block.body_weight_valid_loop
+  (iter : core.slice.iter.Iter codec.Transaction)
+  (measures : alloc.vec.Vec weight.TxMeasure) :
+  Result (alloc.vec.Vec weight.TxMeasure)
+  := do
+  loop
+    (fun (iter1, measures1) => block.body_weight_valid_loop.body iter1
+      measures1)
+    (iter, measures)
+
+/-- [core_types::block::body_weight_valid]:
+    Source: 'crates/core-types/src/block.rs', lines 288:0-294:1
+    Visibility: public -/
+def block.body_weight_valid
+  (extra : weight.ExtraSigWeight) (txs : Slice codec.Transaction) :
+  Result Bool
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter txs
+  let measures ←
+    block.body_weight_valid_loop iter (alloc.vec.Vec.new weight.TxMeasure)
+  let s := alloc.vec.Vec.deref measures
+  weight.block_weight_valid extra s
 
 /-- [core_types::chainwork::{impl core::cmp::Ord for core_types::chainwork::ChainWork}::cmp]:
     Source: 'crates/core-types/src/chainwork.rs', lines 60:4-62:5
@@ -3341,11 +4088,6 @@ def chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork.partial_cmp
   := do
   let o ← chainwork.ChainWork.Insts.CoreCmpOrd.cmp self other
   ok (some o)
-
-/-- [core_types::codec::tag::BLOCK_ID]
-    Source: 'crates/core-types/src/codec.rs', lines 44:4-44:34
-    Visibility: public -/
-@[global_simps, irreducible] def codec.tag.BLOCK_ID : Std.U8 := 6#u8
 
 /-- [core_types::codec::tag::SIGHASH]
     Source: 'crates/core-types/src/codec.rs', lines 50:4-50:33
@@ -3731,22 +4473,6 @@ impl_def codec.SighashPreimage.Insts.Core_typesCodecWire : codec.Wire
   decode := codec.Wire.decode.default
     codec.SighashPreimage.Insts.Core_typesCodecWire
 }
-
-/-- [core_types::codec::block_id]:
-    Source: 'crates/core-types/src/codec.rs', lines 763:0-765:1
-    Visibility: public -/
-def codec.block_id
-  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash : H) (header : codec.BlockHeader) :
-  Result (Array Std.U8 32#usize)
-  := do
-  let v ←
-    codec.Wire.encode.default codec.BlockHeader.Insts.Core_typesCodecWire
-      header
-  let s := alloc.vec.Vec.deref v
-  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
-    (codec.tag.BLOCK_ID, s)
 
 /-- [core_types::codec::single_sig_locking_digest]:
     Source: 'crates/core-types/src/codec.rs', lines 805:0-813:1
@@ -4491,48 +5217,6 @@ def merkle.domain_merkle_root
   := do
   merkle.padded_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
     coreconvertAsRefLSliceU8Inst hash_domain leaves
-
-/-- [core_types::timestamps::MAX_CONSENSUS_TIMESTAMP]
-    Source: 'crates/core-types/src/timestamps.rs', lines 15:0-15:49
-    Visibility: public -/
-@[global_simps, irreducible]
-def timestamps.MAX_CONSENSUS_TIMESTAMP : Result Std.U64 := 1#u64 <<< 40#i32
-
-/-- [core_types::timestamps::mtp11]:
-    Source: 'crates/core-types/src/timestamps.rs', lines 24:0-31:1
-    Visibility: public -/
-def timestamps.mtp11
-  (ancestors : Slice Std.U64) : Result (Option Std.U64) := do
-  let h := Slice.len ancestors
-  if h = 0#usize
-  then ok none
-  else
-    let k ← lift (core.cmp.impls.OrdUsize.min h 11#usize)
-    let i ← h - k
-    let i1 ← k / 2#usize
-    let i2 ← i + i1
-    let i3 ← Slice.index_usize ancestors i2
-    ok (some i3)
-
-/-- [core_types::timestamps::timestamp_valid]:
-    Source: 'crates/core-types/src/timestamps.rs', lines 40:0-46:1
-    Visibility: public -/
-def timestamps.timestamp_valid
-  (ancestors : Slice Std.U64) (candidate : Std.U64) : Result Bool := do
-  let o ← timestamps.mtp11 ancestors
-  match o with
-  | none => ok false
-  | some median =>
-    let i := Slice.len ancestors
-    let i1 ← i - 1#usize
-    let parent ← Slice.index_usize ancestors i1
-    if candidate >= parent
-    then
-      if candidate > median
-      then let i2 ← timestamps.MAX_CONSENSUS_TIMESTAMP
-           ok (candidate <= i2)
-      else ok false
-    else ok false
 
 /-- [core_types::timestamps::template_timestamp]:
     Source: 'crates/core-types/src/timestamps.rs', lines 53:0-67:1

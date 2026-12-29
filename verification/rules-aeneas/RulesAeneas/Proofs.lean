@@ -7,6 +7,8 @@ import RulesAeneas.Timestamps
 import RulesAeneas.Work
 import RulesAeneas.Asert
 import RulesAeneas.Signing
+import RulesAeneas.Header
+import RulesAeneas.Weight
 
 /-! The proofs of the statements in `RustSpec.lean`. -/
 
@@ -89,5 +91,24 @@ theorem spend_digests_matches : SpendDigestsMatchesStmt :=
   fun _ _ _ hh _ _ _ _ hs hw => returns (spend_digests_spec hh hs hw)
 
 theorem sighash_matches : SighashMatchesStmt := fun _ _ _ hh _ _ hv => returns (message_spec hh hv)
+
+theorem check_unmined_matches : CheckUnminedMatchesStmt := fun c _ _ hv => by
+  obtain ⟨_, h, rfl⟩ := returns (check_unmined_spec c hv)
+  exact h
+
+theorem check_header_matches : CheckHeaderMatchesStmt :=
+  fun _ _ _ _ _ _ hh hb c _ _ hv => returns (check_header_spec hh hb c hv)
+
+theorem genesis_header_matches : GenesisHeaderMatchesStmt := fun _ _ _ hh id _ _ hv => by
+  obtain ⟨_, h, rfl⟩ := returns (genesis_header_spec hh id hv)
+  exact h
+
+theorem genesis_body_matches : GenesisBodyMatchesStmt := fun _ _ hs => by
+  obtain ⟨_, h, rfl⟩ := returns (genesis_body_spec hs)
+  exact h
+
+theorem body_weight_matches : BodyWeightMatchesStmt := fun e _ _ hs => by
+  obtain ⟨_, h, rfl⟩ := returns (body_weight_spec e hs)
+  exact h
 
 end RulesAeneas

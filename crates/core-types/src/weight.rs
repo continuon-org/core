@@ -13,7 +13,10 @@
 //! [`W_MAX`], so [`block_weight_valid`] rejects the block, as the unbounded Lean model does.
 //!
 //! Status: admitted under `ARCHITECTURE.md` section 8(a) (`lean/consensus-registry.yaml`).
-//! `WeightSpec.lean` specifies a Lean model of these functions; CI compares the two on test vectors.
+//! `WeightSpec.lean` specifies a Lean model of these functions. For every input,
+//! `verification/rules-aeneas` proves that the Lean translation of [`block_weight_valid`], given the
+//! measured transactions of a block, gives the same answer. That proof trusts the translator. CI also
+//! compares the two on test vectors.
 
 /// `W_MAX = B_MAX`: the largest block weight, 2 MiB.
 pub const W_MAX: u64 = 2_097_152;
@@ -83,38 +86,57 @@ pub fn compact_size_bytes(n: u64) -> u64 {
 
 /// `tx_weight(tx)`, or `None` if it does not fit in `u64`.
 pub fn tx_weight(extra: &ExtraSigWeight, tx: &TxMeasure) -> Option<u64> {
-    let outputs = S_OUT_WEIGHT.checked_mul(tx.spendables)?;
-    tx.schemes
-        .iter()
-        .try_fold(tx.wire_bytes.checked_add(outputs)?, |sum, &scheme| {
-            sum.checked_add(extra.get(scheme))
-        })
+    let mut sum = match S_OUT_WEIGHT.checked_mul(tx.spendables) {
+        Some(outputs) => tx.wire_bytes.checked_add(outputs),
+        None => None,
+    };
+    let schemes: &[SchemeId] = &tx.schemes;
+    for &scheme in schemes {
+        sum = add(sum, Some(extra.get(scheme)));
+    }
+    sum
+}
+
+/// The sum, or `None` once a part of it did not fit in `u64`.
+// No `?`: on an `Option` it translates to an axiom (verification/rules-aeneas).
+fn add(sum: Option<u64>, next: Option<u64>) -> Option<u64> {
+    match (sum, next) {
+        (Some(sum), Some(next)) => sum.checked_add(next),
+        _ => None,
+    }
 }
 
 /// Header and `compactSize(tx_count)`, which weigh their own length.
-fn framing_bytes(txs: &[TxMeasure]) -> Option<u64> {
-    let tx_count = u64::try_from(txs.len()).ok()?;
-    Some(HEADER_BYTES + compact_size_bytes(tx_count))
+fn framing_bytes(txs: &[TxMeasure]) -> u64 {
+    HEADER_BYTES + compact_size_bytes(txs.len() as u64)
 }
 
 /// `wire_bytes(block)`, or `None` if it does not fit in `u64`.
 pub fn block_wire_bytes(txs: &[TxMeasure]) -> Option<u64> {
-    txs.iter().try_fold(framing_bytes(txs)?, |sum, tx| {
-        sum.checked_add(tx.wire_bytes)
-    })
+    let mut sum = Some(framing_bytes(txs));
+    for tx in txs {
+        sum = add(sum, Some(tx.wire_bytes));
+    }
+    sum
 }
 
 /// `block_weight(block)` over every transaction including the coinbase `txs[0]`, or `None` if it
 /// does not fit in `u64`.
 pub fn block_weight(extra: &ExtraSigWeight, txs: &[TxMeasure]) -> Option<u64> {
-    txs.iter().try_fold(framing_bytes(txs)?, |sum, tx| {
-        sum.checked_add(tx_weight(extra, tx)?)
-    })
+    let mut sum = Some(framing_bytes(txs));
+    for tx in txs {
+        sum = add(sum, tx_weight(extra, tx));
+    }
+    sum
 }
 
 /// The consensus check `block_weight(block) <= W_MAX`.
 pub fn block_weight_valid(extra: &ExtraSigWeight, txs: &[TxMeasure]) -> bool {
-    block_weight(extra, txs).is_some_and(|weight| weight <= W_MAX)
+    match block_weight(extra, txs) {
+        // Not named `weight`: the Lean translation confuses that with this module.
+        Some(sum) => sum <= W_MAX,
+        None => false,
+    }
 }
 
 /// Expected values are worked by hand from spec §4.5.

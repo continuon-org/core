@@ -2,7 +2,7 @@
 
 A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function. Three more methods of `ChainRules` take a block back that this node accepted before and whose signatures it has [dropped](./node-storage.md). [They are listed below](#between-the-node-and-the-rule-code), and so are [the store's decisions](#the-stores-decisions) about which blocks to ask about and which chain to follow.
 
-**No method is proved as a whole yet.** 17 of the 113 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
+**No method is proved as a whole yet.** 14 of the 92 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
 
 This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-coverage.md) lists the Lean definition of each rule. Vectors, random blocks and Kani also test this code, but they do not try every input, so they are not counted here.
 
@@ -50,20 +50,26 @@ Each statement is in [`RustSpec.lean`](../verification/rules-aeneas/RulesAeneas/
 | `locking_digest_matches` | `codec::single_sig_locking_digest` | `singleSigLockingDigest` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
 | `spend_digests_matches` | `codec::{SpendDigests}::compute` | `spendDigests` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
 | `sighash_matches` | `codec::{SighashPreimage}::message` | `hashInput` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `check_unmined_matches` | `block::check_unmined_header` | `brokenBeforeMining` | RustSpec | None | A1 to A5 | Rule Code Proofs |
+| `check_header_matches` | `block::check_header` | `headerVerdict` | RustSpec | Both hashes always return, and give the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `genesis_header_matches` | `block::genesis_header_valid` | The header rules in `validGenesis` | ValidBlockSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `genesis_body_matches` | `block::genesis_body_valid` | `genesisBody` | ValidBlockSpec | None | A1 to A5 | Rule Code Proofs |
+| `body_weight_matches` | `block::body_weight_valid` | `weightValid` | WeightSpec | None | A1 to A5 | Rule Code Proofs |
 
-Some results are narrower than they may sound. `header_read_matches` and `read_block_matches` do not say which error a bad header or block gives, and `header_read_matches` compares the unread bytes only for a header that is accepted. These functions give no answer for some inputs, and the statement says exactly for which:
+Some results are narrower than they may sound. `header_read_matches` and `read_block_matches` do not say which error a bad header or block gives, and `header_read_matches` compares the unread bytes only for a header that is accepted. `tx_root_matches`, `witness_root_matches` and `spend_digests_matches` do not say either which error comes back. `check_unmined_matches` and `check_header_matches` do say which error comes back. But both functions take what they need to know about the chain from their caller, so that it is right is part of the proof of `chain_work`. `brokenBeforeMining` and `headerVerdict` put the locked rules for the timestamp, the difficulty and the proof of work in the order in which the Rust checks them. These functions give no answer for some inputs, and the statement says exactly for which:
 
 - `domain_merkle_root` for an empty list or for more leaves than half the address space. A block has 1 to 4,096 transactions.
 - `read_block` for more than 2,097,152 bytes, or a header root that does not match the transactions. `blockCodec` alone accepts both.
 - `tx_merkle_root` and `witness_commitment_root` for an empty list or more than 4,096 identifiers, and `compute` when the number of spent outputs is not the number of inputs. The definitions do not take such lists.
 - `asert_next_target` for a genesis target outside 1 to `2^252`. `expand`, where the rules get it from, never gives such a target.
+- `check_header` for a chain whose work reaches `2^384`. That would take at least `2^129` blocks.
 - `block_work` for the target 0, and `checked_add` for a sum from `2^384` up.
 - `template_timestamp`, which is for miners and not a rule, without earlier headers or above the ceiling of `2^40`.
 
 ## Assumptions
 
 - **A1. The translator.** Charon and Aeneas translate the Rust to Lean without changing its meaning.
-- **A2. The library models.** Aeneas's hand-written Lean versions of the parts of the Rust standard library that the code uses do the same as the real ones. The list is `models` in [`Axioms.lean`](../verification/rules-aeneas/Axioms.lean). For the node code this will also cover the library's threads (Constitution §3.2).
+- **A2. The library models.** Aeneas's hand-written Lean versions of the parts of the Rust standard library that the code uses do the same as the real ones. The list is `models` in [`Axioms.lean`](../verification/rules-aeneas/Axioms.lean). One difference is known: in the models a list can fill the address space, but in Rust only half of it. No block comes near that. For the node code this will also cover the library's threads (Constitution §3.2).
 - **A3. The compilers.** The compiler of the released programs gives the code the meaning that Charon's compiler gave it, and makes correct machine code. CI compares how both understood the code, but not the machine code.
 - **A4. Lean.** Its kernel, the checkers that read the proofs again and its three standard axioms are sound.
 - **A5. Memory.** The node does not run out of memory.
@@ -104,20 +110,20 @@ Checks the header against the chain that it extends, and adds up the work.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work`, `block::check_header`, `chainwork::block_work`, `chainwork::{ChainWork}::checked_add` | —, —, `block_work_matches`, `add_work_matches` |
+| 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work`, `block::check_header` | —, `check_header_matches` |
 | 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 2.2 | `pow_hash`, from both hash functions | `block::pow_hash` | `pow_hash_matches` |
-| 2.3 | The tag and contents of every hashed byte string | `codec::block_id`, `block::pow_hash` | `block_id_matches`, `pow_hash_matches` |
-| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one | `block::genesis_header_valid` | — |
+| 2.2 | `pow_hash`, from both hash functions | `block::check_header` | `check_header_matches` |
+| 2.3 | The tag and contents of every hashed byte string | `block::check_header`, `block::genesis_header_valid` | `check_header_matches`, `genesis_header_matches` |
+| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one | `block::genesis_header_valid` | `genesis_header_matches` |
 | 3.1 | Genesis needs no proof of work | `chain_rules::chain_work` | — |
-| 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work`, `block::genesis_header_valid` | —, — |
-| 3.1 | Each header names its parent | `chain_rules::parent_and_times`, `block::check_unmined_header` | —, — |
-| 3.2 | Not before the parent, after the median of the last 11 | `timestamps::timestamp_valid` | `timestamp_valid_matches` |
+| 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work`, `block::genesis_header_valid` | —, `genesis_header_matches` |
+| 3.1 | Each header names its parent | `chain_rules::parent_and_times`, `block::check_header` | —, `check_header_matches` |
+| 3.2 | Not before the parent, after the median of the last 11 | `block::check_header` | `check_header_matches` |
 | 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
 | 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 3.3 | `n_bits` is the difficulty that the parent sets | `block::expected_n_bits`, `asert::expand`, `asert::asert_next_target`, `asert::compress` | —, `expand_matches`, `next_target_matches`, `compress_matches` |
-| 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `asert::asert_next_target` | `next_target_matches` |
-| 3.3 | `pow_hash` is at most the target | `block::pow_valid`, `asert::expand`, `u256::{U256}::from_be_bytes`, `u256::{impl Ord for U256}::cmp` | —, `expand_matches`, —, — |
+| 3.3 | `n_bits` is the difficulty that the parent sets | `block::check_header` | `check_header_matches` |
+| 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `block::check_header` | `check_header_matches` |
+| 3.3 | `pow_hash` is at most the target | `block::check_header` | `check_header_matches` |
 
 ### `connect`
 
@@ -126,7 +132,7 @@ Checks the transactions and moves the coins.
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
 | 2.3 | The tag and contents of every hashed byte string | `codec::txid`, `codec::single_sig_locking_digest`, `codec::{SpendDigests}::compute`, `codec::{SighashPreimage}::message` | `txid_matches`, `locking_digest_matches`, `spend_digests_matches`, `sighash_matches` |
-| 3.1 | Genesis holds one coinbase, of height 0 | `block::genesis_body_valid` | — |
+| 3.1 | Genesis holds one coinbase, of height 0 | `block::genesis_body_valid` | `genesis_body_matches` |
 | 4.1 | A burn never becomes a coin | `spend::create` | — |
 | 4.2 | The first transaction, and no other, is a coinbase, of the height after the tip | `spend::connect_block`, `spend::check_inputs_differ` | —, — |
 | 4.2 | Spends run in order, each on the coins that the ones before left | `spend::apply_spends`, `spend::apply_spend`, `spend::take_inputs`, `spend::create` | —, —, —, — |
@@ -142,8 +148,8 @@ Checks the transactions and moves the coins.
 | 4.4 | The signature verifies on the 228-byte message for this network | `spend::check_witnesses`, `spend::check_witness`, `codec::{SighashPreimage}::message` | —, —, `sighash_matches` |
 | 4.4 | Only `SingleSig`, and zero branch and form bytes | `codec::{SighashPreimage}::message` | `sighash_matches` |
 | 4.4.1 | The five digests inside the message | `codec::{SpendDigests}::compute` | `spend_digests_matches` |
-| 4.5 | Block weight at most 2,097,152, coinbase included | `block::body_weight_valid`, `weight::block_weight_valid`, `weight::block_weight`, `weight::tx_weight`, `weight::framing_bytes` | —, —, —, —, — |
-| 4.5 | The weight is of the encoded bytes and of the actual schemes | `block::measure` | — |
+| 4.5 | Block weight at most 2,097,152, coinbase included | `block::body_weight_valid` | `body_weight_matches` |
+| 4.5 | The weight is of the encoded bytes and of the actual schemes | `block::body_weight_valid` | `body_weight_matches` |
 | 5 | Subsidy and scheduled supply | `emission::subsidy_at_height` | `subsidy_matches` |
 
 ### `outworks`

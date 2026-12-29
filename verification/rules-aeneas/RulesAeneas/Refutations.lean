@@ -322,4 +322,63 @@ theorem sighash_refuted : ∃ f, ¬ SighashMatchesFor @f := ⟨fun _ _ _ => ok z
     ⟨bytes_zeros, rfl, ⟨bytes_zeros, bytes_zeros, bytes_zeros, bytes_zeros, bytes_zeros⟩, rfl, rfl,
       rfl, trivial⟩)⟩
 
+/-- A chain of one block, at time 0 and with an easy difficulty (`0x20100000`). -/
+private def chain : block.HeaderContext :=
+  ⟨zeros, noWork, 1#u64, 0#u64, 537919488#u32, .from [0#u64] (by scalar_tac)⟩
+
+private def next : WireCodec.BlockHeader where
+  nonce := zeroHash
+  prevHash := zeroHash
+  txMerkleRoot := zeroHash
+  witnessCommitmentRoot := zeroHash
+  timestamp := ⟨⟨1, by decide⟩, by decide⟩
+  nBits := ⟨⟨537919488, by decide⟩, by decide⟩
+
+private def rustNext : codec.BlockHeader := ⟨zeros, zeros, zeros, zeros, 1#u64, 537919488#u32⟩
+
+set_option exponentiation.threshold 384 in
+/-- `next` may follow `chain` if every proof-of-work digest is zero, so refusing it is wrong. -/
+private theorem next_accepted : (headerVerdict (fun _ => zeroHash) (fun _ => zeroHash) chain next
+    matches .ok _) = true := by
+  decide
+
+private theorem same_next : SameHeader next rustNext :=
+  ⟨bytes_zeros, bytes_zeros, bytes_zeros, bytes_zeros, rfl, rfl⟩
+
+theorem check_unmined_refuted : ∃ f, ¬ CheckUnminedMatchesFor f :=
+  ⟨fun _ _ => ok (.Err .IncompleteContext), fun h => by
+  have := ok_inj (h chain next rustNext same_next)
+  rw [show brokenBeforeMining chain next = none by decide] at this
+  cases this⟩
+
+theorem check_header_refuted : ∃ f, ¬ CheckHeaderMatchesFor @f :=
+  ⟨fun _ _ _ _ _ _ => ok (.Err .IncompleteContext), fun h => by
+  obtain ⟨_, ho, hv⟩ := h (BuiltinFn (Std.U8 × Slice Std.U8) Digest32)
+    (BuiltinFn (Slice Std.U8) Digest32) (fun _ => ok zeros) (fun _ => ok zeros)
+    (fun _ => zeroHash) (fun _ => zeroHash) (fun _ _ => ⟨zeros, rfl, bytes_zeros⟩)
+    (fun _ => ⟨zeros, rfl, bytes_zeros⟩) chain next rustNext same_next
+  obtain rfl := ok_inj ho
+  have ha := next_accepted
+  revert hv ha
+  cases headerVerdict (fun _ => zeroHash) (fun _ => zeroHash) chain next with
+  | ok w => rintro ⟨_, hv, -⟩ -; cases hv
+  | error e => intro _ ha; cases ha⟩
+
+theorem genesis_header_refuted : ∃ f, ¬ GenesisHeaderMatchesFor @f := ⟨fun _ _ _ _ => ok false, fun h => by
+  have := ok_inj (h _ _ _ ones_hash ones header rustHeader same_header)
+  revert this
+  decide⟩
+
+theorem genesis_body_refuted : ∃ f, ¬ GenesisBodyMatchesFor f := ⟨fun _ => ok false, fun h => by
+  have := ok_inj (h [coinbase] (.from [rustCoinbase] (by scalar_tac))
+    (by rw [Slice.from_val]; exact .cons same_coinbase .nil))
+  revert this
+  decide⟩
+
+/-- A block without transactions is not too heavy. -/
+theorem body_weight_refuted : ∃ f, ¬ BodyWeightMatchesFor f := ⟨fun _ _ => ok false, fun h => by
+  have := ok_inj (h ⟨0#u64, 0#u64⟩ [] (.from [] (by simp)) (by rw [Slice.from_val]; exact .nil))
+  revert this
+  decide⟩
+
 end RulesAeneas

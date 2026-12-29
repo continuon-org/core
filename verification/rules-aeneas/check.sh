@@ -130,6 +130,11 @@ translate() { # <target> <new folder>
     --start-from core_types::merkle::domain_merkle_root \
     --start-from core_types::block::read_block \
     --start-from '{impl core_types::codec::Wire for core_types::codec::Block}::write' \
+    --start-from core_types::block::check_unmined_header \
+    --start-from core_types::block::check_header \
+    --start-from core_types::block::genesis_header_valid \
+    --start-from core_types::block::genesis_body_valid \
+    --start-from core_types::block::body_weight_valid \
     --start-from core_types::merkle::verify_domain_merkle_proof \
     --start-from core_types::codec::block_id \
     --start-from core_types::codec::txid \
