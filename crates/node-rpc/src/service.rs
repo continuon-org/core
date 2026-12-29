@@ -371,6 +371,13 @@ impl<F: ArchiveFs, I: UtxoIndex, R: TemplateRules> State<'_, F, I, R> {
         let Some(block) = build(&ancestors, &txs, fees, payee, clock) else {
             return Ok(None);
         };
+        if is_too_early(&block.header, clock) {
+            let message = format!(
+                "the time of the next block would be more than {MAX_FUTURE} seconds ahead of this \
+                 computer's clock, and no node would take it yet"
+            );
+            return Err(RpcError::new(RpcError::TOO_EARLY, message));
+        }
         let bytes = block.encode();
         if !self.store.check_template(&bytes)? {
             return Ok(None);
@@ -498,6 +505,11 @@ fn refuse(reason: impl Into<Cow<'static, str>>) -> RpcError {
     RpcError::new(RpcError::TRANSACTION_REFUSED, reason)
 }
 
+/// Whether a block with this header is too far ahead of the clock for now.
+fn is_too_early(header: &BlockHeader, clock: u64) -> bool {
+    header.timestamp.get() > clock.saturating_add(MAX_FUTURE)
+}
+
 impl<F, I, R> Service for Node<F, I, R>
 where
     F: ArchiveFs + Send,
@@ -527,7 +539,10 @@ where
             }
             "checktemplate" => {
                 let params: CheckParams = params.read()?;
-                let valid = self.state()?.store.check_template(&params.block.0)?;
+                let block = &params.block.0;
+                let header = BlockHeader::read(&mut Reader::new(block));
+                let is_early = header.is_ok_and(|h| is_too_early(&h, (self.clock)()));
+                let valid = !is_early && self.state()?.store.check_template(block)?;
                 result(&Checked { valid })
             }
             "submitblock" => {
@@ -606,7 +621,7 @@ where
         // Such a block is not invalid, only early, so it is neither stored nor judged
         // (`rfcs/specs/wave2-tier1-consensus.md` §3.4 item 2).
         let header = BlockHeader::read(&mut Reader::new(block));
-        if header.is_ok_and(|h| h.timestamp.get() > (self.clock)().saturating_add(MAX_FUTURE)) {
+        if header.is_ok_and(|h| is_too_early(&h, (self.clock)())) {
             return Ok("too_early");
         }
         let added = match &self.peers {

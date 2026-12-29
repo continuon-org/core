@@ -900,7 +900,12 @@ fn nobody_mines_before_the_opening() {
     std::fs::write(&path, made.stdout).unwrap();
     let options = ["--network", path.to_str().unwrap(), "--private"];
     let node = Node::start(&dirs.of("node"), &options);
-    assert_eq!(node.try_block(&[1; 32]).unwrap().1, "too_early");
+    // It gives no work for a block that no node would take.
+    let refused = node.try_block(&[1; 32]).unwrap_err();
+    assert!(
+        matches!(&refused, CallError::Refused { code: -32003, message } if message.contains("900 seconds ahead")),
+        "{refused}"
+    );
     assert_eq!(node.height(), 0);
 }
 

@@ -665,14 +665,15 @@ impl Pool {
 
     /// Sends found blocks that the node has not answered for.
     fn send_blocks(&self) -> Result<(), PoolError> {
-        loop {
+        let blocks = self.state()?.unsent.blocks().to_vec();
+        for block in blocks {
             // First, because another thread may be sending the block just now.
             let choosing = self.choose()?;
-            let Some(block) = self.state()?.unsent.first().cloned() else {
-                return Ok(());
-            };
-            self.send_chosen(&block, choosing)?;
+            if self.state()?.unsent.blocks().contains(&block) {
+                self.send_chosen(&block, choosing)?;
+            }
         }
+        Ok(())
     }
 
     /// Sends one of the unsent blocks. Returns the node's answer.
@@ -698,9 +699,13 @@ impl Pool {
             // The node may just lack the blocks before it. Then the next refresh sends it again.
             self.caught_up()?;
         }
-        // Such a block can be good later. The next start tries it once more.
-        let judged = !matches!(&*submitted.status, "too_early" | "unknown_parent");
-        self.state()?.unsent.answered(block, judged);
+        match &*submitted.status {
+            // The next refresh sends it again.
+            "too_early" => {}
+            // Such a block can be good later. The next start tries it once more.
+            "unknown_parent" => self.state()?.unsent.put_off(block),
+            _ => self.state()?.unsent.done(block),
+        }
         if submitted.status != "active" {
             tell(format_args!("A found block is {}.", submitted.status));
             return Ok(submitted.status);

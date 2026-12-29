@@ -143,7 +143,9 @@ impl std::fmt::Display for Problem {
 fn passes(e: &CallError) -> bool {
     match e {
         CallError::Connection(_) => true,
-        CallError::Refused { code, .. } => [NOT_READY, RpcError::INTERNAL].contains(code),
+        CallError::Refused { code, .. } => {
+            [NOT_READY, RpcError::INTERNAL, RpcError::TOO_EARLY].contains(code)
+        }
     }
 }
 
@@ -613,7 +615,7 @@ impl Miner {
         let params = json!({ "locking_digest": Hex(self.payee) });
         let own: Template = self.ask_node(node, "getblocktemplate", params)?;
         let own = Block::decode(&own.block.0).map_err(|_| "your node's block does not decode")?;
-        // The check does not look at the clock, and a block from the future is refused at first.
+        // A node takes blocks up to 15 minutes ahead of its clock, but an honest pool has no reason to be.
         if job.header.timestamp.get() > own.header.timestamp.get().saturating_add(AHEAD) {
             return Err("the time of the pool's job is ahead of your node's".into());
         }

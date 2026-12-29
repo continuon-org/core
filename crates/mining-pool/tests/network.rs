@@ -539,6 +539,50 @@ fn a_found_block_is_sent_until_the_node_answers() {
     assert_eq!(net.audit().faults, [""; 0]);
 }
 
+/// The clock of the pool's node is behind. The block goes out until it is time, also if another one is
+/// found in the meantime.
+#[test]
+fn an_early_block_is_sent_until_it_is_time() {
+    let place = Place::new("soon");
+    let node = start_node(&place.0.join("node"));
+    let says = Mutex::new(Some("too_early"));
+    let shy = Arc::new(Shy { node, says });
+    let pool = Pool::open(&place.0.join("pool"), serve(shy.clone()), RULES).unwrap();
+    let pool = Arc::new(pool);
+    // At level 0, every share is a block.
+    let mut miner = Miner::new(serve(pool.clone()), [1; 32], 0, [0; 7]);
+    assert_eq!(miner.step().unwrap().block.unwrap(), "too_early");
+    pool.refresh().unwrap();
+    assert_eq!(miner.step().unwrap().block.unwrap(), "too_early");
+    let unsent = || std::fs::read_dir(place.0.join("pool/unsent-blocks")).unwrap();
+    assert_eq!((chain_height(node).unwrap(), unsent().count()), (0, 2));
+    *shy.says.lock().unwrap() = None;
+    pool.refresh().unwrap();
+    assert_eq!((chain_height(node).unwrap(), unsent().count()), (1, 0));
+    assert_eq!(pool.info().unwrap().blocks_found, 2);
+}
+
+/// No node would take the next block yet, as before a network opens. So the pool has no job and counts
+/// no share, and nobody gets a lead.
+#[test]
+fn no_work_that_no_node_would_take() {
+    static CLOCK: AtomicU64 = AtomicU64::new(NOW + 900);
+    let place = Place::new("too-soon");
+    let node = node_with(&place.0.join("node"), || CLOCK.load(Ordering::SeqCst));
+    // The next block has to be later than this one.
+    mine_and_send(node);
+    CLOCK.store(NOW, Ordering::SeqCst);
+    let pool = Arc::new(Pool::open(&place.0.join("pool"), node, RULES).unwrap());
+    let mut miner = Miner::new(serve(pool.clone()), [1; 32], 0, [0; 7]);
+    let Err(Problem::Away(refused)) = miner.try_job() else {
+        panic!("there is a job, or the pool is to blame");
+    };
+    assert!(refused.contains("900 seconds ahead"), "{refused}");
+    assert_eq!(pool.info().unwrap().shares, 0);
+    CLOCK.store(NOW + 1, Ordering::SeqCst);
+    assert_eq!(miner.step().unwrap().block.unwrap(), "active");
+}
+
 /// A refresh comes while a found block is on its way to a slow node. Sending the block again would keep the
 /// miners waiting for as long once more.
 #[test]

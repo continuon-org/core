@@ -7,6 +7,7 @@ use common::{quick_rules, TestNode, NOW};
 use core_types::codec::{Block, Wire};
 use node_rpc::hex::encode;
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const PAYEE: [u8; 32] = [0x33; 32];
 
@@ -119,6 +120,36 @@ fn a_block_from_the_future_waits() {
     assert_eq!(node.submit(&ahead.grow(&PAYEE, 1)[0]), "too_early");
     assert_eq!(node.call("getchaininfo", json!({}))["height"], 0);
     assert_eq!(node.submit(&edge.grow(&PAYEE, 1)[0]), "active");
+}
+
+/// Nobody can work on a block that no node would take yet. The first block has the last time that a node
+/// accepts, `NOW + 900`, and genesis has the time 0. Of two times, the later one counts as the median, and
+/// the next block must be later than that, so it needs `NOW + 901`.
+#[test]
+fn no_template_from_the_future() {
+    static CLOCK: AtomicU64 = AtomicU64::new(NOW);
+    let node = TestNode::with("early", quick_rules(), || CLOCK.load(Ordering::SeqCst));
+    let ahead = TestNode::with("early-ahead", quick_rules(), || NOW + 900);
+    assert_eq!(node.submit(&ahead.grow(&PAYEE, 1)[0]), "active");
+    let next = ahead.call(
+        "getblocktemplate",
+        json!({ "locking_digest": encode(&PAYEE) }),
+    );
+    let check = json!({ "block": next["block"] });
+    let valid = |node: &TestNode| node.call("checktemplate", check.clone())["valid"].clone();
+    let template = || {
+        let params = json!({ "locking_digest": encode(&PAYEE) });
+        node.try_call("getblocktemplate", params)
+    };
+    let (code, message) = template().unwrap_err();
+    assert_eq!(code, -32003);
+    assert!(message.contains("900 seconds ahead"), "{message}");
+    assert_eq!((valid(&ahead), valid(&node)), (json!(true), json!(false)));
+
+    CLOCK.store(NOW + 1, Ordering::SeqCst);
+    assert_eq!(valid(&node), json!(true));
+    assert_eq!(template().unwrap()["block"], next["block"]);
+    node.grow(&PAYEE, 1);
 }
 
 #[test]
