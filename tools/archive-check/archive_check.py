@@ -44,6 +44,23 @@ STREAM_CHUNK_LEN = 65_536
 # real archive directories; the format header comment in `archive.rs` omits this.
 LOCK_FILE_NAME = "LOCK"
 
+# `continuon-node` keeps its other files in the same directory (`crates/node-cli/src/run.rs`). They are
+# no part of the archive, and this tool does not read them.
+NODE_FILE_NAMES = frozenset(
+    {
+        "bodies",
+        "headers.redb",
+        "headers.redb.new",
+        "index.redb",
+        "index.redb.new",
+        "peers.dat",
+        "peers.new",
+        "synced",
+        "waiting",
+        "waiting.new",
+    }
+)
+
 # Canonical segment names: blk00000.dat .. blk99999.dat (and blk100000.dat+ if >= 100,000).
 _SEGMENT_NAME_RE = re.compile(r"blk([0-9]{5}|[1-9][0-9]{5,9})\.dat")
 
@@ -246,6 +263,8 @@ def _discover_segments(directory: Path) -> list[tuple[int, str, Path]]:
                         interrupted_last_write=False,
                     )
                 )
+            continue
+        if name in NODE_FILE_NAMES:
             continue
 
         match = _SEGMENT_NAME_RE.fullmatch(name)
