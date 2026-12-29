@@ -17,6 +17,10 @@ use std::net::SocketAddr;
 /// `docs/testnet.md` §5 lists what comes first. A test here refuses a file that is not ready.
 pub const PUBLIC: Option<&str> = None;
 
+/// The block rules of this program. It goes up by one with every change of them, here and in
+/// `testnet.py`, so that no program runs a round with other rules.
+pub const RULES: u32 = 1;
+
 /// The fewest first nodes, operators, address groups and network operators of a public network
 /// (`docs/p2p-wire.md` §10).
 const SEEDS: usize = 5;
@@ -35,6 +39,7 @@ const TOO_EASY: u32 = 0x1d00_ffff;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
+    rules: u32,
     name: String,
     genesis_time: u64,
     /// Measured hashes a second that will surely mine, and how many times too hard it starts for them.
@@ -45,6 +50,12 @@ struct File {
     /// The date of the list below.
     seeds_as_of: Option<String>,
     seeds: Vec<FirstNode>,
+}
+
+/// Read before the rest, because a file for other rules can have other fields too.
+#[derive(Deserialize)]
+struct RulesOnly {
+    rules: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,6 +134,14 @@ impl Testnet {
     /// Fails too if the genesis block does not have the ID in the file, or its difficulty is not the
     /// one for the speed in the file.
     pub fn read(file: &str) -> Result<Self, String> {
+        if let Ok(RulesOnly { rules }) = serde_json::from_str(file) {
+            if rules != RULES {
+                return Err(format!(
+                    "the file is for block rules {rules}, and this program has block rules {RULES}. \
+                     Use the release for that round"
+                ));
+            }
+        }
         let file: File = serde_json::from_str(file).map_err(|e| {
             // The message can repeat a part of the file.
             let shown = |c: char| {
@@ -395,6 +414,20 @@ mod tests {
             (changed(|f| f["genesis_time"] = json!(1)), "expects"),
             (changed(|f| f["genesis_n_bits"] = json!(1)), "canonical"),
             (changed(|f| f["genesis_id"] = json!("00")), "wrong length"),
+            (
+                changed(|f| f["rules"] = json!(0)),
+                "for block rules 0, and this program has block rules 1",
+            ),
+            // The rules come first, whatever else a later file has.
+            (
+                changed(|f| (f["rules"], f["extra"]) = (json!(2), json!(1))),
+                "for block rules 2,",
+            ),
+            (changed(|f| f["rules"] = json!("1")), "invalid type"),
+            (
+                changed(|f| drop(f.as_object_mut().unwrap().remove("rules"))),
+                "missing field `rules`",
+            ),
             (changed(|f| f["extra"] = json!(1)), "unknown field"),
             (changed(|f| f["\u{1b}[2J\n"] = json!(1)), "`?[2J?`"),
             (changed(|f| f["hashrate"] = json!(1)), "first difficulty"),

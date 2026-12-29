@@ -17,7 +17,7 @@ use std::error::Error;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::process::ExitCode;
-use testnet::{utc, Testnet, PUBLIC};
+use testnet::{utc, Testnet, PUBLIC, RULES};
 
 /// The release of this program.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -79,6 +79,7 @@ fn network(file: Option<&Path>, json: bool) -> Result<()> {
         let nodes = testnet.seeds().into_iter();
         let nodes = nodes.map(|node| json!({ "address": node.addr, "operator": node.operator }));
         let network = json!({
+            "rules": RULES,
             "name": testnet.name.as_str(),
             "genesis_id": encode(&config.expected_genesis_id),
             "opens": config.genesis_time,
@@ -92,6 +93,7 @@ fn network(file: Option<&Path>, json: bool) -> Result<()> {
         return Ok(());
     }
     println!("name           {}", testnet.name.as_str());
+    println!("block rules    {RULES}");
     println!("genesis ID     {}", encode(&config.expected_genesis_id));
     println!("first text     {}", testnet.name.text());
     let opens = config.genesis_time;
