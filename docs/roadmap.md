@@ -106,7 +106,7 @@ After Mainnet there is no later ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §1), s
 | --- | --- | --- |
 | Mainnet emission sign-off under the 21,000,000 cap | #126 | `K` = 10 nominal years [decided](https://github.com/continuon-org/core/issues/126#issuecomment-7997489545) for Mainnet as well as Testnet v0. Sign-off is still open: #126 requires a review of the economics by someone who did not write it. An uncapped tail is ruled out by Constitution §1.2 unless that section were amended |
 | Rust rule code proved to match the locked specs, for every input ([`ARCHITECTURE.md`](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) §8) | #528 | Required since 2026-12-24. No file is finished; see [the list below](#proofs-of-the-rust-rule-code) |
-| Table of the Rust rule code: each rule, its proof, the assumptions and the CI job, with a list of unproved functions that may only get shorter | #735, ARCHITECTURE §8 | [The table](./rust-rule-coverage.md) exists, and CI checks it. The freeze waits while a cell has a dash or a function on the list has no proof. Left: the proofs below, and what to do about the node code that calls the rules (a proof or an exception in §8) |
+| Table of the Rust rule code: each rule, its proof, the assumptions and the CI job, with a list of unproved functions that may only get shorter | #735, ARCHITECTURE §8 | [The table](./rust-rule-coverage.md) exists, and CI checks it. The freeze waits while a cell has a dash or a function on the list has no proof. Left: the proofs below, and a proof of the node code that calls the rules, because Constitution §3.2 allows no exception |
 | Coin types beyond single keys: `0x01` shared custody with optional waits, and `0x03` swap | wave 2 §7, #105 | Two flat types [decided](https://github.com/continuon-org/core/issues/105#issuecomment-7997488971). The [draft RFC](../rfcs/proposals/003-coin-types.md) specifies both, and a payout list `0x04` for a testnet trial only. `0x03` is tried on the testnet, and the maintainer decides before the freeze whether it stays. Each type still needs its own spec, proofs and negative vectors |
 | One signature for several coins of the same key | #63 | Open ([proposal](https://github.com/continuon-org/core/issues/63#issuecomment-7970860721)). The maintainer chose on 2026-12-24 to decide it after Testnet v0 has run, from at least four weeks of data with the pool running, and before the single re-lock in section 4. Omitted if the evidence is unclear |
 | 264-signature block verification under 500 ms, then freeze `extra_sig_weight` | #65, #85 (closed) | Differential suite (#135) and benchmark harness (#330) merged; the x86_64 and ARM64 [results table](../crates/crypto-diff/BENCHMARKS.md) is empty |
@@ -119,6 +119,8 @@ After Mainnet there is no later ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §1), s
 | Release-mode fuzzing of every consensus decoder | ARCHITECTURE §8 | [`crates/decoder-fuzz`](../crates/decoder-fuzz/README.md) fuzzes the wire codec, `read_block` and the peer-to-peer messages in CI and every night. It compares the codec with the Lean specification and the messages with a Python decoder. How long a run must stay clean before Mainnet is not decided |
 | Reproducible release builds verified by several operators | #71, #99 | Started. CI builds the Aegis APK (#439) and the `continuon-wallet` binary on two systems each and compares every byte ([how](./reproducible-builds.md)). The node's program `continuon-node` has no such check yet, and no outside operator has repeated a build. Needed before the red-team window, whose draft terms in [`INCENTIVES.md`](../INCENTIVES.md#draft-red-team-window-and-bug-bounty) assume a reproducible release |
 | Off-node dual-beacon genesis tool: selects `H_btc` by median time past and checks it across independent Bitcoin nodes, verifies the drand `quicknet` signature, outputs `expected_genesis_id`; keeps Bitcoin and BLS code out of `crates/node` | wave 2 §6.1 | drand signature check merged (#498, [`tools/genesis-beacon/`](../tools/genesis-beacon/DRAND.md)). The [launch tool](../tools/genesis-beacon/LAUNCH.md) selects and checks `H_btc` (#524) and gives `expected_genesis_id` (#652). The node derives the genesis block itself and stops if its ID differs. Left: the run for the real launch |
+| Published estimates of how concentrated mining could become and what an attack would cost, and what they leave out. The conditions for postponing the launch come first | Constitution §2.2 | Not started. The [threat model](./threat-model.md) has first figures |
+| Published list of the jobs in the upkeep | Constitution §1.8, [section 8](#8-after-launch-handing-the-upkeep-over-to-ai) | Not started |
 | Specification manifest generator | #253 | Generator merged (#337). G2 runs it on every PR. The candidate freeze commits the first manifest, and two reviewers still run it on the launch commit |
 
 ### Proofs of the Rust rule code
@@ -208,7 +210,7 @@ In public text, call these research goals. "We plan to research money that unloc
 
 ## 8. After launch: handing the upkeep over to AI
 
-**The goal is a coin that is launched once, and whose upkeep is handed over to AI step by step, as each job becomes safe to hand over.** This is a plan, and none of it is built. Nobody has shown yet that AI can look after a coin by itself. The maintainer agreed to the points in this section on 2026-12-28. What is not agreed yet stands at the end.
+**The goal is a coin that is launched once, and whose upkeep is handed over to AI step by step, as each job becomes safe to hand over.** This is a plan, and none of it is built. Nobody has shown yet that AI can look after a coin by itself. The maintainer agreed to the points in this section on 2026-12-28 and 2026-12-29. What is not agreed yet stands at the end.
 
 **What is handed over** is the work on the software and around it, such as tests, repairs, releases and watching the network. The rules are not part of it, because after launch nobody can change them, neither people nor AI. Nobody gets a way to command the network either: everyone who runs the software decides which version to install.
 
@@ -223,7 +225,7 @@ In public text, call these research goals. "We plan to research money that unloc
 | 3. AI acts | AI does the work and announces it first | A person can stop it |
 | 4. AI alone | AI | No person is needed |
 
-**A limit on the damage first, then the record.** Before an AI acts without approval, something outside that AI must limit the worst that it could do in that job. Only then does its record count. A good record is not enough, because a hostile AI could earn one by waiting. A job for which nobody finds such a limit stays with people.
+**A limit on the damage first, then the record.** Before an AI acts without approval, something outside that AI must limit the worst that it could do in that job. Only then does its record count. A good record is not enough, because a hostile AI could earn one by waiting. As long as nobody finds such a limit for a job, a person approves what AI does in it. The project then publishes why, and looks again at least once a year.
 
 **Two tests of time.** Before launch, the test network has to run for 30 days without human help. After launch, 90 days without human help must pass before the first job goes to AI alone. Such a test can show that the plan fails. It cannot show that it works for decades.
 
@@ -237,6 +239,10 @@ They may not write, change or approve code, tell an AI what to do or which repai
 
 The 30 days run on the final rules. We plant faults, such as a crash, a split of the chain or the loss of all first nodes, and do not tell the AIs which ones or when. Without them, a quiet month would prove little.
 
-**No endless delay.** There will be a limit on how long the maintainer can put off the last step of a job.
+**What is a job.** Any continuing work or power that the project uses to build, check, release, run or protect the software, whether it exists today or appears later ([Constitution](../CONSTITUTION.md) §1.8). The project publishes a list of its jobs before launch and keeps it complete.
 
-**Still open:** the limit on the damage for each job, how long a job stays at each level, how long the maintainer can delay, who besides the maintainer can approve changes, and how the upkeep is paid for.
+**No endless delay.** The limit and the tests for each job are due within twelve months of launch. For a job that appears later, they are due within twelve months of the day it is first done. After that, anyone may propose them, and the project must use them or show why they fail. A job that has passed its published tests no longer needs a person's approval. Whoever refuses it must name the test that failed.
+
+**Who pays.** Those who depend on the coin, if they want to. No rule of the coin pays for upkeep, and no official release switches on a payment or picks who receives it. Several sponsors can share one payment that is valid only when all of them have signed it, which the rules already allow. A tool that collects the signatures is not built.
+
+**Still open:** the limit on the damage and the tests for each job, how long a job stays at each level, and who besides the maintainer can approve changes.

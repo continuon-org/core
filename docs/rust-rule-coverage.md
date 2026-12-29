@@ -142,7 +142,7 @@ Compares the work of two chains.
 
 ## Between the node and the rule code
 
-The proofs are about `crates/core-types`. These functions in `crates/node` pass the block, the real hash and signature functions, the earlier headers and the coins to it. No proof covers them, only the tests named here. §8 lists storage and the hash and signature functions as outside the proof, but not this code. So before the freeze it needs a proof, or an exception that the maintainer records in §8.
+The proofs are about `crates/core-types`. These functions in `crates/node` pass the block, the real hash and signature functions, the earlier headers and the coins to it. No proof covers them, only the tests named here. §8 lists storage and the hash and signature functions as outside the proof, but not this code. So it needs a proof before the freeze. No exception is possible (Constitution §3.2).
 
 | File | Functions | Tests |
 | --- | --- | --- |
@@ -159,7 +159,7 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 
 `header_rules.rs` checks the headers that peers send, before the node asks for their blocks. It cannot make a bad block valid, but with wrong arguments the node would never ask for a good one.
 
-The functions for blocks without signatures are a second way for a block into the active chain, when the node rebuilds its index or returns to a branch. `connect_unsigned` calls the same `chain_rules::connect` with a signature check that always says yes. `link_unsigned` does not call the rule code: it reads the block and compares the transaction root itself, and does not check the witness root. Both are right only if the node really accepted the block before. The store sees to that, because it drops signatures only from blocks of the active chain ([`node-storage.md`](./node-storage.md) sections 2 and 4). A proof of the four methods does not cover this, so it needs its own proof or an exception as well.
+The functions for blocks without signatures are a second way for a block into the active chain, when the node rebuilds its index or returns to a branch. `connect_unsigned` calls the same `chain_rules::connect` with a signature check that always says yes. `link_unsigned` does not call the rule code: it reads the block and compares the transaction root itself, and does not check the witness root. Both are right only if the node really accepted the block before. The store sees to that, because it drops signatures only from blocks of the active chain ([`node-storage.md`](./node-storage.md) sections 2 and 4). A proof of the four methods does not cover this, so it needs its own proof as well.
 
 `signatures.rs` checks the signatures of a block on several cores. For this it gives `connect` a check that answers "valid" before the signature has been checked, and refuses the block afterwards if one was invalid. The proofs assume a check that always gives the same answer to the same question. So they apply to the node only with the argument at the top of that file, which no proof covers. The tests at the end of the file try it with checks that end in different orders.
 
