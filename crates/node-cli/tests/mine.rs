@@ -224,6 +224,7 @@ fn programs_can_read_a_network() {
     assert!(output.status.success());
     let network: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(network["name"], "testnet-rehearsal-1");
+    assert_eq!(network["rules"], 1);
     assert_eq!(network["opens"], 1_796_083_200);
     assert_eq!(
         (&network["hashrate"], &network["safety"]),

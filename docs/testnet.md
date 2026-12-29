@@ -29,6 +29,8 @@ The block rules are the same on both, except in one later round that [tries larg
 
 **It can start anew.** A reset is a new round, `testnet-2`, with a new first block and a new release. The name is part of the first block, so each round has its own genesis ID. All coins of the old round are gone. We reset rather than build in a checkpoint or a way to refuse a certain block. That includes any change to a rule that decides which blocks are valid.
 
+**Repairs for an open round.** While `main` has the rules of the open round, a repair is merged there and released from there. Just before `main` takes the rules of a later round, a branch with the name of the open round, such as `testnet-1`, is cut from it. From then on, releases for that round come from the branch.
+
 **Keep separate keys.** Make a new wallet for each round. Never use a test wallet's words for anything of value.
 
 ## 3. The network file
@@ -44,6 +46,8 @@ target/release/continuon-node run ./data --network rehearsal.json --private --li
 ```
 
 The tool and the node each work out the first block with their own code. The node stops if its ID is not the one in the file. It also stops if the first difficulty does not follow from the speed and the safety factor in the file. That finds a damaged file, not a false one: compare the genesis ID with other people. The node prints it at every start.
+
+**The block rules have a number,** `rules`, in the file and in the program. It goes up with every change to a rule that decides which blocks are valid. A node stops if the file has another number than itself, so no program can join a round with other rules by mistake. Round 1 has the number 1. The genesis ID does not contain the number, so a new file for a round with other rules also needs a new name.
 
 In a rehearsal, mine with [`continuon-mine`](../crates/mine/SKILL.md#other-test-networks), or for a short test with the pool and its miner (`continuon-pool`). For programs, `continuon-node network rehearsal.json --json` prints the same as JSON. `continuon-devnet mine` refuses `tctn1...` addresses.
 
@@ -90,7 +94,7 @@ The date is a plan, not a promise. It moves if a step below is late, and the fin
 | Wed, January 20 | 9 |
 | Fri, January 22 | The network opens |
 
-1. Every rule change chosen for this round is merged, with its proof. For round 1 that is the smallest coin of 0.00001 CTN. Any later rule change, such as new coin types, needs a new round.
+1. Every rule change chosen for this round is merged, with its proof. For round 1 that is the smallest coin of 0.00001 CTN (merged on 2026-12-29). Any later rule change, such as new coin types, needs a new round.
 2. The graphics card miner has run on a real card, and its speed is measured (done on 2026-12-28 for five minutes; a run over some hours is left). Computers with that speed together will surely mine from the opening on, day and night.
 3. The computers for the rehearsal are ready, on at least three different internet lines, with the programs built as for a release.
 4. A rehearsal has run for a week on these computers, with moving difficulty. If it finds a serious fault, the week starts again after the fix.
@@ -110,7 +114,7 @@ The date is a plan, not a promise. It moves if a step below is late, and the fin
 
 1. **A node that checks signatures on several cores.** Built (#834). On one core of a cloud server the worst 4 MB block took about 0.8 s, by scaling up a measurement at 2 MB. The limit is 0.5 s. With twice today's ordinary signatures, two cores were 1.9 times and four about 3 times as fast as one. A worst block of 4 MB has not been tried, and neither has a home computer.
 2. **Programs of its own.** The limit is a constant in the program, and its proofs hold for 2 MB. So the round gets a branch and a release of its own, for the node, the pool, the miner and the wallet. The branch is never merged, and the release says that its size limit is not proved.
-3. **A network file that names the size.** Today the file says nothing about it, so a 2 MB program would join and then split off at the first larger block. With a new field for the size, older programs refuse the file, and a newer one stops if the size is not its own.
+3. **A number of its own for the block rules** ([section 3](#3-the-network-file)). Otherwise a 2 MB program would join and then split off at the first larger block.
 4. **Larger memory limits,** which are fixed numbers today:
 
 | Limit ([peer protocol §11](./p2p-wire.md#112-the-whole-node)) | Now | At 4 MB |
