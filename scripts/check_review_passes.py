@@ -566,23 +566,26 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         m = REQUIRED_MODEL.match(p.model)
         return bool(m) and p.family in REQUIRED_FAMILIES and families_in(m[0]) == {p.family}
 
-    # Counting: one pass per model family and one per review session (AI), one per
-    # account (human); a human pass does not add to an AI pass from the same account.
+    # Counting: one pass per model family, review session and posting account (AI),
+    # one per account (human); a human pass does not add to an AI pass from the same account.
     # A maintainer's pass is preferred as its family's representative.
-    def select(first: Pass | None) -> tuple[list[Pass], list[Pass]]:
+    def select(first: Pass | None) -> tuple[list[Pass], list[tuple[Pass, str]]]:
         chosen: list[Pass] = []
-        same_session: list[Pass] = []
+        not_independent: list[tuple[Pass, str]] = []
         for p in sorted(standing, key=lambda p: (p is not first, needs_maintainer and not is_maintainer(p.poster),
                                                  not names_required_model(p), p.at)):
             if p.kind != "ai" or p.family in {c.family for c in chosen}:
                 continue
+            if p.poster.lower() in {c.poster.lower() for c in chosen}:
+                not_independent.append((p, "same posting account as another counted pass"))
+                continue
             if p.session.lower() in {c.session.lower() for c in chosen}:
-                same_session.append(p)
+                not_independent.append((p, "same session as another counted pass"))
                 continue
             chosen.append(p)
         ai_handles = {p.handle.lower() for p in chosen}
         chosen += [p for p in standing if p.kind == "human" and p.handle.lower() not in ai_handles]
-        return chosen, same_session
+        return chosen, not_independent
 
     def meets_all(chosen: list[Pass]) -> bool:
         return (len(chosen) >= 2 and any(map(names_required_model, chosen))
@@ -591,9 +594,9 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
     # A maintainer's Gemma pass must not hide the Codex or Gemini pass that the rule asks for, so
     # try each such pass as its family's representative: any valid choice is found (review of #678).
     options = [select(first) for first in (None, *filter(names_required_model, standing))]
-    counted, same_session = next((o for o in options if meets_all(o[0])), options[0])
-    for p in same_session:
-        p.problems.append("same session as another counted pass")
+    counted, not_independent = next((o for o in options if meets_all(o[0])), options[0])
+    for p, problem in not_independent:
+        p.problems.append(problem)
 
     maintainers = {p.poster for p in counted if needs_maintainer and is_maintainer(p.poster)}
 

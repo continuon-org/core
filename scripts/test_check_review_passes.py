@@ -207,10 +207,11 @@ class RequiredFamilyTests(unittest.TestCase):
         "gemini-api-gemma": "via Gemini API (Gemini API: Gemma 3 27B), session gem-3b4c5d6e",
         "gpt-2-7b": "via OpenRouter (GPT-2.7B), session gen-3b4c5d6e",
         "codex-in-gemini-session": "via Codex CLI (GPT-6), session gemini-app-0a1b2c3d",
+        "codex-operator": "via Codex CLI (GPT-6), session codex-operator-4e5f6a7b",
         "gemini-operator": "(human)",
     }
     # Reviewers that post from another one's account.
-    ACCOUNTS = {"gemini-operator": "gemini"}
+    ACCOUNTS = {"codex-operator": "gemini", "gemini-operator": "gemini"}
 
     def count(self, assisted_by, reviewers, files=("AGENTS.md",), codex_app=False, sha=HEAD_SHA, verdict="APPROVE"):
         """sha and verdict (or its whole line) are those of the last reviewer."""
@@ -428,11 +429,17 @@ class RequiredFamilyTests(unittest.TestCase):
                 self.assertEqual(result["state"], "success", result["description"])
 
     def test_one_session_or_one_account_is_one_pass(self) -> None:
-        for reviewers in (("gemini", "codex-in-gemini-session"), ("gemini", "gemini-operator")):
+        for reviewers in (("gemini", "codex-in-gemini-session"),
+                          ("gemini", "codex-operator"),
+                          ("gemini", "gemini-operator")):
             with self.subTest(reviewers=reviewers):
                 result = self.count(self.CLAUDE, reviewers)
                 self.assertEqual((result["state"], result["description"]),
                                  ("failure", f"1/2 independent passes on head {HEAD_SHA[:7]}"))
+                if reviewers == ("gemini", "codex-operator"):
+                    self.assertIn("same posting account as another counted pass",
+                                  result["not_counted"][0]["problems"])
+        self.assertEqual(self.count(self.CLAUDE, ("gemini", "codex"))["state"], "success")
 
     def test_the_same_session_note_is_put_only_on_a_pass_left_out(self) -> None:
         """Gemini on #684: a choice that was tried and dropped must leave no note on a counted pass."""
