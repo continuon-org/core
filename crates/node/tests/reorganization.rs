@@ -66,7 +66,8 @@ fn next(random: &mut u64, below: usize) -> usize {
 struct Coin {
     atoms: u64,
     height: u64,
-    is_coinbase: bool,
+    /// 0, or 720 and 262,980 for the coins of a coinbase.
+    wait: u64,
 }
 
 type CoinMap = BTreeMap<OutPoint, Coin>;
@@ -77,7 +78,12 @@ fn stored(coins: &CoinMap, owner: &Hash32) -> BTreeMap<OutPoint, Vec<u8>> {
         let mut out = coin.atoms.to_le_bytes().to_vec();
         out.extend(owner);
         out.extend(coin.height.to_le_bytes());
-        out.push(coin.is_coinbase.into());
+        out.push(match coin.wait {
+            0 => 0,
+            720 => 1,
+            262_980 => 5,
+            wait => panic!("no coin of this test waits {wait} blocks"),
+        });
         out
     };
     coins.iter().map(|(at, coin)| (*at, bytes(coin))).collect()
@@ -111,7 +117,12 @@ fn add_outputs(coins: &mut CoinMap, tx: &Transaction, outputs: &[TxOut], height:
                 let coin = Coin {
                     atoms: output.amount.get(),
                     height,
-                    is_coinbase: matches!(tx.base(), BaseTx::Coinbase(_)),
+                    // The first output of every coinbase here is the whole locked part.
+                    wait: match tx.base() {
+                        BaseTx::Coinbase(_) if vout == 0 => 262_980,
+                        BaseTx::Coinbase(_) => 720,
+                        BaseTx::Spend(_) => 0,
+                    },
                 };
                 total += coin.atoms;
                 assert!(coins.insert(OutPoint { txid: id, vout }, coin).is_none());
@@ -135,7 +146,7 @@ fn pay(coins: &mut CoinMap, payment: &Payment, height: u64) -> Result<u64, Refus
         let coin = coins.remove(&key(&input.prevout));
         let coin = coin.ok_or(Refusal::MissingCoin)?;
         let age = height - coin.height;
-        if coin.is_coinbase && age < 720 {
+        if age < coin.wait {
             return Err(Refusal::Immature);
         }
         if age < u64::from(input.min_input_age_blocks) {
@@ -335,7 +346,7 @@ impl Model {
         let same_block = next(random, 3) == 0;
         let near: Vec<_> = coins
             .iter()
-            .filter(|(_, coin)| !coin.is_coinbase || coin.height + 717 < height)
+            .filter(|(_, coin)| coin.wait == 0 || coin.height + coin.wait < height + 3)
             .filter(|(_, coin)| !same_block || coin.height == height)
             .collect();
         if near.is_empty() {
@@ -462,8 +473,10 @@ impl Model {
         for (_, place) in &mut faults {
             *place = txs.len().saturating_sub(*place + 1);
         }
-        let outputs =
-            [1_000_000, 2_000_000, claim - 3_000_000].map(|atoms| output(atoms, self.owner));
+        // Three quarters of the subsidy come free later (wave 2 §4.3).
+        let locked = subsidy_at_height(height) * 3 / 4;
+        let outputs = [locked, 1_000_000, 2_000_000, claim - locked - 3_000_000]
+            .map(|atoms| output(atoms, self.owner));
         let miner = coinbase(height, outputs.to_vec());
         add_outputs(&mut state, &miner, &outputs, height);
 
@@ -520,7 +533,7 @@ impl Model {
 
 #[test]
 fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
-    let (mut random, mut drops) = (61, 1);
+    let (mut random, mut drops) = (6, 1);
     let mut model = Model::new();
     let (disk_a, disk_b) = (SimDisk::new(Fault::Never), SimDisk::new(Fault::Never));
     let mut memory = model.open(&disk_a, MemoryIndex::default());
@@ -736,7 +749,7 @@ fn returns_to_a_branch_without_signatures() {
 /// a wrong signature is not noticed any more, which is why the store never drops one it did not check.
 #[test]
 fn a_rebuild_checks_everything_but_the_dropped_signatures() {
-    let mut random = 9;
+    let mut random = 6;
     let mut model = Model::new();
     for parent in 0..TRUNK as usize {
         model.mine(&mut random, parent, 120);

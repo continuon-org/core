@@ -55,7 +55,7 @@ def boolJson (b : Bool) : String := if b then "true" else "false"
 def entryJson (kv : OutPoint × UtxoEntry) : String :=
   object [field "txid" (hex kv.1.txid.1), field "vout" (num kv.1.vout.1),
     field "amount" (num kv.2.atoms), field "locking_digest" (hex kv.2.output.lockingDigest.1),
-    field "create_height" (num kv.2.createHeight), field "coinbase" (boolJson kv.2.isCoinbase)]
+    field "create_height" (num kv.2.createHeight), field "wait" (num kv.2.wait)]
 
 def utxoJson (u : Utxo) : String := array (u.map entryJson)
 

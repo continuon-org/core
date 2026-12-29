@@ -4,7 +4,7 @@ import ConsensusRules.SpendProofs
 The statements locked in `SpendSpec.lean` allow only one set of rules.
 
 `Defs` holds a free variable for every definition that the exact statements
-use. `Locked d` is `MeasuresStmt`, `SetOpsStmt`, `MessageStmt`, `ReplayStmt`,
+use. `Locked d` is `MeasuresStmt`, `SetOpsStmt`, `WaitStmt`, `MessageStmt`, `ReplayStmt`,
 `SpendExactStmt` and `BlockExactStmt` read over those variables. `locked_real`
 shows that the locked statements prove it for the real definitions, and
 `locked_unique` that whatever satisfies it accepts the same transactions,
@@ -17,7 +17,7 @@ codec and the emission schedule, which their own packages fix, and holds for
 every hash, signature verifier and genesis id in `Env`.
 
 Two helpers are compared less strictly, which does not affect the rules:
-`unmarked` by its entries only, and the signed message only where the index and
+`withoutWaits` by its entries only, and the signed message only where the index and
 the sums are in range.
 -/
 
@@ -29,10 +29,11 @@ structure Defs where
   rules : Rules
   m : Measures
   o : SetOps
+  wait : Nat → Nat → Nat
   message : Env → (s : Spend) → SpentOutputs s → Nat → SchemeId → Hash32
   replay : Replay
 
-def realDefs : Defs := ⟨rules, measures, setOps, inputMessage, replay⟩
+def realDefs : Defs := ⟨rules, measures, setOps, coinbaseWait, inputMessage, replay⟩
 
 /-- `InputRules` over `d`. -/
 structure InputLocked (d : Defs) (env : Env) (h : Nat) (u : Utxo) (s : Spend)
@@ -40,7 +41,7 @@ structure InputLocked (d : Defs) (env : Env) (h : Nat) (u : Utxo) (s : Spend)
     Prop where
   unspent : d.o.lookup u inp.prevout = some e
   relative_lock : h ≥ e.createHeight + inp.minAge.1
-  maturity : e.isCoinbase = true → h ≥ e.createHeight + 720
+  wait_over : h ≥ e.createHeight + e.wait
   key_commitment : singleSigLockingDigest env.hash w.scheme w.pubkey = e.output.lockingDigest
   signature : ∃ x : SignedSpend, x.genesisId = env.genesisId ∧ x.spend = s ∧
     x.spent.1 = prev.map (·.output) ∧ x.totalInputAtoms.1 = d.m.totalIn prev ∧
@@ -69,11 +70,13 @@ structure Locked (d : Defs) : Prop where
   lookup : ∀ u op e, (u.map (·.1)).Nodup → (d.o.lookup u op = some e ↔ (op, e) ∈ u)
   remove : ∀ u ops kv, kv ∈ d.o.removeSpent u ops ↔ kv ∈ u ∧ kv.1 ∉ ops
   remove_nodup : ∀ u ops, (u.map (·.1)).Nodup → ((d.o.removeSpent u ops).map (·.1)).Nodup
-  unmarked : ∀ u op e, (op, e) ∈ d.o.unmarked u ↔
-    e.isCoinbase = false ∧ ∃ cb, (op, { e with isCoinbase := cb }) ∈ u
+  without_waits : ∀ u op e, (op, e) ∈ d.o.withoutWaits u ↔
+    e.wait = 0 ∧ ∃ w, (op, { e with wait := w }) ∈ u
   created : ∀ env h b op e, (op, e) ∈ d.o.created env h b ↔
     op.txid = txid env.hash b ∧ (d.m.outputsOf b)[op.vout.1]? = some (.spendable e.output) ∧
-      e.createHeight = h ∧ e.isCoinbase = d.m.isCoinbaseTx b
+      e.createHeight = h ∧ (∀ s, b = .spend s → e.wait = 0) ∧
+      (∀ c, b = .coinbase c → e.wait = d.wait h (d.m.totalOut (c.outputs.1.take op.vout.1)))
+  wait : WaitFor d.wait
   created_nodup : ∀ env h b, ((d.o.created env h b).map (·.1)).Nodup
   resolve : ∀ u ins prev, d.o.resolve u ins = some prev ↔
     prev.map some = ins.map fun i => d.o.lookup u i.prevout
@@ -118,8 +121,9 @@ theorem locked_real : Locked realDefs where
   lookup := set_ops.lookup_iff
   remove := set_ops.remove_iff
   remove_nodup := set_ops.remove_nodup
-  unmarked := set_ops.unmarked_iff
+  without_waits := set_ops.without_waits_iff
   created := set_ops.created_iff
+  wait := wait_exact
   created_nodup := set_ops.created_nodup
   resolve := set_ops.resolve_iff
   message := message_exact
@@ -214,6 +218,19 @@ theorem measures_unique {m : Measures} (h : MeasuresFor m) : m = measures := by
   subst outs isCb spent tout tburn cnt tin val bspent bburn bbytes claim bases coll
   rfl
 
+theorem wait_unique {w : Nat → Nat → Nat} (h : WaitFor w) : w = coinbaseWait := by
+  have r := wait_exact
+  funext n b
+  rcases Nat.lt_or_ge b (3 * MonetaryInvariants.subsidyAtHeight n / 16) with h1 | h1
+  · rw [h.twelve_months n b h1, r.twelve_months n b h1]
+  rcases Nat.lt_or_ge b (6 * MonetaryInvariants.subsidyAtHeight n / 16) with h2 | h2
+  · rw [h.nine_months n b h1 h2, r.nine_months n b h1 h2]
+  rcases Nat.lt_or_ge b (9 * MonetaryInvariants.subsidyAtHeight n / 16) with h3 | h3
+  · rw [h.six_months n b h2 h3, r.six_months n b h2 h3]
+  rcases Nat.lt_or_ge b (12 * MonetaryInvariants.subsidyAtHeight n / 16) with h4 | h4
+  · rw [h.three_months n b h3 h4, r.three_months n b h3 h4]
+  · rw [h.one_day n b h4, r.one_day n b h4]
+
 variable {d d' : Defs}
 
 theorem lookup_same (h : Locked d) (h' : Locked d') {u v : Utxo} (s : Same u v) (op : OutPoint) :
@@ -230,7 +247,8 @@ theorem remove_same (h : Locked d) (h' : Locked d') {u v : Utxo} (s : Same u v)
 theorem created_same (h : Locked d) (h' : Locked d') (env : Env) (ht : Nat) (b : BaseTx) :
     Same (d.o.created env ht b) (d'.o.created env ht b) :=
   ⟨h.created_nodup env ht b, h'.created_nodup env ht b, fun ⟨op, e⟩ => by
-    rw [h.created, h'.created, measures_unique h.measures, measures_unique h'.measures]⟩
+    rw [h.created, h'.created, measures_unique h.measures, measures_unique h'.measures,
+      wait_unique h.wait, wait_unique h'.wait]⟩
 
 theorem absent (h : Locked d) {u : Utxo} (hu : (u.map (·.1)).Nodup) {op : OutPoint}
     (hl : d.o.lookup u op = none) : lookup u op = none := by
@@ -257,7 +275,7 @@ theorem spend_same (h : Locked d) (h' : Locked d') {env : Env} {ht : Nat} {u v u
     hm ▸ r.conservation, r.absolute_lock, hm ▸ r.one_burn, fun i inp e w h1 h2 h3 => ?_,
     fun kv hk => ?_⟩
   · have q := r.inputs i inp e w h1 h2 h3
-    exact ⟨by rw [← lookup_same h h' hs]; exact q.unspent, q.relative_lock, q.maturity,
+    exact ⟨by rw [← lookup_same h h' hs]; exact q.unspent, q.relative_lock, q.wait_over,
       q.key_commitment, hm ▸ q.signature⟩
   · rw [← lookup_same h h' hr]
     exact r.fresh kv ((hc.mem kv).mpr hk)
@@ -333,7 +351,8 @@ structure Agrees (d : Defs) : Prop where
   measures : d.m = measures
   lookup : ∀ u op, (u.map (·.1)).Nodup → d.o.lookup u op = lookup u op
   remove : ∀ u ops, (u.map (·.1)).Nodup → Same (d.o.removeSpent u ops) (removeSpent u ops)
-  unmarked : ∀ u kv, kv ∈ d.o.unmarked u ↔ kv ∈ unmarked u
+  without_waits : ∀ u kv, kv ∈ d.o.withoutWaits u ↔ kv ∈ withoutWaits u
+  wait : d.wait = coinbaseWait
   created : ∀ env h b, Same (d.o.created env h b) (created env h b)
   resolve : ∀ u ins, (u.map (·.1)).Nodup → d.o.resolve u ins = resolve u ins
   message : ∀ env s (ps : SpentOutputs s) i scheme, i < 2 ^ 32 →
@@ -357,7 +376,8 @@ theorem locked_unique (h : Locked d) : Agrees d := by
     measures := hm
     lookup := hl
     remove := fun u ops hn => remove_same h r (Same.refl hn) ops
-    unmarked := fun u ⟨op, e⟩ => (h.unmarked u op e).trans (r.unmarked u op e).symm
+    without_waits := fun u ⟨op, e⟩ => (h.without_waits u op e).trans (r.without_waits u op e).symm
+    wait := wait_unique h.wait
     created := created_same h r
     resolve := fun u ins hn => by
       apply Option.ext

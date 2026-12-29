@@ -151,7 +151,7 @@ Reads the bytes again, checks the transactions and moves the coins: `genesis_bod
 | 4.3 | Input and output totals within the supply cap, and no output from nothing | `chain_rules::connect` | `connect_matches` |
 | 4.3 | The coinbase claims at most the subsidy and the fees | `chain_rules::connect` | `connect_matches` |
 | 4.3 | `min_spend_height` | `chain_rules::connect` | `connect_matches` |
-| 4.3 | Relative locks, and 720 blocks for a coinbase output | `chain_rules::connect` | `connect_matches` |
+| 4.3 | Relative locks, and the wait of a coinbase output | `chain_rules::connect` | `connect_matches` |
 | 4.4 | The key and scheme match the coin | `chain_rules::connect` | `connect_matches` |
 | 4.4 | The signature verifies on the 228-byte message for this network | `chain_rules::connect` | `connect_matches` |
 | 4.4 | Only `SingleSig`, and zero branch and form bytes | `chain_rules::connect` | `connect_matches` |

@@ -84,14 +84,14 @@ theorem chain_parts_nonvacuous : ¬ ChainPartsFor fun net blocks =>
 /-- A premine of the smallest coin at genesis. -/
 theorem chain_supply_nonvacuous : ¬ ChainSupplyFor fun net blocks =>
     (validChain net blocks).map fun st =>
-      { st with utxo := (coin 0 0, ⟨payTo keyA (amt 1000), 0, false⟩) :: st.utxo } := by
+      { st with utxo := (coin 0 0, ⟨payTo keyA (amt 1000), 0, 0⟩) :: st.utxo } := by
   intro h
   obtain ⟨st, h1⟩ := genesis_chain
   have h2 := (h net [genesis] _ (by
     show Option.map _ (validChain net [genesisBytes]) = _
     rw [h1]; rfl)).1
   have h3 : MonetaryInvariants.scheduledSupplyAfter ([genesis].length - 1) = 0 := by decide
-  have h4 : Spend.UtxoEntry.atoms ⟨payTo keyA (amt 1000), 0, false⟩ = 1000 := by decide +kernel
+  have h4 : Spend.UtxoEntry.atoms ⟨payTo keyA (amt 1000), 0, 0⟩ = 1000 := by decide +kernel
   rw [h3] at h2
   simp only [Spend.utxoValue, List.map_cons, List.sum_cons, h4] at h2
   omega

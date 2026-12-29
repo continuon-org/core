@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{created, owner, spend, TestNode, Twist, FEE};
+use common::{day_coin, owner, spend, TestNode, Twist, FEE};
 use core_types::codec::{
     tx_merkle_root, txid, witness_commitment_root, wtxid, Amount, BaseTx, Block, BoundedVec,
     Coinbase, Spendable, Transaction, TxOut, Wire,
@@ -16,7 +16,7 @@ use serde_json::json;
 fn false_payments() {
     let node = TestNode::new("payments");
     let blocks = node.grow(&owner(), 720);
-    let coin = created(&Block::decode(&blocks[0]).unwrap().txs.as_slice()[0])[0];
+    let coin = day_coin(&Block::decode(&blocks[0]).unwrap().txs.as_slice()[0]);
     let sound = Twist::default();
     // Not for its fee or another limit of this node.
     let invalid = (-32002, "it is not valid in the next block".to_owned());

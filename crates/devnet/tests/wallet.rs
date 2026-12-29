@@ -76,11 +76,14 @@ fn output(block: &[u8], tx: usize) -> (OutPoint, Spendable) {
         BaseTx::Coinbase(coinbase) => coinbase.outputs(),
         BaseTx::Spend(spend) => spend.outputs.as_slice(),
     };
-    let TxOut::Spendable(output) = outputs[0] else {
+    // The part of a miner's reward that is free after 720 blocks comes last.
+    let vout = outputs.len() - 1;
+    let TxOut::Spendable(output) = outputs[vout] else {
         panic!("a burn")
     };
+    let vout = vout as u32;
     let txid = core_types::codec::txid(&sha3, base);
-    (OutPoint { txid, vout: 0 }, output)
+    (OutPoint { txid, vout }, output)
 }
 
 #[test]
@@ -102,7 +105,8 @@ fn both_signature_schemes_pay() {
     assert_eq!(node.submit(&block), "active");
     let paid = output(&block, 1);
     assert_eq!(sent["txid"], encode(&paid.0.txid));
-    assert_eq!(paid.1.amount.get(), 798_539_509 - 10_000);
+    // A quarter of the subsidy, 798,539,509 atoms, and what rounding leaves of the rest.
+    assert_eq!(paid.1.amount.get(), 199_634_878 - 10_000);
 
     // The coin with the other scheme can be spent in the next block.
     send(pay(GENESIS_ID, paid, PAID, 9_000, MINED)).unwrap();

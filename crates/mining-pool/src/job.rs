@@ -15,7 +15,9 @@ use core_types::u256::U256;
 use core_types::Hash32;
 use node::rules::sha3;
 use node_rpc::hex::Hex;
+use node_rpc::template::{reward_parts, REWARD_PARTS};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// The first bytes of every pool block's `miner_tag`. The log's ID and its head follow.
 pub const TAG_PREFIX: &[u8; 11] = b"ctn-pool/1 ";
@@ -24,18 +26,73 @@ pub fn miner_tag(mark: &Mark) -> Vec<u8> {
     [&TAG_PREFIX[..], &mark.log, &mark.head].concat()
 }
 
-/// Weight of a coinbase with `payees` outputs and a [`miner_tag`], or a little more: kind, height,
-/// tag, number of outputs and witness count take 89 bytes, and each output 41 and 471.
+/// Weight of a coinbase that pays `payees` miners and has a [`miner_tag`], or a little more: kind,
+/// height, tag, number of outputs and witness count take 89 bytes, and each output 41 and 471.
 pub fn coinbase_weight(payees: usize) -> u64 {
-    89 + 512 * payees as u64
+    89 + 512 * (REWARD_PARTS * payees) as u64
+}
+
+/// Rounding takes less than this many atoms from an output: one, or one for each earlier part.
+const ROUNDING: u64 = REWARD_PARTS as u64;
+
+/// The smallest payment of which every part of the reward gets a coin. With a smaller one among them,
+/// everybody would have to wait longer for some of the coins, see [`outputs`].
+pub fn least_payment(height: u64, reward: u64) -> u64 {
+    let parts = reward_parts(height, reward, MIN_SPENDABLE_ATOMS);
+    let smallest = parts.into_iter().min().unwrap_or(reward);
+    in_ratio(reward, smallest)
+}
+
+/// How much of `whole` gives a coin when it is cut in the ratio of `part` to `whole`.
+fn in_ratio(whole: u64, part: u64) -> u64 {
+    let coin = u128::from(MIN_SPENDABLE_ATOMS + ROUNDING);
+    let least = (coin * u128::from(whole)).div_ceil(u128::from(part.max(1)));
+    u64::try_from(least).unwrap_or(u64::MAX)
+}
+
+/// The outputs for these payments. The parts of a reward wait for different times (wave 2 §4.3), so
+/// every miner gets an output of each part, in proportion to its payment. The part that waits longest
+/// comes first, and in each part the miners in their order.
+///
+/// If a payment is too small for that, neighbouring parts are paid together.
+fn outputs(height: u64, payments: &[(Hash32, u64)]) -> Vec<(Hash32, u64)> {
+    let reward = payments
+        .iter()
+        .fold(0, |sum: u64, (_, atoms)| sum.saturating_add(*atoms));
+    let least = match payments {
+        [] | [_] => MIN_SPENDABLE_ATOMS,
+        _ => {
+            let smallest = payments.iter().map(|(_, atoms)| *atoms).min();
+            in_ratio(reward, smallest.unwrap_or(0))
+        }
+    };
+    let parts = reward_parts(height, reward, least);
+    let Some((_, early)) = parts.split_last() else {
+        return payments.to_vec();
+    };
+    let mut rest: Vec<_> = payments.to_vec();
+    let mut outputs = Vec::with_capacity(parts.len() * payments.len());
+    for &part in early {
+        // Of what the miners up to here are paid, so that the part comes out exactly.
+        let share = |atoms: u64| (u128::from(atoms) * u128::from(part) / u128::from(reward)) as u64;
+        let mut before = 0;
+        for (&(payee, atoms), rest) in payments.iter().zip(&mut rest) {
+            let output = share(before + atoms) - share(before);
+            before += atoms;
+            rest.1 -= output;
+            outputs.push((payee, output));
+        }
+    }
+    outputs.extend(rest);
+    outputs
 }
 
 /// The only coinbase that a pool's block can have with these payments.
 fn coinbase(height: u64, mark: &Mark, payments: &[(Hash32, u64)]) -> Result<BaseTx, CodecError> {
-    let outputs = payments.iter().map(|(payee, atoms)| {
+    let outputs = outputs(height, payments).into_iter().map(|(payee, atoms)| {
         Ok(TxOut::Spendable(Spendable {
-            amount: Amount::new(*atoms)?,
-            locking_digest: *payee,
+            amount: Amount::new(atoms)?,
+            locking_digest: payee,
         }))
     });
     let coinbase = Coinbase::new(
@@ -123,7 +180,8 @@ pub struct Checked {
     pub mark: Mark,
 }
 
-/// Payments and log of a pool's coinbase, or `None` if it is not one.
+/// Payments and log of a pool's coinbase, or `None` if it is not one. A miner's outputs are one
+/// payment.
 pub fn read_coinbase(base: &BaseTx) -> Option<(Vec<(Hash32, u64)>, Mark)> {
     let BaseTx::Coinbase(coinbase) = base else {
         return None;
@@ -134,11 +192,20 @@ pub fn read_coinbase(base: &BaseTx) -> Option<(Vec<(Hash32, u64)>, Mark)> {
         log: log.try_into().ok()?,
         head: head.try_into().ok()?,
     };
-    let payments = coinbase.outputs().iter().filter_map(|output| match output {
-        TxOut::Spendable(output) => Some((output.locking_digest, output.amount.get())),
-        TxOut::BurnData(_) => None,
-    });
-    Some((payments.collect(), mark))
+    let mut places = HashMap::new();
+    let mut payments: Vec<(Hash32, u64)> = Vec::new();
+    for output in coinbase.outputs() {
+        let TxOut::Spendable(output) = output else {
+            continue;
+        };
+        let place = *places.entry(output.locking_digest).or_insert_with(|| {
+            payments.push((output.locking_digest, 0));
+            payments.len() - 1
+        });
+        let sum = &mut payments[place].1;
+        *sum = sum.saturating_add(output.amount.get());
+    }
+    Some((payments, mark))
 }
 
 impl Work {
@@ -176,9 +243,15 @@ impl Work {
         if !matches!(&base, BaseTx::Coinbase(c) if c.block_height() == self.height) {
             return Err("the coinbase has another height");
         }
-        let total: u64 = payments.iter().map(|(_, atoms)| atoms).sum();
+        let total = payments
+            .iter()
+            .fold(0, |sum: u64, (_, atoms)| sum.saturating_add(*atoms));
         if total < least_reward(self.height) {
             return Err("the coinbase does not pay the whole subsidy");
+        }
+        // Otherwise it could give some miners the coins that come free first.
+        if coinbase(self.height, &mark, &payments).as_ref() != Ok(&base) {
+            return Err("the coinbase does not share out every part of the reward alike");
         }
         Ok(Checked {
             header,
@@ -186,5 +259,132 @@ impl Work {
             payments,
             mark,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_types::codec::{NBits, Timestamp};
+    use core_types::spend::coinbase_wait;
+
+    const A: Hash32 = [1; 32];
+    const B: Hash32 = [2; 32];
+
+    /// Worked out by hand from the subsidy of block 1, 798,539,509 atoms, whose locked parts end at
+    /// 149,726,157, 299,452,315, 449,178,473 and 598,904,631.
+    #[test]
+    fn every_miner_gets_every_part() {
+        let paid = [(A, 300_000_000), (B, 498_539_509)];
+        assert_eq!(
+            outputs(1, &paid),
+            [
+                (A, 56_249_999),
+                (B, 93_476_158),
+                (A, 56_250_000),
+                (B, 93_476_158),
+                (A, 56_250_000),
+                (B, 93_476_158),
+                (A, 56_250_000),
+                (B, 93_476_158),
+                (A, 75_000_001),
+                (B, 124_634_877),
+            ]
+        );
+        // 1,005 * 798,539,509 / 149,726,157 = 5,360.00003.
+        assert_eq!(least_payment(1, 798_539_509), 5_361);
+        assert_eq!(outputs(1, &[(A, 5_361), (B, 798_534_148)]).len(), 10);
+        // With less, two parts become one, and so on up to one for everything.
+        assert_eq!(outputs(1, &[(A, 5_360), (B, 798_534_149)]).len(), 8);
+        let tiny = [(A, 1_000), (B, 798_538_509)];
+        assert_eq!(outputs(1, &tiny), tiny);
+        assert!(outputs(1, &[]).is_empty());
+    }
+
+    /// A pool that gives one miner the coins that are free first and another the ones that wait, with
+    /// the same sums, is found out by both.
+    #[test]
+    fn an_unfair_job_is_refused() {
+        let mark = Mark {
+            log: [3; 32],
+            head: [4; 32],
+        };
+        let work = |outputs: &[(Hash32, u64)]| {
+            let outputs = outputs.iter().map(|(payee, atoms)| {
+                TxOut::Spendable(Spendable {
+                    amount: Amount::new(*atoms).unwrap(),
+                    locking_digest: *payee,
+                })
+            });
+            let outputs = BoundedVec::new(outputs.collect()).unwrap();
+            let tag = BoundedVec::new(miner_tag(&mark)).unwrap();
+            let base = BaseTx::Coinbase(Coinbase::new(1, tag, outputs).unwrap());
+            let tx = Transaction::new(base, BoundedVec::new(vec![]).unwrap()).unwrap();
+            let block = Block {
+                header: BlockHeader {
+                    nonce: [0; 32],
+                    prev_hash: [5; 32],
+                    tx_merkle_root: tx_merkle_root(&sha3, &[txid(&sha3, tx.base())]).unwrap(),
+                    witness_commitment_root: [6; 32],
+                    timestamp: Timestamp::new(1).unwrap(),
+                    n_bits: NBits::new(0x1f7f_ffff).unwrap(),
+                },
+                txs: BoundedVec::new(vec![tx]).unwrap(),
+            };
+            Work::of(0, 1, &block).unwrap()
+        };
+        let paid = [(A, 199_634_878), (B, 598_904_631)];
+        let fair = outputs(1, &paid);
+        assert_eq!(work(&fair).check().unwrap().payments, paid);
+        let refused = "the coinbase does not share out every part of the reward alike";
+        // All at once, then A takes the free part alone, then one atom changes hands.
+        assert_eq!(work(&paid).check().err(), Some(refused));
+        let greedy = [(B, 598_904_631), (A, 199_634_878)];
+        assert_eq!(work(&greedy).check().err(), Some(refused));
+        let mut moved = fair.clone();
+        (moved[0].1, moved[8].1) = (moved[0].1 - 1, moved[8].1 + 1);
+        assert_eq!(work(&moved).check().err(), Some(refused));
+    }
+
+    /// Each miner's coins of each part are in proportion to its payment, to a few atoms, and every
+    /// output has the wait of its part.
+    #[test]
+    fn parts_are_shared_alike_by_many() {
+        for (height, fees) in [(1, 0), (700_000, 123_456_789), (300_000_000, 5_000_000)] {
+            let reward = subsidy_at_height(height) + fees;
+            let least = least_payment(height, reward);
+            let count = (reward / least).min(204);
+            let mut paid: Vec<_> = (1..count)
+                .map(|n| ([n as u8; 32], least + n * n % 7))
+                .collect();
+            let sum: u64 = paid.iter().map(|(_, atoms)| atoms).sum();
+            paid.push(([0; 32], reward - sum));
+            let outputs = outputs(height, &paid);
+            assert_eq!(outputs.len(), 5 * paid.len(), "{height}");
+            let parts = reward_parts(height, reward, 1_000);
+            let mut before = 0;
+            for (n, ((payee, atoms), wait)) in outputs
+                .iter()
+                .zip(
+                    [262_980, 197_235, 131_490, 65_745, 720]
+                        .iter()
+                        .flat_map(|wait| std::iter::repeat_n(wait, paid.len())),
+                )
+                .enumerate()
+            {
+                let (owner, whole) = paid[n % paid.len()];
+                assert_eq!(*payee, owner);
+                assert!(*atoms >= 1_000, "{atoms}");
+                let part = parts[n / paid.len()];
+                let fair = u128::from(whole) * u128::from(part) / u128::from(reward);
+                assert!(u128::from(*atoms).abs_diff(fair) <= 5);
+                assert_eq!(coinbase_wait(height, before).blocks(), *wait);
+                before += u128::from(*atoms);
+            }
+            for (n, (_, whole)) in paid.iter().enumerate() {
+                let got: u64 = outputs[n..].iter().step_by(paid.len()).map(|o| o.1).sum();
+                assert_eq!(got, *whole);
+            }
+        }
     }
 }

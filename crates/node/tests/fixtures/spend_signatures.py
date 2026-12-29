@@ -215,7 +215,7 @@ def json_coin(coin):
         "amount": str(atoms),
         "locking_digest": digest.hex(),
         "create_height": "0",
-        "coinbase": False,
+        "wait": "0",
     }
 
 

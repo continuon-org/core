@@ -50,7 +50,7 @@ Each limit on size or number is tested at its value and one past it (item T9). T
 
 ### `getchainspec`
 
-Gives the network, the genesis ID, and the constants that this node's rules really use: sizes, limits, block time, supply and signature schemes. The values come from the code that applies them. A test compares them with a list written by hand from the [specification](../rfcs/specs/wave2-tier1-consensus.md), so a changed constant fails CI (item T10). The limits of the spending rules, such as the 720 blocks before a coinbase can be spent, are not in the answer yet.
+Gives the network, the genesis ID, and the constants that this node's rules really use: sizes, limits, block time, supply and signature schemes. The values come from the code that applies them. A test compares them with a list written by hand from the [specification](../rfcs/specs/wave2-tier1-consensus.md), so a changed constant fails CI (item T10). The limits of the spending rules, such as the waits of coinbase outputs, are not in the answer yet.
 
 ### `getchaininfo`
 
@@ -58,7 +58,7 @@ Gives `genesis_id`, `height`, `tip` (a block ID), the tip's `timestamp` and `n_b
 
 ### `getblocktemplate {locking_digest, coinbase_weight}`
 
-Gives the next block, ready except for its proof of work, with one coinbase output to `locking_digest`:
+Gives the next block, ready except for its proof of work, with a coinbase that pays `locking_digest`. The reward has five outputs, one for each wait of [Wave 2 §4.3](../rfcs/specs/wave2-tier1-consensus.md#43-value-conservation-and-height-locks-candidate-height-h_spend--1), so that nothing is locked for longer than it must be:
 
 | Field | Meaning |
 | --- | --- |
@@ -72,7 +72,7 @@ A miner tries nonces until the header's `pow_hash` ([Wave 2 §2.2](../rfcs/specs
 
 **Every template has passed the full check of a block, except proof of work, before a miner sees it** (item T1). The node takes the waiting transactions that [pay most](./mempool.md#3-the-order). Each was checked with the same rules when it came. If the check of the whole block still refuses, one of the two is wrong. The node then gives out a block without transactions at once, because mining must go on. At the next call it [finds the transaction to blame](./mempool.md#6-checks), drops it and gives out a block with those before it.
 
-A program that pays several miners at once, such as [`continuon-pool`](./mining-pool.md), puts its own coinbase into the template. It passes the weight of that coinbase as `coinbase_weight`, so that the node leaves room for it: 512 for each output, and the bytes around them. The value is optional and at most 524,488, which is enough for 1,024 outputs. Afterwards both roots in the header must be computed again, and the result passes `checktemplate` before anybody mines on it.
+A program that pays several miners at once, such as [`continuon-pool`](./mining-pool.md), puts its own coinbase into the template. It passes the weight of that coinbase as `coinbase_weight`, so that the node leaves room for it: 512 for each output, and the bytes around them. The value is optional and at most 524,488, which is enough for 1,024 outputs. **It must divide the reward in the same way,** longest wait first: a single output locks everything for a year, fees included. Afterwards both roots in the header must be computed again, and the result passes `checktemplate` before anybody mines on it.
 
 ### `checktemplate {block}`
 
@@ -160,7 +160,7 @@ target/release/continuon-devnet run ./devnet-data            # keeps running; po
 genesis=1ce1c3569331b2e18dc02c15bc65163edba6048f3d095e7894cf938d50560ad3
 target/release/continuon-wallet new ./wallet.txt --network regtest --genesis $genesis
 target/release/continuon-wallet address ./wallet.txt         # prints rctn1...
-target/release/continuon-devnet mine rctn1... 720            # now the first coin can be spent
+target/release/continuon-devnet mine rctn1... 722            # now a quarter of the first three rewards can be spent
 target/release/continuon-wallet-online balance ./wallet.txt
 target/release/continuon-wallet-online send ./wallet.txt rctn1... 2.5 --out ./payment.txt
 target/release/continuon-devnet mine rctn1... 1              # puts the payment into a block

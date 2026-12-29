@@ -7,7 +7,7 @@ use common::{open_index, Fault, SimDisk};
 use core_types::block::{pow_hash, pow_valid};
 use core_types::chainwork::ChainWork;
 use core_types::codec::{self, *};
-use core_types::spend::UtxoEntry;
+use core_types::spend::{UtxoEntry, Wait};
 use core_types::Hash32;
 use crypto_diff::slh_dsa::{sha2_128s, shake_128s};
 use node::chain::{Added, ChainStore, Coins};
@@ -120,7 +120,7 @@ impl SpendRules for AnySpend {
                     locking_digest: single_sig_locking_digest(&sha3, key.scheme, &key.pubkey),
                 },
                 create_height: 0,
-                is_coinbase: false,
+                wait: Wait::NoWait,
             };
             let outpoint = OutPoint {
                 txid: input.prevout.txid,

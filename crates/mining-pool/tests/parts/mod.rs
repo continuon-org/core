@@ -2,7 +2,7 @@
 
 #![allow(dead_code)]
 
-use crate::common::{created, owner, quick_rules, spend, target, Twist, FEE, NOW};
+use crate::common::{day_coin, owner, quick_rules, spend, target, Twist, FEE, NOW};
 use core_types::codec::{Block, Transaction, Wire};
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
@@ -58,7 +58,7 @@ pub fn fill(node: SocketAddr) {
     let mut coins = Vec::new();
     for _ in 0..(720 + 264) {
         let block = mine_alone(node);
-        coins.extend(created(&block.txs.as_slice()[0]));
+        coins.push(day_coin(&block.txs.as_slice()[0]));
         let params = json!({ "block": Hex(block.encode()) });
         let _: Value = call(node, "submitblock", params).unwrap();
     }

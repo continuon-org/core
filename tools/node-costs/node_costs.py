@@ -71,7 +71,7 @@ MAX_SEGMENT_U32_BYTES = (1 << 32) - 1  # archive.rs: u32 length cap in next segm
 REDB_OUTPOINT_BYTES = 36  # redb_index.rs: 32B txid + 4B vout
 REDB_POSITION_KEY_BYTES = 12  # redb_index.rs: (u32 segment, u64 offset)
 REDB_STATE_ROW_BYTES = 92  # redb_index.rs: STATE_BYTES = 92
-REDB_BLOCK_VALUE_BYTES = 152  # redb_index.rs: BLOCK_BYTES = 152 (index format 4)
+REDB_BLOCK_VALUE_BYTES = 152  # redb_index.rs: BLOCK_BYTES = 152 (index format 5)
 # One row per block in each of three tables: BLOCKS (u64 number -> value), NUMBERS (32B block ID ->
 # u64 number) and ACTIVE (u64 height -> u64 number).
 REDB_BLOCK_ROW_BYTES = (8 + REDB_BLOCK_VALUE_BYTES) + (32 + 8) + (8 + 8)  # 216 B
@@ -80,7 +80,7 @@ REDB_BLOCK_ROW_BYTES = (8 + REDB_BLOCK_VALUE_BYTES) + (32 + 8) + (8 + 8)  # 216 
 # - Spent pre-existing coin (before == Some(coin)): 36B outpoint + 1B tag(1) + 8B u64le len + len(coin)
 REDB_UNDO_CREATED_BYTES = REDB_OUTPOINT_BYTES + 1  # 37 B
 REDB_UNDO_SPENT_FIXED_BYTES = REDB_OUTPOINT_BYTES + 1 + 8  # 45 B (+ coin_bytes)
-# spending.rs encode_coin: 8B amount + 32B locking_digest + 8B create_height + 1B coinbase flag
+# spending.rs encode_coin: 8B amount + 32B locking_digest + 8B create_height + 1B wait of a coinbase output
 DEFAULT_COIN_BYTES = 8 + 32 + 8 + 1  # 49 B
 
 # ---------------------------------------------------------------------------

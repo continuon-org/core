@@ -63,7 +63,7 @@ Nobody knows who will mine. So we count only the computers that will surely be t
 
 After that the difficulty follows the real speed. A delay of two days makes it half as hard, and a lead of two days twice as hard. Computed for a constant speed, with every block taking its average time:
 
-| Real speed against `--hashrate` | First block | 100 blocks | 720 blocks: the first coin can be spent | About two minutes a block (within 10%) |
+| Real speed against `--hashrate` | First block | 100 blocks | 720 blocks: the first coins can be spent | About two minutes a block (within 10%) |
 | --- | --- | --- | --- | --- |
 | Only our machines (1×) | 20 min | 28 h | 4.7 days | after 13 days |
 | 2.5× | 8 min | 12.5 h | 2.8 days | after 10 days |

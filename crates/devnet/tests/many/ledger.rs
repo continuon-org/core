@@ -7,8 +7,8 @@ use core_types::Hash32;
 use node::rules::sha3;
 use std::collections::{BTreeMap, HashSet};
 
-/// What a coin is worth, who owns it, the height it is from and whether a miner made it.
-pub type Coin = (u64, Hash32, u64, bool);
+/// What a coin is worth, who owns it, the height it is from and how many blocks it waits.
+pub type Coin = (u64, Hash32, u64, u64);
 
 #[derive(Default)]
 pub struct Ledger {
@@ -62,9 +62,14 @@ impl Ledger {
                 }
             };
             for (vout, output) in (0..).zip(outputs) {
+                // Every miner here takes the subsidy in the five parts of §4.3.
+                let wait = match n {
+                    0 => [262_980, 197_235, 131_490, 65_745, 720][vout as usize],
+                    _ => 0,
+                };
                 match output {
                     TxOut::Spendable(o) => {
-                        let coin = (o.amount.get(), o.locking_digest, height, n == 0);
+                        let coin = (o.amount.get(), o.locking_digest, height, wait);
                         assert!(self.coins.insert((id, vout), coin).is_none());
                     }
                     TxOut::BurnData(burn) => self.burned += u128::from(burn.amount.get()),

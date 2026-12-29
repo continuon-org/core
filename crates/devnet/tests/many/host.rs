@@ -124,7 +124,7 @@ pub fn coins(store: &Store) -> std::collections::BTreeMap<(Hash32, u32), super::
             output.amount.get(),
             output.locking_digest,
             coin.create_height,
-            coin.is_coinbase,
+            coin.wait.blocks(),
         );
         ((at.txid, at.vout), what)
     };

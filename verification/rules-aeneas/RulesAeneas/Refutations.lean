@@ -409,7 +409,7 @@ private theorem entry_eq {e e' : ConsensusRules.Spend.UtxoEntry} {w : core_types
   have ha : a = a' := Subtype.ext (Subtype.ext (h.output.amount.symm.trans h'.output.amount))
   have hd : d = d' := Subtype.ext (h.output.lockingDigest.symm.trans h'.output.lockingDigest)
   have hn : n = n' := h.createHeight.symm.trans h'.createHeight
-  have hb : b = b' := h.isCoinbase.symm.trans h'.isCoinbase
+  have hb : b = b' := h.wait.symm.trans h'.wait
   rw [ha, hd, hn, hb]
 
 open Classical in
@@ -449,7 +449,7 @@ private theorem same_env : SameEnv (BuiltinFn (Std.U8 × Slice Std.U8) Digest32)
 
 /-- The output that `spend` spends. -/
 private def coin : Coin :=
-  ⟨(⟨output, 0, false⟩, ⟨rustOutput, 0#u64, false⟩), ⟨same_output, rfl, rfl⟩⟩
+  ⟨(⟨output, 0, 0⟩, ⟨rustOutput, 0#u64, .NoWait⟩), ⟨same_output, rfl, rfl⟩⟩
 
 private def signature : WireCodec.InputWitness :=
   ⟨.sha2_128s, zeroHash, ⟨List.replicate 7856 0, List.length_replicate⟩⟩

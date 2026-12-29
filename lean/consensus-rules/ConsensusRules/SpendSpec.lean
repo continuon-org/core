@@ -10,7 +10,8 @@ height `h ≥ 1`:
   uniqueness, left-to-right execution;
 * §4.3 value conservation (including `BurnData`), the coinbase bound
   `≤ subsidyAtHeight(h) + Σ fees`, `min_spend_height`,
-  `min_input_age_blocks` and `COINBASE_MATURITY = 720`;
+  `min_input_age_blocks` and the wait of each coinbase output: 720 blocks, or up
+  to 262,980 for the first three quarters of the new coins;
 * §4.4 `SingleSig` authorization: the `locking_digest` match **and** the
   signature over the 228 B sighash preimage, under the same
   `(scheme_id, pubkey)`.
@@ -28,7 +29,7 @@ Scope:
   values that occur in the chain or witness at hand, never a bare existential.
 * Sums are unbounded `Nat`. In Rust each fits `u64`: at most `1,024` amounts of
   at most `MAX_SUPPLY_ATOMS` per transaction and `4,095` fees per block.
-  `h_create + age` and `h_create + 720` must be checked additions, and an
+  `h_create + age` and `h_create + wait` must be checked additions, and an
   overflow rejects: the exact sum then exceeds every `u64` height.
 * Block weight, header rules, Merkle roots and genesis are other specs.
 * `ThresholdMultisig`, `DelayedVault` and `HashTimeLock` (§7) are not modeled.
@@ -42,8 +43,12 @@ namespace ConsensusRules.Spend
 
 open WireCodec
 
-/-- `COINBASE_MATURITY = 720` blocks (§4.3). -/
+/-- The shortest wait of a coinbase output, in blocks: about a day (§4.3). -/
 def COINBASE_MATURITY : Nat := 720
+
+/-- Blocks between two release dates of the locked new coins, about three
+months: a quarter of 262,980 (§4.3). -/
+def REWARD_LOCK_STEP : Nat := 65745
 
 /-- `BurnData` outputs one transaction may carry (§4.2). -/
 def MAX_BURN_OUTPUTS : Nat := 1
@@ -61,11 +66,12 @@ structure Env where
 /-! ## The unspent output set -/
 
 /-- `output` is what the creating transaction locked, `createHeight` the
-height of its block. -/
+height of its block, and `wait` the number of blocks after it before the output
+can be spent: 0 for an output of a `Spend`. -/
 structure UtxoEntry where
   output : Spendable
   createHeight : Nat
-  isCoinbase : Bool
+  wait : Nat
 deriving DecidableEq
 
 abbrev Utxo := List (OutPoint × UtxoEntry)
@@ -77,7 +83,7 @@ def lookup : Utxo → OutPoint → Option UtxoEntry
 /-- Atoms of an entry. -/
 def UtxoEntry.atoms (e : UtxoEntry) : Nat := e.output.amount.1.1
 
-/-- Unspent value in atoms, immature coinbase outputs included. -/
+/-- Unspent value in atoms, outputs that still wait included. -/
 def utxoValue (u : Utxo) : Nat := (u.map (·.2.atoms)).sum
 
 /-! ## Amounts -/
@@ -114,13 +120,30 @@ def toU32 (n : Nat) : U32 := ⟨n % 256 ^ 4, Nat.mod_lt _ (by decide)⟩
 `MAX_SUPPLY_ATOMS` whenever the transaction is accepted. -/
 def toU64 (n : Nat) : U64 := ⟨n % 256 ^ 8, Nat.mod_lt _ (by decide)⟩
 
-/-- Entries created by a transaction. The index counts every output, and a
-`BurnData` output is never inserted (§4.1). -/
-def createdFrom (txid : Hash32) (height : Nat) (cb : Bool) : Nat → List TxOut → Utxo
-  | _, [] => []
-  | n, .spendable o :: rest =>
-    (⟨txid, toU32 n⟩, ⟨o, height, cb⟩) :: createdFrom txid height cb (n + 1) rest
-  | n, .burnData _ :: rest => createdFrom txid height cb (n + 1) rest
+/-- The first `j` of four equal parts of the locked new coins of block `h`. All
+four are three quarters of its subsidy (§4.3). -/
+def lockedAtoms (h j : Nat) : Nat := 3 * MonetaryInvariants.subsidyAtHeight h * j / 16
+
+/-- The wait of an output of the `Coinbase` at height `h`, when the outputs
+before it hold `before` atoms (§4.3). The longest wait comes first. It depends
+on nothing else, so not on the fees. -/
+def coinbaseWait (h before : Nat) : Nat :=
+  if before < lockedAtoms h 1 then 4 * REWARD_LOCK_STEP
+  else if before < lockedAtoms h 2 then 3 * REWARD_LOCK_STEP
+  else if before < lockedAtoms h 3 then 2 * REWARD_LOCK_STEP
+  else if before < lockedAtoms h 4 then REWARD_LOCK_STEP
+  else COINBASE_MATURITY
+
+/-- Entries created by a transaction. `n` counts every output and `before` adds
+up their atoms. A `BurnData` output is never inserted (§4.1). -/
+def createdFrom (txid : Hash32) (height : Nat) (wait : Nat → Nat) :
+    Nat → Nat → List TxOut → Utxo
+  | _, _, [] => []
+  | n, before, .spendable o :: rest =>
+    (⟨txid, toU32 n⟩, ⟨o, height, wait before⟩) ::
+      createdFrom txid height wait (n + 1) (before + o.amount.1.1) rest
+  | n, before, .burnData b :: rest =>
+    createdFrom txid height wait (n + 1) (before + b.amount.1.1) rest
 
 def outputsOf : BaseTx → List TxOut
   | .coinbase c => c.outputs.1
@@ -130,9 +153,14 @@ def isCoinbaseTx : BaseTx → Bool
   | .coinbase _ => true
   | .spend _ => false
 
+/-- The wait of an output, when the outputs before it hold `before` atoms. -/
+def outputWait (h : Nat) : BaseTx → Nat → Nat
+  | .coinbase _, before => coinbaseWait h before
+  | .spend _, _ => 0
+
 /-- Entries created by a `BaseTx` confirmed at height `h`. -/
 def created (env : Env) (h : Nat) (b : BaseTx) : Utxo :=
-  createdFrom (txid env.hash b) h (isCoinbaseTx b) 0 (outputsOf b)
+  createdFrom (txid env.hash b) h (outputWait h b) 0 0 (outputsOf b)
 
 /-- No created `OutPoint` is still unspent. Inserting over an unspent entry
 would destroy its value, so the block is rejected. `CreatedFreshStmt` shows
@@ -173,10 +201,9 @@ def resolve (u : Utxo) : List TxIn → Option (List UtxoEntry)
 
 def prevouts (s : Spend) : List OutPoint := s.inputs.1.map (·.prevout)
 
-/-- §4.3 relative lock and coinbase maturity of one input at height `h`. -/
+/-- §4.3 relative lock and wait of one input at height `h`. -/
 def ageOk (h : Nat) (i : TxIn) (e : UtxoEntry) : Bool :=
-  decide (e.createHeight + i.minAge.1 ≤ h) &&
-    (!e.isCoinbase || decide (e.createHeight + COINBASE_MATURITY ≤ h))
+  decide (e.createHeight + i.minAge.1 ≤ h) && decide (e.createHeight + e.wait ≤ h)
 
 /-- Every check on a `Spend` whose inputs resolved to `prev`. Three of them
 cannot be the only failing check of a block, so removing one changes no test
@@ -312,7 +339,7 @@ def TxidCollision (env : Env) (l : List BaseTx) : Prop :=
 The rules and the statements share the definitions above, so a wrong one could
 change both sides at once: with `isCoinbaseTx := fun _ => false` no output would
 ever count as a coinbase output, in the rules or in a statement that asks
-`isCoinbaseTx`. `MeasuresStmt`, `SetOpsStmt`, `MessageStmt` and `ReplayStmt` fix
+`isCoinbaseTx`. `MeasuresStmt`, `SetOpsStmt`, `WaitStmt`, `MessageStmt` and `ReplayStmt` fix
 each shared definition by its cases, in terms of the fields of the decoded
 transaction. `SpendUnique.lean` proves that this leaves no freedom: whatever
 satisfies the statements accepts the same blocks and chains, with the same
@@ -386,31 +413,51 @@ def MeasuresStmt : Prop := MeasuresFor measures
 structure SetOps where
   lookup : Utxo → OutPoint → Option UtxoEntry
   removeSpent : Utxo → List OutPoint → Utxo
-  unmarked : Utxo → Utxo
+  withoutWaits : Utxo → Utxo
   created : Env → Nat → BaseTx → Utxo
   resolve : Utxo → List TxIn → Option (List UtxoEntry)
 
-/-- The set with every coinbase mark removed. -/
-def unmarked (u : Utxo) : Utxo := u.map fun kv => (kv.1, { kv.2 with isCoinbase := false })
+/-- The set with every wait removed. -/
+def withoutWaits (u : Utxo) : Utxo := u.map fun kv => (kv.1, { kv.2 with wait := 0 })
 
-def setOps : SetOps := { lookup, removeSpent, unmarked, created, resolve }
+def setOps : SetOps := { lookup, removeSpent, withoutWaits, created, resolve }
 
 /-- Each operation, by the entries of its result. `created` numbers every
-output, `BurnData` included, and has an entry only for the `Spendable` ones. -/
+output, `BurnData` included, and has an entry only for the `Spendable` ones. An
+output of a `Spend` has no wait. That of a `Coinbase` output follows from the
+height and the atoms of the outputs before it. -/
 structure SetOpsFor (o : SetOps) : Prop where
   lookup_iff : ∀ u op e, (u.map (·.1)).Nodup → (o.lookup u op = some e ↔ (op, e) ∈ u)
   remove_iff : ∀ u ops kv, kv ∈ o.removeSpent u ops ↔ kv ∈ u ∧ kv.1 ∉ ops
   remove_nodup : ∀ u ops, (u.map (·.1)).Nodup → ((o.removeSpent u ops).map (·.1)).Nodup
-  unmarked_iff : ∀ u op e, (op, e) ∈ o.unmarked u ↔
-    e.isCoinbase = false ∧ ∃ cb, (op, { e with isCoinbase := cb }) ∈ u
+  without_waits_iff : ∀ u op e, (op, e) ∈ o.withoutWaits u ↔
+    e.wait = 0 ∧ ∃ w, (op, { e with wait := w }) ∈ u
   created_iff : ∀ env h b op e, (op, e) ∈ o.created env h b ↔
     op.txid = txid env.hash b ∧ (outputsOf b)[op.vout.1]? = some (.spendable e.output) ∧
-      e.createHeight = h ∧ e.isCoinbase = isCoinbaseTx b
+      e.createHeight = h ∧ (∀ s, b = .spend s → e.wait = 0) ∧
+      (∀ c, b = .coinbase c → e.wait = coinbaseWait h (totalOut (c.outputs.1.take op.vout.1)))
   created_nodup : ∀ env h b, ((o.created env h b).map (·.1)).Nodup
   resolve_iff : ∀ u ins prev, o.resolve u ins = some prev ↔
     prev.map some = ins.map fun i => o.lookup u i.prevout
 
 def SetOpsStmt : Prop := SetOpsFor setOps
+
+/-- The wait of a coinbase output (§4.3), by the atoms of the outputs before it:
+12, 9, 6 and 3 months of 120-second blocks for the four parts of the locked new
+coins, each 3/16 of the subsidy, and one day for everything after them. -/
+structure WaitFor (wait : Nat → Nat → Nat) : Prop where
+  twelve_months : ∀ h before, before < 3 * MonetaryInvariants.subsidyAtHeight h / 16 →
+    wait h before = 262980
+  nine_months : ∀ h before, 3 * MonetaryInvariants.subsidyAtHeight h / 16 ≤ before →
+    before < 6 * MonetaryInvariants.subsidyAtHeight h / 16 → wait h before = 197235
+  six_months : ∀ h before, 6 * MonetaryInvariants.subsidyAtHeight h / 16 ≤ before →
+    before < 9 * MonetaryInvariants.subsidyAtHeight h / 16 → wait h before = 131490
+  three_months : ∀ h before, 9 * MonetaryInvariants.subsidyAtHeight h / 16 ≤ before →
+    before < 12 * MonetaryInvariants.subsidyAtHeight h / 16 → wait h before = 65745
+  one_day : ∀ h before, 12 * MonetaryInvariants.subsidyAtHeight h / 16 ≤ before →
+    wait h before = 720
+
+def WaitStmt : Prop := WaitFor coinbaseWait
 
 /-- `inputMessage` is the `SignedSpend` message whose `total_input_atoms` is the
 sum of the spent amounts and whose `fee_atoms` is the rest after the outputs. -/
@@ -449,7 +496,7 @@ structure InputRules (env : Env) (h : Nat) (u : Utxo) (s : Spend) (prev : List U
     (fee i : Nat) (inp : TxIn) (e : UtxoEntry) (w : InputWitness) : Prop where
   unspent : lookup u inp.prevout = some e
   relative_lock : h ≥ e.createHeight + inp.minAge.1
-  maturity : e.isCoinbase = true → h ≥ e.createHeight + 720
+  wait_over : h ≥ e.createHeight + e.wait
   key_commitment : singleSigLockingDigest env.hash w.scheme w.pubkey = e.output.lockingDigest
   signature : ∃ x : SignedSpend, x.genesisId = env.genesisId ∧ x.spend = s ∧
     x.spent.1 = prev.map (·.output) ∧ x.totalInputAtoms.1 = totalIn prev ∧ x.feeAtoms.1 = fee ∧
@@ -538,17 +585,32 @@ def BurnBytesFor (r : Rules) : Prop :=
 
 def BurnBytesStmt : Prop := BurnBytesFor rules
 
-/-- Coinbase maturity is exactly 720 blocks (§4.3). A `Spend` is valid exactly
-when it would be valid with no output marked as a coinbase output, and every
-coinbase output it spends is at least 720 blocks old. -/
+/-- The waits do exactly what they say (§4.3). A `Spend` is valid exactly when it
+would be valid if no output had a wait, and the wait of every output that it
+spends is over. -/
 def MaturityFor (r : Rules) : Prop :=
   ∀ env h u s wits,
     (r.spend env h u s wits).isSome = true ↔
-      (r.spend env h (unmarked u) s wits).isSome = true ∧
-        ∀ inp ∈ s.inputs.1, ∀ e, lookup u inp.prevout = some e → e.isCoinbase = true →
-          h ≥ e.createHeight + 720
+      (r.spend env h (withoutWaits u) s wits).isSome = true ∧
+        ∀ inp ∈ s.inputs.1, ∀ e, lookup u inp.prevout = some e → h ≥ e.createHeight + e.wait
 
 def MaturityStmt : Prop := MaturityFor rules
+
+/-- However a miner splits the reward, orders the parts or leaves some of it
+unclaimed, no more of it can be spent early than the schedule allows (§4.3). Of
+the subsidy and the fees of a block, at least 12/16 of the subsidy (rounded
+down) stays unspendable for more than a day, 9/16 for more than 3 months, 6/16
+for more than 6, and 3/16 for more than 9. -/
+def RewardLockFor (r : Rules) : Prop :=
+  ∀ env h u b u', r.block env h u b = some u' →
+    ∃ t rest c mid fees, b = t :: rest ∧ t.base = .coinbase c ∧
+      runSpends env h u rest = some (mid, fees) ∧
+      ∀ parts wait, (parts, wait) ∈ [(12, 720), (9, 65745), (6, 131490), (3, 197235)] →
+        utxoValue ((created env h (.coinbase c)).filter fun kv => decide (kv.2.wait ≤ wait)) +
+            parts * MonetaryInvariants.subsidyAtHeight h / 16 ≤
+          MonetaryInvariants.subsidyAtHeight h + fees
+
+def RewardLockStmt : Prop := RewardLockFor rules
 
 /-- On every valid chain from genesis, unspent value plus everything ever
 burned never exceeds the scheduled supply at the tip, which is below 21 M
@@ -578,8 +640,8 @@ are measured from, with that output's key. For the `Spend` at position `k` of
 the block at index `n` (height `n + 1`), an earlier block, or an earlier
 position of the same block, holds a transaction whose `txid` and output index
 are the input's `OutPoint`. The relative lock holds against that block's height
-`m + 1`, a coinbase output is at least 720 blocks old, and the witness key
-hashes to that output's `locking_digest`. -/
+`m + 1`, a coinbase output has waited as long as its place in that `Coinbase`
+requires, and the witness key hashes to that output's `locking_digest`. -/
 def InputProvenanceFor (r : Rules) : Prop :=
   ∀ env blocks u, connectChain r env blocks = some u →
     ∀ n b k t s, blocks[n]? = some b → b[k]? = some t → t.base = .spend s →
@@ -590,7 +652,8 @@ def InputProvenanceFor (r : Rules) : Prop :=
           txid env.hash t'.base = inp.prevout.txid ∧
           (outputsOf t'.base)[inp.prevout.vout.1]? = some (.spendable o) ∧
           m + 1 + inp.minAge.1 ≤ n + 1 ∧
-          ((∃ c, t'.base = .coinbase c) → m + 1 + 720 ≤ n + 1) ∧
+          (∀ c, t'.base = .coinbase c → m + 1 + coinbaseWait (m + 1)
+            (totalOut (c.outputs.1.take inp.prevout.vout.1)) ≤ n + 1) ∧
           t.witness.1[i]? = some w ∧
           singleSigLockingDigest env.hash w.scheme w.pubkey = o.lockingDigest
 

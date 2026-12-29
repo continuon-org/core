@@ -136,3 +136,18 @@ impl Parser {
         }
     }
 }
+
+/// The wait of a coin, from its number of blocks in the vectors.
+#[allow(dead_code)]
+pub fn wait(blocks: &Json) -> core_types::spend::Wait {
+    use core_types::spend::Wait::*;
+    match blocks.str() {
+        "0" => NoWait,
+        "720" => OneDay,
+        "65745" => ThreeMonths,
+        "131490" => SixMonths,
+        "197235" => NineMonths,
+        "262980" => TwelveMonths,
+        other => panic!("no coin waits {other} blocks"),
+    }
+}

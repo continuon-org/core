@@ -101,20 +101,32 @@ def HMAX : Nat := 18446744073709551615
 
 def coinA : Spendable := payTo keyA (amt 5000)
 def coinB : Spendable := payTo keyB (amt 7000)
+/-- The height of the rows about long waits. Each wait fits below it. -/
+def H1 : Nat := 300000
+
 def coinMax : Spendable := payTo keyA (amt 2100000000000000)
 
 /-- `0x01:0` pays `keyA`, 100 blocks deep. `0x02:3` is a coinbase output to
 `keyB`, exactly 720 deep. `0x03:0` is one block younger. `0x04` and `0x05`
 hold the maximum amount each. `0x06:0` (a coinbase output) and `0x07:0` are
-created 99 blocks below the largest `u64` height. -/
+created 99 blocks below the largest `u64` height. At height 300,000 the wait of
+`0x10:0` to `0x13:0` ends, and `0x14:0` to `0x17:0` are one block younger. -/
 def utxo0 : Utxo := [
-  (coin 0x01 0, ⟨coinA, 900, false⟩),
-  (coin 0x02 3, ⟨coinB, 280, true⟩),
-  (coin 0x03 0, ⟨coinB, 281, true⟩),
-  (coin 0x04 0, ⟨coinMax, 10, false⟩),
-  (coin 0x05 0, ⟨coinMax, 10, false⟩),
-  (coin 0x06 0, ⟨coinB, HMAX - 99, true⟩),
-  (coin 0x07 0, ⟨coinB, HMAX - 99, false⟩)]
+  (coin 0x01 0, ⟨coinA, 900, 0⟩),
+  (coin 0x02 3, ⟨coinB, 280, 720⟩),
+  (coin 0x03 0, ⟨coinB, 281, 720⟩),
+  (coin 0x04 0, ⟨coinMax, 10, 0⟩),
+  (coin 0x05 0, ⟨coinMax, 10, 0⟩),
+  (coin 0x06 0, ⟨coinB, HMAX - 99, 720⟩),
+  (coin 0x07 0, ⟨coinB, HMAX - 99, 0⟩),
+  (coin 0x10 0, ⟨coinB, 234255, 65745⟩),
+  (coin 0x11 0, ⟨coinB, 168510, 131490⟩),
+  (coin 0x12 0, ⟨coinB, 102765, 197235⟩),
+  (coin 0x13 0, ⟨coinB, 37020, 262980⟩),
+  (coin 0x14 0, ⟨coinB, 234256, 65745⟩),
+  (coin 0x15 0, ⟨coinB, 168511, 131490⟩),
+  (coin 0x16 0, ⟨coinB, 102766, 197235⟩),
+  (coin 0x17 0, ⟨coinB, 37021, 262980⟩)]
 
 def mkSpend (inputs : Vec TxIn 1 MAX_TX_INPUTS) (outputs : Vec TxOut 1 MAX_TX_OUTPUTS)
     (minHeight : Nat := 0) : Spend := ⟨toU64 minHeight, inputs, outputs⟩
@@ -250,6 +262,28 @@ structure Row where
   txs : BlockTxs
   /-- Written by hand from the wave 2 text, not computed. -/
   valid : Bool
+  /-- The waits of the coinbase outputs, also written by hand. -/
+  waits : Option (List Nat) := none
+
+/-- The waits of the entries that the first transaction of the block left in the
+next set. -/
+def Row.newWaits (r : Row) : List Nat :=
+  match r.txs, connectBlock toyEnv r.height utxo0 r.txs with
+  | t :: _, some u => (u.filter fun kv => kv.1.txid = txid toyHash t.base).map (·.2.wait)
+  | _, _ => []
+
+/-- The rules give the results written by hand. -/
+def Row.asExpected (r : Row) : Bool :=
+  (connectBlock toyEnv r.height utxo0 r.txs).isSome == r.valid &&
+    match r.waits with
+    | some w => r.valid && r.newWaits == w
+    | none => true
+
+/-- Two coinbase outputs: `first` atoms, then 1,000. Only the wait of the second
+depends on `first`. -/
+def cbCut (first : Nat)
+    (h : decide (MIN_SPENDABLE_ATOMS ≤ (toU64 first).1 ∧ (toU64 first).1 ≤ MAX_SUPPLY_ATOMS) = true := by decide) :
+    Transaction := coinbaseTx H0 ⟨[pay keyA (amt first h), pay keyB (amt 1000)], by simp [MAX_TX_OUTPUTS]⟩ rfl
 
 /-- Every case starts from `utxo0`. -/
 def rows : List Row := [
@@ -424,6 +458,60 @@ def rows : List Row := [
     valid := true },
   -- Every output is created
   { name := "spend output 2", txs := [cbEmpty, txThree, txAfterThree], valid := true },
-  { name := "coinbase with two outputs", txs := [cbTwo], valid := true }]
+  { name := "coinbase with two outputs", txs := [cbTwo], valid := true,
+    waits := some [262980, 262980] },
+  -- §4.3 the wait of each coinbase output. The subsidy of 797,933,162 gives
+  -- parts that end at 149,612,467, 299,224,935, 448,837,403 and 598,449,871 atoms
+  { name := "reward in the five parts", txs := [coinbaseTx H0 ⟨[pay keyA (amt 149612467),
+      pay keyA (amt 149612468), pay keyA (amt 149612468), pay keyA (amt 149612468),
+      pay keyA (amt 199483291)], by decide⟩ rfl], valid := true,
+    waits := some [262980, 197235, 131490, 65745, 720] },
+  { name := "fees go to the last part", txs := [coinbaseTx H0 ⟨[pay keyA (amt 149612467),
+      pay keyA (amt 149612468), pay keyA (amt 149612468), pay keyA (amt 149612468),
+      pay keyA (amt 199485291)], by decide⟩ rfl, txBoth], valid := true,
+    waits := some [262980, 197235, 131490, 65745, 720] },
+  { name := "largest part first", txs := [coinbaseTx H0 ⟨[pay keyA (amt 199483291),
+      pay keyA (amt 149612468), pay keyA (amt 149612468), pay keyA (amt 149612468),
+      pay keyA (amt 149612467)], by decide⟩ rfl], valid := true,
+    waits := some [262980, 197235, 131490, 65745, 720] },
+  { name := "reward and fees in one output", txs := [cb (SUBSIDY + 2000), txBoth], valid := true,
+    waits := some [262980] },
+  { name := "second output one atom before the 9-month part", txs := [cbCut 149612466],
+    valid := true, waits := some [262980, 262980] },
+  { name := "second output at the 9-month part", txs := [cbCut 149612467], valid := true,
+    waits := some [262980, 197235] },
+  { name := "second output one atom before the 6-month part", txs := [cbCut 299224934],
+    valid := true, waits := some [262980, 197235] },
+  { name := "second output at the 6-month part", txs := [cbCut 299224935], valid := true,
+    waits := some [262980, 131490] },
+  { name := "second output one atom before the 3-month part", txs := [cbCut 448837402],
+    valid := true, waits := some [262980, 131490] },
+  { name := "second output at the 3-month part", txs := [cbCut 448837403], valid := true,
+    waits := some [262980, 65745] },
+  { name := "second output one atom before the free part", txs := [cbCut 598449870],
+    valid := true, waits := some [262980, 65745] },
+  { name := "second output at the free part", txs := [cbCut 598449871], valid := true,
+    waits := some [262980, 720] },
+  { name := "fees without a subsidy wait one day", height := HMAX,
+    txs := [coinbaseTx HMAX ⟨[pay keyA (amt 1000), pay keyA (amt 1000)], by decide⟩ rfl,
+      spendTx (sOne (coin 0x07 0) (pay keyA (amt 5000))) [coinB] [keyB]], valid := true,
+    waits := some [720, 720] },
+  -- §4.3 the last block of each wait, and one block before it
+  { name := "3-month wait over", height := H1, txs := [cbEmpty H1, txAged (coin 0x10 0) 0],
+    valid := true },
+  { name := "3-month wait one block short", height := H1,
+    txs := [cbEmpty H1, txAged (coin 0x14 0) 0], valid := false },
+  { name := "6-month wait over", height := H1, txs := [cbEmpty H1, txAged (coin 0x11 0) 0],
+    valid := true },
+  { name := "6-month wait one block short", height := H1,
+    txs := [cbEmpty H1, txAged (coin 0x15 0) 0], valid := false },
+  { name := "9-month wait over", height := H1, txs := [cbEmpty H1, txAged (coin 0x12 0) 0],
+    valid := true },
+  { name := "9-month wait one block short", height := H1,
+    txs := [cbEmpty H1, txAged (coin 0x16 0) 0], valid := false },
+  { name := "12-month wait over", height := H1, txs := [cbEmpty H1, txAged (coin 0x13 0) 0],
+    valid := true },
+  { name := "12-month wait one block short", height := H1,
+    txs := [cbEmpty H1, txAged (coin 0x17 0) 0], valid := false }]
 
 end ConsensusRules.Spend.Vectors

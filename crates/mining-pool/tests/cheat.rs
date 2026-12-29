@@ -16,7 +16,7 @@ use core_types::u256::U256;
 use core_types::Hash32;
 use devnet::genesis::GENESIS_ID;
 use mining_pool::book::{split, Rules};
-use mining_pool::job::{read_coinbase, with_payments, Work};
+use mining_pool::job::{least_payment, read_coinbase, with_payments, Work};
 use mining_pool::ledger::{Entry, Ledger, Mark};
 use mining_pool::miner::Miner;
 use mining_pool::pool::{PoolInfo, SHARE_REFUSED};
@@ -214,7 +214,7 @@ fn right_job(chain: &[Hash32], ledger: &Ledger, template: &Template) -> (Entry, 
             let found = &book.found()[at];
             found.height < height && chain.get(found.height as usize - 1) == Some(&found.id)
         });
-        split(&RULES, &claims, reward)
+        split(&RULES, &claims, reward, least_payment(height, reward))
     };
     let named = paid
         .iter()

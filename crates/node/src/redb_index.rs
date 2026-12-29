@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fs, io};
 
-const FORMAT_VERSION: u32 = 4;
+const FORMAT_VERSION: u32 = 5;
 
 const OUTPOINT_BYTES: usize = 36;
 const STATE_BYTES: usize = 92;

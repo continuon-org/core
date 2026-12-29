@@ -1,7 +1,7 @@
 //! Checks a pool from the outside: its log, against the chain of a node that the auditor trusts.
 
 use crate::book::{split, Rules};
-use crate::job::{least_reward, read_coinbase};
+use crate::job::{least_payment, least_reward, read_coinbase};
 use crate::journal::parse;
 use crate::ledger::{Entry as LogEntry, Job, Ledger};
 use crate::miner::Problem;
@@ -516,7 +516,8 @@ fn payments_right(
         // Only the blocks below this one count.
         active[earlier] && book.found()[earlier].height < job.height
     });
-    if split(&ledger.rules, &claims, reward) != job.paid {
+    let least = least_payment(job.height, reward);
+    if split(&ledger.rules, &claims, reward, least) != job.paid {
         return Err("it does not pay what the log says");
     }
     Ok(())

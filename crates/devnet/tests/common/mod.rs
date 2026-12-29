@@ -234,6 +234,12 @@ pub fn spend(coins: &[Coin], fee: u64, parts: u64, twist: Twist) -> Transaction 
     Transaction::new(BaseTx::Spend(spend), witness).unwrap()
 }
 
+/// The part of a miner's reward that is free after 720 blocks, which comes last. The parts before it
+/// stay locked for longer than any test runs.
+pub fn day_coin(coinbase: &Transaction) -> Coin {
+    *created(coinbase).last().unwrap()
+}
+
 pub fn created(tx: &Transaction) -> Vec<Coin> {
     let outputs = match tx.base() {
         BaseTx::Coinbase(coinbase) => coinbase.outputs(),

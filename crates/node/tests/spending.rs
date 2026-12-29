@@ -21,6 +21,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// The easiest target, which about every 16th nonce meets.
 const N_BITS: u32 = 0x2010_0000;
 
+/// The locked part of the first subsidy: 3/4 of 798,539,509 atoms, rounded down (wave 2 §4.3). An
+/// output after it can be spent after a day.
+const LOCKED: u64 = 598_904_631;
+
 type Store = ChainStore<SimDisk, TestIndex, Rules<Spending>>;
 
 struct Key {
@@ -121,7 +125,8 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
     let (mut store, genesis_id) = open(Spending::REAL);
     let keys = Key::pair();
     // As many outputs as a transaction can have. The payment takes the last two.
-    let mut outputs: Vec<_> = (1..=1022).map(|n| pay(1000 + n, [0xee; 32])).collect();
+    let mut outputs = vec![pay(LOCKED, [0xee; 32])];
+    outputs.extend((2..=1022).map(|n| pay(1000 + n, [0xee; 32])));
     outputs.extend([pay(1000, keys[0].digest()), pay(5000, keys[1].digest())]);
     let first = coinbase(1, outputs);
     let first_id = txid(&sha3, first.base());
@@ -238,18 +243,19 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
     assert_eq!(store.add_block(&block).unwrap(), Added::Active);
 
     // The burn takes a number but makes no coin.
-    let coin = |tx: &Transaction, height: u64, vout, atoms: u64, to: u8, is_coinbase| {
+    let coin = |tx: &Transaction, height: u64, vout, atoms: u64, to: u8, wait| {
         let txid = txid(&sha3, tx.base());
         let height = height.to_le_bytes();
-        let coin = [&atoms.to_le_bytes()[..], &[to; 32], &height, &[is_coinbase]].concat();
+        let coin = [&atoms.to_le_bytes()[..], &[to; 32], &height, &[wait]].concat();
         (OutPoint { txid, vout }, coin)
     };
-    let mut expected: BTreeMap<_, _> = (0..1022)
+    let mut expected: BTreeMap<_, _> = (1..1022)
         .map(|vout| coin(&first, 1, vout, 1001 + u64::from(vout), 0xee, 1))
         .collect();
     expected.extend([
+        coin(&first, 1, 0, LOCKED, 0xee, 5),
         coin(&good, 721, 1, 5800, 0xab, 0),
-        coin(&miner, 721, 0, most, 0xcd, 1),
+        coin(&miner, 721, 0, most, 0xcd, 5),
     ]);
     assert_eq!(store.index().contents().unwrap().coins, expected);
 }
@@ -282,7 +288,7 @@ fn a_block_gets_the_same_answer_on_any_number_of_cores() {
             let inputs = (0..4).map(|i| TxIn {
                 prevout: codec::OutPoint {
                     txid: first_id,
-                    vout: (4 * n + i) as u32,
+                    vout: (1 + 4 * n + i) as u32,
                 },
                 min_input_age_blocks: 0,
             });
@@ -328,7 +334,9 @@ fn a_block_gets_the_same_answer_on_any_number_of_cores() {
         let cores = NonZeroUsize::new(cores).unwrap();
         let (mut store, genesis_id) =
             open(Spending::with_test_signatures(seal_valid).with_cores(cores));
-        let first = coinbase(1, vec![pay(1000, owner); 40]);
+        let mut outputs = vec![pay(LOCKED, [0xee; 32])];
+        outputs.extend(vec![pay(1000, owner); 40]);
+        let first = coinbase(1, outputs);
         let first_id = txid(&sha3, first.base());
         let mut txs = vec![first];
         for height in 1..=720 {
@@ -359,8 +367,8 @@ fn a_block_gets_the_same_answer_on_any_number_of_cores() {
         }
         assert_eq!(store.add_block(&block).unwrap(), Added::Active, "{cores}");
         let coins = store.index().contents().unwrap().coins;
-        // One for each payment and one for the miner.
-        assert_eq!(coins.len(), 11, "{cores}");
+        // One for each payment, one for the miner and the locked one of block 1.
+        assert_eq!(coins.len(), 12, "{cores}");
         results.push(coins);
         let helped = BY_OTHER_THREADS.load(Ordering::Relaxed) > 0;
         assert_eq!(helped, cores.get() > 1, "{cores}");

@@ -532,10 +532,20 @@ structure SameEnv {H V : Type} (hash : HashFn H) (verify : VerifyFn V)
         verify.call env.verify (v, key, msg, sig) = ok (x.verify s k m g)
   genesisId : bytes env.genesis_id.val = x.genesisId.1
 
+/-- The blocks that each wait stands for: none, a day, and three, six, nine and twelve months. -/
+def waitBlocks : core_types.spend.Wait → Nat
+  | .NoWait => 0
+  | .OneDay => 720
+  | .ThreeMonths => 65745
+  | .SixMonths => 131490
+  | .NineMonths => 197235
+  | .TwelveMonths => 262980
+
+/-- The Rust can write only the waits that the rules give to an output, and Lean any number. -/
 structure SameEntry (e : ConsensusRules.Spend.UtxoEntry) (v : core_types.spend.UtxoEntry) : Prop where
   output : SameSpendable e.output v.output
   createHeight : v.create_height.val = e.createHeight
-  isCoinbase : v.is_coinbase = e.isCoinbase
+  wait : waitBlocks v.wait = e.wait
 
 /-- The unspent outputs at each `OutPoint`. -/
 abbrev View := WireCodec.OutPoint → Option ConsensusRules.Spend.UtxoEntry

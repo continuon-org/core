@@ -47,7 +47,7 @@ A new or changed rule in wave 2 needs a row here. [`test_valid_block_coverage.py
 | 4.3 | Input and output totals within the supply cap, and no output from nothing | `spendOk`, `totalIn`, `totalOut` | SpendSpec |
 | 4.3 | The coinbase claims at most the subsidy and the fees | `connectBlock` | SpendSpec |
 | 4.3 | `min_spend_height` | `spendOk` | SpendSpec |
-| 4.3 | Relative locks, and 720 blocks for a coinbase output | `ageOk`, `COINBASE_MATURITY` | SpendSpec |
+| 4.3 | Relative locks, and the wait of a coinbase output | `ageOk`, `coinbaseWait`, `lockedAtoms` | SpendSpec |
 | 4.4 | The key and scheme match the coin | `authorized`, `singleSigLockingDigest` | SpendSpec, CodecSpec |
 | 4.4 | The signature verifies on the 228-byte message for this network | `authorized`, `inputMessage`, `sighashCodec` | SpendSpec, CodecSpec |
 | 4.4 | Only `SingleSig`, and zero branch and form bytes | `inputWitnessCodec`, `sighashCodec` | CodecSpec |

@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{created, owner, quick_rules, quick_signature, spend, TestNode, Twist, FEE};
+use common::{created, day_coin, owner, quick_rules, quick_signature, spend, TestNode, Twist, FEE};
 use core_types::codec::{Block, Transaction, Wire};
 use core_types::emission::subsidy_at_height;
 use core_types::Hash32;
@@ -40,7 +40,7 @@ fn every_template_is_a_valid_block() {
     // A coinbase can be spent 720 blocks later.
     for block in nodes[0].grow(&owner(), 730) {
         assert_eq!(nodes[1].submit(&block), "active");
-        coins.extend(created(&Block::decode(&block).unwrap().txs.as_slice()[0]));
+        coins.push(day_coin(&Block::decode(&block).unwrap().txs.as_slice()[0]));
     }
 
     let mut random = Random(1);
@@ -115,7 +115,11 @@ fn every_template_is_a_valid_block() {
                 }
                 let reward = subsidy_at_height(template["height"].as_u64().unwrap()) + fees;
                 assert_eq!(template["reward_atoms"], reward);
-                assert_eq!(created(&txs.as_slice()[0])[0].atoms, reward);
+                let paid: u64 = created(&txs.as_slice()[0])
+                    .iter()
+                    .map(|coin| coin.atoms)
+                    .sum();
+                assert_eq!(paid, reward);
                 // This is the check: the node takes its own template as the new tip.
                 assert_eq!(node.submit(&block), "active");
                 unknown[1 - at].push(block);
@@ -159,7 +163,7 @@ fn a_new_tip_drops_what_is_not_valid_any_more() {
     for block in &blocks {
         assert_eq!(b.submit(block), "active");
     }
-    let coin = |i: usize| created(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0])[0];
+    let coin = |i: usize| day_coin(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0]);
     let pending =
         |node: &TestNode| node.call("getchaininfo", json!({}))["pending_transactions"].clone();
     let listed = |node: &TestNode| node.call("getpending", json!({}))["transactions"].clone();
@@ -197,7 +201,7 @@ fn a_new_tip_drops_what_is_not_valid_any_more() {
 fn coins_have_their_required_age() {
     let node = TestNode::new("mature");
     let blocks = node.grow(&owner(), 719);
-    let coin = created(&Block::decode(&blocks[0]).unwrap().txs.as_slice()[0])[0];
+    let coin = day_coin(&Block::decode(&blocks[0]).unwrap().txs.as_slice()[0]);
     let aged = |min_input_age| {
         let twist = Twist {
             min_input_age,
@@ -218,7 +222,7 @@ fn a_full_block_leaves_out_what_pays_least() {
     let node = TestNode::new("full");
     let mut coins = Vec::new();
     for block in node.grow(&owner(), 720 + 264) {
-        coins.extend(created(&Block::decode(&block).unwrap().txs.as_slice()[0]));
+        coins.push(day_coin(&Block::decode(&block).unwrap().txs.as_slice()[0]));
     }
     let fee = |i: u64| 300_000 + 1_000 * ((i + 5) % 8);
     let payments: Vec<_> = (0..)
@@ -281,7 +285,7 @@ fn a_template_that_the_block_rules_refuse_is_not_handed_out() {
     };
     let node = TestNode::with("careless", rules, || common::NOW);
     let blocks = node.grow(&owner(), 760);
-    let coin = |i: usize| created(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0])[0];
+    let coin = |i: usize| day_coin(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0]);
     let pending = || node.call("getchaininfo", json!({}))["pending_transactions"].clone();
     // How many payments a template has, and how many wait after it.
     let mine = || {
@@ -385,7 +389,7 @@ fn a_local_failure_is_no_verdict() {
     };
     let node = TestNode::with("failing", rules, || common::NOW);
     let blocks = node.grow(&owner(), 720);
-    let coin = |i: usize| created(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0])[0];
+    let coin = |i: usize| day_coin(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0]);
     let (empty, _) = node.mine(&owner());
     let twice = |method: &str, params: Value| {
         FAIL.store(true, Ordering::Relaxed);
@@ -430,7 +434,7 @@ fn the_first_call_after_a_new_tip_sees_it() {
     let node = TestNode::new("first-call");
     let blocks = node.grow(&owner(), 730);
     let paid = |i: usize, fee: u64| {
-        let coin = created(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0])[0];
+        let coin = day_coin(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0]);
         spend(&[coin], fee, 1, Twist::default())
     };
     // The new tip has the first payment, and the second one still waits.
@@ -470,7 +474,7 @@ fn a_waiting_payment_is_checked_once() {
     let node = TestNode::with("once", rules, || common::NOW);
     let blocks = node.grow(&owner(), 725);
     let paid = |i: usize, twist| {
-        let coin = created(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0])[0];
+        let coin = day_coin(&Block::decode(&blocks[i]).unwrap().txs.as_slice()[0]);
         spend(&[coin], FEE, 1, twist)
     };
     let (empty, _) = node.mine(&owner());
@@ -487,7 +491,7 @@ fn a_waiting_payment_is_checked_once() {
     assert!(!node.send(&paid(5, forged)));
     assert_eq!(checks(), 1);
     // One that is refused for its fee costs none.
-    let coin = created(&Block::decode(&blocks[5]).unwrap().txs.as_slice()[0])[0];
+    let coin = day_coin(&Block::decode(&blocks[5]).unwrap().txs.as_slice()[0]);
     assert!(!node.send(&spend(&[coin], 8_000, 1, Twist::default())));
     assert_eq!(checks(), 0);
     assert!(node.send(&paid(0, Twist::default())));
@@ -497,7 +501,9 @@ fn a_waiting_payment_is_checked_once() {
     assert_eq!(checks(), 1);
     // The new payment has not made the node forget the ones before it.
     assert!(!node.send(&spend(
-        &created(&Block::decode(&blocks[0]).unwrap().txs.as_slice()[0]),
+        &[day_coin(
+            &Block::decode(&blocks[0]).unwrap().txs.as_slice()[0]
+        )],
         FEE + 1,
         1,
         Twist::default()
@@ -509,7 +515,7 @@ fn a_waiting_payment_is_checked_once() {
 fn a_waiting_payment_keeps_its_coin() {
     let node = TestNode::new("keeps");
     let block = &node.grow(&owner(), 720)[0];
-    let coin = created(&Block::decode(block).unwrap().txs.as_slice()[0])[0];
+    let coin = day_coin(&Block::decode(block).unwrap().txs.as_slice()[0]);
     let [paid, double] = [0, 1].map(|more| spend(&[coin], FEE + more, 1, Twist::default()));
     assert!(node.send(&paid));
     let paid = json!({ "transaction": encode(&paid.encode()) });

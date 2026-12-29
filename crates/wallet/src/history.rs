@@ -12,6 +12,7 @@ use core_types::codec::{
     block_id, txid, BaseTx, Block, CodecError, OutPoint, Reader, SchemeId, Spendable, Transaction,
     TxOut, Wire,
 };
+use core_types::spend::coinbase_wait;
 use core_types::Hash32;
 use shake::digest::{ExtendableOutput, Update, XofReader};
 use shake::Shake256;
@@ -137,6 +138,7 @@ impl Outputs {
     /// Marks the outputs that `txs` spend and adds the new ones to `keys`.
     fn apply(&mut self, keys: &Keys, height: u64, txs: &[Transaction]) {
         for tx in txs {
+            let mut before = 0;
             let (inputs, new, is_coinbase) = match tx.base() {
                 BaseTx::Coinbase(coinbase) => (&[][..], coinbase.outputs(), true),
                 BaseTx::Spend(spend) => (spend.inputs.as_slice(), spend.outputs.as_slice(), false),
@@ -147,6 +149,12 @@ impl Outputs {
                 }
             }
             for (vout, output) in (0..).zip(new) {
+                // What the outputs up to this one hold decides how long it waits, whoever owns them.
+                let start = before;
+                before += u128::from(match output {
+                    TxOut::Spendable(output) => output.amount.get(),
+                    TxOut::BurnData(burn) => burn.amount.get(),
+                });
                 let TxOut::Spendable(output) = output else {
                     continue;
                 };
@@ -162,7 +170,10 @@ impl Outputs {
                     output: *output,
                     path: *path,
                     height,
-                    is_coinbase,
+                    wait: match is_coinbase {
+                        true => coinbase_wait(height, start).blocks(),
+                        false => 0,
+                    },
                 };
                 self.insert(Output { coin, spent: None });
             }
@@ -329,7 +340,7 @@ impl History {
             coin.at.write(&mut out);
             coin.output.write(&mut out);
             coin.height.write(&mut out);
-            u8::from(coin.is_coinbase).write(&mut out);
+            coin.wait.write(&mut out);
             spent.unwrap_or(0).write(&mut out);
         }
         let tag = tag(wallet, &out);
@@ -373,7 +384,7 @@ impl History {
                 output,
                 path,
                 height: Wire::read(r)?,
-                is_coinbase: u8::read(r)? == 1,
+                wait: Wire::read(r)?,
             };
             // Genesis spends nothing.
             let spent = Some(Wire::read(r)?).filter(|height| *height > 0);
@@ -403,7 +414,7 @@ pub const FILE_START: &[u8] = b"continuon-wallet-scan ";
 
 /// The number must change with the format, and with every rule for what a scan finds or how keys are
 /// made. Files with another one are not used.
-const FIRST_LINE: &[u8] = b"continuon-wallet-scan 1\n";
+const FIRST_LINE: &[u8] = b"continuon-wallet-scan 2\n";
 
 const TAG_LABEL: &[u8] = b"CTN-WALLET-SCAN-V1";
 

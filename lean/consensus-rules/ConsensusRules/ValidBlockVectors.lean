@@ -230,11 +230,11 @@ def steady : ChainState × List Block := buildChain steadyBlocks
 def equalChain : ChainState × List Block := buildChain equalBlocks
 
 /-- `0x01:0` pays 5,000 to `keyA` and `0x02:0` pays 7,000 to `keyB`, both from
-height 5. Real coins this young would be immature coinbase outputs. The rows
+height 5. Real coins this young would be coinbase outputs that still wait. The rows
 start from this set so that they need no chain of 720 blocks. -/
 def coins : Utxo := [
-  (coin 0x01 0, ⟨payTo keyA (amt 5000), 5, false⟩),
-  (coin 0x02 0, ⟨payTo keyB (amt 7000), 5, false⟩)]
+  (coin 0x01 0, ⟨payTo keyA (amt 5000), 5, 0⟩),
+  (coin 0x02 0, ⟨payTo keyB (amt 7000), 5, 0⟩)]
 
 def start : ChainState := { steady.1 with utxo := coins }
 def equalStart : ChainState := equalChain.1
