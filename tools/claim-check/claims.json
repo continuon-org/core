@@ -115,7 +115,7 @@
     "rule": [
       {
         "path": "rfcs/specs/wave2-tier1-consensus.md",
-        "text": "with intra-tx and intra-block `OutPoint` uniqueness"
+        "text": "No two inputs in a block may name the same `OutPoint`"
       }
     ],
     "theorems": [

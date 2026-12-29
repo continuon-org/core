@@ -588,6 +588,82 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
         self.assertIn("604799", stderr_bad)
         self.assertNotIn("Traceback", stderr_bad)
 
+    def test_restart_after_an_abort_needs_48_hours(self) -> None:
+        # wave2 Section 6.1 Steps 1 and 5. Hand arithmetic for an aborted launch at A = 1713579654:
+        #   its deadline passes at A + 3600 = 1713583254, so the new freeze_time is that or later.
+        #   48 h = 172800 s: 1713583254 + 172800 = 1713756054 = A + 176400, and 176400 = 3 * 58800,
+        #   so round 6925430 + 58800 = 6984230 gives exactly the earliest possible restart.
+        aborted, freeze, genesis = 1713579654, 1713583254, 1713756054
+        n_bits = 537395200  # 0x20080000
+        easier, harder = 537919488, 537133056  # 0x20100000 and 0x20040000
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+
+            def plan(g: int, n: int, t: int, *more: str) -> tuple[int, str, str]:
+                return self._run_cli(
+                    ["plan", "--genesis-time", str(g), "--genesis-n-bits", str(n), "--freeze-time", str(t), *more]
+                )
+
+            code, stdout, stderr = plan(aborted, n_bits, 1712974854)
+            self.assertEqual(code, 0, msg=stderr)
+            old_manifest = json.loads(stdout)
+            old = ["--aborted-manifest", self._write_json(folder, "old.json", old_manifest)]
+            bad = {**old_manifest, "outage_deadline": freeze - 1}
+            damaged = ["--aborted-manifest", self._write_json(folder, "damaged.json", bad)]
+
+            code, stdout, stderr = plan(genesis, n_bits, freeze, *old)
+            self.assertEqual(code, 0, msg=stderr)
+            manifest = json.loads(stdout)
+            self.assertEqual(manifest["aborted_genesis_time"], aborted)
+            self.assertEqual(manifest["r_launch"], 6984230)
+
+            for name, args, reason in (
+                # The same dates without an aborted launch still need 7 days.
+                ("first launch", (genesis, n_bits, freeze), "604800"),
+                # 1 s short of 48 h. The next round is 3 s later, so the freeze_time moves too.
+                ("short notice", (genesis + 3, n_bits, freeze + 4, *old), "172799"),
+                # Published 1 s before the deadline: the launch has not aborted yet.
+                ("before the abort", (genesis, n_bits, freeze - 1, *old), str(freeze)),
+                # Another starting difficulty needs 7 days.
+                ("easier start", (genesis, easier, freeze, *old), "genesis_n_bits"),
+                ("harder start", (genesis, harder, freeze, *old), "genesis_n_bits"),
+                # The old manifest must be valid itself.
+                ("damaged old manifest", (genesis, n_bits, freeze, *damaged), "outage_deadline"),
+            ):
+                with self.subTest(name):
+                    code, stdout, stderr = plan(*args)
+                    self.assertEqual((code, stdout), (1, ""))
+                    self.assertIn(reason, stderr)
+                    self.assertNotIn("Traceback", stderr)
+
+            def verify(content: dict[str, object], *more: str) -> tuple[int, str, str]:
+                return self._run_cli(["plan", "--manifest", self._write_json(folder, "new.json", content), *more])
+
+            code, stdout, stderr = verify(manifest, *old)
+            self.assertEqual(code, 0, msg=stderr)
+            self.assertEqual(json.loads(stdout), manifest)
+
+            first = {key: val for key, val in manifest.items() if key != "aborted_genesis_time"}
+            week = {**first, "freeze_time": genesis - 604800}
+            for name, content, more, reason in (
+                ("first launch", first, [], "604800"),
+                ("short notice", {**manifest, "freeze_time": freeze + 1}, old, "172799"),
+                ("before the abort", {**manifest, "freeze_time": freeze - 1}, old, str(freeze)),
+                ("easier start", {**manifest, "genesis_n_bits": easier}, old, "genesis_n_bits"),
+                ("harder start", {**manifest, "genesis_n_bits": harder}, old, "genesis_n_bits"),
+                ("damaged old manifest", manifest, damaged, "outage_deadline"),
+                ("another launch", {**manifest, "aborted_genesis_time": aborted - 3}, old, "aborted_genesis_time"),
+                ("no such round", {**manifest, "aborted_genesis_time": aborted - 1}, old, "aborted_genesis_time"),
+                ("null", {**manifest, "aborted_genesis_time": None}, old, "aborted_genesis_time"),
+                ("old manifest missing", manifest, [], "--aborted-manifest"),
+                ("not a restart", week, old, "--aborted-manifest"),
+            ):
+                with self.subTest(manifest=name):
+                    code, stdout, stderr = verify(content, *more)
+                    self.assertEqual((code, stdout), (1, ""))
+                    self.assertIn(reason, stderr)
+                    self.assertNotIn("Traceback", stderr)
+
     def test_genesis_time_round_alignment_and_consensus_ceiling(self) -> None:
         # Valid round G = 1713579654 (R = 6,925,430); 1713579653 (-1 s) and 1713579655 (+1 s)
         # are each 1 second off a quicknet round. 1692803366 is 1 second before round 1.
