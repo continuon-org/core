@@ -20,7 +20,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::thread::{sleep, Scope};
+use std::thread::{sleep, Scope, ScopedJoinHandle};
 use std::time::{Duration, Instant};
 
 /// Wanted time of one run on the card. Until it ends, a card that also drives a screen can do nothing
@@ -61,8 +61,14 @@ const SHARE_WAIT: Duration = Duration::from_secs(2);
 
 const PROBE_TIME: Duration = Duration::from_secs(60);
 
-/// How often a pool's whole log is checked while the miner works. It is also checked at the end.
+/// The longest time between two checks of a pool's whole log while the miner works. It is also checked at
+/// the end.
 pub const LOG_CHECK: Duration = Duration::from_secs(6 * 3600);
+
+/// The time between the first two checks. The first one comes with the first job, because nothing else shows
+/// that a pool keeps the blocks for itself. Each time after it is twice as long, so that a long log costs
+/// little.
+const FIRST_LOG_CHECK: Duration = Duration::from_secs(60);
 
 /// Between two tries to check it if the node or the pool is away.
 const LOG_RETRY: Duration = Duration::from_secs(5);
@@ -91,7 +97,7 @@ pub struct Settings {
     pub count: Option<u64>,
     /// Stops after so many hashes.
     pub max_hashes: Option<u64>,
-    /// Time between two checks of a pool's log, [`LOG_CHECK`].
+    /// The longest time between two checks of a pool's log, [`LOG_CHECK`].
     pub log_check: Duration,
     /// How long the pool can be away during such a check, [`LONGEST_WAIT`](crate::source::LONGEST_WAIT).
     pub log_wait: Duration,
@@ -693,7 +699,9 @@ fn serve_source<'scope>(
     };
     let mut asked: Option<Instant> = None;
     let mut wait = SHORT_WAIT;
-    let mut log_check = Instant::now();
+    let mut log_check: Option<ScopedJoinHandle<()>> = None;
+    let mut log_due = Instant::now();
+    let mut log_waits = log_waits(settings.log_check);
     let mut confirmed = Instant::now();
     loop {
         let mut state = shared.lock();
@@ -770,11 +778,15 @@ fn serve_source<'scope>(
             Err(Problem::Wrong(reason)) => shared.fail(code, reason),
         }
 
-        if log_check.elapsed() > settings.log_check {
-            log_check = Instant::now();
-            if let Some(record) = source.record() {
-                scope.spawn(move || check_meanwhile(shared, &record, settings.log_wait, say));
-            }
+        if log_check.take_if(|check| check.is_finished()).is_some() {
+            log_due = Instant::now() + log_waits.next().unwrap_or(settings.log_check);
+        }
+        if log_check.is_none() && Instant::now() >= log_due {
+            // Not before the first job: the pool may be starting, and has a node only then.
+            let record = source.record().filter(|miner| miner.has_worked());
+            log_check = record.map(|record| {
+                scope.spawn(move || check_meanwhile(shared, &record, settings.log_wait, say))
+            });
         }
     }
 }
@@ -790,6 +802,12 @@ fn on_the_network(shared: &Shared, settings: &Settings) -> Result<bool, Problem>
     let info = info.map_err(Problem::of_node);
     clock.set_away(matches!(info, Err(Problem::NodeAway(_))));
     Ok(info?.genesis_id.0 == allowed)
+}
+
+/// The times between two checks of a pool's log.
+fn log_waits(longest: Duration) -> impl Iterator<Item = Duration> {
+    let twice = move |wait: &Duration| Some((*wait * 2).min(longest));
+    std::iter::successors(Some(FIRST_LOG_CHECK.min(longest)), twice)
 }
 
 /// Checks the pool's log while the miner works. If the miner's node is away, this waits for it. A pool can
@@ -1025,6 +1043,16 @@ mod tests {
             header: [0; 144],
             pool: None,
         }
+    }
+
+    /// The page for the owner says 1, 2, 4 minutes and so on, and at last 6 hours.
+    #[test]
+    fn a_log_is_checked_often_at_first() {
+        let minutes: Vec<_> = log_waits(LOG_CHECK)
+            .map(|wait| wait.as_secs() / 60)
+            .take(11)
+            .collect();
+        assert_eq!(minutes, [1, 2, 4, 8, 16, 32, 64, 128, 256, 360, 360]);
     }
 
     #[test]

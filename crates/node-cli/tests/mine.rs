@@ -84,7 +84,6 @@ impl Place {
             node: NODE.into(),
             node_port: free.local_addr().unwrap().port(),
             miner: vec!["/bin/sh".into(), path.to_str().unwrap().into()],
-            pool: None,
             device: None,
             count: None,
         }
