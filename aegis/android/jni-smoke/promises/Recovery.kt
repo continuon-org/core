@@ -1,0 +1,300 @@
+package promises
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.content.Intent
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraDevice
+import android.media.ImageReader
+import com.google.zxing.MultiFormatReader
+import org.continuon.aegis.Aegis
+import org.continuon.aegis.CameraScanner
+import org.continuon.aegis.HoldReceiver
+import org.continuon.aegis.Reminders
+import java.io.File
+import java.security.Key
+import java.security.cert.Certificate
+
+// After something failed for a moment, the owner still has a way on (#851).
+// These run the app's own HoldReceiver and CameraScanner. Storage fails at
+// every step in turn, once or until the owner tries again.
+
+private const val COUNT = "org.continuon.aegis.COUNT"
+private const val REMIND = "org.continuon.aegis.REMIND"
+private val ALICE = byteArrayOf(0, 20) + sha256("Alice".toByteArray()).copyOf(20)
+
+private fun wants(ok: Boolean, what: () -> String) { if (!ok) throw AssertionError(what()) }
+
+/** Android starts the app for [i], in a new process if [cold]. */
+private fun receive(i: Intent, cold: Boolean, f: Fault? = null, step: Int = 0) {
+    if (cold) Phone.stop()
+    if (f != null) Disk.arm(f, step)
+    HoldReceiver().onReceive(Phone.context, i)
+}
+
+private fun alarm(action: String) = Phone.alarms.due.entries.filter { it.key.intent.action == action }
+
+/** An alarm goes off, so Android no longer has it. */
+private fun ring(p: PendingIntent, cold: Boolean, f: Fault? = null, step: Int = 0) {
+    Phone.alarms.due.remove(p)
+    receive(p.intent, cold, f, step)
+}
+
+private fun held() = Aegis.view().getJSONArray("approvals").let { a -> (0 until a.length()).any { a.getJSONObject(it).getString("status") == "held" } }
+private fun Notification.button() = actions.singleOrNull { it.title == "Cancel payment" }?.intent
+private fun notes() = Phone.notifications.shown.values
+
+/** A payment to a new payee, just put on hold as the screen does it. */
+private class Hold {
+    val m = Machine(emptySet())
+    val id: String
+    private val files: Map<File, ByteArray>
+    private val keys: Map<String, Key>
+    private val certs: Map<String, Certificate>
+    private val real: Long
+    private val booted: Long
+
+    init {
+        m.add("Alice", Address.of(ALICE), ALICE)
+        m.sync()
+        id = m.pay(ALICE, 40_000)!!.getString("txid")
+        files = Phone.dir.walk().filter { it.isFile }.associateWith { it.readBytes() }
+        keys = Keys.keys.toMap(); certs = Keys.certs.toMap()
+        real = Clock.real; booted = Clock.booted
+        announce()
+    }
+
+    private fun announce() {
+        Reminders.notify(Phone.context, id)
+        Reminders.scheduleAll(Phone.context)
+        check(held() && notes().single().button() != null && alarm(COUNT).size == 1 && alarm(REMIND).size == 3)
+    }
+
+    /** That moment again, much faster than making it again. */
+    fun again() {
+        Phone.stop(); Disk.forget()
+        Phone.dir.walk().filter { it.isFile }.toList().forEach { it.delete() }
+        files.forEach { (f, b) -> f.writeBytes(b) }
+        Keys.keys.clear(); Keys.keys += keys
+        Keys.certs.clear(); Keys.certs += certs
+        Clock.real = real
+        Phone.reboot()
+        Clock.booted = booted
+        check(Phone.start())
+        announce()
+    }
+}
+
+/** [f] with a fault at each step it takes, in a new process and in one that already runs. */
+private fun everyFault(f: Hold.(Boolean, Fault, Int) -> Unit) {
+    val hold = Hold()
+    for (cold in listOf(true, false)) for (kind in listOf(Fault.ONCE, Fault.LASTING)) {
+        var n = 0
+        do { hold.again(); hold.f(cold, kind, n); check(n++ < 200) { "there is no last step" } } while (Disk.hit)
+        check(n > 1) { "nothing ever failed" }
+    }
+}
+
+/** The next hourly alarm is set, for the next full hour, and wakes the phone. */
+private fun goesOn(whenever: String) {
+    val (at, wakes) = alarm(COUNT).singleOrNull()?.value ?: throw AssertionError("no hourly alarm is left $whenever")
+    wants(at == (Aegis.uptime() / HOUR + 1) * HOUR * 1000 && wakes) { "the hourly alarm is off $whenever" }
+}
+
+private fun hourly() {
+    fun waited() = Aegis.view().getJSONArray("approvals").getJSONObject(0).getLong("waited")
+    everyFault { cold, kind, n ->
+        Clock.real += HOUR
+        ring(alarm(COUNT).single().key, cold, kind, n)
+        goesOn("after a failure at step $n ($kind, cold $cold)")
+        // The next one saves the count: a restart right after it loses nothing.
+        Disk.calm()
+        Clock.real += HOUR
+        ring(alarm(COUNT).single().key, cold)
+        val before = waited()
+        Phone.reboot(); Phone.restart()
+        val after = waited()
+        wants(before >= 2 * HOUR && after == before) { "a restart took $before s of waiting back to $after s" }
+    }
+    // The process dies.
+    val hold = Hold()
+    var n = 0
+    do {
+        hold.again()
+        Clock.real += HOUR
+        try { ring(alarm(COUNT).single().key, false, Fault.KILL, n) } catch (_: Killed) {}
+        val died = Disk.dead
+        goesOn("after the process died at step $n")
+        check(n++ < 200) { "there is no last step" }
+    } while (died)
+    check(n > 1) { "it never died" }
+}
+
+private fun restarted() {
+    for (kind in listOf(Fault.ONCE, Fault.LASTING)) {
+        val id = Hold().id
+        Phone.reboot()
+        receive(Intent(Intent.ACTION_BOOT_COMPLETED), true, kind)
+        goesOn("after a restart of the phone ($kind)")
+        Disk.calm()
+        Clock.real += HOUR
+        ring(alarm(COUNT).single().key, true)
+        wants(alarm(REMIND).any { it.key.intent.getStringExtra("txid") == id }) { "no reminder is set again after a restart of the phone" }
+    }
+    // Android ends the process at any step of the start, and does not send this again.
+    val hold = Hold()
+    var n = 0
+    do {
+        hold.again(); Phone.reboot()
+        try { receive(Intent(Intent.ACTION_BOOT_COMPLETED), true, Fault.KILL, n) } catch (_: Killed) {}
+        val died = Disk.dead
+        goesOn("after the process died at step $n of a start of the phone")
+        check(n++ < 200) { "there is no last step" }
+    } while (died)
+}
+
+/** It ends as soon as nothing waits and nothing counts. */
+private fun ends() {
+    Machine(emptySet())
+    receive(Intent(COUNT), true, Fault.LASTING)
+    goesOn("while the state does not open")
+    Disk.calm()
+    ring(alarm(COUNT).single().key, true)
+    wants(Phone.alarms.due.isEmpty()) { "an alarm goes on although nothing waits" }
+}
+
+private fun reminder() = everyFault { cold, kind, n ->
+    val first = alarm(REMIND).minBy { it.value.first }.key
+    Clock.real += HOUR
+    Phone.notifications.shown.clear()
+    ring(first, cold, kind, n)
+    Disk.calm()
+    if (notes().isEmpty()) {
+        Clock.real += HOUR
+        val now = alarm(REMIND).filter { it.value.first <= Aegis.uptime() * 1000 }
+        wants(now.size == 1) { "a reminder that failed at step $n ($kind, cold $cold) does not come again" }
+        ring(now.single().key, cold)
+    }
+    wants(notes().singleOrNull()?.button() != null) { "no reminder is shown" }
+}
+
+private fun cancel() = everyFault { cold, kind, n ->
+    val here = "after a cancel failed at step $n ($kind, cold $cold)"
+    val reminder = notes().single()
+    receive(reminder.button()!!.intent, cold, kind, n)
+    val left = notes().toList()
+    Disk.calm()
+    if (held()) {
+        wants(reminder in left) { "the reminder is gone $here, and the payment is still on hold" }
+        val said = left.singleOrNull { it.title == "Payment was not cancelled" }
+        wants(said?.button() != null && said.tap != null) { "nothing says what to do $here" }
+    }
+    // Pressed again, wherever a button is left.
+    left.firstNotNullOfOrNull { it.button() }?.let { receive(it.intent, cold) }
+    wants(!held() && Reminders.findApproval(id) == null) { "the payment is still on hold $here and a second press" }
+    wants(notes().isEmpty()) { "a notification is left for a cancelled payment: ${notes().map { it.title }}" }
+}
+
+/** A button that is still there although the payment is not on hold any more. */
+private fun late() {
+    val h = Hold()
+    val button = notes().single().button()!!
+    h.m.w.pass(27 * HOUR)
+    check(h.m.release(h.id)!!.getString("result") == "show")
+    receive(button.intent, true)
+    val n = notes().single()
+    wants(n.title == "Payment was not cancelled" && "already exposed" in n.text && n.button() == null) { "a released payment: ${n.title}: ${n.text}" }
+
+    Hold()
+    val again = notes().single().button()!!
+    receive(again.intent, false)
+    receive(again.intent, false)
+    wants(notes().isEmpty()) { "a second press after a cancel says: ${notes().map { it.title }}" }
+}
+
+// ---------------------------------------------------------------- The camera
+
+private class Scan {
+    val cam = Phone.camera.also { it.opened.clear(); it.refuses = null }
+    /** What is posted to the main thread, which runs it later. */
+    val main = ArrayDeque<Runnable>()
+    var said = 0
+    val read = mutableListOf<String>()
+    val view = android.view.TextureView().apply { surfaceTexture = android.graphics.SurfaceTexture() }
+    val scanner = CameraScanner(Phone.context, view, main::addLast, { said++ }) { read += it }
+    val devices = mutableListOf<CameraDevice>()
+
+    init { ImageReader.all.clear(); scanner.start() }
+
+    fun settle() { while (main.isNotEmpty()) main.removeFirst().run() }
+    fun open(prepare: (CameraDevice) -> Unit = {}): CameraDevice = CameraDevice().also { prepare(it); devices += it; cam.opened.last().onOpened(it) }
+    fun stream(s: CameraCaptureSession = CameraCaptureSession()) = s.also { devices.last().session!!.callback.onConfigured(it) }
+}
+
+private fun camera() {
+    val gone = IllegalStateException("the camera is gone")
+    val ways = mapOf<String, Scan.() -> Unit>(
+        "an error" to { val d = open(); stream(); cam.opened.last().onError(d, 4) },
+        "an error before it opened" to { cam.opened.last().onError(CameraDevice().also { devices += it }, 1) },
+        "another app taking it" to { val d = open(); stream(); cam.opened.last().onDisconnected(d) },
+        "a refused session" to { open().session!!.callback.onConfigureFailed(CameraCaptureSession()) },
+        "a session that throws" to { open { it.refuses = gone } },
+        "a stream that throws" to { open(); stream(CameraCaptureSession().apply { refuses = gone }) },
+        "a preview that went away" to { view.surfaceTexture = null; open(); view.surfaceTexture = android.graphics.SurfaceTexture() },
+    )
+    for ((name, way) in ways) Scan().run {
+        way()
+        settle()
+        wants(said == 1) { "the screen hears of $name $said times" }
+        wants(devices.all { it.closed } && ImageReader.all.all { it.closed }) { "something stays open after $name" }
+        // "Start again".
+        scanner.start()
+        wants(cam.opened.size == 2) { "Start again does not open the camera after $name" }
+        // What is left of the first run changes nothing.
+        cam.opened.first().run { onError(devices.first(), 4); onDisconnected(devices.first()) }
+        settle()
+        open()
+        wants(stream().streams && said == 1 && !devices.last().closed) { "no picture after $name" }
+    }
+    // The camera is switched off for all apps, so opening it throws.
+    Scan().run {
+        scanner.stop(); settle()
+        cam.refuses = gone
+        scanner.start(); settle()
+        wants(said == 1) { "the screen does not hear that the camera cannot open" }
+        cam.refuses = null
+        scanner.start(); open()
+        wants(stream().streams && said == 1) { "no picture after the camera could not open" }
+    }
+    // The failure is on its way when the screen closes, or when the owner has already started again.
+    Scan().run { cam.opened.last().onError(open(), 4); scanner.stop(); settle(); wants(said == 0) { "a closed screen hears of a failure" } }
+    Scan().run {
+        cam.opened.last().onError(open(), 4); scanner.start(); settle(); open()
+        wants(said == 0 && stream().streams) { "an old failure ends the new run" }
+    }
+    // Start again while a frame is being read: the code in front of the camera still counts.
+    MultiFormatReader.shown = "the same code"
+    Scan().run {
+        open(); stream()
+        MultiFormatReader.meanwhile = { scanner.start() }
+        ImageReader.all.last().show(); settle()
+        open(); stream()
+        repeat(3) { ImageReader.all.last().show() }; settle()
+        wants(read == listOf("the same code")) { "a code that stays in front of the camera is read ${read.size} times after Start again" }
+    }
+    MultiFormatReader.shown = null
+    // Start again while it works.
+    Scan().run { val d = open(); stream(); scanner.start(); wants(d.closed) { "the first camera stays open" }; open(); wants(stream().streams) { "no picture" } }
+}
+
+fun recovery(): Boolean {
+    var ok = true
+    val all = listOf("hourly alarm" to ::hourly, "after a restart of the phone" to ::restarted, "the hourly alarm ends" to ::ends, "reminder" to ::reminder, "cancel from the notification" to ::cancel, "a late cancel" to ::late, "camera" to ::camera)
+    for ((name, test) in all) {
+        val began = System.nanoTime()
+        val e = try { test(); null } catch (e: Throwable) { e }
+        Disk.calm()
+        println("Recovery, $name (${(System.nanoTime() - began) / 1_000_000_000} s): " + (e?.let { ok = false; it.stackTraceToString().take(1500) } ?: "ok"))
+    }
+    return ok
+}

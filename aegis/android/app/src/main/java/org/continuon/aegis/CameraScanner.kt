@@ -33,11 +33,15 @@ import java.util.concurrent.Executor
  * Each decoded frame's text goes to [onText] on the main thread. Repeats of
  * the previous text are dropped; the Rust scanner ignores repeated fragments
  * anyway. Nothing here interprets the text.
+ *
+ * When Android takes the camera away or it fails, the run ends as by [stop],
+ * and [onFailed] is called on the main thread. The next [start] opens it anew.
  */
 class CameraScanner(
     private val context: Context,
     private val preview: TextureView,
     private val mainExecutor: Executor,
+    private val onFailed: () -> Unit,
     private val onText: (String) -> Unit,
 ) {
     private var thread: HandlerThread? = null
@@ -45,13 +49,16 @@ class CameraScanner(
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
-    // Written by resetLast() on the main thread, read on the camera thread.
-    @Volatile private var last: String? = null
     // One token per start(); stop() clears it. A callback acts only while its
     // own run's token is current, so one queued before stop() does nothing,
     // even after a later start(): none touches a closed reader or opens a
     // camera late.
-    @Volatile private var run: Any? = null
+    @Volatile private var run: Run? = null
+
+    /** [last] is the text this run read last. A frame that was being read when
+     * the owner tapped Start again must not count for the next run. */
+    private class Run { var last: String? = null }
+
     private val zxing = MultiFormatReader().apply {
         setHints(
             mapOf(
@@ -61,8 +68,10 @@ class CameraScanner(
         )
     }
 
+    /** Open the camera, after closing it if it was open. Accepts any text again. */
     fun start() {
-        val token = Any()
+        stop()
+        val token = Run()
         run = token
         val t = HandlerThread("aegis-camera").also { it.start() }
         thread = t
@@ -73,14 +82,6 @@ class CameraScanner(
             override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = true
             override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
         }
-    }
-
-    /** Between start() and stop(). */
-    fun running(): Boolean = run != null
-
-    /** Accept the same text again (after the caller reset its scan). */
-    fun resetLast() {
-        last = null
     }
 
     fun stop() {
@@ -96,14 +97,33 @@ class CameraScanner(
         thread?.quitSafely(); thread = null; handler = null
     }
 
-    @SuppressLint("MissingPermission") // the activity checks CAMERA first
-    private fun open(token: Any) {
+    /** End the run of [token], unless it is over already. */
+    private fun fail(token: Run) = mainExecutor.execute {
+        if (run === token) {
+            stop()
+            onFailed()
+        }
+    }
+
+    /** Every camera call throws when the camera is gone, in use or switched off. */
+    private fun attempt(token: Run, step: () -> Unit) {
         if (run !== token) return
+        try {
+            step()
+        } catch (e: Exception) {
+            fail(token)
+        }
+    }
+
+    private fun open(token: Run) = attempt(token) { connect(token) }
+
+    @SuppressLint("MissingPermission") // the activity checks CAMERA first
+    private fun connect(token: Run) {
         val cm = context.getSystemService(CameraManager::class.java)!!
         val id = cm.cameraIdList.firstOrNull {
             cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-        } ?: cm.cameraIdList.firstOrNull() ?: return
-        val map = cm.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return
+        } ?: cm.cameraIdList.firstOrNull() ?: return fail(token)
+        val map = cm.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return fail(token)
         // A mid-size YUV stream: dense animated QR frames need detail, but
         // decoding every frame must keep up.
         val size = map.getOutputSizes(ImageFormat.YUV_420_888)
@@ -117,37 +137,41 @@ class CameraScanner(
             override fun onOpened(d: CameraDevice) {
                 if (run !== token) { d.close(); return }
                 device = d
-                val tex = preview.surfaceTexture ?: return
-                tex.setDefaultBufferSize(size.width, size.height)
-                val previewSurface = Surface(tex)
-                val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                    addTarget(previewSurface)
-                    addTarget(r.surface)
-                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                }
-                val cfg = SessionConfiguration(
-                    SessionConfiguration.SESSION_REGULAR,
-                    listOf(OutputConfiguration(previewSurface), OutputConfiguration(r.surface)),
-                    { cmd -> h?.post(cmd) },
-                    object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(s: CameraCaptureSession) {
-                            if (run !== token) { s.close(); return }
-                            session = s
-                            s.setRepeatingRequest(req.build(), null, h)
-                        }
-
-                        override fun onConfigureFailed(s: CameraCaptureSession) {}
-                    },
-                )
-                d.createCaptureSession(cfg)
+                attempt(token) { stream(d, r, size, token, h) }
             }
 
-            override fun onDisconnected(d: CameraDevice) { d.close() }
-            override fun onError(d: CameraDevice, error: Int) { d.close() }
+            override fun onDisconnected(d: CameraDevice) { d.close(); fail(token) }
+            override fun onError(d: CameraDevice, error: Int) { d.close(); fail(token) }
         }, h)
     }
 
-    private fun decode(r: ImageReader, token: Any) {
+    private fun stream(d: CameraDevice, r: ImageReader, size: Size, token: Run, h: Handler?) {
+        val tex = preview.surfaceTexture ?: return fail(token)
+        tex.setDefaultBufferSize(size.width, size.height)
+        val previewSurface = Surface(tex)
+        val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(previewSurface)
+            addTarget(r.surface)
+            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        }
+        val cfg = SessionConfiguration(
+            SessionConfiguration.SESSION_REGULAR,
+            listOf(OutputConfiguration(previewSurface), OutputConfiguration(r.surface)),
+            { cmd -> h?.post(cmd) },
+            object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(s: CameraCaptureSession) {
+                    if (run !== token) { s.close(); return }
+                    session = s
+                    attempt(token) { s.setRepeatingRequest(req.build(), null, h) }
+                }
+
+                override fun onConfigureFailed(s: CameraCaptureSession) = fail(token)
+            },
+        )
+        d.createCaptureSession(cfg)
+    }
+
+    private fun decode(r: ImageReader, token: Run) {
         if (run !== token) return
         val img = try {
             r.acquireLatestImage()
@@ -170,8 +194,8 @@ class CameraScanner(
             } finally {
                 zxing.reset()
             }
-            if (text != null && text != last) {
-                last = text
+            if (text != null && text != token.last) {
+                token.last = text
                 // stop() runs on the main thread, so a frame queued before it
                 // is dropped here rather than reaching a closed screen.
                 mainExecutor.execute { if (run === token) onText(text) }

@@ -1,0 +1,11 @@
+{
+  "id": "L-261228-7e14",
+  "date": "2026-12-28",
+  "origin": "#851: a failure of storage or the camera on the phone, found by a functional review of the Aegis app",
+  "mistake": "The core refused safely when storage or the camera failed, but the Android code around it then dropped the owner's way on: the next alarm was set only after a successful read, a failed cancel replaced the notification with the button, and a camera that stopped still counted as running.",
+  "rule": "In Aegis, an alarm that must repeat is set before anything that can fail, a control goes away only once its action is known to have worked or to be no longer possible, and every callback that ends a device's run also ends it in the app's own state and tells the owner.",
+  "checks": [
+    "aegis/android/jni-smoke/promises/Recovery.kt"
+  ],
+  "coverage": "component"
+}

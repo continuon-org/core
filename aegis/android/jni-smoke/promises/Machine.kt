@@ -29,6 +29,7 @@ object Phone {
         Keys.keys.clear(); Keys.certs.clear()
         Clock.skew = 0
         Clock.booted = Clock.real - 1000
+        alarms = android.app.AlarmManager(); notifications = android.app.NotificationManager()
         lost = 0
         Aegis.uptime = { Clock.real - Clock.booted }
         Aegis.boot = { "start $boots" }
@@ -47,11 +48,23 @@ object Phone {
         field(ChainSync, "busy").setBoolean(ChainSync, false)
     }
 
-    /** What the app does when a screen or a reminder starts it. */
-    fun start(): Boolean = Aegis.init(object : ContextWrapper(null) {
+    /** Android's alarms and notifications (AndroidApp.kt), which a restart of the phone ends. */
+    var alarms = android.app.AlarmManager()
+        private set
+    var notifications = android.app.NotificationManager()
+        private set
+    val camera = android.hardware.camera2.CameraManager()
+
+    val context = object : ContextWrapper(null) {
         override fun getFilesDir(): File = dir
         override fun getApplicationContext(): Context = this
-    })
+        override fun getPackageName() = "org.continuon.aegis"
+        override fun getSystemServiceName(c: Class<*>): String = c.name
+        override fun getSystemService(name: String): Any? = listOf(alarms, notifications, camera).single { it.javaClass.name == name }
+    }
+
+    /** What the app does when a screen or a reminder starts it. */
+    fun start(): Boolean = Aegis.init(context)
 
     /** After a power cut the phone starts again, and with it the clock that counts from there. */
     fun restart(lost: Int = 0) {
@@ -65,7 +78,10 @@ object Phone {
         private set
 
     /** The phone itself starts again, so [Clock.booted] does. The app's process must follow. */
-    fun reboot() { lost += Clock.real - Clock.booted; Clock.booted = Clock.real; boots++ }
+    fun reboot() {
+        lost += Clock.real - Clock.booted; Clock.booted = Clock.real; boots++
+        alarms = android.app.AlarmManager(); notifications = android.app.NotificationManager()
+    }
     private var boots = 1L
 }
 

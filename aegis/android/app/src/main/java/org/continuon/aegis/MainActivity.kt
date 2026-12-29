@@ -91,12 +91,13 @@ class MainActivity : Activity() {
 
     /** Open the stored state and show home, or say why it cannot open. */
     private fun start() {
+        // Also when the state does not open: then it is tried again in an hour.
+        Reminders.scheduleAll(this)
         if (!Aegis.init(this)) {
             stack.clear()
             fatal(Aegis.openError ?: "Cannot open the stored state.")
             return
         }
-        Reminders.scheduleAll(this)
         stack.clear()
         go { home() }
     }
@@ -532,13 +533,13 @@ class MainActivity : Activity() {
                 scanner = Native.scannerNew()
             }
             if (account) Aegis.accountScanReset()
-            camera?.resetLast()
-            // A completed scan of the wrong kind stopped the camera.
-            camera?.let { if (!it.running()) it.start() }
+            // Also when a completed scan of the wrong kind or a failure stopped it.
+            camera?.start()
             status.text = "Point the camera at the QR code."
         }
         setContentView(ui.root)
-        camera = CameraScanner(this, tex, mainExecutor) { frame ->
+        val failed = { status.text = "The camera stopped. Another app may be using it, or it may be switched off for all apps. Tap Start again." }
+        camera = CameraScanner(this, tex, mainExecutor, failed) { frame ->
             if (purpose is Purpose.Text) {
                 camera?.stop()
                 purpose.got(frame)
