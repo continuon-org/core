@@ -70,6 +70,10 @@ object Reminders {
     private fun read(context: Context): JSONObject? =
         if (Aegis.init(context)) Aegis.view().takeIf { it.has("approvals") } else null
 
+    /** The same for a payment that was on hold. Without an account the state knows none: a phone
+     * whose records are gone looks new while its Keystore does not answer. */
+    private fun readHolds(context: Context): JSONObject? = read(context)?.takeUnless { it.isNull("enroll") }
+
     /** On the next full hour of the phone's running time, so that scheduling it
      * again never puts it off. Only a wait of a day or so wakes the phone for it. */
     internal fun scheduleCount(context: Context, wake: Boolean) = alarms(context).setAndAllowWhileIdle(
@@ -155,7 +159,7 @@ object Reminders {
         if (r.optString("result") == "ok") return dismiss(context, txid)
         // The state now decides, not that answer: a save can land although it
         // was reported as failed. A cancelled payment is not listed.
-        val view = read(context)
+        val view = readHolds(context)
         val a = view?.let { approval(it, txid) }
         val held = view == null || a?.getString("status") == "held"
         if (!held) dismiss(context, txid)
@@ -176,7 +180,7 @@ object Reminders {
     /** The button in the app. As above, the state decides whether the hold is gone. */
     fun cancelInApp(context: Context, txid: String): JSONObject {
         val r = Aegis.ledger { h, s -> Native.appCancel(h, s, txid, Aegis.now()) }
-        val view = if (r.optString("result") == "ok") null else read(context) ?: return r
+        val view = if (r.optString("result") == "ok") null else readHolds(context) ?: return r
         if (view == null || approval(view, txid)?.getString("status") != "held") dismiss(context, txid)
         return r
     }
