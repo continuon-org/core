@@ -7,6 +7,7 @@ use crate::journal::Journal;
 use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
 use crate::share::{miner_id, Tail};
 use crate::sign::PoolKey;
+use crate::tell::tell;
 use crate::unsent::Unsent;
 use core_types::codec::{block_id, pow_context, Block, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::Hash32;
@@ -380,12 +381,12 @@ impl State {
         if let Some(block) = &block {
             // Before the share. If the pool stops in between, it finds the block in the chain later. The
             // other way round it would have a share for a block that nobody has.
-            if let Err(e) = self.unsent.save(block) {
-                // It can still go out now.
-                eprintln!("A found block is not on the disk: {e}");
-            }
-            // Also if the log fails next. Nobody else has this block.
+            let saved = self.unsent.save(block);
+            // Also if the disk or the log fails. Nobody else has this block.
             self.unsent.push(block.clone());
+            if let Err(e) = saved {
+                tell(format_args!("A found block is not on the disk: {e}"));
+            }
         }
         let miner = self.payee_known(payee)?;
         self.record(&Entry::Share(job, miner, Hex(*tail)))?;
@@ -678,7 +679,7 @@ impl Pool {
         let judged = !matches!(&*submitted.status, "too_early" | "unknown_parent");
         self.state()?.unsent.answered(block, judged);
         if submitted.status != "active" {
-            eprintln!("A found block is {}.", submitted.status);
+            tell(format_args!("A found block is {}.", submitted.status));
             return Ok(submitted.status);
         }
         // Without this the block counts all the same.
@@ -1024,10 +1025,15 @@ mod tests {
         at
     }
 
-    /// The disk takes the block, but not the share after it.
+    /// The disk takes the block, but not the share after it. Or it takes neither.
     #[test]
     fn a_found_block_needs_no_log() {
-        let name = format!("mining-pool-no-log-{}", std::process::id());
+        found_block_without_a_log(true);
+        found_block_without_a_log(false);
+    }
+
+    fn found_block_without_a_log(keeps_block: bool) {
+        let name = format!("mining-pool-no-log-{keeps_block}-{}", std::process::id());
         let place = std::env::temp_dir().join(name);
         std::fs::create_dir(&place).unwrap();
         let (fs, index) = (DirFs::open(&place).unwrap(), MemoryIndex::default());
@@ -1049,12 +1055,18 @@ mod tests {
         let mut miner = Miner::new(node, payee, 0, [0; 7]);
         let nonce = miner.search(&checked.header, &checked.target).unwrap();
         pool.state().unwrap().journal.full = true;
+        let folder = directory.join(crate::unsent::UNSENT_NAME);
+        if !keeps_block {
+            std::fs::remove_dir(&folder).unwrap();
+            std::fs::write(&folder, "").unwrap();
+        }
         // Also when the miner sends it again: the share is in no log.
         for _ in 0..2 {
             assert!(pool.submit(work.job, &payee, &nonce).is_err());
         }
-        let folder = directory.join(crate::unsent::UNSENT_NAME);
-        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+        if keeps_block {
+            assert_eq!(std::fs::read_dir(folder).unwrap().count(), 1);
+        }
         let log = std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();
         assert!(!log.contains("\"share\""));
 
