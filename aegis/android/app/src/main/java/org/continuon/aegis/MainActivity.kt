@@ -810,9 +810,8 @@ class MainActivity : Activity() {
     }
 
     internal fun cancel(txid: String) {
-        val r = Aegis.ledger { h, s -> Native.appCancel(h, s, txid, Aegis.now()) }
+        val r = Reminders.cancelInApp(this, txid)
         if (r.optString("result") == "ok") {
-            Reminders.dismiss(this, txid)
             toast("Payment cancelled.")
             reset { approvals() }
         } else {

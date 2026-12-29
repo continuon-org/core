@@ -2126,6 +2126,7 @@ impl App {
                     "due": now >= release_at,
                     "waited": timer.map(|t| t.0),
                     "left": timer.map(|t| t.1),
+                    "reminders": timer.map_or(Vec::new(), |(waited, left)| reminders(waited, left).to_vec()),
                     "debit": a.debit,
                     "exposed": x.is_some_and(|e| e.relay.is_some()),
                     "cancel_only": x.is_some_and(|e| e.cancel_only),
@@ -2152,12 +2153,20 @@ impl App {
     }
 }
 
+/// In how many seconds each reminder of a held payment comes (§5.6): an hour
+/// after Confirm, three hours before the end of the wait and at its end. `None`
+/// for one whose time has passed. Each place in the list is an alarm of its own.
+fn reminders(waited: u64, left: u64) -> [Option<u64>; 3] {
+    const HOUR: u64 = 3600;
+    [HOUR.checked_sub(waited), left.checked_sub(3 * HOUR), Some(left)].map(|t| t.filter(|t| *t > 0))
+}
+
 /// The smallest and the largest address window that the app sets (§5.3). The
 /// smallest is the one of a new account.
 fn window_bounds(chain: aegis_check::rules::Chain) -> (u32, u32) {
     let least = match chain {
         aegis_check::rules::Chain::External => 20,
-        aegis_check::rules::Chain::Internal => 10,
+        aegis_check::rules::Chain::Internal => aegis_check::state::CHANGE_WINDOW,
     };
     (least, aegis_check::state::MAX_WINDOW)
 }

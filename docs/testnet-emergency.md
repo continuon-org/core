@@ -47,7 +47,7 @@ The same ID means the same chain up to that block. Different IDs in the newest b
 
 **Which one is right**
 
-- **If both follow the rules,** the one with the most work is right. Nodes switch to it by themselves once they can reach each other, even if that undoes payments. Nobody chooses.
+- **If both follow the rules,** the one with the most work is right. Nodes switch to it by themselves once they can reach each other, even if that undoes payments. Nobody chooses. If the split lasted more than about 15 days (10,800 blocks), each node on the other chain [connects the whole better chain again](./node-storage.md#7-undo-data). That can take hours, and the node does not answer meanwhile.
 - **If only one follows the rules,** that one is right, however many nodes or miners the other has. The written rules decide: the locked Lean statements and the [specification](../rfcs/specs/wave2-tier1-consensus.md), not what a program does.
 
 **The maintainer** finds the first block where the chains differ. The notice gives its height and both IDs, and says which one follows the rules and why.

@@ -2,8 +2,11 @@
 //! to switch branches, and the size of the index (#86 §2).
 //!
 //! ```text
-//! cargo run --release -p node --example storage_bench -- <empty directory> [blocks]
+//! cargo run --release -p node --example storage_bench -- <empty directory> [blocks] [undo blocks]
 //! ```
+//!
+//! The last number is how many blocks the index keeps undo data for. The default is that of a node,
+//! which is more than the blocks here. The rebuild at the end always uses the default.
 //!
 //! Each block has the shape of a full Testnet v0 payment block (`ARCHITECTURE.md` §4.3): 233
 //! transactions of 8,028 bytes, each spending one coin and making two of 41 bytes. The rules
@@ -13,7 +16,7 @@ use core_types::chainwork::ChainWork;
 use core_types::u256::U256;
 use core_types::Hash32;
 use node::archive::DEFAULT_SEGMENT_BYTES;
-use node::chain::{Ancestors, BlockLink, ChainRules, ChainStore, Coins};
+use node::chain::{Ancestors, BlockLink, ChainRules, ChainStore, Coins, KEEP_UNDO};
 use node::error::StoreError;
 use node::fs::DirFs;
 use node::index::{OutPoint, UtxoIndex};
@@ -169,9 +172,10 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let dir = args
         .next()
-        .expect("usage: storage_bench <empty directory> [blocks]");
+        .expect("usage: storage_bench <empty directory> [blocks] [undo blocks]");
     let dir = Path::new(&dir);
     let blocks: u32 = args.next().map_or(300, |blocks| blocks.parse().unwrap());
+    let keep_undo: u64 = args.next().map_or(KEEP_UNDO, |keep| keep.parse().unwrap());
     assert!(
         std::fs::read_dir(dir).unwrap().next().is_none(),
         "the directory is not empty"
@@ -182,6 +186,7 @@ fn main() {
     );
 
     let mut store = open(dir);
+    store.set_keep_undo(keep_undo);
     let mut times = Vec::new();
     for height in 1..=blocks {
         let block = block(1, height, store.tip());

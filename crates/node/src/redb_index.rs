@@ -178,6 +178,10 @@ impl UtxoIndex for RedbIndex {
                 active.insert(height, number).map_err(database)?;
             }
 
+            if change.shared == 0 {
+                txn.delete_table(COINS).map_err(database)?;
+                txn.delete_table(UNDO).map_err(database)?;
+            }
             let mut coins = txn.open_table(COINS).map_err(database)?;
             for (outpoint, coin) in change.coins {
                 let key = encode_outpoint(outpoint);
@@ -197,6 +201,8 @@ impl UtxoIndex for RedbIndex {
                 }
                 .map_err(database)?;
             }
+            let from = (change.undo_from.segment, change.undo_from.offset);
+            undos.retain_in(..from, |_, _| false).map_err(database)?;
         }
         txn.commit().map_err(database)
     }
