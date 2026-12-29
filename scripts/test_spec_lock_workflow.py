@@ -24,6 +24,8 @@ import os, sys
 if "/statuses/" in " ".join(sys.argv):
     assert os.environ["GH_TOKEN"] == "app"
     fields = dict(a.split("=", 1) for a in sys.argv if "=" in a and "?" not in a)
+    if fields["state"] == os.environ.get("REFUSED"):
+        sys.exit(1)
     print(sys.argv[2].rsplit("/", 1)[1], fields["state"], file=open(os.environ["STATUSES"], "a"))
 elif "--jq" in sys.argv:
     assert "APP_TOKEN" not in os.environ and os.environ["GH_TOKEN"] == "job"
@@ -78,7 +80,7 @@ class SpecLockTests(unittest.TestCase):
             **self.env, "EVENT": event, "HEAD_SHA": head, "HEAD_BRANCH": branch, "QUEUED_LABELS": ",".join(labels)})
         posted = [line.split() for line in Path(self.env["STATUSES"]).read_text().splitlines()]
         self.assertEqual({sha for sha, _ in posted}, {head}, done.stderr)
-        self.assertEqual(posted[0][1], "pending")
+        self.assertEqual(posted[0][1], "failure" if "REFUSED" in self.env else "pending")
         self.assertEqual(done.returncode == 0, posted[-1][1] == "success", done.stdout + done.stderr)
         return posted[-1][1]
 
@@ -110,6 +112,10 @@ class SpecLockTests(unittest.TestCase):
             with self.subTest(text):
                 (self.tmp / "main/.github/workflows/ci-gates.yml").write_text(text)
                 self.assertEqual(self.judge(head), "failure")
+
+    def test_a_refused_first_status_is_a_failure(self) -> None:
+        self.env["REFUSED"] = "pending"
+        self.assertEqual(self.judge(self.commit({"README.md": "b"})), "failure")
 
     def test_an_unknown_commit_is_a_failure(self) -> None:
         self.assertEqual(self.judge("1" * 40), "failure")

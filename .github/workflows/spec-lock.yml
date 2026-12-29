@@ -56,10 +56,10 @@ jobs:
             GH_TOKEN=$APP_TOKEN gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$1" -f description="$2" \
               -f context="G1: Spec-Lock (main's copy)" -f target_url="$RUN_URL" --silent
           }
-          # An older success must not outlive a change that this run cannot judge. One stays if the app's
-          # login above fails; the merge queue does not mind, because its entry is a new commit.
-          post pending "Judging the locked files"
+          # An older success must not outlive a change that this run cannot judge. One stays if a step above
+          # fails or GitHub takes no status; the merge queue does not mind, because its entry is a new commit.
           trap 'post failure "Stopped before a result; see the log"' ERR
+          post pending "Judging the locked files" || false # ends in the trap, which a failure in a function skips
 
           export BASE_SHA PR_LABELS='' QUEUE_REF=''
           if [ "$EVENT" = merge_group ]; then

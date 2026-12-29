@@ -2051,6 +2051,7 @@ class Breaks(unittest.TestCase):
             (self.CODE.replace("#[test]", "#[test]\n#[should_panic]"), "'should_panic' is not allowed"),
             (self.CODE + "fn b() {\n    #[test]\n    fn c() {}\n}\n", "on a line of its own"),
             (self.CODE + "mod helper;\n", "'mod helper;' is not allowed"),
+            (self.CODE + "mod r#type;\n", "'mod r#type;' is not allowed"),
             (self.CODE.replace("#[test]", "// #[test]"), "no #[test]"),
         ):
             with self.subTest(text=text, code=code):
@@ -2145,6 +2146,7 @@ class CargoTests(unittest.TestCase):
         for text, key in (
             ("[package]\nautotests = false", "package.autotests"),
             ("package = { autobins = false }", "package.autobins"),
+            ("[project]\nautotests = false", "project"),
             ("[package]\nautolib = false", "package.autolib"),
             ("[package]\nautoexamples = false", "package.autoexamples"),
             ("[[example]]\ntest = false", "example.test"),
