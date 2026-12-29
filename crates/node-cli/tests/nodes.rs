@@ -3,19 +3,25 @@
 
 use core_types::codec::{
     txid, Amount, BaseTx, Block, BlockHeader, BoundedVec, OutPoint, Reader, SchemeId, Spend,
-    Spendable, TxIn, TxOut, Wire,
+    Spendable, TxIn, TxOut, Wire, SIGNATURE_BYTES,
 };
 use core_types::u256::U256;
 use core_types::Hash32;
-use devnet::genesis::GENESIS_ID;
+use devnet::genesis::{GENESIS_ID, REGTEST};
+use node::chain::Added;
+use node::fs::DirFs;
+use node::p2p::frame::{encode, magic, FrameHeader, HEADER_BYTES};
+use node::p2p::message::{Hello, Message, FULL_HISTORY, RECENT_BLOCKS};
+use node::redb_index::RedbIndex;
 use node::rules::sha3;
+use node::spending::Spending;
 use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
 use node_rpc::mining::solve;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read};
-use std::net::{SocketAddr, TcpListener};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -70,8 +76,17 @@ fn refusal(dir: &Path, options: &[&str]) -> String {
     String::from_utf8(output.stderr).unwrap()
 }
 
+/// The answer to `getblock`.
+#[derive(Deserialize)]
+struct BlockAt {
+    block: Hex<Vec<u8>>,
+    has_signatures: bool,
+}
+
 struct Node {
     child: Child,
+    /// What it said while it started.
+    said: String,
     rpc: SocketAddr,
     /// Where others connect.
     address: Option<SocketAddr>,
@@ -95,9 +110,14 @@ impl Node {
         command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut said = String::new();
         let mut find = |start: &str| {
             let mut lines = lines.by_ref().map_while(Result::ok);
-            let found = lines.find_map(|line| Some(line.strip_prefix(start)?.to_owned()));
+            let found = lines.find_map(|line| {
+                said += &line;
+                said += "\n";
+                Some(line.strip_prefix(start)?.to_owned())
+            });
             found.unwrap_or_else(|| panic!("the node did not say {start}"))
         };
         // Two networks can have the same name.
@@ -108,6 +128,7 @@ impl Node {
         std::thread::spawn(move || lines.map_while(Result::ok).for_each(drop));
         let node = Node {
             child,
+            said,
             rpc,
             address,
         };
@@ -247,6 +268,54 @@ fn a_node_syncs_and_goes_on_after_a_crash_and_a_stop() {
     let second = Node::start(&dirs.of("second"), &[]);
     agree(&[&first, &second]);
     assert_eq!(second.height(), 54);
+}
+
+/// What the node at this address says it can give to others.
+fn offers(address: SocketAddr) -> u64 {
+    let hello = Message::Hello(Hello {
+        max_version: 1,
+        min_version: 1,
+        genesis_id: GENESIS_ID,
+        services: 0,
+        nonce: 1,
+        height: 0,
+        flags: 0,
+        agent: String::new(),
+    });
+    let magic = magic(&GENESIS_ID);
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket.set_read_timeout(Some(PATIENCE)).unwrap();
+    socket.write_all(&encode(&hello, magic).unwrap()).unwrap();
+    let mut head = [0; HEADER_BYTES];
+    socket.read_exact(&mut head).unwrap();
+    let header = FrameHeader::parse(&head, magic).unwrap();
+    let mut payload = vec![0; header.length as usize];
+    socket.read_exact(&mut payload).unwrap();
+    match Message::decode(header.kind().unwrap(), &payload, &sha3).unwrap() {
+        Message::Hello(hello) => hello.services,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Without the option a node keeps every signature and says so.
+#[test]
+fn a_node_offers_what_it_keeps() {
+    let dirs = Dir::new();
+    let options = [&LISTEN[..], &["--drop-signatures"]].concat();
+    for (options, services) in [
+        (&LISTEN[..], FULL_HISTORY),
+        (&options, RECENT_BLOCKS),
+        // It has dropped none yet.
+        (&LISTEN[..], FULL_HISTORY),
+    ] {
+        let node = Node::start(&dirs.of("one"), options);
+        assert_eq!(offers(node.address.unwrap()), services);
+        assert_eq!(
+            node.said.contains("(--drop-signatures)"),
+            services == RECENT_BLOCKS
+        );
+        assert!(node.stop().success());
+    }
 }
 
 /// Two nodes mine apart. When they meet, the chain with more work wins on both.
@@ -468,6 +537,42 @@ fn payments_reach_the_other_node_and_survive_a_restart() {
     let shop = Node::start(&dirs.of("shop"), &["--seed", &seed]);
     until("the miner has the second payment", || pending(&miner) == 1);
     assert_eq!(pending(&shop), 1);
+
+    // The program would keep the first signature for 10,800 blocks, so the store drops it here.
+    agree(&[&miner, &shop]);
+    let whole: BlockAt = call(miner.rpc, "getblock", json!({ "height": 722 })).unwrap();
+    assert!(whole.has_signatures);
+    assert_eq!(&whole.block.0, mined);
+    assert!(miner.stop().success());
+    let next = shop.mine(1, &[1; 32]).remove(0);
+    assert!(shop.stop().success());
+    let dir = dirs.of("miner");
+    {
+        let index = RedbIndex::open(dir.join("index.redb"), 1 << 20).unwrap();
+        let fs = DirFs::open(&dir).unwrap();
+        // This block starts a new file, so the first one is complete.
+        let mut store = REGTEST.open(fs, 1, index, Spending::REAL).unwrap();
+        assert_eq!(store.add_block(&next).unwrap(), Added::Active);
+        assert!(store.drop_signatures(0).unwrap());
+    }
+
+    let miner = Node::start(&dir, &LISTEN);
+    let warning = "this node gives others only recent blocks";
+    assert!(miner.said.contains(warning), "{}", miner.said);
+    let thin: BlockAt = call(miner.rpc, "getblock", json!({ "height": 722 })).unwrap();
+    assert!(!thin.has_signatures);
+    // The signature is the end of the block.
+    let kept = mined.len() - SIGNATURE_BYTES;
+    assert_eq!(thin.block.0[..kept], mined[..kept]);
+    assert_eq!(thin.block.0[kept..], [0; SIGNATURE_BYTES]);
+    // Nobody gets this block from here.
+    let seed = miner.address.unwrap().to_string();
+    let new = Node::start(&dirs.of("new"), &[&LISTEN[..], &["--seed", &seed]].concat());
+    until("the new node has the blocks before", || new.height() == 721);
+    // One that keeps everything fills the gap.
+    let seed = new.address.unwrap().to_string();
+    let shop = Node::start(&dirs.of("shop"), &["--seed", &seed]);
+    agree(&[&miner, &shop, &new]);
 }
 
 /// A limit on the size of files stands for a full disk. The program must not go on with a store that

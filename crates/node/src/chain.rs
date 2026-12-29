@@ -354,10 +354,21 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
 
     /// The archived block with this ID, on any branch, if its signatures are still here.
     pub fn block(&self, id: &Hash32) -> Result<Option<Vec<u8>>, StoreError> {
+        let record = self.record(id)?;
+        Ok(record.filter(|r| r.is_whole).map(|record| record.block))
+    }
+
+    /// The archived block with this ID, on any branch. If its signatures were dropped, there are zeros
+    /// instead, and [`Record::is_whole`] says so.
+    pub fn record(&self, id: &Hash32) -> Result<Option<Record>, StoreError> {
         let number = self.number(id)?;
         let entry = number.map(|number| self.entry(number)).transpose()?;
-        let record = entry.map(|entry| self.read_block(&entry)).transpose()?;
-        Ok(record.filter(|r| r.is_whole).map(|record| record.block))
+        entry.map(|entry| self.read_block(&entry)).transpose()
+    }
+
+    /// Whether signatures were dropped, so that this node cannot serve every block any more.
+    pub fn has_dropped_signatures(&self) -> bool {
+        self.archive.has_thin()
     }
 
     /// The length of the archived block with this ID, on any branch, if its signatures are still here.
@@ -385,7 +396,8 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     /// at least `keep` blocks after them. Returns whether there was one, so that the caller can go on.
     ///
     /// Blocks on other branches keep theirs, because this node may never have checked them. An error
-    /// loses nothing, and the call may be tried again.
+    /// loses nothing, and the call may be tried again. The mempool needs the signatures of the last
+    /// [`MAX_LOST_BLOCKS`](crate::mempool::MAX_LOST_BLOCKS) blocks, so a node keeps more than that.
     pub fn drop_signatures(&mut self, keep: u64) -> Result<bool, StoreError> {
         if self.needs_reopen {
             return Err(StoreError::NeedsReopen);

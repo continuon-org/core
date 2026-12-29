@@ -23,7 +23,7 @@ Left out: slow honest peers, and so whether the stall rule disconnects one (the 
 `crates/node/tests/p2p_download.rs` check that); peers that show few blocks and deliver none; the longer
 stall time when a peer only has nothing to do; the measured line speed and the rules that use it; the stall
 time that doubles and falls; one block at a time for a peer that held up the sync; requests in groups of
-eight; at most ten peers asked at once; `notfound`; peers that deliver now and then; several chains; blocks
+eight; at most ten peers asked at once; `notfound`; peers that keep only recent blocks; peers that deliver now and then; several chains; blocks
 that the store refuses.
 The Boolean constants plant one mistake each. -/
 

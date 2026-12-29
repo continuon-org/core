@@ -389,6 +389,9 @@ fn a_store_that_must_be_reopened_answers_nothing() {
     assert!(matches!(next, Err(StoreError::NeedsReopen)));
     let answer = store.check_template(&block.encode());
     assert!(matches!(answer, Err(StoreError::NeedsReopen)));
+    // This index works again, so only the store itself can refuse.
+    let dropped = store.drop_signatures(0);
+    assert!(matches!(dropped, Err(StoreError::NeedsReopen)));
 }
 
 /// A full disk usually stops the archive first, because it grows with every block. It then refuses

@@ -358,6 +358,23 @@ fn a_chain_that_changes_is_read_again() {
     assert_eq!(calls, 1 + 10 * 2);
 }
 
+/// A node can have dropped the signatures of old blocks and gives zeros instead, which the header does
+/// not commit to. In these chains the zeros are real, so other bytes take their place.
+#[test]
+fn blocks_without_their_signatures_are_enough() {
+    let mut chain = Chain::new();
+    let to = owner(&path(Shake128s, Receive, 0));
+    let mined = chain.add(&[(9_000, to)], &[]);
+    chain.add(&[], &[spend(&[(mined, 0)], &[(8_000, to)])]);
+    let mut thin = chain.clone();
+    let block = &mut thin.0[2].1;
+    let signature = block.len() - SIGNATURE_BYTES;
+    block[signature..].fill(1);
+    let find = |chain: &Chain| scan(chain.genesis_id(), GAP, owner, chain.source(), &[]).unwrap();
+    assert_eq!(find(&thin), find(&chain));
+    assert_eq!(find(&thin).coins.len(), 1);
+}
+
 #[test]
 fn a_wrong_source_is_refused() {
     let mut chain = Chain::new();
@@ -487,8 +504,9 @@ fn a_payment_is_looked_for_in_one_sound_chain() {
     let far = look(&mut |height| Ok(old.at(if height == 0 { 0 } else { height + 1 })));
     assert_eq!(far, Err(ScanError::Unsteady));
     let mut damaged = old.clone();
+    // The last byte of the payment before the witness count, the scheme, the key and the signature.
     let block = &mut damaged.0[2].1;
-    let at = block.len() - 2;
+    let at = block.len() - SIGNATURE_BYTES - 32 - 1 - 1 - 1;
     block[at] ^= 1;
     let found = look(&mut |height| Ok(damaged.at(height)));
     assert_eq!(found, Err(ScanError::BadBlock(2)));

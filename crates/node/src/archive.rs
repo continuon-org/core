@@ -308,6 +308,11 @@ impl<F: ArchiveFs> BlockArchive<F> {
         Ok(self.fs.read_at(&name, from, part)?)
     }
 
+    /// Whether any segment is a thin one.
+    pub fn has_thin(&self) -> bool {
+        !self.thin.is_empty()
+    }
+
     /// The first segment before `limit` that is still whole. The last segment never counts.
     pub fn first_whole(&self, limit: u32) -> Option<u32> {
         let limit = limit.min(self.end.segment);
@@ -317,8 +322,8 @@ impl<F: ArchiveFs> BlockArchive<F> {
     /// Replaces a whole segment by a thin one. `cuts` says for each block where the places start that
     /// are left out, each of `cut_bytes`.
     ///
-    /// The whole file goes only after the thin one is durable and has been read again. So after an error, or if the process
-    /// stops, every block is still there, and the caller may try again.
+    /// The whole file goes only after the thin one is durable and has been read again. So after an
+    /// error, or if the process stops, every block is still there, and the caller may try again.
     pub fn thin_out(
         &mut self,
         segment: u32,
@@ -373,14 +378,16 @@ impl<F: ArchiveFs> BlockArchive<F> {
     fn check_thin(&self, segment: u32) -> Result<(), StoreError> {
         let differs = |at| corrupt(at, "the thin segment is not like the whole one");
         let end = self.end_before(segment + 1)?;
-        let header = thin::Header::read(&self.fs, segment)?;
+        let mut thin_blocks = thin::InOrder::open(&self.fs, segment)?;
+        let header = thin_blocks.header();
         let mut at = Position::first_in(segment);
         if (header.previous, header.end) != (self.end_before(segment)?, end) {
             return Err(differs(at));
         }
         while at.offset < end.len.into() {
             let whole = self.read(at)?.ok_or(differs(at))?;
-            let thin = self.read_thin(at)?;
+            let (start, entry) = thin_blocks.next(&self.fs)?.ok_or(differs(at))?;
+            let thin = record_of(start, entry);
             let mut bytes = whole.block.iter().zip(&thin.block);
             if whole.mark != thin.mark || !bytes.all(|(old, new)| new == old || *new == 0) {
                 return Err(differs(at));
@@ -391,21 +398,7 @@ impl<F: ArchiveFs> BlockArchive<F> {
     }
 
     fn read_thin(&self, start: Position) -> Result<Record, StoreError> {
-        let entry = thin::read(&self.fs, start)?;
-        let bytes = (RECORD_HEADER + entry.block.len() + CHECKSUM) as u64;
-        let end = Position {
-            offset: start.offset + bytes,
-            ..start
-        };
-        Ok(Record {
-            mark: RecordMark {
-                start,
-                end,
-                checksum: entry.checksum,
-            },
-            block: entry.block,
-            is_whole: entry.is_whole,
-        })
+        Ok(record_of(start, thin::read(&self.fs, start)?))
     }
 
     /// Length of a segment, ignoring anything a failed append left behind the end. That of a thin one
@@ -768,6 +761,24 @@ fn is_record_header(at: Position, header: &[u8]) -> bool {
 /// `previous` is the checksum just before the record.
 fn record_checksum(previous: u32, header: &[u8], block: &[u8]) -> u32 {
     crc32c(&[&previous.to_le_bytes(), header, block])
+}
+
+/// The record at `start` as the whole segment had it, with zeros for what was left out.
+fn record_of(start: Position, entry: thin::Entry) -> Record {
+    let bytes = (RECORD_HEADER + entry.block.len() + CHECKSUM) as u64;
+    let end = Position {
+        offset: start.offset + bytes,
+        ..start
+    };
+    Record {
+        mark: RecordMark {
+            start,
+            end,
+            checksum: entry.checksum,
+        },
+        block: entry.block,
+        is_whole: entry.is_whole,
+    }
 }
 
 /// Returns the record and its checksum. The caller has checked the block's length.

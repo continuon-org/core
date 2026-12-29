@@ -92,11 +92,23 @@ impl Node {
     /// Connects a peer that has the first `count` blocks of a chain. It answers questions for
     /// headers at once.
     fn connect(&mut self, id: u64, kind: Option<Outbound>, chain: usize, count: usize) {
+        self.connect_with(id, kind, chain, count, FULL_HISTORY);
+    }
+
+    /// The same for a peer that offers these services.
+    fn connect_with(
+        &mut self,
+        id: u64,
+        kind: Option<Outbound>,
+        chain: usize,
+        count: usize,
+        services: u64,
+    ) {
         let peer = PeerId(id);
         self.peers.insert(peer, (chain, count));
         let ip = IpAddr::V4(Ipv4Addr::new(20, id as u8, (id >> 8) as u8, 1));
         self.blocks
-            .connected(peer, kind.is_some(), FULL_HISTORY, count as u64, self.now());
+            .connected(peer, kind.is_some(), services, count as u64, self.now());
         let out = self.headers.connected(peer, kind, ip, self.now());
         self.send(out);
         self.go_on();
@@ -167,11 +179,19 @@ impl Node {
         self.go_on();
     }
 
+    /// The peer shows its last block once more, as after a `getheaders` that this node sends later.
+    fn announce_again(&mut self, id: u64) {
+        let (chain, count) = self.peers[&PeerId(id)];
+        self.peers.insert(PeerId(id), (chain, count - 1));
+        self.announce(id);
+    }
+
     fn go_on(&mut self) {
         loop {
             let now = self.now();
             let actions = self.blocks.go_on(&mut self.headers, now);
-            self.check_limits();
+            let is_adding = actions.iter().any(|a| matches!(a, Action::Add(..)));
+            self.check_limits(is_adding);
             if actions.is_empty() {
                 return;
             }
@@ -197,13 +217,13 @@ impl Node {
     }
 
     /// What must hold after every step.
-    fn check_limits(&mut self) {
+    fn check_limits(&mut self, is_adding: bool) {
         let waiting = self.blocks.waiting();
         self.most_waiting = self.most_waiting.max(waiting);
         // One more for the stall rule.
         assert!(self.blocks.asked() <= MAX_ASKED + 1, "G6");
         // One more while the store checks it.
-        let most = 1_023 + usize::from(self.busy_store);
+        let most = 1_023 + usize::from(is_adding || self.busy_store);
         assert!(waiting <= most, "G28: {waiting}");
     }
 
@@ -792,19 +812,341 @@ fn a_block_that_is_being_checked() {
     }
 }
 
-/// Only a peer that promised the full history is replaced for an old block that it lacks.
+/// Only a peer that promised an old block is replaced if it lacks it. A chain of 10,100 blocks is too
+/// long for one with recent blocks to promise block 20.
 #[test]
 fn a_peer_that_keeps_no_old_blocks() {
-    for (services, acts) in [(FULL_HISTORY, 1), (0, 0)] {
-        let chain = chain(40);
+    for (services, length, lost, is_replaced) in [
+        (FULL_HISTORY, 40, 5, true),
+        (FULL_HISTORY | RECENT_BLOCKS, 40, 5, true),
+        (RECENT_BLOCKS, 40, 5, true),
+        (0, 40, 5, false),
+        (FULL_HISTORY, 10_100, 20, true),
+        (FULL_HISTORY | RECENT_BLOCKS, 10_100, 20, true),
+        (RECENT_BLOCKS, 10_100, 21, true),
+        (RECENT_BLOCKS, 10_100, 20, false),
+    ] {
+        let chain = chain(length);
         let mut node = Node::new(vec![chain.clone()]);
-        node.full(1, 0);
+        node.connect_with(1, FULL_PEER, 0, length, services);
+        node.acts.clear();
         let now = node.now();
-        node.blocks.connected(PeerId(1), true, services, 40, now);
-        let lost = [chain.ids[5]];
+        let lost = [chain.ids[lost]];
         node.blocks.not_found(&node.headers, PeerId(1), &lost, now);
         node.go_on();
-        assert_eq!(node.acts.len(), acts);
+        let replaced = node.acts.contains(&Action::Replace(PeerId(1)));
+        assert_eq!(replaced, is_replaced, "{services}, {length} blocks");
+    }
+
+    // Only the chain that the peer has shown counts, and only for an outbound one.
+    for (outbound, is_replaced) in [(true, true), (false, false)] {
+        let chain = chain(10_100);
+        let mut node = Node::new(vec![chain.clone()]);
+        node.full(1, 0);
+        let kind = outbound.then_some(Outbound::Full);
+        node.connect_with(2, kind, 0, 40, RECENT_BLOCKS);
+        node.announce_again(2);
+        let now = node.now();
+        node.blocks
+            .connected(PeerId(2), outbound, RECENT_BLOCKS, 1_000_000, now);
+        node.blocks
+            .not_found(&node.headers, PeerId(2), &[chain.ids[5]], now);
+        node.go_on();
+        let replaced = node.acts.contains(&Action::Replace(PeerId(2)));
+        assert_eq!(replaced, is_replaced, "outbound: {outbound}");
+    }
+}
+
+/// Nine peers keep only recent blocks. The first ones with the old blocks are hostile and give one from
+/// time to time, which breaks no other rule. The search must go on until others keep the blocks too, and
+/// the node must ask those, although slow peers look like a slow line.
+#[test]
+fn slow_peers_do_not_hold_up_the_search_for_old_blocks() {
+    let every = [40, 48, 50, 55, 60, 65, 80, 94];
+    let one = every.map(|every| vec![every]);
+    let two = every.map(|every| vec![every, every]);
+    for slow in one
+        .into_iter()
+        .chain(two)
+        .chain([vec![60, 50], vec![50, 90]])
+    {
+        let chain = chain(10_300);
+        let mut node = Node::new(vec![chain.clone()]);
+        (1..=9).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_300, RECENT_BLOCKS));
+        node.full(10, 0);
+        let mut next = 11;
+        let mut queues = vec![VecDeque::new(); slow.len()];
+        let last_slow = 9 + slow.len() as u64;
+        // The others drop the first 220.
+        while node.height() < 220 {
+            let (now, height) = (node.now.as_secs(), node.height());
+            assert!(now < 1_800, "{slow:?}: still at {height}");
+            node.pass(secs(1));
+            let mut arrived = Vec::new();
+            for (id, ids) in node.asked() {
+                match id.checked_sub(10).and_then(|n| queues.get_mut(n as usize)) {
+                    Some(queue) => queue.extend(ids),
+                    None => arrived.extend(ids.into_iter().map(|block| (id, block))),
+                }
+            }
+            for (n, queue) in queues.iter_mut().enumerate() {
+                let id = n as u64 + 10;
+                if node.now.as_secs().is_multiple_of(slow[n])
+                    && node.peers.contains_key(&PeerId(id))
+                {
+                    arrived.extend(queue.pop_front().map(|block| (id, block)));
+                }
+            }
+            for (id, block) in arrived {
+                node.received.fetch_add(u64::from(FULL), Ordering::Relaxed);
+                node.deliver(PeerId(id), block);
+            }
+            for act in std::mem::take(&mut node.acts) {
+                if let Action::Replace(id) | Action::Disconnect(id) = act {
+                    assert!(id.0 <= last_slow, "{slow:?}: an honest peer has to go");
+                    node.close(id);
+                    node.full(next, 0);
+                    next += 1;
+                }
+            }
+        }
+    }
+}
+
+/// While the node asks fewer than ten peers, each of the others gets blocks to send, one peer and one
+/// block at a time, until the line has carried a full block. A peer gets a place only if half as many bytes
+/// again arrive per second.
+#[test]
+fn others_are_tried_on_a_slow_line() {
+    type Queues = BTreeMap<u64, VecDeque<Hash32>>;
+    /// The peers up to `slow` give a block a minute. Returns how many blocks each peer was asked for.
+    fn pass(node: &mut Node, queues: &mut Queues, slow: u64, seconds: u64) -> BTreeMap<u64, usize> {
+        let mut counts = BTreeMap::new();
+        for _ in 0..seconds {
+            let bytes = slow * u64::from(FULL) / 60;
+            node.received.fetch_add(bytes, Ordering::Relaxed);
+            node.pass(secs(1));
+            if node.now.as_secs().is_multiple_of(60) {
+                (1..=slow).for_each(|id| give(node, queues, id));
+            }
+            for (id, ids) in node.asked() {
+                *counts.entry(id).or_insert(0) += ids.len();
+                queues.entry(id).or_default().extend(ids);
+            }
+        }
+        counts
+    }
+    fn give(node: &mut Node, queues: &mut Queues, id: u64) {
+        let block = queues.get_mut(&id).and_then(VecDeque::pop_front);
+        block.into_iter().for_each(|b| node.deliver(PeerId(id), b));
+    }
+    let new = |counts: BTreeMap<u64, usize>| -> Vec<_> {
+        counts.into_iter().filter(|(id, _)| *id > 2).collect()
+    };
+
+    let mut node = Node::new(vec![chain(5_000)]);
+    let mut queues = Queues::new();
+    node.full(1, 0);
+    node.full(2, 0);
+    pass(&mut node, &mut queues, 2, 50);
+    // The node has just taken its line for a slow one, and first measures whether that is true.
+    (3..=5).for_each(|id| node.full(id, 0));
+    assert_eq!(new(pass(&mut node, &mut queues, 2, 55)), []);
+    let mut wait = 0;
+    while new(pass(&mut node, &mut queues, 2, 1)) != [(3, 1)] {
+        wait += 1;
+        assert!(wait < 20);
+    }
+    let a_second = u64::from(FULL) / 30;
+    let give_with = |node: &mut Node, queues: &mut Queues, id, tenths: u64| {
+        let more = a_second * tenths / 10;
+        node.received.fetch_add(more, Ordering::Relaxed);
+        give(node, queues, id);
+    };
+    // More than usual for a moment, which counts as a second.
+    give_with(&mut node, &mut queues, 3, 12);
+    assert_eq!(new(pass(&mut node, &mut queues, 2, 20)), [(3, 1)]);
+    // Together 30% more than usual in 20 s.
+    give_with(&mut node, &mut queues, 3, 60 - 12);
+    assert_eq!(new(pass(&mut node, &mut queues, 2, 10)), [(3, 1)]);
+    // The line has carried more than a full block now.
+    give_with(&mut node, &mut queues, 3, 0);
+    assert_eq!(new(pass(&mut node, &mut queues, 2, 1)), [(4, 1)]);
+    // Over 70% more in 3 s.
+    pass(&mut node, &mut queues, 2, 2);
+    give_with(&mut node, &mut queues, 4, 22);
+    let counts = new(pass(&mut node, &mut queues, 2, 1));
+    // So peer 4 has a place, and the next one is tried.
+    assert_eq!(counts, [(4, 16), (5, 1)]);
+
+    // If a peer that owes blocks goes meanwhile, the line may be too slow for this. So a new one waits too.
+    node.close(PeerId(5));
+    node.full(6, 0);
+    let others = |counts: BTreeMap<u64, usize>| (counts.get(&3).copied(), counts.get(&6).copied());
+    let counts = pass(&mut node, &mut queues, 4, 598);
+    assert_eq!(others(counts), (None, None));
+    let counts = pass(&mut node, &mut queues, 4, 5);
+    assert_eq!(others(counts), (None, Some(1)));
+}
+
+/// On a line that is not slow, ten peers at once are enough, and an eleventh gets no trial.
+#[test]
+fn no_trial_on_a_fast_line() {
+    let mut node = Node::new(vec![chain(1_000)]);
+    (1..=11).for_each(|id| node.full(id, 0));
+    node.pass_busy(30);
+    let asked = node.asked();
+    assert_eq!(asked.len(), 10);
+    // This makes room for more requests.
+    for (id, ids) in asked {
+        node.deliver(PeerId(id), ids[0]);
+    }
+    node.pass_busy(1);
+    assert!(node.asked().iter().all(|(id, _)| *id <= 10));
+}
+
+/// Peers that say height 0 and answer `notfound` for an old block make room too, or the search would give
+/// them all places. A new block may only not have reached them yet.
+#[test]
+fn those_who_lack_old_blocks_make_room_too() {
+    for (length, is_replaced) in [(11, true), (10, false)] {
+        let mut node = Node::new(vec![chain(length)]);
+        for id in 1..=2 {
+            node.full(id, 0);
+            let now = node.now();
+            node.blocks
+                .connected(PeerId(id), true, FULL_HISTORY, 0, now);
+        }
+        for (id, ids) in node.asked() {
+            let now = node.now();
+            node.blocks.not_found(&node.headers, PeerId(id), &ids, now);
+        }
+        node.go_on();
+        // The other one is asked now.
+        for (id, ids) in node.asked() {
+            let now = node.now();
+            node.blocks.not_found(&node.headers, PeerId(id), &ids, now);
+        }
+        node.go_on();
+        node.acts.clear();
+        node.pass(LOOK_FOR_OLD);
+        let replaced = node.acts.contains(&Action::Replace(PeerId(2)));
+        assert_eq!(replaced, is_replaced, "{length} blocks");
+    }
+}
+
+/// While three outbound peers keep the next block, the others go more slowly, and faster again when one
+/// of the three leaves. With six of them, nobody has to go.
+#[test]
+fn with_more_old_peers_the_search_slows_down_and_ends() {
+    let mut node = Node::new(vec![chain(10_100)]);
+    (1..=2).for_each(|id| node.connect_with(id, FULL_PEER, 0, 10_100, RECENT_BLOCKS));
+    node.connect_with(3, None, 0, 10_100, FULL_HISTORY);
+    node.announce_again(3);
+    (4..=5).for_each(|id| node.full(id, 0));
+    let replaced = |node: &Node| {
+        let acts = node.acts.iter();
+        acts.filter(|act| matches!(act, Action::Replace(_))).count()
+    };
+    node.pass(LOOK_FOR_OLD);
+    assert_eq!(replaced(&node), 1);
+    node.full(6, 0);
+    node.pass(KEEP_FOR - secs(1));
+    assert_eq!(replaced(&node), 1);
+    node.pass(secs(1));
+    assert_eq!(replaced(&node), 2);
+    node.close(PeerId(6));
+    node.pass(LOOK_FOR_OLD);
+    assert_eq!(replaced(&node), 3);
+    (7..=9).for_each(|id| node.full(id, 0));
+    node.pass(KEEP_FOR);
+    assert_eq!(replaced(&node), 4);
+    node.full(10, 0);
+    (0..5).for_each(|_| node.pass(KEEP_FOR));
+    assert_eq!(replaced(&node), 4);
+}
+
+/// The height in a `hello` needs no work, so it does not say what a peer has dropped.
+#[test]
+fn a_claimed_height_drops_no_blocks() {
+    let chain = chain(20);
+    let mut node = Node::new(vec![chain.clone()]);
+    let now = node.now();
+    node.connect_with(1, FULL_PEER, 0, 0, RECENT_BLOCKS);
+    node.blocks
+        .connected(PeerId(1), true, RECENT_BLOCKS, 1_000_000, now);
+    node.announce(1);
+    assert_eq!(node.asked(), [(1, vec![chain.ids[1]])]);
+    assert!(!node.blocks.needs_old_blocks());
+}
+
+/// Only peers that keep everything are asked for blocks that others have dropped. Such a peer has the
+/// blocks from 21 to 10,100 here, which are 10,080.
+#[test]
+fn old_blocks_come_from_peers_that_keep_them() {
+    let chain = chain(10_100);
+    let outbound = Some(Outbound::Full);
+    let mut node = Node::new(vec![chain.clone()]);
+    (1..=2).for_each(|id| node.connect_with(id, outbound, 0, 10_100, RECENT_BLOCKS));
+    assert_eq!(node.asked(), []);
+    assert!(node.blocks.needs_old_blocks() && !node.blocks.is_synced());
+    // An inbound peer takes no place that another one needs.
+    node.connect_with(5, None, 0, 10_100, RECENT_BLOCKS);
+    node.announce_again(5);
+    assert_eq!(node.asked(), []);
+
+    // The newest of them makes room for another address, once a minute.
+    node.acts.clear();
+    node.pass(LOOK_FOR_OLD - Duration::from_millis(1));
+    assert_eq!(node.acts, []);
+    node.pass(Duration::from_millis(1));
+    assert_eq!(node.acts, [Action::Replace(PeerId(2))]);
+    node.pass(LOOK_FOR_OLD - Duration::from_millis(1));
+    assert_eq!(node.acts.len(), 1);
+    node.pass(Duration::from_millis(1));
+    assert_eq!(node.acts.len(), 2);
+
+    // An inbound peer is enough to go on, but not to end the search. One that promises nothing may
+    // have the blocks too.
+    node.connect_with(3, None, 0, 10_100, 0);
+    node.announce_again(3);
+    assert!(!node.blocks.needs_old_blocks());
+    assert!(node.asked().iter().all(|(id, _)| *id == 3));
+    node.pass(LOOK_FOR_OLD);
+    assert_eq!(node.acts.len(), 3);
+    node.close(PeerId(3));
+
+    node.full(4, 0);
+    node.acts.clear();
+    let mut todo = VecDeque::from(node.asked());
+    let mut from_recent = 0;
+    while let Some((id, ids)) = todo.pop_front() {
+        // What is asked for now, the node can use at once or after what it lacks before it.
+        if id != 4 {
+            assert!(node.height() >= 20, "{}", node.height());
+            assert!(heights(&chain, &ids).iter().all(|height| *height >= 21));
+            from_recent += ids.len();
+        }
+        for block in ids {
+            node.deliver(PeerId(id), block);
+        }
+        todo.extend(node.asked());
+        if node.height() > 500 {
+            break;
+        }
+    }
+    assert!(node.height() > 500 && from_recent > 100, "{from_recent}");
+    let replaced = node.acts.iter().any(|a| matches!(a, Action::Replace(_)));
+    assert!(!replaced && !node.blocks.needs_old_blocks());
+}
+
+#[test]
+fn a_peer_with_recent_blocks_has_the_last_10_080() {
+    for (count, asks) in [(10_080, true), (10_081, false)] {
+        let mut node = Node::new(vec![chain(count)]);
+        node.connect_with(1, Some(Outbound::Full), 0, count, RECENT_BLOCKS);
+        assert_eq!(!node.asked().is_empty(), asks, "{count}");
+        assert_eq!(node.blocks.needs_old_blocks(), !asks, "{count}");
     }
 }
 
@@ -1582,13 +1924,36 @@ struct Setting {
     silent: usize,
     /// Those answer `notfound` after 90 s instead, and show a header so that they are asked again.
     refuses: bool,
-    /// Bytes of a block.
+    /// How many others need 75 s for a full block.
+    slow: usize,
+    /// Bytes of a block, and of nine blocks in ten.
     size: f64,
+    most: f64,
+    /// How far the speed of the line goes up and down every two minutes, as a part of it.
+    swing: f64,
+}
+
+impl Setting {
+    fn size_of(&self, block: &Hash32) -> f64 {
+        let number: u32 = block.iter().map(|byte| u32::from(*byte)).sum();
+        if number.is_multiple_of(10) {
+            self.size
+        } else {
+            self.most
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Kind {
+    Honest,
+    Silent,
+    Slow,
 }
 
 struct Upload {
     id: PeerId,
-    silent: bool,
+    kind: Kind,
     /// Blocks it was asked for, and when C13 ends the wait for each.
     queue: VecDeque<(Hash32, f64)>,
     left: f64,
@@ -1615,16 +1980,25 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
     let (down, up) = (setting.down * 125_000.0, setting.up * 125_000.0);
     let (mut now, mut next_tick, mut count) = (0.0_f64, 1.0, 0);
     let mut honest_dropped = 0;
-    let mut coming: Vec<(f64, bool)> = (0..10).map(|n| (0.0, n < setting.silent)).collect();
+    let kind = |n| match n {
+        n if n < setting.silent => Kind::Silent,
+        n if n < setting.silent + setting.slow => Kind::Slow,
+        _ => Kind::Honest,
+    };
+    let mut coming: Vec<(f64, Kind)> = (0..10).map(|n| (0.0, kind(n))).collect();
     let mut peers: Vec<Upload> = Vec::new();
+    let swing = setting.swing;
+    let speeds: Vec<f64> = (0..720)
+        .map(|_| random.within(1.0 - swing, 1.0 + swing))
+        .collect();
     let limit = |bytes: f64| 30.0 + bytes / 32_768.0;
     loop {
         node.now = Duration::from_secs_f64(now);
-        for (_, silent) in coming.extract_if(.., |(at, _)| *at <= now) {
+        for (_, kind) in coming.extract_if(.., |(at, _)| *at <= now) {
             count += 1;
             peers.push(Upload {
                 id: PeerId(count),
-                silent,
+                kind,
                 queue: VecDeque::new(),
                 left: 0.0,
                 from: now + random.within(0.0, 5.0),
@@ -1644,7 +2018,7 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
                 continue; // it has just gone
             };
             if peer.queue.is_empty() {
-                peer.left = setting.size;
+                peer.left = ids.first().map_or(0.0, |id| setting.size_of(id));
                 peer.from = peer.from.max(now + 0.1);
                 peer.began = None;
             }
@@ -1652,7 +2026,7 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
             peer.queue
                 .extend(ids.iter().map(|id| (*id, now + limit(all))));
             assert!(peer.queue.len() <= 16, "C12");
-            if peer.silent && setting.refuses {
+            if peer.kind == Kind::Silent && setting.refuses {
                 peer.refuses_at.get_or_insert(now + 90.0);
             }
         }
@@ -1706,22 +2080,27 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
                     continue;
                 };
                 let peer = peers.remove(at);
-                honest_dropped += usize::from(!peer.silent);
-                coming.push((now + 1.0, peer.silent));
+                honest_dropped += usize::from(peer.kind == Kind::Honest);
+                coming.push((now + 1.0, peer.kind));
                 node.close(id);
             }
             continue;
         }
 
         // Each gets its share of the line, or what it can send.
-        let sends = |p: &Upload| !p.queue.is_empty() && !p.silent && p.from <= now + 1e-9;
+        let sends =
+            |p: &Upload| !p.queue.is_empty() && p.kind != Kind::Silent && p.from <= now + 1e-9;
         let mut active: Vec<usize> = (0..peers.len()).filter(|i| sends(&peers[*i])).collect();
         active.sort_by(|a, b| peers[*b].weight.total_cmp(&peers[*a].weight));
         let mut rates = BTreeMap::new();
-        let mut left = down;
+        let mut left = down * speeds[(now / 120.0) as usize % speeds.len()];
         for (n, i) in active.iter().enumerate() {
             let weights: f64 = active[n..].iter().map(|i| peers[*i].weight).sum();
-            let rate = up.min(left * peers[*i].weight / weights);
+            let most = match peers[*i].kind {
+                Kind::Slow => f64::from(FULL) / 75.0,
+                _ => up,
+            };
+            let rate = most.min(left * peers[*i].weight / weights);
             rates.insert(*i, rate);
             left -= rate;
         }
@@ -1750,7 +2129,10 @@ fn first_sync(setting: &Setting, seed: u64) -> Result {
             peer.left -= rate * time;
             if peer.left < 1e-3 {
                 let (id, _) = peer.queue.pop_front().unwrap();
-                peer.left = setting.size;
+                peer.left = peer
+                    .queue
+                    .front()
+                    .map_or(0.0, |(id, _)| setting.size_of(id));
                 peer.began = (!peer.queue.is_empty()).then_some(now);
                 let from = peer.id;
                 node.deliver(from, id);
@@ -1778,7 +2160,10 @@ fn table(blocks: usize, silent: usize) -> Setting {
         blocks,
         silent,
         refuses: false,
+        slow: 0,
         size: f64::from(FULL),
+        most: f64::from(FULL),
+        swing: 0.0,
     }
 }
 
@@ -1809,6 +2194,7 @@ fn slow_lines() {
         (1.5, 300, 20, 1.15),
         (1.0, 150, 20, 1.25),
         (0.5, 100, 20, 1.25),
+        (0.4, 150, 40, 1.25),
     ];
     for (down, blocks, dropped, longer) in lines {
         let setting = Setting {
@@ -1863,4 +2249,194 @@ fn slow_peers() {
     let result = worst(&setting, 1..=3);
     let least = 300.0 * f64::from(FULL) / (10.0 * 0.3 * 125_000.0);
     assert!(result.seconds < 1.15 * least && result.honest_dropped == 0);
+}
+
+/// A line from 0.36 to 10.8 Mbit/s, in half of the cases with silent and slow peers.
+fn random_setting(seed: u64) -> Setting {
+    let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    random.within(0.0, 1.0);
+    let down = 0.36 * 30f64.powf(random.within(0.0, 1.0));
+    let mixed = random.within(0.0, 3.0) < 1.0;
+    let hostile = random.within(0.0, 2.0) < 1.0;
+    Setting {
+        down,
+        slow: if hostile {
+            random.within(0.0, 5.0) as usize
+        } else {
+            0
+        },
+        silent: if hostile {
+            random.within(0.0, 4.0) as usize
+        } else {
+            0
+        },
+        refuses: random.within(0.0, 2.0) < 1.0,
+        most: if mixed { 300.0 } else { f64::from(FULL) },
+        swing: (random.within(-0.6, 0.6)).max(0.0),
+        ..table(if mixed { 1_500 } else { 150 }, 0)
+    }
+}
+
+/// The node also asks peers beside those that a slow line has room for. That must cost little. With lines
+/// 1 to 299, a sync took as long as without these trials on average, and 36% longer at most.
+#[test]
+fn lines_drawn_at_random() {
+    std::thread::scope(|scope| {
+        for first in 1..=4 {
+            scope.spawn(move || {
+                for seed in (first..=40).step_by(4) {
+                    let setting = random_setting(seed);
+                    let result = first_sync(&setting, seed);
+                    let least = 150.0 * f64::from(FULL) / (setting.down * 125_000.0);
+                    let times = result.seconds / least;
+                    assert!(times < 2.1, "seed {seed}: {times}, {setting:?}, {result:?}");
+                }
+            });
+        }
+    });
+}
+
+// ------------------------------------------------------------ networks drawn at random
+
+#[derive(Debug, Clone, Copy)]
+enum Role {
+    /// Keeps only recent blocks.
+    Recent,
+    /// Gives each block a second after the request.
+    Fast,
+    /// Gives a block each time so many seconds have passed, and sends useless bytes each second.
+    Slow(u64, u64),
+    /// Answers `notfound`, and its `hello` says height 0.
+    Liar,
+}
+
+/// The first addresses are those of nine peers with recent blocks and of up to four hostile ones. The
+/// others are drawn at random too, and one in five is fast. Returns how long the blocks that only some
+/// peers keep took, from when a fast peer was there, and what the network was.
+fn random_network(chain: &Chain, seed: u64) -> (u64, String) {
+    let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut draw = |low: u64, high: u64| random.within(low as f64, high as f64) as u64;
+    let hostile = |draw: &mut dyn FnMut(u64, u64) -> u64| match draw(0, 8) {
+        0 => Role::Slow(9_999, 0), // silent
+        1 => Role::Liar,
+        2 | 3 => Role::Slow(draw(30, 95), draw(0, 16_384)),
+        _ => Role::Slow(draw(30, 95), 0),
+    };
+    let mut roles = vec![Role::Recent; 9];
+    (0..draw(0, 5)).for_each(|_| roles.push(hostile(&mut draw)));
+    while roles.len() < 400 {
+        roles.push(match draw(0, 10) {
+            0 | 1 => Role::Fast,
+            2 | 3 => hostile(&mut draw),
+            _ => Role::Recent,
+        });
+    }
+    let kind = draw(0, 5);
+    let small = draw(172, 100_000);
+    let sizes: Vec<u64> = (0..=300)
+        .map(|_| match (kind, draw(0, 10)) {
+            (0, _) | (1, 0) => u64::from(FULL),
+            (1 | 2, _) => 172,
+            (3, _) => small,
+            (_, n) => u64::from(FULL) >> n,
+        })
+        .collect();
+    let text = format!("{:?}, sizes {kind} ({small})", &roles[9..16]);
+
+    let mut node = Node::new(vec![chain.clone()]);
+    let mut queues: BTreeMap<u64, VecDeque<Hash32>> = BTreeMap::new();
+    let mut fast_since = None;
+    let mut next = 0;
+    let place: BTreeMap<Hash32, usize> = chain
+        .ids
+        .iter()
+        .take(sizes.len())
+        .zip(0..)
+        .map(|(id, n)| (*id, n))
+        .collect();
+    while node.height() < 220 && node.now.as_secs() < 6 * 3_600 {
+        while node.peers.len() < 10 {
+            next += 1;
+            let services = match roles[next as usize - 1] {
+                Role::Recent => RECENT_BLOCKS,
+                _ => FULL_HISTORY,
+            };
+            node.connect_with(next, FULL_PEER, 0, 10_300, services);
+            node.announce_again(next);
+            if let Role::Fast = roles[next as usize - 1] {
+                fast_since.get_or_insert(node.now.as_secs());
+            }
+            queues.insert(next, VecDeque::new());
+            if let Role::Liar = roles[next as usize - 1] {
+                let now = node.now();
+                node.blocks.connected(PeerId(next), true, services, 0, now);
+            }
+        }
+        let mut arrived = Vec::new();
+        for (id, queue) in &mut queues {
+            let mut bytes = 0;
+            match roles[*id as usize - 1] {
+                Role::Fast => arrived.extend(queue.drain(..).map(|block| (*id, block))),
+                Role::Slow(every, useless) => {
+                    bytes = useless;
+                    if (node.now.as_secs() + id).is_multiple_of(every) {
+                        arrived.extend(queue.pop_front().map(|block| (*id, block)));
+                    }
+                }
+                Role::Liar if !queue.is_empty() => {
+                    let ids: Vec<_> = queue.drain(..).collect();
+                    let now = node.now();
+                    node.blocks.not_found(&node.headers, PeerId(*id), &ids, now);
+                }
+                Role::Liar | Role::Recent => {}
+            }
+            node.received.fetch_add(bytes, Ordering::Relaxed);
+        }
+        for (id, block) in arrived {
+            let bytes = place.get(&block).map_or(u64::from(FULL), |n| sizes[*n]);
+            node.received.fetch_add(bytes, Ordering::Relaxed);
+            node.deliver(PeerId(id), block);
+        }
+        node.pass(secs(1));
+        for (id, ids) in node.asked() {
+            if let Some(queue) = queues.get_mut(&id) {
+                queue.extend(ids);
+            }
+        }
+        for act in std::mem::take(&mut node.acts) {
+            if let Action::Replace(id) | Action::Disconnect(id) = act {
+                if queues.remove(&id.0).is_some() {
+                    node.close(id);
+                }
+            }
+        }
+    }
+    assert!(node.height() >= 220, "seed {seed}: no end, {text}");
+    (
+        node.now.as_secs() - fast_since.unwrap_or(node.now.as_secs()),
+        format!(
+            "{text}, fast since {fast_since:?}, height {}, address {next}",
+            node.height()
+        ),
+    )
+}
+
+/// Whatever the first peers do, the node goes on once a fast peer is there. Of 2,192 networks with one, half
+/// took 78 s from then on, 99 of 100 took under 25 minutes, and none more than 80.
+#[test]
+fn a_fast_peer_ends_every_slow_sync() {
+    let chain = &chain(10_300);
+    // The first ones, and those that took longest.
+    let hard = [6_074, 6_551, 5_039, 6_036, 5_752, 5_233, 7_050, 6_790];
+    let seeds: Vec<u64> = (0..24).chain(hard).collect();
+    std::thread::scope(|scope| {
+        for part in seeds.chunks(8) {
+            scope.spawn(move || {
+                for seed in part {
+                    let (seconds, network) = random_network(chain, *seed);
+                    assert!(seconds < 5_000, "seed {seed}: {seconds} s, {network}");
+                }
+            });
+        }
+    });
 }
