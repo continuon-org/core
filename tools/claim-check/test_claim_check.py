@@ -54,6 +54,10 @@ class Answers(unittest.TestCase):
     def test_promises_are_not_called_proved_or_tested(self):
         for claim in ("no-admin-keys", "quantum-safe", "launch-status"):
             self.assertEqual(self.checker.check(claim)["evidence"], [cc.STATED])
+        for query in ("Can I buy CTN?", "Continuum Finance", "Core Token"):
+            ans = self.checker.check(query)
+            self.assertEqual(ans["claim"], "launch-status")
+            self.assertIn("docs/names.md", [r["file"] for r in ans["rule"]])
 
     def test_evidence_comes_from_tests_or_the_register(self):
         self.assertEqual(self.checker.check("double spend")["evidence"], [cc.MODEL, cc.SAMPLES])
