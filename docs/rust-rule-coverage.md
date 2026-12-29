@@ -2,7 +2,7 @@
 
 A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function. Three more methods of `ChainRules` take a block back that this node accepted before and whose signatures it has [dropped](./node-storage.md). [They are listed below](#between-the-node-and-the-rule-code), and so are [the store's decisions](#the-stores-decisions) about which blocks to ask about and which chain to follow.
 
-**No method is proved as a whole yet.** 10 of the 67 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
+**All four methods are proved, and no rule function is left without a proof.** The proof of a method covers every function that it calls, so [`rule-functions.txt`](../verification/rule-functions.txt) has only the four. `whole_block_matches` joins them: a block passes `link`, `chain_work` and `connect` exactly when the locked definition of a valid block accepts it, and the new chain, its work and its coins are those of that definition. The proofs rest on the [assumptions](#assumptions) below, and they do not cover [the code in the node](#between-the-node-and-the-rule-code) that calls these methods.
 
 This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-coverage.md) lists the Lean definition of each rule. Vectors, random blocks and Kani also test this code, but they do not try every input, so they are not counted here.
 
@@ -10,12 +10,12 @@ This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-covera
 
 | Method | Function | Proved by | Assumptions |
 | --- | --- | --- | --- |
-| `link` | `chain_rules::link` | — | A1 to A6, A8 |
-| `chain_work` | `chain_rules::chain_work` | — | A1 to A8 |
-| `connect` | `chain_rules::connect` | — | A1 to A8 |
-| `outworks` | `chain_rules::outworks` | — | A1 to A5, A7, A8 |
+| `link` | `chain_rules::link` | `link_matches` | A1 to A6, A8 |
+| `chain_work` | `chain_rules::chain_work` | `chain_work_matches` | A1 to A8 |
+| `connect` | `chain_rules::connect` | `connect_matches` | A1 to A8 |
+| `outworks` | `chain_rules::outworks` | `outworks_matches` | A1 to A5, A7, A8 |
 
-The assumptions are those that the proof of the method will need. When all four have a proof, every function that they call is covered too.
+The assumptions are those that a node needs, so there can be more of them than for the statement about the function alone.
 
 ## Statements
 
@@ -57,8 +57,14 @@ Each statement is in [`RustSpec.lean`](../verification/rules-aeneas/RulesAeneas/
 | `body_weight_matches` | `block::body_weight_valid` | `weightValid` | WeightSpec | None | A1 to A5 | Rule Code Proofs |
 | `apply_spend_matches` | `spend::apply_spend` | `applySpend` | SpendSpec | The hash and the signature check always return, and give the same answer for the same input. The set of coins does what `IsCoins` in RustSpec says, or gives an error | A1 to A7 | Rule Code Proofs |
 | `connect_block_matches` | `spend::connect_block` | `connectBlock` | SpendSpec | The hash and the signature check always return, and give the same answer for the same input. The set of coins does what `IsCoins` in RustSpec says, or gives an error. At most 4,096 transactions | A1 to A7 | Rule Code Proofs |
+| `link_matches` | `chain_rules::link` | `blockCodec`, `Block.rootsMatch`, `blockId` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `chain_work_matches` | `chain_rules::chain_work` | `headerValid`, and the header rules in `validGenesis` | ValidBlockSpec | The two hash functions always return, and give the same answer for the same input. The caller describes the chain as `IsChain` in RustSpec says | A1 to A7 | Rule Code Proofs |
+| `connect_matches` | `chain_rules::connect` | `coinsAfter`: every rule for the transactions but the two roots in the header | RustSpec | The hash and the signature check always return, and give the same answer for the same input. The set of coins does what `IsCoins` in RustSpec says, or gives an error | A1 to A7 | Rule Code Proofs |
+| `whole_block_matches` | `chain_rules::connect` | `validBlock`, `validGenesis` | ValidBlockSpec | The two hash functions and the signature check always return, and give the same answer for the same input. The caller keeps the chain as `IsStored` in RustSpec says, and gives the same bytes to `link`, `chain_work` and `connect`. The set of coins does what `IsCoins` says, or gives an error | A1 to A7 | Rule Code Proofs |
+| `outworks_matches` | `chain_rules::outworks` | `outworks` | ChainSpec | Each work is the `tipWork` of a chain | A1 to A5 | Rule Code Proofs |
+| `unmined_header_matches` | `chain_rules::unmined_header_valid` | `headerFollows`: every rule for a header but the proof of work | RustSpec | The caller describes the chain as `IsChain` in RustSpec says | A1 to A5, A7 | Rule Code Proofs |
 
-Some results are narrower than they may sound. `header_read_matches` and `read_block_matches` do not say which error a bad header or block gives, and `header_read_matches` compares the unread bytes only for a header that is accepted. `tx_root_matches`, `witness_root_matches` and `spend_digests_matches` do not say either which error comes back. `check_unmined_matches` and `check_header_matches` do say which error comes back. But both functions take what they need to know about the chain from their caller, so that it is right is part of the proof of `chain_work`. `brokenBeforeMining` and `headerVerdict` put the locked rules for the timestamp, the difficulty and the proof of work in the order in which the Rust checks them. `apply_spend_matches` and `connect_block_matches` do not say which error a bad transaction or block gives. After an error the set of coins may already have changed, and they say nothing about it. `connect_block` checks no header, root or weight. These functions give no answer for some inputs, and the statement says exactly for which:
+Some results are narrower than they may sound. `header_read_matches` and `read_block_matches` do not say which error a bad header or block gives, and `header_read_matches` compares the unread bytes only for a header that is accepted. `tx_root_matches`, `witness_root_matches` and `spend_digests_matches` do not say either which error comes back. `check_unmined_matches` and `check_header_matches` do say which error comes back. But both functions take what they need to know about the chain from their caller. That `chain_work` gives them the right values is part of `chain_work_matches`. `brokenBeforeMining` and `headerVerdict` put the locked rules for the timestamp, the difficulty and the proof of work in the order in which the Rust checks them. `apply_spend_matches` and `connect_block_matches` do not say which error a bad transaction or block gives. After an error the set of coins may already have changed, and they say nothing about it. `connect_block` checks no header, root or weight, and `connect` checks no header or root: `link` and `chain_work` do. `unmined_header_valid` is for miners and not one of the four methods. These functions give no answer for some inputs, and the statement says exactly for which:
 
 - `domain_merkle_root` for an empty list or for more leaves than half the address space. A block has 1 to 4,096 transactions.
 - `read_block` for more than 2,097,152 bytes, or a header root that does not match the transactions. `blockCodec` alone accepts both.
@@ -81,78 +87,78 @@ Some results are narrower than they may sound. `header_read_matches` and `read_b
 
 ## Rules by method
 
-Each row is a rule of [wave 2](../rfcs/specs/wave2-tier1-consensus.md), in the words of [`valid-block-coverage.md`](./valid-block-coverage.md), with the functions that decide it. "Proved by" has one entry for each function, in the same order. A dash means that there is no proof yet. A small function that only helps another one has no place here, but it is in `rule-functions.txt` until a proof covers it.
+Each row is a rule of [wave 2](../rfcs/specs/wave2-tier1-consensus.md), in the words of [`valid-block-coverage.md`](./valid-block-coverage.md), with the function whose proof covers it. If a rule needs more than one, "Proved by" has one entry for each, in the same order. A dash would mean that there is no proof.
 
 ### `link`
 
-Reads the bytes of a block. `read_block` does all of that, and its proof covers the functions that it calls. `connect` reads the bytes again with `codec::Wire::decode`. `read_block` uses the same function, so the rules about formats hold there too, but the proof of `connect` still has to cover it.
+Reads the bytes of a block with `read_block`, and returns the fields of the header that later blocks need.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 2.1 | Header fields, order and widths, `version == 1` | `block::read_block` | `read_block_matches` |
-| 2.1 | Both header roots match the body, with its transaction count | `block::read_block` | `read_block_matches` |
-| 2.1 | The Merkle tree over 1 or more IDs | `block::read_block` | `read_block_matches` |
-| 2.2 | `block_id` | `codec::block_id` | `block_id_matches` |
-| 2.3 | The tag and contents of every hashed byte string | `block::read_block`, `codec::block_id` | `read_block_matches`, `block_id_matches` |
-| 2.4 | The scheme byte is `0x01` or `0x02` | `block::read_block` | `read_block_matches` |
-| 3.1 | Both roots of genesis match its body | `block::read_block` | `read_block_matches` |
-| 3.1 | A height-0 coinbase has no outputs and no witness | `block::read_block` | `read_block_matches` |
-| 3.2 | At most `2^40` | `block::read_block` | `read_block_matches` |
-| 3.3 | `n_bits` is canonical and its target at most `2^252` | `block::read_block` | `read_block_matches` |
-| 4.1 | Output formats and amounts, no coin below 1,000 atoms | `block::read_block` | `read_block_matches` |
-| 4.2 | Transaction, witness and block formats, with every count limit | `block::read_block` | `read_block_matches` |
-| 4.2 | A coinbase has only `Spendable` outputs | `block::read_block` | `read_block_matches` |
-| 4.2 | No witness for a coinbase, one for each input of a spend | `block::read_block` | `read_block_matches` |
-| 4.2 | Nothing follows the block | `block::read_block` | `read_block_matches` |
-| 4.4 | Only `SingleSig`, and zero branch and form bytes | `block::read_block` | `read_block_matches` |
+| 2.1 | Header fields, order and widths, `version == 1` | `chain_rules::link` | `link_matches` |
+| 2.1 | Both header roots match the body, with its transaction count | `chain_rules::link` | `link_matches` |
+| 2.1 | The Merkle tree over 1 or more IDs | `chain_rules::link` | `link_matches` |
+| 2.2 | `block_id` | `chain_rules::link` | `link_matches` |
+| 2.3 | The tag and contents of every hashed byte string | `chain_rules::link` | `link_matches` |
+| 2.4 | The scheme byte is `0x01` or `0x02` | `chain_rules::link` | `link_matches` |
+| 3.1 | Both roots of genesis match its body | `chain_rules::link` | `link_matches` |
+| 3.1 | A height-0 coinbase has no outputs and no witness | `chain_rules::link` | `link_matches` |
+| 3.2 | At most `2^40` | `chain_rules::link` | `link_matches` |
+| 3.3 | `n_bits` is canonical and its target at most `2^252` | `chain_rules::link` | `link_matches` |
+| 4.1 | Output formats and amounts, no coin below 1,000 atoms | `chain_rules::link` | `link_matches` |
+| 4.2 | Transaction, witness and block formats, with every count limit | `chain_rules::link` | `link_matches` |
+| 4.2 | A coinbase has only `Spendable` outputs | `chain_rules::link` | `link_matches` |
+| 4.2 | No witness for a coinbase, one for each input of a spend | `chain_rules::link` | `link_matches` |
+| 4.2 | Nothing follows the block | `chain_rules::link` | `link_matches` |
+| 4.4 | Only `SingleSig`, and zero branch and form bytes | `chain_rules::link` | `link_matches` |
 
 ### `chain_work`
 
-Checks the header against the chain that it extends, and adds up the work.
+Checks the header against the chain that it extends, and adds up the work. The rules read all earlier headers. The proof also shows that the last eleven, which the node passes, are enough.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work`, `block::check_header` | —, `check_header_matches` |
-| 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 2.2 | `pow_hash`, from both hash functions | `block::check_header` | `check_header_matches` |
-| 2.3 | The tag and contents of every hashed byte string | `block::check_header`, `block::genesis_header_valid` | `check_header_matches`, `genesis_header_matches` |
-| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one | `block::genesis_header_valid` | `genesis_header_matches` |
-| 3.1 | Genesis needs no proof of work | `chain_rules::chain_work` | — |
-| 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work`, `block::genesis_header_valid` | —, `genesis_header_matches` |
-| 3.1 | Each header names its parent | `chain_rules::parent_and_times`, `block::check_header` | —, `check_header_matches` |
-| 3.2 | Not before the parent, after the median of the last 11 | `block::check_header` | `check_header_matches` |
-| 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 3.3 | `n_bits` is the difficulty that the parent sets | `block::check_header` | `check_header_matches` |
-| 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `block::check_header` | `check_header_matches` |
-| 3.3 | `pow_hash` is at most the target | `block::check_header` | `check_header_matches` |
+| 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work` | `chain_work_matches` |
+| 2.1 | Header fields, order and widths, `version == 1` | `chain_rules::chain_work` | `chain_work_matches` |
+| 2.2 | `pow_hash`, from both hash functions | `chain_rules::chain_work` | `chain_work_matches` |
+| 2.3 | The tag and contents of every hashed byte string | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.1 | Genesis needs no proof of work | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.1 | Each header names its parent | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.2 | Not before the parent, after the median of the last 11 | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.2 | At most `2^40` | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.3 | `n_bits` is canonical and its target at most `2^252` | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.3 | `n_bits` is the difficulty that the parent sets | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `chain_rules::chain_work` | `chain_work_matches` |
+| 3.3 | `pow_hash` is at most the target | `chain_rules::chain_work` | `chain_work_matches` |
 
 ### `connect`
 
-Checks the transactions and moves the coins. `connect_block` applies every rule about coins, fees and signatures, and its proof covers the functions that it calls.
+Reads the bytes again, checks the transactions and moves the coins: `genesis_body_valid` for the genesis block, and `body_weight_valid` and `connect_block` for the others.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 2.3 | The tag and contents of every hashed byte string | `spend::connect_block` | `connect_block_matches` |
-| 3.1 | Genesis holds one coinbase, of height 0 | `block::genesis_body_valid` | `genesis_body_matches` |
-| 4.1 | A burn never becomes a coin | `spend::connect_block` | `connect_block_matches` |
-| 4.2 | The first transaction, and no other, is a coinbase, of the height after the tip | `spend::connect_block` | `connect_block_matches` |
-| 4.2 | Spends run in order, each on the coins that the ones before left | `spend::connect_block` | `connect_block_matches` |
-| 4.2 | No coin is spent twice, in one transaction or in the block | `spend::connect_block` | `connect_block_matches` |
-| 4.2 | At most one `BurnData` output in a spend | `spend::connect_block` | `connect_block_matches` |
-| 4.2 | An output is named by its position among all outputs | `spend::connect_block` | `connect_block_matches` |
-| 4.2 | No created output replaces an unspent one | `spend::connect_block` | `connect_block_matches` |
-| 4.3 | Input and output totals within the supply cap, and no output from nothing | `spend::connect_block` | `connect_block_matches` |
-| 4.3 | The coinbase claims at most the subsidy and the fees | `spend::connect_block` | `connect_block_matches` |
-| 4.3 | `min_spend_height` | `spend::connect_block` | `connect_block_matches` |
-| 4.3 | Relative locks, and 720 blocks for a coinbase output | `spend::connect_block` | `connect_block_matches` |
-| 4.4 | The key and scheme match the coin | `spend::connect_block` | `connect_block_matches` |
-| 4.4 | The signature verifies on the 228-byte message for this network | `spend::connect_block` | `connect_block_matches` |
-| 4.4 | Only `SingleSig`, and zero branch and form bytes | `spend::connect_block` | `connect_block_matches` |
-| 4.4.1 | The five digests inside the message | `spend::connect_block` | `connect_block_matches` |
-| 4.5 | Block weight at most 2,097,152, coinbase included | `block::body_weight_valid` | `body_weight_matches` |
-| 4.5 | The weight is of the encoded bytes and of the actual schemes | `block::body_weight_valid` | `body_weight_matches` |
-| 5 | Subsidy and scheduled supply | `spend::connect_block` | `connect_block_matches` |
+| 2.3 | The tag and contents of every hashed byte string | `chain_rules::connect` | `connect_matches` |
+| 3.1 | Genesis holds one coinbase, of height 0 | `chain_rules::connect` | `connect_matches` |
+| 4.1 | A burn never becomes a coin | `chain_rules::connect` | `connect_matches` |
+| 4.2 | The first transaction, and no other, is a coinbase, of the height after the tip | `chain_rules::connect` | `connect_matches` |
+| 4.2 | Spends run in order, each on the coins that the ones before left | `chain_rules::connect` | `connect_matches` |
+| 4.2 | No coin is spent twice, in one transaction or in the block | `chain_rules::connect` | `connect_matches` |
+| 4.2 | At most one `BurnData` output in a spend | `chain_rules::connect` | `connect_matches` |
+| 4.2 | An output is named by its position among all outputs | `chain_rules::connect` | `connect_matches` |
+| 4.2 | No created output replaces an unspent one | `chain_rules::connect` | `connect_matches` |
+| 4.3 | Input and output totals within the supply cap, and no output from nothing | `chain_rules::connect` | `connect_matches` |
+| 4.3 | The coinbase claims at most the subsidy and the fees | `chain_rules::connect` | `connect_matches` |
+| 4.3 | `min_spend_height` | `chain_rules::connect` | `connect_matches` |
+| 4.3 | Relative locks, and 720 blocks for a coinbase output | `chain_rules::connect` | `connect_matches` |
+| 4.4 | The key and scheme match the coin | `chain_rules::connect` | `connect_matches` |
+| 4.4 | The signature verifies on the 228-byte message for this network | `chain_rules::connect` | `connect_matches` |
+| 4.4 | Only `SingleSig`, and zero branch and form bytes | `chain_rules::connect` | `connect_matches` |
+| 4.4.1 | The five digests inside the message | `chain_rules::connect` | `connect_matches` |
+| 4.5 | Block weight at most 2,097,152, coinbase included | `chain_rules::connect` | `connect_matches` |
+| 4.5 | The weight is of the encoded bytes and of the actual schemes | `chain_rules::connect` | `connect_matches` |
+| 5 | Subsidy and scheduled supply | `chain_rules::connect` | `connect_matches` |
 
 ### `outworks`
 
@@ -160,7 +166,7 @@ Compares the work of two chains.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 1 | The valid chain with the most work wins | `chain_rules::outworks`, `chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp` | —, `partial_compare_work_matches` |
+| 1 | The valid chain with the most work wins | `chain_rules::outworks` | `outworks_matches` |
 
 ## Between the node and the rule code
 

@@ -466,6 +466,10 @@
       {
         "path": "verification/rules-aeneas/README.md",
         "text": "`scheduled_supply_after` and `subsidy_at_height` in `emission.rs` | `scheduledSupplyAfter` and `subsidyAtHeight` in `EmissionSpec.lean`, for every `u64` height"
+      },
+      {
+        "path": "verification/rules-aeneas/README.md",
+        "text": "`validBlock` and `validGenesis` in `ValidBlockSpec.lean`: all three accept a block exactly when the locked definition does"
       }
     ],
     "caution": "This covers only the functions named below, not the whole node.",
@@ -488,7 +492,7 @@
       },
       {
         "path": "docs/rust-rule-coverage.md",
-        "text": "**No method is proved as a whole yet.**"
+        "text": "they do not cover [the code in the node](#between-the-node-and-the-rule-code) that calls these methods"
       }
     ]
   },
