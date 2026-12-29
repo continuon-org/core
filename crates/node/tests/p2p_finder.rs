@@ -756,6 +756,30 @@ fn time_to_pass_blocks_on() {
     }
 }
 
+/// A hostile temporary peer could otherwise put the end off for the honest one after it.
+#[test]
+fn the_shortest_time_to_pass_blocks_on_counts() {
+    // The blocks and the work that a later peer shows, and whether its shorter time counts.
+    for (blocks, work, counts) in [(1, 1, true), (1, 2, true), (3_000, 2, false), (1, 0, false)] {
+        let (mut node, id, start) = behind(1, 2_000);
+        node.close(id, at(start + 9 * MINUTE));
+        let (now, id, kind) = node.wait(start + 19 * MINUTE);
+        assert_eq!(kind, Outbound::Temporary);
+        node.shake(id, at(now));
+        let result = node.check(id, ahead(blocks, work), at(now));
+        assert_eq!(result, Checked::default());
+        // Less work could arrive while the rest stays hidden.
+        let expected = if counts { work } else { 1 };
+        assert_eq!(node.finder.missing(), Some(chain_work(expected)));
+        let late = now + 125 * SECOND;
+        let early = node.check(id, ahead(blocks, work), at(late - Duration::from_nanos(1)));
+        assert_eq!(early, Checked::default());
+        let result = node.check(id, ahead(blocks, work), at(late));
+        assert_eq!(result.keep, counts.then_some(id), "{blocks} {work}");
+        assert_eq!(result.leave.len(), usize::from(counts));
+    }
+}
+
 /// Seeds with many peers may close the connection early, which does not save those who hide blocks.
 /// Then one of them leaves, and a seed gets the free place.
 #[test]
@@ -783,7 +807,7 @@ fn a_temporary_peer_need_not_stay() {
     assert_eq!(result, Checked::default());
 
     // A later temporary peer stays only if it has shown better blocks as well.
-    for (check, keeps) in [(ahead(3, 2), true), (Check::Waiting, false)] {
+    for (check, keeps) in [(ahead(3_000, 2), true), (Check::Waiting, false)] {
         let (mut node, id, start) = behind(1, 1_000);
         node.close(id, at(start + 9 * MINUTE));
         let (now, id, kind) = node.wait(start + 19 * MINUTE);

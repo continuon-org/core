@@ -676,11 +676,17 @@ impl Finder {
         // During the first sync blocks are missing anyway.
         if let (Check::Ahead(blocks, work), true, false) = (check, is_first, self.first_sync) {
             let blocks = u32::try_from(blocks).unwrap_or(u32::MAX);
-            self.missing.get_or_insert(Missing {
+            let new = Missing {
                 work,
                 since: now.mono,
                 late_at: now.mono + LATE_AFTER + LATE_EACH.saturating_mul(blocks),
-            });
+            };
+            // An earlier peer can have given the others more time than they need. One that shows less
+            // work must not end the wait for the rest.
+            let is_stricter = |old: &Missing| new.late_at < old.late_at && new.work >= old.work;
+            if self.missing.as_ref().is_none_or(is_stricter) {
+                self.missing = Some(new);
+            }
         }
     }
 

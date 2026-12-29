@@ -801,7 +801,13 @@ impl<R: HeaderRules> HeaderSync<R> {
             let ids = checked.ok.iter().map(|(id, _, _)| *id).collect();
             self.shown = Some((checked.end.work, ids));
             self.dismissed = None;
-            self.peers.get_mut(&id)?.ahead = Some((checked.ok.len(), checked.end.work));
+            // The peer chooses where its answer starts. The blocks before the first one that this node
+            // lacks are all in its chain.
+            let has = checked
+                .ok
+                .partition_point(|(id, _, _)| self.tree.is_active(id));
+            let missing = checked.ok.len() - has;
+            self.peers.get_mut(&id)?.ahead = Some((missing, checked.end.work));
             return Some(Verdict::Keep);
         }
         let end = checked.end.clone();
