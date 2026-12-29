@@ -261,7 +261,7 @@ The same time of 104 s holds for inbound peers while G6 is full and an outbound 
 
 A sync is expected to finish from about 0.4 Mbit/s on. Below about 0.36 Mbit/s it does not finish if all blocks are full, even with honest peers, because the second request at the end halves the speed and neither copy arrives in time `[estimate]`. C3 alone needs about 0.18 Mbit/s for one full block `[computed]`.
 
-**New blocks.** Once a node has caught up, the stall rule no longer applies. If a requested block at the tip has not arrived after 20 s, the node also asks another peer, and again after each further 20 s.
+**New blocks.** Once a node has caught up, the stall rule no longer applies. If a requested block at the tip has not arrived after 20 s, the node also asks another peer, and again after each further 20 s. It asks inbound peers for a new block only while they owe fewer than 80 blocks together, half of G6. Otherwise ten of them, each with a branch of its own, could keep all places, and the best chain would wait until C13 ends their connections. If they hold all of G6 from before, the same 104 s hold as above.
 
 ### 8.1 Compact blocks
 
