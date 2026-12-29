@@ -192,6 +192,7 @@ Wave 2 §3.4 defers a block whose timestamp is more than 900 s ahead of the loca
 
 - keeps only the header of a deferred block and does not request its body;
 - keeps it only if the timestamp is at most 7,200 s ahead, and otherwise drops it;
+- remembers which peers have sent it, because each announces a block only once. If they have all left when its time comes, and it ends the best chain, the node asks its outbound peers what they have;
 - when its table is full, evicts the header with the latest timestamp first;
 - never adds a deferred, dropped or evicted ID to the invalid cache, and accepts it if it is offered again;
 - does not disconnect the peer, because the local clock may be the one that is wrong.

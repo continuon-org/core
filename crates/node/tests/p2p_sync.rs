@@ -1208,6 +1208,64 @@ fn headers_from_the_future() {
     assert!(node.sync.is_ready());
 }
 
+/// Each peer announces a block once. So the node remembers all who sent the header while it was too
+/// early, and asks its outbound peers if they have all left.
+#[test]
+fn who_has_the_block_of_a_deferred_header() {
+    let main = chain().grow(10, EASY, 1);
+    let mut next = main.clone();
+    next.add(START + YEAR + 1_000, EASY, 1);
+    let new = &next.headers[11..];
+    let ready = || {
+        let mut node = Node::with(&main);
+        for (id, outbound) in [(1, false), (2, true), (3, true), (4, true)] {
+            node.connect(id, outbound, ip(id));
+            if outbound {
+                node.answer(id, &[]);
+            }
+        }
+        node.announced.clear();
+        node
+    };
+    let have_it = |node: &Node| -> Vec<u64> {
+        let suppliers = node.sync.suppliers().into_iter();
+        let have_it = suppliers.filter(|s| s.has == next.tip());
+        have_it.map(|s| s.id.0).collect()
+    };
+
+    let mut node = ready();
+    for id in [1, 2, 3, 2] {
+        assert!(is_keep(node.receive(id, 0, new)));
+    }
+    assert_eq!(node.sync.deferred(), 1);
+    node.close(1);
+    node.until(100);
+    assert_eq!((node.best(), node.sync.deferred()), (next.tip(), 0));
+    assert_eq!(have_it(&node), [2, 3]);
+    assert!(node.asked.is_empty());
+    // They know it, so only the fourth peer hears of it.
+    let (_, out) = node.sync.activate(next.tip()).unwrap();
+    node.out(out);
+    let told: Vec<_> = node.announced.iter().map(|(id, _)| id.0).collect();
+    assert_eq!(told, [4]);
+
+    let mut node = ready();
+    node.receive(1, 0, new);
+    node.close(1);
+    node.connect_as(5, Some(Outbound::Temporary), ip(5));
+    node.answer(5, &[]);
+    node.until(99);
+    assert!(node.asked.is_empty());
+    node.until(100);
+    assert_eq!(node.best(), next.tip());
+    let asked: Vec<_> = node.asked.keys().map(|id| id.0).collect();
+    assert_eq!(asked, [2, 3, 4]);
+    // The answer starts after the last header that the peer knows.
+    node.answer(2, &[]);
+    node.answer(3, new);
+    assert_eq!(have_it(&node), [2, 3]);
+}
+
 /// The threshold counts when the time of the header comes, since the best chain has grown.
 #[test]
 fn a_deferred_header_needs_enough_work() {
@@ -1270,6 +1328,24 @@ fn deferred_headers_have_limits() {
     assert_eq!(node.sync.deferred(), 30);
     node.until(6_400);
     assert_eq!(node.sync.deferred(), 0);
+
+    // The same headers from two peers count for each of them. The second one has one that is earlier, so
+    // it does not count as a sender of the latest one any more, and the first one still does.
+    let mut node = Node::with(&main);
+    let send = |node: &mut Node, id: u64, time: u64| {
+        assert!(is_keep(node.receive(id, 0, &[next(time, 1)])));
+    };
+    node.connect(1, false, ip(1));
+    node.connect(2, false, ip(2));
+    for id in [1, 2] {
+        (3_000..3_032).for_each(|time| send(&mut node, id, time));
+        assert_eq!(node.sync.deferred(), 32);
+    }
+    send(&mut node, 2, 2_999);
+    assert_eq!(node.sync.deferred(), 33);
+    // Of the first peer, only the latest one goes.
+    send(&mut node, 1, 2_998);
+    assert_eq!(node.sync.deferred(), 33);
 }
 
 // ---------------------------------------------------------------- serving and announcing

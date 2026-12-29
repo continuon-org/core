@@ -127,7 +127,8 @@ struct Sync {
 }
 
 struct Deferred {
-    from: PeerId,
+    /// The connected peers that have sent it. Each says that it has validated the block.
+    from: Vec<PeerId>,
     header: BlockHeader,
     /// The chain that ends in it.
     end: ChainEnd,
@@ -592,6 +593,9 @@ impl<R: HeaderRules> HeaderSync<R> {
         }
         self.end_sync(id);
         self.peers.remove(&id);
+        for deferred in self.deferred.values_mut() {
+            deferred.from.retain(|from| *from != id);
+        }
         if !self.peers.values().any(|p| p.outbound) {
             self.alone_since.get_or_insert(now.mono);
         }
@@ -1025,16 +1029,23 @@ impl<R: HeaderRules> HeaderSync<R> {
         }
         for (header, end) in headers {
             let id = end.tip().id;
-            if self.deferred.values().any(|d| d.end.tip().id == id) {
-                continue;
+            let mut known = self.deferred.values_mut();
+            match known.find(|d| d.end.tip().id == id) {
+                Some(known) if known.from.contains(&from) => continue,
+                Some(known) => known.from.push(from),
+                None => {
+                    self.deferrals += 1;
+                    let key = (header.timestamp.get(), self.deferrals);
+                    let from = vec![from];
+                    self.deferred.insert(key, Deferred { from, header, end });
+                }
             }
-            self.deferrals += 1;
-            let key = (header.timestamp.get(), self.deferrals);
-            self.deferred.insert(key, Deferred { from, header, end });
-            let of_peer = self.deferred.iter().filter(|(_, d)| d.from == from);
-            let of_peer: Vec<_> = of_peer.map(|(key, _)| *key).collect();
-            if of_peer.len() > MAX_DEFERRED_PER_PEER {
-                of_peer.last().map(|key| self.deferred.remove(key));
+            let of_peer = |(_, d): &(&_, &mut Deferred)| d.from.contains(&from);
+            let mut of_peer = self.deferred.iter_mut().filter(of_peer);
+            if let Some((key, last)) = of_peer.nth(MAX_DEFERRED_PER_PEER) {
+                last.from.retain(|id| *id != from);
+                let key = last.from.is_empty().then_some(*key);
+                key.map(|key| self.deferred.remove(&key));
             }
             if self.deferred.len() > MAX_DEFERRED {
                 self.deferred.pop_last();
@@ -1048,9 +1059,22 @@ impl<R: HeaderRules> HeaderSync<R> {
                 break;
             }
             let Deferred { from, header, end } = first.remove();
-            if self.is_enough(&end.work) {
-                self.store(vec![(end.tip().id, end.work, header)], false);
-                self.validated(from, end.tip().id);
+            let id = end.tip().id;
+            if !self.is_enough(&end.work) {
+                continue;
+            }
+            self.store(vec![(id, end.work, header)], false);
+            for peer in &from {
+                self.validated(*peer, id);
+                self.shown(*peer, id);
+            }
+            if from.is_empty() && self.tree.best() == id {
+                // Those who sent it have left. The others may have its block, and announce it to a
+                // node only once.
+                let lasting = |p: &&mut Peer| p.outbound && !p.temporary;
+                for peer in self.peers.values_mut().filter(lasting) {
+                    peer.next.get_or_insert(Purpose::Probe);
+                }
             }
         }
     }
