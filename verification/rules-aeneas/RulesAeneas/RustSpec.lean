@@ -1,6 +1,6 @@
 import RulesAeneas.Generated
 import ConsensusRules.ChainSpec
-import ConsensusRules.WeightSpec
+import ConsensusRules.ValidBlockSpec
 import MonetaryInvariants.EmissionSpec
 import WireCodec.CodecSpec
 import DomainMerkle.DomainMerkleSpec
@@ -425,5 +425,95 @@ def SighashMatchesFor
       Returns (f inst v h) (WireCodec.hashInput M (.sighash x))
 
 def SighashMatchesStmt : Prop := SighashMatchesFor @core_types.codec.SighashPreimage.message
+
+/-! ## A header and the chain that it extends, and genesis (`block.rs`) -/
+
+/-- `n_bits` is the one that the genesis header and the parent's timestamp set. The first line holds
+for every chain whose headers were decoded. -/
+def nBitsFollow (c : core_types.block.HeaderContext) (n : Nat) : Bool :=
+  let genesis := c.genesis_timestamp.val
+  let parent := ConsensusRules.parentTimestamp (times c.timestamps)
+  WireCodec.canonicalNBits c.genesis_n_bits.val &&
+    decide (genesis ≤ WireCodec.MAX_CONSENSUS_TIMESTAMP ∧ parent ≤ WireCodec.MAX_CONSENSUS_TIMESTAMP) &&
+  ConsensusRules.nBitsValid c.genesis_n_bits.val genesis parent c.height.val n
+
+/-- The first rule that the header `x` breaks as the next one after the chain `c`, proof of work
+and chain work left out. -/
+def brokenBeforeMining (c : core_types.block.HeaderContext) (x : WireCodec.BlockHeader) :
+    Option core_types.block.HeaderError :=
+  let ts := times c.timestamps
+  if c.height.val = 0 ∨ ts.length < min c.height.val 11 then some .IncompleteContext
+  else if x.prevHash.1 ≠ bytes c.parent_id.val then some .WrongParent
+  else if ConsensusRules.timestampValid ts x.timestamp.1.1 = false then some .Timestamp
+  else if nBitsFollow c x.nBits.1.1 = false then some .NBits
+  else none
+
+/-- `f` finds the first rule that a header breaks which is not mined yet. -/
+def CheckUnminedMatchesFor (f : core_types.block.HeaderContext → core_types.codec.BlockHeader →
+    Result (core.result.Result Unit core_types.block.HeaderError)) : Prop :=
+  ∀ c x v, SameHeader x v → f c v = ok (match brokenBeforeMining c x with
+    | some e => .Err e
+    | none => .Ok ())
+
+def CheckUnminedMatchesStmt : Prop := CheckUnminedMatchesFor core_types.block.check_unmined_header
+
+/-- The first rule that `x` breaks, or else the chain work up to `x`. -/
+def headerVerdict (M B : WireCodec.Bytes → WireCodec.Hash32) (c : core_types.block.HeaderContext)
+    (x : WireCodec.BlockHeader) : Except core_types.block.HeaderError Nat :=
+  let n := x.nBits.1.1
+  let work := workOf c.parent_work + ConsensusRules.blockWork (ConsensusRules.expand n)
+  match brokenBeforeMining c x with
+  | some e => .error e
+  | none =>
+    if ConsensusRules.powValid (WireCodec.powHash M B x).1 n = false then .error .ProofOfWork
+    else if 2 ^ 384 ≤ work then .error .WorkOverflow
+    else .ok work
+
+/-- `f` finds the first rule that a header breaks, and otherwise returns the new chain work. -/
+def CheckHeaderMatchesFor (f : ∀ {H F : Type}, HashFn H →
+    core.ops.function.Fn F (Slice Std.U8) Digest32 → H → F → core_types.block.HeaderContext →
+    core_types.codec.BlockHeader →
+    Result (core.result.Result core_types.chainwork.ChainWork core_types.block.HeaderError)) : Prop :=
+  ∀ {H F : Type} (inst : HashFn H) (inst' : core.ops.function.Fn F (Slice Std.U8) Digest32)
+    (h : H) (b : F) (M B : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → PlainHash inst' b B → ∀ c x v, SameHeader x v →
+      ∃ o, f inst inst' h b c v = ok o ∧
+        match headerVerdict M B c x with
+        | .ok work => ∃ w, o = .Ok w ∧ workOf w = work
+        | .error e => o = .Err e
+
+def CheckHeaderMatchesStmt : Prop := CheckHeaderMatchesFor @core_types.block.check_header
+
+/-- `f` accepts exactly the genesis header: a zero nonce, a zero `prev_hash` and the pinned
+identifier (`validGenesis` in `ValidBlockSpec.lean`). -/
+def GenesisHeaderMatchesFor (f : ∀ {H : Type}, HashFn H → H → Digest32 →
+    core_types.codec.BlockHeader → Result Bool) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ id x v, SameHeader x v → f inst h id v =
+      ok (decide (x.nonce = ConsensusRules.ValidBlock.zeroHash ∧
+        x.prevHash = ConsensusRules.ValidBlock.zeroHash ∧ (WireCodec.blockId M x).1 = bytes id.val))
+
+def GenesisHeaderMatchesStmt : Prop := GenesisHeaderMatchesFor @core_types.block.genesis_header_valid
+
+/-- `f` is the locked rule for the transactions of the genesis block. -/
+def GenesisBodyMatchesFor (f : Slice core_types.codec.Transaction → Result Bool) : Prop :=
+  ∀ ts v, List.Forall₂ SameTransaction ts v.val → f v = ok (ConsensusRules.ValidBlock.genesisBody ts)
+
+def GenesisBodyMatchesStmt : Prop := GenesisBodyMatchesFor core_types.block.genesis_body_valid
+
+/-! ## The weight of a block (`weight.rs`, `block.rs`) -/
+
+/-- The surcharge for each scheme. -/
+def extraOf (e : core_types.weight.ExtraSigWeight) : ConsensusRules.Weight.SchemeId → Nat
+  | .slhDsaSha2_128s => e.sha2_128s.val
+  | .slhDsaShake_128s => e.shake_128s.val
+
+/-- `f` is the locked weight rule for the transactions of a block. -/
+def BodyWeightMatchesFor
+    (f : core_types.weight.ExtraSigWeight → Slice core_types.codec.Transaction → Result Bool) : Prop :=
+  ∀ e ts v, List.Forall₂ SameTransaction ts v.val →
+    f e v = ok (ConsensusRules.Weight.weightValid (extraOf e) (ts.map ConsensusRules.ValidBlock.txMeasure))
+
+def BodyWeightMatchesStmt : Prop := BodyWeightMatchesFor core_types.block.body_weight_valid
 
 end RulesAeneas

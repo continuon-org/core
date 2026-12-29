@@ -13,7 +13,10 @@
 //! [`W_MAX`], so [`block_weight_valid`] rejects the block, as the unbounded Lean model does.
 //!
 //! Status: admitted under `ARCHITECTURE.md` section 8(a) (`lean/consensus-registry.yaml`).
-//! `WeightSpec.lean` specifies a Lean model of these functions; CI compares the two on test vectors.
+//! `WeightSpec.lean` specifies a Lean model of these functions. For every input,
+//! `verification/rules-aeneas` proves that the Lean translation of [`block_weight_valid`], given the
+//! measured transactions of a block, gives the same answer. That proof trusts the translator. CI also
+//! compares the two on test vectors.
 
 /// `W_MAX = B_MAX`: the largest block weight, 2 MiB.
 pub const W_MAX: u64 = 2_097_152;

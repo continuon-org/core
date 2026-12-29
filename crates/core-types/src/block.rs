@@ -23,8 +23,9 @@
 //!
 //! Status: its rules are admitted under `ARCHITECTURE.md` section 8(a). `ValidBlockSpec.lean` (#528)
 //! defines the rule that joins them. For every input, `verification/rules-aeneas` proves that the Lean
-//! translations of [`read_block`] and [`pow_hash`] follow their rules, and trusts the translator. The
-//! proofs of the other functions are still open (#80).
+//! translation of each function in the table gives the answer of its rule, on its own or as part of
+//! [`check_header`]. That proof trusts the translator. How [`crate::chain_rules`] uses these functions
+//! is still open (#80).
 
 use crate::asert::{asert_next_target, compress, expand};
 use crate::chainwork::{block_work, ChainWork};

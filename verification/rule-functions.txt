@@ -5,15 +5,13 @@
 # unproved  needs a proof before the candidate freeze, of its own or as part of its callers. This list may only get
 #           shorter. A new entry needs a reason after "  # ".
 
-proved    chain_work                      core_types::asert::asert_next_target
-proved    chain_work                      core_types::asert::compress
-proved    chain_work                      core_types::asert::expand
-proved    chain_work                      core_types::block::pow_hash
+proved    connect                         core_types::block::body_weight_valid
+proved    chain_work                      core_types::block::check_header
+proved    connect                         core_types::block::genesis_body_valid
+proved    chain_work                      core_types::block::genesis_header_valid
 proved    link                            core_types::block::read_block
-proved    chain_work                      core_types::chainwork::block_work
-proved    chain_work                      core_types::chainwork::{ChainWork}::checked_add
 proved    outworks                        core_types::chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp
-proved    link,chain_work                 core_types::codec::block_id
+proved    link                            core_types::codec::block_id
 proved    connect                         core_types::codec::single_sig_locking_digest
 proved    connect                         core_types::codec::txid
 proved    connect                         core_types::codec::{SighashPreimage}::message
@@ -21,15 +19,6 @@ proved    connect                         core_types::codec::{SpendDigests}::com
 proved    chain_work,connect              core_types::codec::{impl Wire for BlockHeader}::read
 proved    connect                         core_types::codec::{impl Wire for Block}::write
 proved    connect                         core_types::emission::subsidy_at_height
-proved    chain_work                      core_types::timestamps::timestamp_valid
-unproved  connect                         core_types::block::body_weight_valid
-unproved  chain_work                      core_types::block::check_header
-unproved  chain_work                      core_types::block::check_unmined_header
-unproved  chain_work                      core_types::block::expected_n_bits
-unproved  connect                         core_types::block::genesis_body_valid
-unproved  chain_work                      core_types::block::genesis_header_valid
-unproved  connect                         core_types::block::measure
-unproved  chain_work                      core_types::block::pow_valid
 unproved  chain_work                      core_types::chain_rules::chain_work
 unproved  connect                         core_types::chain_rules::connect
 unproved  chain_work                      core_types::chain_rules::header_context
@@ -46,7 +35,7 @@ unproved  connect                         core_types::codec::{BurnAmount}::new
 unproved  connect                         core_types::codec::{Coinbase}::block_height
 unproved  connect                         core_types::codec::{Coinbase}::new
 unproved  connect                         core_types::codec::{Coinbase}::outputs
-unproved  link,chain_work                 core_types::codec::{NBits}::get
+unproved  link                            core_types::codec::{NBits}::get
 unproved  connect                         core_types::codec::{Reader<'a>}::array
 unproved  connect                         core_types::codec::{Reader<'a>}::byte
 unproved  connect                         core_types::codec::{Reader<'a>}::finish
@@ -54,7 +43,7 @@ unproved  connect                         core_types::codec::{Reader<'a>}::liter
 unproved  chain_work,connect              core_types::codec::{Reader<'a>}::new
 unproved  connect                         core_types::codec::{Reader<'a>}::take
 unproved  connect                         core_types::codec::{SchemeId}::byte
-unproved  link,chain_work                 core_types::codec::{Timestamp}::get
+unproved  link                            core_types::codec::{Timestamp}::get
 unproved  connect                         core_types::codec::{Transaction}::base
 unproved  connect                         core_types::codec::{Transaction}::new
 unproved  connect                         core_types::codec::{Transaction}::witness
@@ -108,13 +97,3 @@ unproved  connect                         core_types::spend::name_inputs
 unproved  connect                         core_types::spend::take_inputs
 unproved  connect                         core_types::spend::total_in
 unproved  connect                         core_types::spend::total_out
-unproved  chain_work                      core_types::u256::cmp_limbs
-unproved  chain_work                      core_types::u256::{U256}::from_be_bytes
-unproved  chain_work                      core_types::u256::{impl Ord for U256}::cmp
-unproved  chain_work                      core_types::u256::{impl PartialOrd<U256> for U256}::partial_cmp
-unproved  connect                         core_types::weight::block_weight
-unproved  connect                         core_types::weight::block_weight_valid
-unproved  connect                         core_types::weight::compact_size_bytes
-unproved  connect                         core_types::weight::framing_bytes
-unproved  connect                         core_types::weight::tx_weight
-unproved  connect                         core_types::weight::{ExtraSigWeight}::get

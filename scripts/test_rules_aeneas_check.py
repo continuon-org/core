@@ -602,9 +602,9 @@ class Audit(unittest.TestCase):
 
     def test_the_rust_may_use_only_models_in_the_list(self) -> None:
         found = self.audit({"Generated": "import Aeneas\nopen Aeneas Aeneas.Std\n"
-                            "def core_types._x (n : U64) (v : alloc.vec.Vec U64) := (v.len, U64.checked_mul n n)\n"})
+                            "def core_types._x (n : I64) (v : alloc.vec.Vec U64) := (v.len, (n % n : Result I64))\n"})
         self.assertEqual(re.findall(r"error: (.*) is not in the list of models", found),
-                         ["Aeneas.Std.U64.checked_mul"])
+                         ["Aeneas.Std.instHModIScalarResult"])
 
     def test_a_statement_is_about_the_function_that_users_call(self) -> None:
         # The path of the second one is wrong. Charon did not find the third one, but it is translated.
