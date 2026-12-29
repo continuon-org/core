@@ -1492,8 +1492,6 @@ fn a_failed_database_read_asks_for_a_reopen() {
             store.add_block(&blocks[0].encode()),
             Err(StoreError::NeedsReopen)
         ));
-        let dropped = store.drop_signatures(0);
-        assert!(matches!(dropped, Err(StoreError::NeedsReopen)));
     }
     assert_eq!(store.tip(), genesis().id);
     drop(store);

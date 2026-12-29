@@ -426,11 +426,19 @@ impl<R: HeaderRules> Service<R> {
         is_adding && self.network.is_running()
     }
 
-    /// Whether the node has every block of the best chain that anybody can give it.
+    /// Whether the node has every block of the best chain that anybody can give it. It has not
+    /// if its peers only no longer keep the old ones.
     pub fn is_synced(&self) -> bool {
         let chains = self.network.handler().chains();
         let is_synced = chains.blocks.as_ref().is_some_and(BlockSync::is_synced);
         is_synced && chains.headers.failure().is_none()
+    }
+
+    /// Whether the node needs old blocks that none of its peers keeps.
+    pub fn needs_old_blocks(&self) -> bool {
+        let chains = self.network.handler().chains();
+        let blocks = chains.blocks.as_ref();
+        blocks.is_some_and(BlockSync::needs_old_blocks)
     }
 
     /// The first sync has ended: every block of the chosen chain is connected. The node needs its

@@ -111,7 +111,7 @@ Gives `rate`, the least that a payment with one input and two outputs has to pay
 
 ### `getblock {height}`
 
-Gives the `id` and the `block` at this height of the active chain, or `null` above the tip.
+Gives the `id` and the `block` at this height of the active chain, or `null` above the tip. `has_signatures` is `false` if the node has [dropped the signatures](./node-storage.md) of this block. Each of them is then 7,856 zeros in `block`, which no longer matches the `witness_commitment_root` in its header. Everything else is unchanged.
 
 ### `getworkabove {block_id}`
 

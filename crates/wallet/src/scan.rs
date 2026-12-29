@@ -5,9 +5,9 @@
 use crate::history::History;
 use crate::keys::{Branch, KeyPath};
 use crate::tagged_sha3;
-use core_types::block::read_block;
 use core_types::codec::{
-    block_id, txid, BaseTx, Block, OutPoint, SchemeId, Spend, Spendable, Transaction, TxIn,
+    block_id, tx_merkle_root, txid, BaseTx, Block, OutPoint, SchemeId, Spend, Spendable,
+    Transaction, TxIn, Wire,
 };
 use core_types::Hash32;
 use std::fmt;
@@ -93,7 +93,7 @@ impl Unused {
 pub enum ScanError<E> {
     /// A block could not be fetched.
     Source(E),
-    /// These bytes are not a block, or do not match their own header.
+    /// These bytes are not a block, or its header names other transactions.
     BadBlock(u64),
     /// The first block is not the one that the wallet was made for.
     OtherChain,
@@ -265,8 +265,16 @@ fn first_id<E>(
     Ok(Some(block_id(&tagged_sha3, &read(0, &genesis)?.header)))
 }
 
+/// Does not look at the signatures. The wallet does not need them, and the node can have dropped those
+/// of old blocks (`docs/node-storage.md`).
 fn read<E>(height: u64, bytes: &[u8]) -> Result<Block, ScanError<E>> {
-    read_block(&tagged_sha3, bytes).map_err(|_| ScanError::BadBlock(height))
+    let block = Block::decode(bytes).map_err(|_| ScanError::BadBlock(height))?;
+    let txs = block.txs.as_slice().iter();
+    let txids: Vec<_> = txs.map(|tx| txid(&tagged_sha3, tx.base())).collect();
+    match tx_merkle_root(&tagged_sha3, &txids) {
+        Ok(root) if root == block.header.tx_merkle_root => Ok(block),
+        _ => Err(ScanError::BadBlock(height)),
+    }
 }
 
 /// Gives the transactions of every block after genesis to `visit` and returns the height of the last

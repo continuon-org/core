@@ -3,9 +3,10 @@
 mod common;
 
 use common::{Cut, Fault, SimDisk, Skip, CUTS};
-use node::archive::{BlockArchive, Position, RecordMark};
+use node::archive::{BlockArchive, Position, Record, RecordMark};
 use node::error::StoreError;
 use node::fs::{ArchiveFs, DirFs};
+use std::io;
 
 const GENESIS_ID: [u8; 32] = [7; 32];
 /// The blocks fill three segments of two, two and one.
@@ -194,9 +195,9 @@ fn format_matches_fixed_bytes() {
         "505152425448494e01000000010000000707070707070707070707070707070707070707",
         "070707070707070707070707be000000862c4c73af00000023c88ee00a00000002000000",
         "b500000000000000944ab8803c0000002d0000005be753e102000000000000000a000000",
-        "15161718191a1b1c1d1e1f202122232425262728292a2b2c2d7960e70e7d0000001e0000",
-        "0023c88ee001000000140000000102030405060708090a0b0c0d0e0f101112131470fa5d",
-        "923c00000054000000000000007d0000008900000000000000",
+        "15161718191a1b1c1d1e1f202122232425262728292a2b2c2dabbff3eb7d0000001e0000",
+        "0023c88ee001000000140000000102030405060708090a0b0c0d0e0f10111213143b369d",
+        "623c00000054000000000000007d0000008900000000000000",
     );
     let bytes: Vec<_> = (0..expected.len())
         .step_by(2)
@@ -317,6 +318,92 @@ fn reads_parts_of_what_is_left() {
             }
         }
     }
+}
+
+/// A disk that stores one byte of the thin file wrongly and reports no error.
+struct BadByte(SimDisk, u64);
+
+impl ArchiveFs for BadByte {
+    fn list(&self) -> io::Result<Vec<String>> {
+        self.0.list()
+    }
+    fn len(&self, name: &str) -> io::Result<u64> {
+        ArchiveFs::len(&self.0, name)
+    }
+    fn read_at(&self, name: &str, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.0.read_at(name, offset, buf)
+    }
+    fn create(&mut self, name: &str) -> io::Result<()> {
+        self.0.create(name)
+    }
+    fn write_at(&mut self, name: &str, offset: u64, data: &[u8]) -> io::Result<()> {
+        let mut data = data.to_vec();
+        let bad = self.1.checked_sub(offset).map(|at| at as usize);
+        if let Some(byte) = bad.and_then(|at| data.get_mut(at)) {
+            *byte ^= u8::from(name.starts_with("thin"));
+        }
+        self.0.write_at(name, offset, &data)
+    }
+    fn set_len(&mut self, name: &str, len: u64) -> io::Result<()> {
+        ArchiveFs::set_len(&mut self.0, name, len)
+    }
+    fn remove(&mut self, name: &str) -> io::Result<()> {
+        ArchiveFs::remove(&mut self.0, name)
+    }
+    fn sync_file(&mut self, name: &str) -> io::Result<()> {
+        self.0.sync_file(name)
+    }
+    fn sync_dir(&mut self) -> io::Result<()> {
+        self.0.sync_dir()
+    }
+}
+
+/// The whole file is the only good copy then, so it must stay.
+#[test]
+fn keeps_the_whole_file_if_the_thin_one_was_stored_wrongly() {
+    let (good, _) = thinned();
+    for bad in 0..good.contents()["thin00000.dat"].len() as u64 {
+        let disk = SimDisk::new(Fault::Never);
+        let marks = whole(&disk);
+        let before = disk.contents();
+        let fs = BadByte(disk.clone(), bad);
+        let mut archive = BlockArchive::open(fs, GENESIS_ID, SEGMENT_BYTES, None).unwrap();
+        let cuts = |record: &Record| {
+            let which = marks.iter().position(|mark| *mark == record.mark).unwrap();
+            Ok(blocks()[which].1.clone())
+        };
+        assert!(archive.thin_out(0, CUT, cuts).is_err(), "byte {bad}");
+        assert_eq!(check(&archive, &marks), Ok(0), "byte {bad}");
+        assert_eq!(disk.contents(), before, "byte {bad}");
+    }
+}
+
+/// The length of a place left out stands only in the header, and each block's checksum covers it.
+#[test]
+fn reports_another_length_of_the_places_left_out() {
+    let (disk, marks) = thinned();
+    for length in (0..60).filter(|&length| length != CUT) {
+        let mut files = disk.contents();
+        let file = files.get_mut("thin00000.dat").unwrap();
+        file[64..68].copy_from_slice(&length.to_le_bytes());
+        let checksum = crc32c(&file[..80]);
+        file[80..84].copy_from_slice(&checksum.to_le_bytes());
+        let files: Vec<_> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+        let archive = open(&SimDisk::holding(&files), marks.last().copied()).unwrap();
+        for mark in &marks[..2] {
+            let read = archive.read(mark.start);
+            assert!(matches!(read, Err(StoreError::Corrupt { .. })), "{length}");
+        }
+    }
+}
+
+/// CRC-32C bit by bit, not the program's own.
+fn crc32c(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |crc, &byte| {
+        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
+            (crc >> 1) ^ (0x82f6_3b78 * (crc & 1))
+        })
+    })
 }
 
 #[test]

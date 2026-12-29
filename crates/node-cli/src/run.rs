@@ -18,11 +18,11 @@ use node::fs::DirFs;
 use node::genesis::NetworkConfig;
 use node::header_rules::RealHeaders;
 use node::index::{OutPoint, UtxoIndex};
-use node::mempool::Mempool;
+use node::mempool::{Mempool, MAX_LOST_BLOCKS};
 use node::p2p::finder::{self, Finder, Now, Seed};
 use node::p2p::header_store::{HeaderStore, HEADER_CACHE_BYTES};
 use node::p2p::headers::HeaderTree;
-use node::p2p::message::FULL_HISTORY;
+use node::p2p::message::{FULL_HISTORY, RECENT_BLOCKS, RECENT_SERVED};
 use node::p2p::network::{Clock, Config};
 use node::p2p::service::Service;
 use node::p2p::storage::{load_headers, Bodies, Storage, StoreAndPool};
@@ -54,6 +54,13 @@ const SAVE_PEERS_EVERY: Duration = Duration::from_secs(600);
 const LOOK_EVERY: Duration = Duration::from_secs(5);
 /// How soon it notices that it should stop.
 const STEP: Duration = Duration::from_millis(100);
+
+/// With `--drop-signatures`: how many of the last blocks keep them, or 15 days. A day more than the
+/// node promises to others, for a branch that overtakes.
+const KEEP_SIGNATURES: u64 = 10_800;
+const _: () = assert!(KEEP_SIGNATURES > RECENT_SERVED && KEEP_SIGNATURES > MAX_LOST_BLOCKS as u64);
+/// How long the node waits after it could not drop any, for example because the disk is full.
+const DROP_AGAIN: Duration = Duration::from_secs(600);
 
 const PEERS_FILE: &str = "peers.dat";
 /// Without it a restart could end a first sync for which the seeds have not answered.
@@ -158,7 +165,7 @@ pub fn run(options: &Options) -> Result<()> {
         .spawn(move || rpc.serve(methods))?;
 
     let file = options.dir.join(PEERS_FILE);
-    let failure = watch(&link, &chain, &options.dir, &stop);
+    let failure = watch(&link, &chain, options, &stop);
     // A second signal still works while this waits for the block that is being checked.
     save_peers(&link, &file);
     link.stop();
@@ -221,6 +228,18 @@ impl Parts {
         let is_recent = tip.is_some_and(|tip| now.unix < tip.timestamp.get() + RECENT)
             && dir.join(SYNCED_FILE).exists();
         say(format_args!("Starting at height {}.", store.height()));
+        // What is gone stays gone, also without the option.
+        let services = match options.drop_signatures || store.has_dropped_signatures() {
+            true => RECENT_BLOCKS,
+            false => FULL_HISTORY,
+        };
+        if options.drop_signatures {
+            say(format_args!(
+                "Only the last {KEEP_SIGNATURES} blocks keep their signatures (--drop-signatures)."
+            ));
+        } else if services == RECENT_BLOCKS {
+            say("The signatures of old blocks are gone, so this node gives others only recent blocks.");
+        }
 
         let chain = Arc::new(StoreAndPool {
             store: Arc::new(Mutex::new(store)),
@@ -235,7 +254,7 @@ impl Parts {
         };
         let config = Config {
             genesis_id: network.config.expected_genesis_id,
-            services: FULL_HISTORY,
+            services,
             agent: format!("/continuon-node:{VERSION}/"),
             wants_transactions: true,
         };
@@ -245,7 +264,7 @@ impl Parts {
             false => options.seeds.clone(),
         };
         let seed_count = seeds.len();
-        let finder = finder(options, seeds, now)?;
+        let finder = finder(options, seeds, services, now)?;
         // The first node of a network has nobody to wait for.
         let is_first = seed_count == 0 && finder.table().is_empty();
         let service = Service::start(config, finder, headers, Some(storage), sha3, clock)?;
@@ -280,10 +299,10 @@ impl Parts {
 }
 
 /// Whom the node connects to: the seeds, and the peers it knows from its last run.
-fn finder(options: &Options, seeds: Vec<Seed>, now: Now) -> Result<Finder> {
+fn finder(options: &Options, seeds: Vec<Seed>, services: u64, now: Now) -> Result<Finder> {
     let config = finder::Config {
         seeds,
-        own: options.announce.map(|address| (address, FULL_HISTORY)),
+        own: options.announce.map(|address| (address, services)),
         private: options.private,
     };
     let mut random = [0; 32];
@@ -329,10 +348,14 @@ fn save_peers(link: &Link, path: &Path) {
 fn watch(
     link: &Link,
     chain: &StoreAndPool<Store>,
-    dir: &Path,
+    options: &Options,
     stop: &AtomicBool,
 ) -> Option<String> {
+    let dir = &options.dir;
     let (peers, synced) = (dir.join(PEERS_FILE), dir.join(SYNCED_FILE));
+    let mut drop_at = options.drop_signatures.then(Instant::now);
+    let mut told_of_dropping = None;
+    let mut told_of_old = false;
     let mut saved = Instant::now();
     let mut told = (None, None);
     let mut told_of_waiting = None;
@@ -384,6 +407,23 @@ fn watch(
             });
             told_of_waiting = failure;
         }
+        let needs_old = link.with(Service::needs_old_blocks)?;
+        if needs_old && !told_of_old {
+            say("No connected node keeps the old blocks that this node needs next. It looks for others.");
+        }
+        told_of_old = needs_old;
+        // One file at a time, because blocks and programs have to wait meanwhile.
+        if drop_at.is_some_and(|at| Instant::now() >= at) {
+            let failure = drop_signatures(chain).err().map(|e| e.to_string());
+            if let Some(why) = failure.as_ref().filter(|_| told_of_dropping != failure) {
+                say(format_args!(
+                    "Old signatures cannot be dropped: {why}. The node tries again."
+                ));
+            }
+            let wait = failure.as_ref().map_or(Duration::ZERO, |_| DROP_AGAIN);
+            drop_at = Some(Instant::now() + wait);
+            told_of_dropping = failure;
+        }
         if saved.elapsed() >= SAVE_PEERS_EVERY {
             save_peers(link, &peers);
             saved = Instant::now();
@@ -396,6 +436,15 @@ fn watch(
             thread::sleep(STEP);
         }
     }
+}
+
+/// Drops the signatures of one more file of old blocks, if there is one.
+fn drop_signatures(chain: &StoreAndPool<Store>) -> std::result::Result<(), StoreError> {
+    // After a panic, `check` ends the node.
+    let Ok(mut store) = chain.store.lock() else {
+        return Ok(());
+    };
+    store.drop_signatures(KEEP_SIGNATURES).map(drop)
 }
 
 /// Whether the block store still works. After some failures it does only once it is opened again.

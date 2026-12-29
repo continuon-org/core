@@ -31,7 +31,8 @@
 //!  12  number c of places left out, u32
 //!  16  where each of them starts in the whole block, c times u32, ascending
 //!      the rest of the block
-//!      checksum of: segment number u32, all bytes of the entry before this
+//!      checksum of: segment number u32, the length of a place left out u32 (at 64 in the header),
+//!                   all bytes of the entry before this
 //!
 //! directory = for each entry, ascending: offset in the whole segment u32, offset in this file u64
 //! ```
@@ -157,7 +158,7 @@ impl Head {
     /// Finds the entry of the block whose record was at `at`.
     fn find(fs: &impl ArchiveFs, at: Position) -> Result<Head, StoreError> {
         let file = name(at.segment);
-        let header = Header::read(fs, at.segment)?;
+        let header = &Header::read(fs, at.segment)?;
         let place = |row: u32| header.directory + u64::from(row) * DIRECTORY_ROW as u64;
         let (mut low, mut high) = (0, header.entries);
         while high - low > ROWS_AT_ONCE {
@@ -174,7 +175,17 @@ impl Head {
         let mut rows = rows.chunks_exact(DIRECTORY_ROW);
         let row = rows.find(|row| u64::from(read_u32(row, 0)) == at.offset);
         let row = row.ok_or(corrupt(at, "no block of the thin segment was here"))?;
-        let start = read_u64(row, 4);
+        Head::read(fs, header, at, read_u64(row, 4))
+    }
+
+    /// The entry at `start` in the file, which must be of the block whose record was at `at`.
+    fn read(
+        fs: &impl ArchiveFs,
+        header: &Header,
+        at: Position,
+        start: u64,
+    ) -> Result<Head, StoreError> {
+        let file = name(at.segment);
         let damaged = || corrupt(at, "the block in the thin segment is damaged");
         // What an entry may fill. A damaged length must not ask for more memory than that.
         let left = header.directory.checked_sub(start).ok_or(damaged())?;
@@ -233,13 +244,17 @@ fn fits(cuts: &[usize], cut_bytes: usize, block_len: usize) -> bool {
 
 /// The block whose record was at `at`.
 pub(crate) fn read(fs: &impl ArchiveFs, at: Position) -> Result<Entry, StoreError> {
-    let head = Head::find(fs, at)?;
+    finish(fs, at, Head::find(fs, at)?)
+}
+
+/// Reads the rest of an entry and checks all of it.
+fn finish(fs: &impl ArchiveFs, at: Position, head: Head) -> Result<Entry, StoreError> {
     let kept = head.kept;
     let mut rest = vec![0; kept + CHECKSUM];
     fs.read_at(&name(at.segment), head.body(), &mut rest)?;
     let checksum = read_u32(&rest, kept);
     rest.truncate(kept);
-    if checksum != crc32c(&[&at.segment.to_le_bytes(), &head.bytes, &rest]) {
+    if checksum != entry_checksum(at.segment, head.cut_bytes as u32, &[&head.bytes, &rest]) {
         return Err(corrupt(at, "the block in the thin segment is damaged"));
     }
     let mut block = Vec::with_capacity(head.block_len);
@@ -256,6 +271,55 @@ pub(crate) fn read(fs: &impl ArchiveFs, at: Position) -> Result<Entry, StoreErro
         checksum: read_u32(&head.bytes, 8),
         is_whole: head.cuts.is_empty(),
     })
+}
+
+/// `entry` is all its bytes before the checksum.
+fn entry_checksum(segment: u32, cut_bytes: u32, entry: &[&[u8]]) -> u32 {
+    let (segment, cut_bytes) = (segment.to_le_bytes(), cut_bytes.to_le_bytes());
+    let mut parts = vec![&segment[..], &cut_bytes];
+    parts.extend(entry);
+    crc32c(&parts)
+}
+
+/// Reads all blocks of a thin segment in their order, without a search for each.
+pub(crate) struct InOrder {
+    segment: u32,
+    header: Header,
+    directory: Vec<u8>,
+    next: usize,
+}
+
+impl InOrder {
+    pub fn open(fs: &impl ArchiveFs, segment: u32) -> Result<InOrder, StoreError> {
+        let header = Header::read(fs, segment)?;
+        // `Header::read` compared this with the length of the file.
+        let mut directory = vec![0; header.entries as usize * DIRECTORY_ROW];
+        fs.read_at(&name(segment), header.directory, &mut directory)?;
+        Ok(InOrder {
+            segment,
+            header,
+            directory,
+            next: 0,
+        })
+    }
+
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// The next block and where its record was, or `None` after the last one.
+    pub fn next(&mut self, fs: &impl ArchiveFs) -> Result<Option<(Position, Entry)>, StoreError> {
+        let Some(row) = self.directory.chunks_exact(DIRECTORY_ROW).nth(self.next) else {
+            return Ok(None);
+        };
+        self.next += 1;
+        let at = Position {
+            segment: self.segment,
+            offset: read_u32(row, 0).into(),
+        };
+        let head = Head::read(fs, &self.header, at, read_u64(row, 4))?;
+        Ok(Some((at, finish(fs, at, head)?)))
+    }
 }
 
 /// Fills `part` with the bytes of the block from `offset` on. Fails if any of them was left out.
@@ -356,7 +420,7 @@ impl Writer {
             from = cut + cut_bytes;
         }
         self.waiting.extend_from_slice(&block[from..]);
-        let checksum = crc32c(&[&self.segment.to_le_bytes(), &self.waiting[start..]]);
+        let checksum = entry_checksum(self.segment, self.cut_bytes, &[&self.waiting[start..]]);
         self.waiting.extend(checksum.to_le_bytes());
         if self.waiting.len() >= WRITE_BYTES {
             self.flush(fs)?;
