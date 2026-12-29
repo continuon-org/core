@@ -24,7 +24,7 @@ Checks `N` and derives every beacon field from `G` using Section 6.1's exact int
 
 - `G = 1692803367 + 3 * (r_launch - 1)` (`1 <= r_launch <= 2^64 - 1`, `G <= 2^40`). Refuses any `G` that no `quicknet` round matches exactly.
 - `genesis_n_bits = N` is `GENESIS_NBITS` (Section 6.2) as a decimal number. The example is the easiest target, `0x20100000`, which is right only for a rehearsal. The tool refuses a number that Section 3.3 does not allow in any header, but cannot tell whether the difficulty suits the expected miners.
-- `freeze_time <= G - 604,800` (at least 7 days before `G`). Refuses a shorter freeze lead.
+- `freeze_time <= G - 604,800` (at least 7 days before `G`). Refuses a shorter freeze lead, except for a restart (below).
 - `btc_threshold = G - 21,600` (6 hours before `G`).
 - `k_btc = 6`.
 - `outage_deadline = G + 3,600`.
@@ -45,13 +45,20 @@ Prints one JSON object to `stdout` and exits `0`:
 }
 ```
 
+**Restart after an abort (`--aborted-manifest old.json`).** After a Section 6.1 Step 5 abort, 48 hours are enough if neither a listed file nor `GENESIS_NBITS` has changed. `old.json` is the manifest of the launch that aborted, with genesis time `A`. The tool then requires the same `genesis_n_bits` and `A + 3,600 <= freeze_time <= G - 172,800`, and adds `"aborted_genesis_time": A` to the new manifest, so that everyone who reads it sees which notice it claims. A manifest without this field needs the 7 days.
+
+The tool cannot check two things, so whoever uses such a manifest must:
+
+- **The old launch did abort.** `check` on `old.json` with `--now` at `A + 3,600` says `"abort"` only if it gets just the Bitcoin headers and the drand round that were public before that second. With everything that became public later, it says `"ready"`, because the files do not show when they appeared. So whoever checks later has to find out when the late input became public.
+- **No listed file changed.** `SPEC-MANIFEST.sha256` in the new launch commit is byte for byte the one in the aborted launch's launch commit. If it is not, the new launch needs 7 days, without this option.
+
 ### 2. Re-Derive and Check an Existing Manifest (`plan --manifest m.json`)
 
 ```bash
 python3 tools/genesis-beacon/launch.py plan --manifest m.json
 ```
 
-Reads `m.json`, rejects missing or unknown fields, re-computes every derived field from `genesis_time`, checks the 7-day freeze rule, and refuses the manifest (naming every field that differs) unless they all match. `genesis_n_bits` cannot be derived, so it is only checked as above.
+Reads `m.json`, rejects missing or unknown fields, re-computes every derived field from `genesis_time`, checks the 7-day freeze rule (48 hours for a manifest with `aborted_genesis_time`), and refuses the manifest (naming every field that differs) unless they all match. A manifest with `aborted_genesis_time` also needs `--aborted-manifest old.json`, and must have its `genesis_time` and `genesis_n_bits`. `check` (below) does not compare the two, so run this first. `genesis_n_bits` cannot be derived, so it is only checked as above.
 
 ### 3. Check Bitcoin Node Slices and drand Round (`check`)
 

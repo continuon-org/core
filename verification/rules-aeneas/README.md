@@ -1,6 +1,6 @@
 # Proofs about the rule code
 
-The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-rust-rule-code): steps 1 to 4 are done.
+The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-rust-rule-code): steps 1 to 5 are done.
 
 [Charon and Aeneas](https://github.com/AeneasVerif/aeneas) translate the Rust in `crates/core-types` to Lean. The proofs then show that, for every input, each translated function returns (no panic, no overflow, no endless loop, apart from running out of memory) and gives the value the rules define:
 
@@ -17,9 +17,16 @@ The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-
 | `asert_next_target` in `asert.rs` | `asertNextTarget` in `AsertSpec.lean`, for every height and time. `None` only for an anchor outside the target range | `next_target_matches` |
 | `Wire::read` for `BlockHeader` in `codec.rs` | `headerCodec` in `CodecSpec.lean`: accepts the same bytes. When it accepts, it reads the same fields and leaves the same bytes unread | `header_read_matches` |
 | `domain_merkle_root` in `merkle.rs` | `root` in `DomainMerkleSpec.lean` | `merkle_root_matches` |
+| `verify_domain_merkle_proof` in `merkle.rs` | `verify` in `DomainMerkleSpec.lean`, for every proof, index and leaf count | `verify_proof_matches` |
+| `read_block` in `block.rs` | `blockCodec` in `CodecSpec.lean`: accepts exactly the encodings of at most `W_MAX` bytes whose header commits to the transactions and witnesses, and returns that block | `read_block_matches` |
+| `Block::write` in `codec.rs`, which writes the bytes for `Wire::encode` | The encoder of `blockCodec` | `write_block_matches` |
+| `block_id`, `txid` and `wtxid` in `codec.rs` | `blockId`, `txid` and `wtxid` in `CodecSpec.lean` | `block_id_matches`, `txid_matches`, `wtxid_matches` |
+| `pow_hash` in `block.rs` | `powHash` in `CodecSpec.lean` | `pow_hash_matches` |
+| `tx_merkle_root` and `witness_commitment_root` in `codec.rs` | `txMerkleRoot` and `witnessCommitmentRoot` in `CodecSpec.lean`. An error only for no identifiers or more than 4,096 | `tx_root_matches`, `witness_root_matches` |
+| `single_sig_locking_digest`, `SpendDigests::compute` and `SighashPreimage::message` in `codec.rs` | `singleSigLockingDigest`, `spendDigests` and the hash of the sighash preimage in `CodecSpec.lean` | `locking_digest_matches`, `spend_digests_matches`, `sighash_matches` |
 | `expand` and `compress` in `asert.rs`, which the header reader uses | `expand`, `canonicalNBits` and `compress` in `CodecSpec.lean` | `expand_matches`, `compress_matches` |
 
-Every row is checked by the `Rule Code Proofs` job and holds for every input. One row has a condition: `merkle_root_matches` assumes that the hash and the leaf encoding always return, and give the same answer for the same input. All rows rest on the translation tools, as listed [below](#what-this-does-not-show).
+Every row is checked by the `Rule Code Proofs` job and holds for every input. The rows that take a hash function hold for any function that always returns and gives the same answer for the same input. `merkle_root_matches` assumes the same of the conversion of a leaf to bytes, and `write_block_matches` assumes that the bytes fit in memory. All rows rest on the translation tools, as listed [below](#what-this-does-not-show).
 
 Read [`RulesAeneas/RustSpec.lean`](./RulesAeneas/RustSpec.lean) for exactly what is claimed. It adds no rule. It says that the Rust follows the rules in the locked specs, so it is evidence and not part of the frozen specification (`consensus_spec_files`). The translation adds no axioms, and the proofs use only `propext`, `Classical.choice` and `Quot.sound`. They found no bug in the Rust.
 
@@ -74,7 +81,9 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 
 ## What this does not show
 
-- The kind of error is not compared. The header proof says that a bad header is refused, not which `CodecError` comes back, or how much was read by then.
+- The kind of error is not compared. The proofs say that a bad header or block is refused, not which error comes back, or how much was read by then.
+- These functions of `codec.rs` and `merkle.rs` have no proof, because no rule calls them: `BoundedVec::new`, `Coinbase::miner_tag`, reading a `SighashPreimage` or a `SpendDigests` from bytes, the builder `domain_merkle_proof`, and `compute_root` with the older 64-bit prototype around it. `BoundedVec::new` matters most, because the wallet, the pool and the node build the lists of transactions and blocks with it. Only tests cover it. A list that is read from bytes comes from `BoundedVec::read`, which is proved. The functions that return one field to a rule, such as `Amount::get`, come with the proofs of step 6.
+- The hash functions are arguments here. That the node passes SHA3-256 and BLAKE3, and passes the same functions everywhere, is not shown.
 - `domain_merkle_root` is proved for any hash function and any leaf type whose calls always return, and give the same answer for the same input. A Rust closure that counts its calls does not have to. It answers `None` for no leaves, and for more leaves than half the address space, where the specification still has a root. A block has at most 4,096 transactions.
 - "No panic" leaves out running out of memory. A `Vec` in the translation can hold more than a real one, which `domain_merkle_root` would reach only above 2^57 leaves.
 - Charon reads the code with the nightly compiler pinned in `install.sh`. The job compares how that compiler and the one of the released programs understood the code, but not the machine code that they make of it. The vector tests run in debug and release and cover part of that gap.
@@ -82,7 +91,7 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 - The proofs are about `core-types` alone. Nothing here checks that the node uses this crate, and unsafe code in another crate of the node could still replace or overwrite parts of it.
 - It does not admit this code to consensus use (`ARCHITECTURE.md` §8(a)).
 
-Kani checks most of the same functions without Charon, Aeneas or Lean: `div_step_is_exact`, `header_read_takes_each_field_from_its_bytes`, `checked_add_is_exact`, `order_is_numeric`, `timestamp_valid_is_the_three_rules` for at most 64 ancestors, and `domain_root_is_the_padded_tree` for one to four leaves. Its harnesses for `asert_next_target` cover the range of the result, a parent on schedule, whole half-lives and ten times in between.
+For the code of steps 1 to 4, Kani checks most of the same functions without Charon, Aeneas or Lean: `div_step_is_exact`, `header_read_takes_each_field_from_its_bytes`, `checked_add_is_exact`, `order_is_numeric`, `timestamp_valid_is_the_three_rules` for at most 64 ancestors, and `domain_root_is_the_padded_tree` for one to four leaves. Its harnesses for `asert_next_target` cover the range of the result, a parent on schedule, whole half-lives and ten times in between. For step 5 it checks only that `verify_domain_merkle_proof` refuses some wrong proofs. There the second check is the tests: the vectors, and the random blocks that Rust and Lean both judge.
 
 ## Do the proofs notice a wrong rule?
 
@@ -90,11 +99,18 @@ In step 2, fifteen faults were put into the Rust one at a time, then translated 
 
 Steps 3 and 4 added 29 faults. The proofs failed for every one, and so did the tests in `crates/core-types`. After the last change to `asert_next_target`, fourteen faults were planted there again, four of them new. The proofs and the tests failed for all fourteen.
 
+Step 5 added 41 more. The proofs failed for every one, and the tests missed one: `SpendDigests::compute` accepted more spent outputs than inputs. The test `signed_messages` now covers that.
+
 | Part | Faults |
 | --- | --- |
 | `div_rem` | Skips the last bit, reads the wrong bit, `shl` loses the carry |
 | `expand`, `compress` | Refuses the largest target, refuses exponent 32, moves the threshold for the sign bit |
 | `BlockHeader::read` | Swaps two fields, refuses the last valid timestamp, accepts one version only, refuses input that ends exactly at the header |
+| Blocks in `codec.rs` | A count accepted in a longer form, 253 written as one byte, bytes after the block accepted, the longest list refused, a list with too few entries accepted, amount zero accepted, largest burn refused, a genesis coinbase with outputs accepted, a coinbase with a burn accepted, wrong output tag, third signature scheme accepted, fewer witnesses than inputs accepted, outputs written before inputs |
+| Identifiers and messages in `codec.rs` | `txid` with the tag of `wtxid`, witness left out of `wtxid`, count left out of a root, witness root with the tag of the other root, 4,096 identifiers refused, scheme left out of a locking digest, wrong data for the amounts and the ages, too many spent outputs accepted, fee and total in the wrong order, tag of the message hashed twice, `block_id` and `pow_outer` with each other's tag |
+| `pow_hash` | Wrong tag for either hash, nonce or parent identifier in or out of the hashed header, nonce and hashed header swapped, nonce left out, wrong field as the nonce, wrong bytes in the inner hash |
+| `read_block` | Largest block refused, witness root unchecked, witness root over the wrong identifiers |
+| `verify_domain_merkle_proof` | Index one past the last leaf, short proof accepted, siblings on the wrong side, index not shifted |
 | `domain_merkle_root` | Wrong node tag, children in the wrong order, padding hashed as a leaf, one level too many, last leaf repeated instead of padding |
 | `timestamp_valid`, `template_timestamp` | Median of 10 blocks, equal to the median allowed, equal to the parent refused, last second refused, ceiling of `2^41`, template ignores the parent, template takes the oldest ancestor as the parent |
 | `block_work`, `ChainWork` | No work at the easiest target, one too little, two limbs swapped or one dropped in the sum, carry lost, lowest limb compared first, order reversed |
@@ -107,23 +123,23 @@ A proof can also fail when the code is right but written differently, so a failu
 
 Nothing was left unproved. These parts cost extra:
 
-- **The translator, not the proofs, forced the Rust changes.** It has no model for `?` on an `Option`, `Iterator::position`, `map` with `collect`, `checked_shl`, `split_at_checked`, `split_first_chunk`, `div_euclid`, `rem_euclid` or `try_from` between integers. Its model of `%` on signed numbers is wrong: `i128::MIN % -1` panics in Rust and gives 0 there, so `models` leaves it out. About fifteen small rewrites removed all of these. None changes a result.
+- **The translator, not the proofs, forced the Rust changes.** It has no model for `?` on an `Option`, `Iterator::position`, `map` with `collect`, `checked_shl`, `split_at_checked`, `split_first_chunk`, `div_euclid`, `rem_euclid` or `try_from` between integers. It also stops on `?` in a function that is generic over the type it returns, on `contains` of an inclusive range, on `all` over an iterator, on `vec![…]` with elements, and on a local variable named like its own module. Closures passed as `Fn` arguments work. Its model of `%` on signed numbers is wrong: `i128::MIN % -1` panics in Rust and gives 0 there, so `models` leaves it out. About twenty-five small rewrites removed all of these. None changes a result.
 - **What suits the translator can be too hard for Kani.** An earlier version of `asert_next_target` took the remainder by a subtraction. The Kani harness for every input then needed more than its five minutes instead of about one. After a change to rule code, also run the Kani harnesses of `core-types` (job G3b in `ci-gates.yml`).
 - **Shifts with a carry took the most proof**, more than the division. `shl` and `shr` share a loop shape but not a proof, because one runs up and the other down.
 - **The library has gaps**: no lemma for a reversed range, for comparing arrays, or for the numeric value of bytes. They are in `DivRem.lean` and `BytesMath.lean` for the next proofs.
+- **The codec was many small proofs, not a hard one.** Each of its types needs one lemma for reading and one for writing. Lists needed one general proof each way, for any element type.
 
-One limit remains, though these three parts did not meet it: the translator does not support `return` inside a nested loop.
+One limit remains, though nothing here met it: the translator does not support `return` inside a nested loop.
 
 ## What the rest will cost
 
-This trial covers about 300 lines of Rust with about 2,100 lines of Lean, so 7 lines of proof for each line of Rust. An AI agent wrote it in about an hour, including the set-up. The estimate below is a judgement from that, not a measurement. The axiom counts are for each rule function named as the start of the translation. Naming a whole file instead adds 2 for each derived `Hash`, so `u256.rs` then has 2.
+Step 2 covers about 300 lines of Rust with about 2,100 lines of Lean, so 7 lines of proof for each line of Rust. An AI agent wrote it in about an hour, including the set-up. Step 5 added about 2,300 lines of Lean for about 400 lines of Rust. The estimate below is a judgement from that, not a measurement.
 
 | Step in the roadmap | State now | Left | Pull requests |
 | --- | --- | --- | --- |
-| 5. The rest of `codec.rs` and `merkle.rs` | The whole `Block` decoder now translates, with 5 axioms. `txid` and `wtxid` have the same 5. `tx_merkle_root` and `witness_commitment_root` have 3, because they pass the hash function by reference. `block_id` and `verify_domain_merkle_proof` have none | Many types with one repeated shape, the counted lists, and the encoders that the ids hash | 2 to 3 |
-| 6. Weight, spending and the four `ChainRules` methods | The Rust is merged (#619, #639) | The proofs. The changes to the coin set are the largest unknown | 3 to 5 |
+| 6. Weight, spending and the four `ChainRules` methods | The Rust is merged (#619, #639), and `read_block` is proved. `weight.rs` stops the translator | A small change to `weight.rs`, then the proofs. The changes to the coin set are the largest unknown | 3 to 5 |
 
-In all, 5 to 8 pull requests, 4,000 to 8,000 lines of Lean, and 8 to 20 hours of agent work before review. Steps 3 and 4 went faster than estimated: about 850 lines of Lean in an hour and a half, because the shift, comparison and division proofs of step 2 could be used again. Review will probably take longer than the proofs. Step 6 could move this most. Two habits keep it cheap: write rule code without the constructs listed above, and prove each function in the pull request that adds it.
+In all, 3 to 5 pull requests, 2,000 to 4,000 lines of Lean, and 5 to 12 hours of agent work before review. Steps 3 to 5 went faster than estimated, because the shift, comparison and byte proofs of step 2 could be used again. Review will probably take longer than the proofs. Step 6 could move this most. Two habits keep it cheap: write rule code without the constructs listed above, and prove each function in the pull request that adds it.
 
 ## Credit
 

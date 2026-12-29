@@ -125,20 +125,20 @@ After Mainnet there is no later ([`ARCHITECTURE.md`](../ARCHITECTURE.md) §1), s
 
 ### Proofs of the Rust rule code
 
-The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. The trial in step 2 puts the rest at 5 to 8 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)). That estimate covers the rule code only. The node code around it and the store's decisions, which Constitution §3.2 also requires, come on top: roughly 7 to 8 more pull requests and 4,500 to 7,500 lines of Lean, estimated from reading the code on 2026-12-29.
+The maintainer made this a launch requirement on 2026-12-24. It replaces the 2026-12-23 plan on #528, which stopped translating Rust to Lean after `emission.rs` and accepted random comparison where a proof was hard. It adds work before launch. What is left is estimated at 3 to 5 pull requests ([estimate](../verification/rules-aeneas/README.md#what-the-rest-will-cost)). That estimate covers the rule code only. The node code around it and the store's decisions, which Constitution §3.2 also requires, come on top: roughly 7 to 8 more pull requests and 4,500 to 7,500 lines of Lean, estimated from reading the code on 2026-12-29.
 
-Translation alone proves nothing. The axiom counts below are standard-library functions that the translator has no model for; each must go, usually by a small change to the Rust. They come from trial runs with the tool versions in [`install.sh`](../verification/rules-aeneas/install.sh), the latest on 2026-12-24, with each rule function named as the start. Naming a whole file also brings in its derived `Hash`, which adds 2.
+Translation alone proves nothing. Where the translator has no model for a standard-library function, it writes an axiom instead. Each axiom must go, usually by a small change to the Rust.
 
 | Step | Code | State | What is left |
 | --- | --- | --- | --- |
-| 1 | `emission.rs` | Proved equal to `EmissionSpec` for every `u64` height (#541), in [`verification/rules-aeneas`](../verification/rules-aeneas/README.md) | Only to make its job a required check |
-| 2 | Trial on the parts with the largest unknowns: `domain_merkle_root`, `BlockHeader::read` and the `div_rem` loop of `u256.rs` | Proved for every input in the same package (#594), with `expand` and `compress` of `asert.rs`. No axioms from the translation | Only to make its job a required check |
-| 3 | `timestamps.rs`, `chainwork.rs` | Proved for every input in the same package: the timestamp rule, the template timestamp, the exact value of `block_work`, and the sum and order of chain work. No axioms from the translation | Only to make its job a required check |
-| 4 | The rest of `u256.rs` and `asert.rs` | Proved for every input in the same package: the full 512-bit product, and `asert_next_target` equal to `asertNextTarget` for every anchor, height and time. No axioms from the translation | Only to make its job a required check |
-| 5 | The rest of `codec.rs` and `merkle.rs` | The `Block` decoder, `txid` and `wtxid` translate with 5 axioms, the two root functions with 3, `block_id` and `verify_domain_merkle_proof` with none. The translator stops on `codec.rs` when given the whole file | The Rust changes, then the proofs, including the encoders that the ids hash |
-| 6 | Weight, spending and the four `ChainRules` methods (#528) | `block.rs` has the header, genesis and block-reading rules. They translate and add no axioms to those of steps 3 to 5. The spending rules (`spend.rs`, #619) and the node methods (`chain_rules.rs`, #639) are merged. They take the hash and signature functions as arguments. `weight.rs` stops the translator, because it uses `try_fold` | A small change to `weight.rs`, then the proofs |
+| 1 | `emission.rs` | Proved equal to `EmissionSpec` for every `u64` height (#541), in [`verification/rules-aeneas`](../verification/rules-aeneas/README.md) | Nothing |
+| 2 | Trial on the parts with the largest unknowns: `domain_merkle_root`, `BlockHeader::read` and the `div_rem` loop of `u256.rs` | Proved for every input in the same package (#594), with `expand` and `compress` of `asert.rs`. No axioms from the translation | Nothing |
+| 3 | `timestamps.rs`, `chainwork.rs` | Proved for every input in the same package: the timestamp rule, the template timestamp, the exact value of `block_work`, and the sum and order of chain work. No axioms from the translation | Nothing |
+| 4 | The rest of `u256.rs` and `asert.rs` | Proved for every input in the same package: the full 512-bit product, and `asert_next_target` equal to `asertNextTarget` for every anchor, height and time. No axioms from the translation | Nothing |
+| 5 | The rest of `codec.rs` and `merkle.rs` | Proved for every input in the same package: `read_block` accepts exactly the encodings that `CodecSpec` allows and that commit to their transactions and witnesses, the bytes that a block is written as, every identifier and commitment, the Merkle proof check, and the message that a signature signs. No axioms from the translation | Nothing. `BoundedVec::new`, reading a sighash preimage and building a Merkle proof have no proof, because no rule uses them |
+| 6 | Weight, spending and the four `ChainRules` methods (#528) | `block.rs` has the header and genesis rules, and its `read_block` is proved in step 5. The rest translates without axioms. The spending rules (`spend.rs`, #619) and the node methods (`chain_rules.rs`, #639) are merged. They take the hash and signature functions as arguments. `weight.rs` stops the translator, because it uses `try_fold` | A small change to `weight.rs`, then the proofs |
 
-[`rust-rule-coverage.md`](./rust-rule-coverage.md) shows for each rule what is proved, and lists the functions that are left. The statements are in one G1-locked file, `RustSpec.lean`, and the `Rule Code Proofs` job checks them on every pull request that changes an input. The maintainer still has to make that job a required check. The merge queue waits 90 minutes for a check, and the job stops after 60. Full runs took 15 to 24 minutes in December 2026.
+[`rust-rule-coverage.md`](./rust-rule-coverage.md) shows for each rule what is proved, and lists the functions that are left. The statements are in one G1-locked file, `RustSpec.lean`, and the `Rule Code Proofs` job checks them on every pull request that changes an input. It has been a required check since 2026-12-27. The merge queue waits 90 minutes for a check, and the job stops after 60. Full runs took 15 to 24 minutes in December 2026.
 
 Slice N1 should therefore keep the rule functions apart from storage and networking. They take plain data and the coin and ancestor lookups, and return the verdict together with every coin removed or added.
 
@@ -148,8 +148,8 @@ Slice N1 should therefore keep the rule functions apart from storage and network
 2. **Candidate freeze.** Check every library and tool for known flaws first ([library updates](./library-updates.md)). Generate the manifest (#253): `CONSTITUTION.md`, the wave 2 specification, the locked Lean statements with their build closure, and consensus-only vector files, each by path and hash (Constitution §1.7). No RFC is listed. If two entries conflict, the order in wave 2 §6.1 decides.
 3. **Public testnet on the frozen rules**, from a reproducible release, so outside reviewers attack what will launch.
 4. **Red-team window and bug bounty.** Draft terms are in [`INCENTIVES.md`](../INCENTIVES.md#draft-red-team-window-and-bug-bounty) (not in effect; amounts and funding open). External implementation work stays closed through launch; what would open is red-team bounty work before Mainnet and a standing bounty after it. `T4` credit in `LEDGER.json` stays open for executable security breaks on `main`. On 2026-12-26 the maintainer adopted three changes for the final terms, which stay one program ([#648](https://github.com/continuon-org/core/issues/648)): a first stage that opens with the public testnet, before the freeze; small fixed prizes beside the shares for major flaws; and a private machine that judges entries, because public CI logs would reveal the flaw. No amount is set, and nothing is on offer until the terms are ratified through RFC-004. We also plan a public record of every try, even those that find nothing. A flaw that must be reported privately appears there without details until they are published under [`SECURITY.md`](../SECURITY.md#what-happens-to-a-private-report).
-5. **T_freeze.** At least 7 days before `GENESIS_TIMESTAMP`, publish the release manifest with `GENESIS_TIMESTAMP`, `R_launch` and `GENESIS_NBITS` (wave 2 §6.1).
-6. **Mainnet genesis** from the Bitcoin and drand beacon. The Bitcoin block is the first whose median time past is at or after 6 h before launch. If either source is late, the launch aborts and re-pins with 48 h notice.
+5. **T_freeze.** At least 7 days before `GENESIS_TIMESTAMP` (48 h for some restarts, step 6), publish the release manifest with `GENESIS_TIMESTAMP`, `R_launch` and `GENESIS_NBITS` (wave 2 §6.1).
+6. **Mainnet genesis** from the Bitcoin and drand beacon. The Bitcoin block is the first whose median time past is at or after 6 h before launch. If either source is late, the launch aborts and re-pins with 48 h notice, or 7 days if a file of the specification or the starting difficulty changed.
 
 **Launch condition: AI attack.** The maintainer decided on 2026-12-26 that Mainnet launches only after strong AI models have attacked the finished rules and no known serious flaw is left open. That means the strongest model that we can get to do the work, from each of at least three rival labs. At least one of them must be newer than the finished rules, unless none appears in time, and we publish the runs. A model that refuses the work does not count. `T_freeze` waits until the condition is met. No lab's approval is needed, and passing does not prove that the rules are unbreakable.
 
@@ -161,9 +161,8 @@ Slice N1 should therefore keep the rule functions apart from storage and network
 
 | # | Item | Pending action | Unblocks |
 | --- | --- | --- | --- |
-| 1 | #600 | After it has merged, make its `Rule Code Proofs` job a required check. `spec-lock-approved` is already on it | A failed Rust proof blocks a merge |
-| 2 | #126 | Outside review of the economics, before the freeze | Mainnet emission sign-off |
-| 3 | Red-team window | Final length, funding for the model runs and the bounty | Mainnet date |
+| 1 | #126 | Outside review of the economics, before the freeze | Mainnet emission sign-off |
+| 2 | Red-team window | Final length, funding for the model runs and the bounty | Mainnet date |
 
 ## 6. Not on the critical path
 
@@ -225,7 +224,7 @@ In public text, call these research goals. "We plan to research money that unloc
 | 3. AI acts | AI does the work and announces it first | A person can stop it |
 | 4. AI alone | AI | No person is needed |
 
-**A limit on the damage first, then the record.** Before an AI acts without approval, something outside that AI must limit the worst that it could do in that job. Only then does its record count. A good record is not enough, because a hostile AI could earn one by waiting. As long as nobody finds such a limit for a job, a person approves what AI does in it. The project then publishes why, and looks again at least once a year.
+**A limit on the damage first, then the record.** Before an AI acts without approval, something outside that AI must limit the worst that it could do in that job, and the worst that all jobs done by AI could do together, even if every one of those AIs were hostile. Only then does its record count. A good record is not enough, because a hostile AI could earn one by waiting. As long as nobody finds such a limit for a job, a person approves what AI does in it. The project then publishes why, and looks again at least once a year.
 
 **Two tests of time.** Before launch, the test network has to run for 30 days without human help. After launch, 90 days without human help must pass before the first job goes to AI alone. Such a test can show that the plan fails. It cannot show that it works for decades.
 
@@ -247,4 +246,4 @@ The 30 days run on the final rules. We plant faults, such as a crash, a split of
 
 **Who pays.** Those who depend on the coin, if they want to. No rule of the coin pays for upkeep, and no official release switches on a payment or picks who receives it without the user's decision. Several sponsors can share one payment that is valid only when all of them have signed it, which the rules already allow. A tool that collects the signatures is not built.
 
-**Still open:** the limit on the damage and the tests for each job, how long a job stays at each level, and who besides the maintainer can approve changes.
+**Still open:** how much damage is acceptable for each job, the limit and the tests that keep it below that, how long such a test may take, how long a job stays at each level, and who besides the maintainer can approve changes.

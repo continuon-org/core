@@ -29,7 +29,7 @@ FILES = {**SPECS, "DomainMerkleSpec": "lean/domain-merkle/DomainMerkle/DomainMer
 NO_PROOF = "—"
 # What each file of the node calls in `chain_rules`. Together with a method that only a miner needs, these are METHODS.
 CALLS = {"rules.rs": {"link", "chain_work", "outworks", "unmined_header_valid"}, "spending.rs": {"connect"},
-         "header_rules.rs": {"outworks"}, "signatures.rs": set()}
+         "header_rules.rs": {"outworks"}, "signatures.rs": set(), "genesis.rs": set()}
 # The other methods of the trait. They are only for blocks of which the node has dropped the signatures.
 OLD_BLOCKS = ("signatures", "link_unsigned", "connect_unsigned")
 
@@ -172,7 +172,11 @@ def problems(files: dict[str, str]) -> list[str]:
         unproved(row)
     start, store = files[NODE + "chain.rs"].split("\n#[cfg(test)]\nmod tests {", 1)[0].split("\npub trait ChainRules {\n", 1)
     store = start + store.split("\n}\n", 1)[1]
-    store = set(re.findall(r"^ *(?:pub(?:\(crate\))? )?(?:const )?fn (\w+)", store, re.M))
+    # A function of another type than the store is named with its type, so no name stands for two functions.
+    parts = re.split(r"^impl(?:<.*?>)? (?:.+ for )?(\w+).*\{\n", store, flags=re.M)
+    found = [(kind if kind != "ChainStore" else "", name) for kind, part in zip(["", *parts[1::2]], parts[::2])
+             for name in re.findall(r"^ *(?:pub(?:\([^)]*\))? )?(?:const )?fn (\w+)", part, re.M)]
+    store = {f"{kind}::{name}" if kind else name for kind, name in found}
     out += [f"{name} is not a function of the store" for name in sorted(placed - store)]
     out += [f"{NODE}chain.rs has {name}, which the page does not name" for name in sorted(store - placed)]
     code = {file: files[NODE + file].split("\n#[cfg(test)]\nmod tests {", 1)[0] for file in named}
@@ -184,7 +188,7 @@ def problems(files: dict[str, str]) -> list[str]:
     trait = files[NODE + "chain.rs"].split("\npub trait ChainRules {\n", 1)[1].split("\n}\n", 1)[0]
     if sorted(re.findall(r"^    fn (\w+)", trait, re.M)) != sorted((*METHODS, *OLD_BLOCKS)):
         out.append(f"the methods of ChainRules are not {(*METHODS, *OLD_BLOCKS)}")
-    defined = {file: set(re.findall(r"^ *(?:pub(?:\(crate\))? )?(?:const )?fn (\w+)", code[file], re.M))
+    defined = {file: set(re.findall(r"^ *(?:pub(?:\([^)]*\))? )?(?:const )?fn (\w+)", code[file], re.M))
                for file in named}
     for file, functions in named.items():
         out += [f"{name} is not in {NODE}{file}" for name in functions if name not in defined[file]]
@@ -224,18 +228,18 @@ class RustRuleCoverageTests(unittest.TestCase):
     def test_a_function_without_a_proof_is_not_called_proved(self):
         row = "| `chain_rules::link` | — | A1"
         self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`subsidy_matches`")))
-        row = "| 2.2 | `block_id` | `codec::block_id` | — |"
+        row = "`block::genesis_body_valid` | — |"
         self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`header_read_matches`")))
-        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`block_id_matches`")))
-        self.assertIn("'Proved by' should be —, —, —", self.edited(DOC, "`codec::pow_context`, `codec::pow_outer` | —, —, — |\n| 2.3",
-                                                                  "`codec::pow_context`, `codec::pow_outer` | — |\n| 2.3"))
-        line = next(line for line in self.files[LIST].splitlines() if line.endswith("::block_id"))
+        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`genesis_body_valid_matches`")))
+        row = "`spend::name_inputs`, `spend::is_named`, `spend::take_inputs` | —, —, —, — |"
+        self.assertIn("'Proved by' should be —, —, —, —", self.edited(DOC, row, row.replace("—, —, —, —", "—")))
+        line = next(line for line in self.files[LIST].splitlines() if line.endswith("::genesis_body_valid"))
         self.assertIn("is proved in", self.edited(LIST, line, line.replace("unproved", "proved  ")))
-        self.assertIn("is unproved in", self.edited(LIST, "proved    link                            core_types::merkle",
-                                                    "unproved  link                            core_types::merkle"))
+        self.assertIn("is unproved in", self.edited(LIST, "proved    link                            core_types::block",
+                                                    "unproved  link                            core_types::block"))
 
     def test_names_that_do_not_exist(self):
-        self.assertIn("block_idx is not in", self.edited(DOC, "| `codec::block_id` | —", "| `codec::block_idx` | —"))
+        self.assertIn("block_idx is not in", self.edited(DOC, "| 2.2 | `block_id` | `codec::block_id`", "| 2.2 | `block_id` | `codec::block_idx`"))
         self.assertIn("should be those of Axioms.lean",
                       self.edited(DOC, "| `div_rem_matches` | `u256", "| `div_matches` | `u256"))
         self.assertIn("should be those of Axioms.lean",
@@ -276,15 +280,15 @@ class RustRuleCoverageTests(unittest.TestCase):
 
     def test_the_code_around_the_methods_is_unproved(self):
         for row in ("| `rules.rs` | `sha3`, `blake3` | — |",
-                             "| `mark_invalid` | — |"):
+                             "| `mark_invalid`, `first_invalid` | — |"):
             with self.subTest(row=row):
                 self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`expand_matches`")))
                 self.assertIn("empty or missing cell", self.edited(DOC, row, row.replace("—", "")))
         self.assertIn("chain.rs has move_towards, which the page does not name", self.edited(DOC, "`activate_best`, `move_towards`", "`activate_best`"))
-        self.assertIn("is not a function of the store", self.edited(DOC, "| `mark_invalid` |", "| `mark_valid` |"))
-        [row] = [r for r in self.files[DOC].splitlines(keepends=True) if "| `mark_invalid` |" in r]
+        self.assertIn("is not a function of the store", self.edited(DOC, "| `mark_invalid`, `first_invalid` |", "| `mark_valid`, `first_invalid` |"))
+        [row] = [r for r in self.files[DOC].splitlines(keepends=True) if "| `mark_invalid`, `first_invalid` |" in r]
         self.assertIn("chain.rs has mark_invalid", self.edited(DOC, row, ""))
-        self.assertIn("chain.rs has skip", self.edited(NODE + "chain.rs", "\nimpl Coins<'_> {\n", "\nimpl X {\n    fn skip() {}\n}\n\nimpl Coins<'_> {\n"))
+        self.assertIn("chain.rs has X::height", self.edited(NODE + "chain.rs", "\nimpl Coins<'_> {\n", "\nimpl X {\n    pub(super) fn height() {}\n}\n\nimpl Coins<'_> {\n"))
 
     def test_the_node_calls_the_four_methods(self):
         for file, old, new in (("rules.rs", "chain_rules::link(&sha3, block)", "core_types::block::link(&sha3, block)"),

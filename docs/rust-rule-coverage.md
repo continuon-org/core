@@ -2,7 +2,7 @@
 
 A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function. Three more methods of `ChainRules` take a block back that this node accepted before and whose signatures it has [dropped](./node-storage.md). [They are listed below](#between-the-node-and-the-rule-code), and so are [the store's decisions](#the-stores-decisions) about which blocks to ask about and which chain to follow.
 
-**No method is proved as a whole yet.** 10 of the 129 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
+**No method is proved as a whole yet.** 17 of the 113 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
 
 This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-coverage.md) lists the Lean definition of each rule. Vectors, random blocks and Kani also test this code, but they do not try every input, so they are not counted here.
 
@@ -38,10 +38,24 @@ Each statement is in [`RustSpec.lean`](../verification/rules-aeneas/RulesAeneas/
 | `partial_compare_work_matches` | `chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp` | Order of natural numbers | RustSpec | None | A1 to A5 | Rule Code Proofs |
 | `header_read_matches` | `codec::{impl Wire for BlockHeader}::read` | `headerCodec` | CodecSpec | None | A1 to A5 | Rule Code Proofs |
 | `merkle_root_matches` | `merkle::domain_merkle_root` | `root` | DomainMerkleSpec | The hash and the leaf encoding always return, and give the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `verify_proof_matches` | `merkle::verify_domain_merkle_proof` | `verify` | DomainMerkleSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `read_block_matches` | `block::read_block` | `blockCodec`, `Block.rootsMatch` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `write_block_matches` | `codec::{impl Wire for Block}::write` | `blockCodec` | CodecSpec | The bytes fit in the address space | A1 to A5 | Rule Code Proofs |
+| `block_id_matches` | `codec::block_id` | `blockId` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `pow_hash_matches` | `block::pow_hash` | `powHash` | CodecSpec | Both hashes always return, and give the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `txid_matches` | `codec::txid` | `txid` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `wtxid_matches` | `codec::wtxid` | `wtxid` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `tx_root_matches` | `codec::tx_merkle_root` | `txMerkleRoot` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `witness_root_matches` | `codec::witness_commitment_root` | `witnessCommitmentRoot` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `locking_digest_matches` | `codec::single_sig_locking_digest` | `singleSigLockingDigest` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `spend_digests_matches` | `codec::{SpendDigests}::compute` | `spendDigests` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
+| `sighash_matches` | `codec::{SighashPreimage}::message` | `hashInput` | CodecSpec | The hash always returns, and gives the same answer for the same input | A1 to A6 | Rule Code Proofs |
 
-Some results are narrower than they may sound. `header_read_matches` does not say which error a bad header gives, and compares the unread bytes only for a header that is accepted. These functions give no answer where the definition still has one, and the statement says exactly when:
+Some results are narrower than they may sound. `header_read_matches` and `read_block_matches` do not say which error a bad header or block gives, and `header_read_matches` compares the unread bytes only for a header that is accepted. These functions give no answer for some inputs, and the statement says exactly for which:
 
 - `domain_merkle_root` for an empty list or for more leaves than half the address space. A block has 1 to 4,096 transactions.
+- `read_block` for more than 2,097,152 bytes, or a header root that does not match the transactions. `blockCodec` alone accepts both.
+- `tx_merkle_root` and `witness_commitment_root` for an empty list or more than 4,096 identifiers, and `compute` when the number of spent outputs is not the number of inputs. The definitions do not take such lists.
 - `asert_next_target` for a genesis target outside 1 to `2^252`. `expand`, where the rules get it from, never gives such a target.
 - `block_work` for the target 0, and `checked_add` for a sum from `2^384` up.
 - `template_timestamp`, which is for miners and not a rule, without earlier headers or above the ceiling of `2^40`.
@@ -63,26 +77,26 @@ Each row is a rule of [wave 2](../rfcs/specs/wave2-tier1-consensus.md), in the w
 
 ### `link`
 
-Reads the bytes of a block. `connect` reads them again with the same functions, so the rules about formats hold there too.
+Reads the bytes of a block. `read_block` does all of that, and its proof covers the functions that it calls. `connect` reads the bytes again with `codec::Wire::decode`. `read_block` uses the same function, so the rules about formats hold there too, but the proof of `connect` still has to cover it.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 2.1 | Both header roots match the body, with its transaction count | `block::read_block`, `codec::tx_merkle_root`, `codec::witness_commitment_root`, `codec::counted_root` | —, —, —, — |
-| 2.1 | The Merkle tree over 1 or more IDs | `merkle::domain_merkle_root` | `merkle_root_matches` |
-| 2.2 | `block_id` | `codec::block_id` | — |
-| 2.3 | The tag and contents of every hashed byte string | `codec::txid`, `codec::wtxid`, `codec::witness_hash`, `codec::counted_root` | —, —, —, — |
-| 2.4 | The scheme byte is `0x01` or `0x02` | `codec::{impl Wire for SchemeId}::read` | — |
-| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one, both roots match | `block::read_block` | — |
-| 3.1 | A height-0 coinbase has no outputs and no witness | `codec::{Coinbase}::new`, `codec::{Transaction}::new` | —, — |
-| 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 4.1 | Output formats and amounts, no coin below 1,000 atoms | `codec::{impl Wire for TxOut}::read`, `codec::{Amount}::new`, `codec::{BurnAmount}::new` | —, —, — |
-| 4.2 | Transaction, witness and block formats, with every count limit | `codec::{impl Wire for Block}::read`, `codec::{impl Wire for Transaction}::read`, `codec::{impl Wire for BaseTx}::read`, `codec::{impl Wire for InputWitness}::read`, `codec::{impl Wire for BoundedVec<T, LO, HI>}::read`, `codec::{impl Wire for CompactSize}::read` | —, —, —, —, —, — |
-| 4.2 | A coinbase has only `Spendable` outputs | `codec::{Coinbase}::new` | — |
-| 4.2 | No witness for a coinbase, one for each input of a spend | `codec::{Transaction}::new` | — |
-| 4.2 | Nothing follows the block | `codec::Wire::decode`, `codec::{Reader<'a>}::finish` | —, — |
-| 4.4 | Only `SingleSig`, and zero branch and form bytes | `codec::{impl Wire for InputWitness}::read` | — |
+| 2.1 | Header fields, order and widths, `version == 1` | `block::read_block` | `read_block_matches` |
+| 2.1 | Both header roots match the body, with its transaction count | `block::read_block` | `read_block_matches` |
+| 2.1 | The Merkle tree over 1 or more IDs | `block::read_block` | `read_block_matches` |
+| 2.2 | `block_id` | `codec::block_id` | `block_id_matches` |
+| 2.3 | The tag and contents of every hashed byte string | `block::read_block`, `codec::block_id` | `read_block_matches`, `block_id_matches` |
+| 2.4 | The scheme byte is `0x01` or `0x02` | `block::read_block` | `read_block_matches` |
+| 3.1 | Both roots of genesis match its body | `block::read_block` | `read_block_matches` |
+| 3.1 | A height-0 coinbase has no outputs and no witness | `block::read_block` | `read_block_matches` |
+| 3.2 | At most `2^40` | `block::read_block` | `read_block_matches` |
+| 3.3 | `n_bits` is canonical and its target at most `2^252` | `block::read_block` | `read_block_matches` |
+| 4.1 | Output formats and amounts, no coin below 1,000 atoms | `block::read_block` | `read_block_matches` |
+| 4.2 | Transaction, witness and block formats, with every count limit | `block::read_block` | `read_block_matches` |
+| 4.2 | A coinbase has only `Spendable` outputs | `block::read_block` | `read_block_matches` |
+| 4.2 | No witness for a coinbase, one for each input of a spend | `block::read_block` | `read_block_matches` |
+| 4.2 | Nothing follows the block | `block::read_block` | `read_block_matches` |
+| 4.4 | Only `SingleSig`, and zero branch and form bytes | `block::read_block` | `read_block_matches` |
 
 ### `chain_work`
 
@@ -92,9 +106,9 @@ Checks the header against the chain that it extends, and adds up the work.
 | --- | --- | --- | --- |
 | 1 | Work of a block, total work of a chain, none for genesis | `chain_rules::chain_work`, `block::check_header`, `chainwork::block_work`, `chainwork::{ChainWork}::checked_add` | —, —, `block_work_matches`, `add_work_matches` |
 | 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 2.2 | `pow_hash`, from both hash functions | `block::pow_hash`, `codec::pow_context`, `codec::pow_outer` | —, —, — |
-| 2.3 | The tag and contents of every hashed byte string | `codec::block_id`, `codec::pow_context`, `codec::pow_outer` | —, —, — |
-| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one, both roots match | `block::genesis_header_valid` | — |
+| 2.2 | `pow_hash`, from both hash functions | `block::pow_hash` | `pow_hash_matches` |
+| 2.3 | The tag and contents of every hashed byte string | `codec::block_id`, `block::pow_hash` | `block_id_matches`, `pow_hash_matches` |
+| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one | `block::genesis_header_valid` | — |
 | 3.1 | Genesis needs no proof of work | `chain_rules::chain_work` | — |
 | 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work`, `block::genesis_header_valid` | —, — |
 | 3.1 | Each header names its parent | `chain_rules::parent_and_times`, `block::check_unmined_header` | —, — |
@@ -111,7 +125,7 @@ Checks the transactions and moves the coins.
 
 | Section | Rule | Function | Proved by |
 | --- | --- | --- | --- |
-| 2.3 | The tag and contents of every hashed byte string | `codec::txid`, `codec::single_sig_locking_digest`, `codec::{SpendDigests}::compute`, `codec::{SighashPreimage}::message` | —, —, —, — |
+| 2.3 | The tag and contents of every hashed byte string | `codec::txid`, `codec::single_sig_locking_digest`, `codec::{SpendDigests}::compute`, `codec::{SighashPreimage}::message` | `txid_matches`, `locking_digest_matches`, `spend_digests_matches`, `sighash_matches` |
 | 3.1 | Genesis holds one coinbase, of height 0 | `block::genesis_body_valid` | — |
 | 4.1 | A burn never becomes a coin | `spend::create` | — |
 | 4.2 | The first transaction, and no other, is a coinbase, of the height after the tip | `spend::connect_block`, `spend::check_inputs_differ` | —, — |
@@ -124,10 +138,10 @@ Checks the transactions and moves the coins.
 | 4.3 | The coinbase claims at most the subsidy and the fees | `spend::connect_block`, `spend::total_out`, `emission::subsidy_at_height` | —, —, `subsidy_matches` |
 | 4.3 | `min_spend_height` | `spend::apply_spend` | — |
 | 4.3 | Relative locks, and 720 blocks for a coinbase output | `spend::check_age` | — |
-| 4.4 | The key and scheme match the coin | `spend::check_witness`, `codec::single_sig_locking_digest` | —, — |
-| 4.4 | The signature verifies on the 228-byte message for this network | `spend::check_witnesses`, `spend::check_witness`, `codec::{SighashPreimage}::message`, `codec::{impl Wire for SighashPreimage}::write` | —, —, —, — |
-| 4.4 | Only `SingleSig`, and zero branch and form bytes | `codec::{impl Wire for SighashPreimage}::write` | — |
-| 4.4.1 | The five digests inside the message | `codec::{SpendDigests}::compute`, `codec::counted` | —, — |
+| 4.4 | The key and scheme match the coin | `spend::check_witness`, `codec::single_sig_locking_digest` | —, `locking_digest_matches` |
+| 4.4 | The signature verifies on the 228-byte message for this network | `spend::check_witnesses`, `spend::check_witness`, `codec::{SighashPreimage}::message` | —, —, `sighash_matches` |
+| 4.4 | Only `SingleSig`, and zero branch and form bytes | `codec::{SighashPreimage}::message` | `sighash_matches` |
+| 4.4.1 | The five digests inside the message | `codec::{SpendDigests}::compute` | `spend_digests_matches` |
 | 4.5 | Block weight at most 2,097,152, coinbase included | `block::body_weight_valid`, `weight::block_weight_valid`, `weight::block_weight`, `weight::tx_weight`, `weight::framing_bytes` | —, —, —, —, — |
 | 4.5 | The weight is of the encoded bytes and of the actual schemes | `block::measure` | — |
 | 5 | Subsidy and scheduled supply | `emission::subsidy_at_height` | `subsidy_matches` |
@@ -154,6 +168,7 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 | `spending.rs` | `connect`, `env` | — | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
 | `signatures.rs` | `on_cores`, `help`, `helpers`, `cores`, `is_valid` | — | `a_block_gets_the_same_answer_on_any_number_of_cores` in `spending.rs` |
 | `spending.rs` | `take`, `add`, `key` | — | `the_blocks_of_the_specification` in `spend_vectors.rs` |
+| `genesis.rs` | `genesis_block`, `open`, `derive`, `text` | — | `the_node_and_the_launch_tool_derive_the_same_blocks`, `a_node_does_not_start_on_a_mismatch` in `genesis.rs` |
 | `header_rules.rs` | `chain_work`, `outworks` | — | `headers_get_the_same_answers` in `rules.rs` |
 | `spending.rs` | `encode_coin`, `decode_coin` | — | `only_the_bytes_of_a_coin_are_read_as_one`, `a_damaged_coin_is_a_local_failure` in `spend_vectors.rs` |
 
@@ -161,9 +176,11 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 
 The functions for blocks without signatures are a second way for a block into the active chain, when the node rebuilds its index or returns to a branch. `connect_unsigned` calls the same `chain_rules::connect` with a signature check that always says yes. `link_unsigned` does not call the rule code: it reads the block and compares the transaction root itself, and does not check the witness root. Both are right only if the node really accepted the block before. The store sees to that, because it drops signatures only from blocks of the active chain ([`node-storage.md`](./node-storage.md) sections 2 and 4). A proof of the four methods does not cover this, so it needs its own proof as well.
 
+`genesis.rs` derives the first block from the launch inputs, compares its ID with the expected one and gives both to the rules. With a wrong one, the node would follow another network.
+
 `signatures.rs` checks the signatures of a block on several cores. For this it gives `connect` a check that answers "valid" before the signature has been checked, and refuses the block afterwards if one was invalid. The proofs assume a check that always gives the same answer to the same question. So they apply to the node only with the argument at the top of that file, which no proof covers. The tests at the end of the file try it with checks that end in different orders.
 
-The other functions in these files are for a miner, for waiting payments, for tests or for the choice of which headers to download: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `with_cores`, `threshold`, `height_bound`, `less`.
+The other functions in these files are for a miner, for waiting payments, for tests, for text to people or for the choice of which headers to download: `new`, `as_str`, `fmt`, `write_hex`, `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `with_cores`, `threshold`, `height_bound`, `less`.
 
 ## The store's decisions
 
@@ -171,15 +188,17 @@ The other functions in these files are for a miner, for waiting payments, for te
 
 | Decision | Functions | Proved by | Tests |
 | --- | --- | --- | --- |
-| Which coins the rules see, and what a block changes | `ask`, `get`, `set` | — | `both_backends_match_the_model_across_random_reorganizations` in `chain.rs`, `the_blocks_of_the_specification` in `spend_vectors.rs` |
-| Which earlier blocks, heights and work the rules see | `ancestors`, `tip_ancestors`, `height`, `parent_work`, `genesis`, `recent`, `chain_end`, `entry`, `number`, `next_number`, `is_active`, `active_block` | — | `rules_see_the_ancestors_on_every_branch_and_after_a_restart` in `chain.rs` |
+| Which coins the rules see, and what a block changes | `Coins::ask`, `Coins::get`, `Coins::set` | — | `both_backends_match_the_model_across_random_reorganizations` in `chain.rs`, `the_blocks_of_the_specification` in `spend_vectors.rs` |
+| Which earlier blocks, heights and work the rules see | `ancestors`, `tip_ancestors`, `height`, `Ancestors::height`, `Ancestors::parent_work`, `Ancestors::genesis`, `Ancestors::recent`, `chain_end`, `entry`, `number`, `next_number`, `is_active`, `active_block` | — | `rules_see_the_ancestors_on_every_branch_and_after_a_restart` in `chain.rs` |
 | Which questions a new block must pass, also when the index is rebuilt, and that a child of an invalid block is refused | `open`, `add_block`, `read_archive`, `insert` | — | `a_network_starts_only_with_its_own_valid_genesis_block`, `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `a_late_block_on_an_invalid_branch_is_invalid` in `chain.rs` |
-| Which chain is the best | `load_index`, `best`, `prefer_block`, `commit` | — | `both_backends_match_the_model_across_random_reorganizations`, `a_preferred_block_wins_a_tie` in `chain.rs` |
+| Which chain is the best | `load_index`, `best`, `prefer_block`, `commit`, `tip` | — | `both_backends_match_the_model_across_random_reorganizations`, `a_preferred_block_wins_a_tie` in `chain.rs` |
 | Moving to that chain, and stopping at an invalid block | `activate_best`, `move_towards` | — | `both_backends_match_the_model_across_random_reorganizations` in `chain.rs`, `a_reorganized_store_has_the_coins_of_its_branch_alone` in `reorganization.rs` |
-| Which blocks become invalid with another one | `mark_invalid` | — | `a_late_block_on_an_invalid_branch_is_invalid`, `the_first_invalid_block` in `chain.rs` |
+| Which blocks become invalid with another one | `mark_invalid`, `first_invalid` | — | `a_late_block_on_an_invalid_branch_is_invalid`, `the_first_invalid_block` in `chain.rs` |
 | Which blocks lose their signatures, and which are then read without them | `drop_signatures`, `link`, `read_block` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 
-The other functions in this file only answer questions about what is stored: `tip`, `active_height`, `index`, `parts`, `block`, `record`, `has_dropped_signatures`, `block_size`, `read_part`, `first_invalid`.
+`chain_end` also uses `BlockEntry::link` in `index.rs`, so its proof includes that function.
+
+The other functions in this file only answer questions about what is stored: `active_height`, `index`, `parts`, `block`, `record`, `has_dropped_signatures`, `block_size`, `read_part`.
 
 ## What keeps this page true
 

@@ -74,7 +74,8 @@ theorem timestamp_valid_refuted : ∃ f, ¬ TimestampValidMatchesFor f := ⟨fun
   rw [times, Slice.from_val]
   decide⟩
 
-theorem template_timestamp_refuted : ∃ f, ¬ TemplateTimestampMatchesFor f := ⟨fun _ _ => ok none, fun h => by
+theorem template_timestamp_refuted : ∃ f, ¬ TemplateTimestampMatchesFor f :=
+  ⟨fun _ _ => ok none, fun h => by
   obtain ⟨o, ho, hv⟩ := h (.from [0#u64] (by scalar_tac)) 1#u64
   obtain rfl := ok_inj ho
   revert hv
@@ -159,5 +160,166 @@ theorem merkle_root_refuted : ∃ f, ¬ MerkleRootMatchesFor @f := ⟨fun _ _ _ 
   rw [Slice.from_val, ite_eq_right (by simp)] at hv
   obtain ⟨_, hv, -⟩ := hv
   cases hv⟩
+
+private def coinbase : WireCodec.Transaction where
+  base := .coinbase ⟨⟨0, by decide⟩, ⟨[], by decide⟩, ⟨[], by decide⟩, by decide⟩
+  witness := ⟨[], by decide⟩
+  countOk := by decide
+
+/-- Block 0 with one coinbase that pays nothing. Its roots are right for a hash that always returns
+zeros. -/
+private def block : WireCodec.Block where
+  header := header
+  txs := ⟨[coinbase], by decide⟩
+
+private theorem block_length : (WireCodec.blockCodec.encode block).length ≤ 200 := by
+  refine (List.length_append ..).trans_le (Nat.add_le_add (WireCodec.header_length _).le ?_ : _ ≤ 144 + 56)
+  decide
+
+private def zeros : Digest32 := Array.repeat 32#usize 0#u8
+
+private theorem bytes_zeros : bytes zeros.val = zeroHash.1 := by decide
+
+private theorem block_roots : block.rootsMatch (fun _ => zeroHash) = true := by decide
+
+/-- The rules accept the encoding of a small block whose roots match, for a hash that always returns
+zeros. So refusing every input is wrong. -/
+private theorem must_accept_block (b : WireCodec.Block)
+    (hl : (WireCodec.blockCodec.encode b).length ≤ 200)
+    (hr : b.rootsMatch (fun _ => zeroHash) = true) :
+    ¬ ReadBlockMatchesFor fun _ _ _ => ok (.Err core_types.block.BodyError.TxRoot) := fun h => by
+  obtain ⟨o, ho, hv⟩ := h (BuiltinFn (Std.U8 × Slice Std.U8) Digest32) (fun _ => ok zeros)
+    (fun _ => zeroHash) (fun _ _ => ⟨zeros, rfl, bytes_zeros⟩)
+    (.from ((WireCodec.blockCodec.encode b).map toRust) (by
+      rw [List.length_map]; exact hl.trans (by scalar_tac)))
+  obtain rfl := ok_inj ho
+  rw [Slice.from_val, bytes_toRust, List.length_map,
+    (WireCodec.bijection_stmt _ inferInstance _ _).mpr rfl] at hv
+  simp only at hv
+  rw [ite_eq_left ⟨hl.trans (by decide), hr⟩] at hv
+  obtain ⟨_, hv, -⟩ := hv
+  cases hv
+
+theorem read_block_refuted : ∃ f, ¬ ReadBlockMatchesFor @f :=
+  ⟨fun _ _ _ => ok (.Err core_types.block.BodyError.TxRoot),
+  must_accept_block block block_length block_roots⟩
+
+/-! For the hashes below, `SHA3-256` is replaced by a function that always returns ones, and the
+wrong function returns zeros. -/
+
+private def ones : Digest32 := Array.repeat 32#usize 1#u8
+private def oneHash : WireCodec.Hash32 := ⟨List.replicate 32 1, by decide⟩
+
+private theorem ones_hash : TaggedHash (BuiltinFn (Std.U8 × Slice Std.U8) Digest32)
+    (fun _ => ok ones) (fun _ => oneHash) :=
+  fun _ _ => ⟨ones, rfl, show bytes ones.val = oneHash.1 by decide⟩
+
+private theorem zeros_not_ones : ¬ Returns (ok zeros) oneHash := fun ⟨_, hd, hv⟩ => by
+  obtain rfl := ok_inj hd
+  revert hv
+  decide
+
+private def rustHeader : codec.BlockHeader := ⟨zeros, zeros, zeros, zeros, 0#u64, nBitsOne⟩
+
+private theorem same_header : SameHeader header rustHeader :=
+  ⟨bytes_zeros, bytes_zeros, bytes_zeros, bytes_zeros, rfl, rfl⟩
+
+private def rustCoinbase : codec.Transaction where
+  base := .Coinbase ⟨0#u64, alloc.vec.Vec.new Std.U8, alloc.vec.Vec.new codec.TxOut⟩
+  witness := alloc.vec.Vec.new codec.InputWitness
+
+private theorem same_coinbase : SameTransaction coinbase rustCoinbase :=
+  ⟨⟨rfl, rfl, .nil⟩, .nil⟩
+
+private def rustBlock : codec.Block where
+  header := rustHeader
+  txs := ⟨.from [rustCoinbase] (by scalar_tac)⟩
+
+theorem write_block_refuted : ∃ f, ¬ WriteBlockMatchesFor f := ⟨fun _ out => ok out, fun h => by
+  obtain ⟨o, ho, hv⟩ := h block rustBlock (alloc.vec.Vec.new Std.U8)
+    ⟨same_header, .cons same_coinbase .nil⟩ (by
+      rw [show (alloc.vec.Vec.new Std.U8).val.length = 0 from rfl, Nat.zero_add]
+      exact block_length.trans (by scalar_tac))
+  obtain rfl := ok_inj ho
+  have := congrArg List.length hv
+  rw [List.length_append, show WireCodec.blockCodec.encode block = WireCodec.headerCodec.encode header
+    ++ _ from rfl, List.length_append, WireCodec.header_length] at this
+  omega⟩
+
+theorem verify_proof_refuted : ∃ f, ¬ VerifyProofMatchesFor @f :=
+  ⟨fun _ _ _ _ _ _ _ => ok false, fun h => by
+  have := ok_inj (h (BuiltinFn (Std.U8 × Slice Std.U8) Digest32) (fun _ => ok zeros)
+    (fun _ _ => zeroHash.1) (fun _ _ => ⟨zeros, rfl, bytes_zeros⟩) (.from [] (by simp)) 0#u64 1#u64
+    (.from [] (by simp)) zeros)
+  rw [Slice.from_val, Slice.from_val, bytes_zeros] at this
+  simp [DomainMerkle.verify, DomainMerkle.depth, DomainMerkle.foldProof, DomainMerkle.leafDigest] at this⟩
+
+theorem block_id_refuted : ∃ f, ¬ BlockIdMatchesFor @f := ⟨fun _ _ _ => ok zeros, fun h =>
+  zeros_not_ones (h _ _ _ ones_hash _ _ same_header)⟩
+
+theorem pow_hash_refuted : ∃ f, ¬ PowHashMatchesFor @f := ⟨fun _ _ _ _ _ => ok zeros, fun h =>
+  zeros_not_ones (h _ (BuiltinFn (Slice Std.U8) Digest32) _ (fun _ => ok ones) _ (fun _ => oneHash)
+    ones_hash (fun _ => ⟨ones, rfl, show bytes ones.val = oneHash.1 by decide⟩) _ _ same_header)⟩
+
+theorem txid_refuted : ∃ f, ¬ TxidMatchesFor @f := ⟨fun _ _ _ => ok zeros, fun h =>
+  zeros_not_ones (h _ _ _ ones_hash _ _ same_coinbase.base)⟩
+
+theorem wtxid_refuted : ∃ f, ¬ WtxidMatchesFor @f := ⟨fun _ _ _ => ok zeros, fun h =>
+  zeros_not_ones (h _ _ _ ones_hash _ _ same_coinbase)⟩
+
+private theorem must_commit {c} (h : CommitmentMatches
+    (fun _ _ _ => ok (.Err codec.CodecError.CountOutOfRange)) c) : False := by
+  obtain ⟨_, ho, hv⟩ := h _ _ _ ones_hash [zeroHash] (.from [zeros] (by scalar_tac))
+    (by rw [Slice.from_val]; exact congrArg (fun x => [x]) bytes_zeros)
+  obtain rfl := ok_inj ho
+  rw [dite_eq_left ⟨by decide, by decide⟩] at hv
+  obtain ⟨_, hv, -⟩ := hv
+  cases hv
+
+theorem tx_root_refuted : ∃ f, ¬ TxRootMatchesFor @f :=
+  ⟨fun _ _ _ => ok (.Err codec.CodecError.CountOutOfRange),
+  must_commit⟩
+
+theorem witness_root_refuted : ∃ f, ¬ WitnessRootMatchesFor @f :=
+  ⟨fun _ _ _ => ok (.Err codec.CodecError.CountOutOfRange),
+  must_commit⟩
+
+theorem locking_digest_refuted : ∃ f, ¬ LockingDigestMatchesFor @f := ⟨fun _ _ _ _ => ok zeros, fun h =>
+  zeros_not_ones (h _ _ _ ones_hash .sha2_128s .Sha2_128s zeroHash zeros trivial bytes_zeros)⟩
+
+private def output : WireCodec.Spendable := ⟨⟨⟨1000, by decide⟩, by decide⟩, zeroHash⟩
+private def rustOutput : codec.Spendable := ⟨1000#u64, zeros⟩
+
+private theorem same_output : SameSpendable output rustOutput := ⟨rfl, bytes_zeros⟩
+
+private def spend : WireCodec.Spend where
+  minSpendHeight := ⟨0, by decide⟩
+  inputs := ⟨[⟨⟨zeroHash, ⟨0, by decide⟩⟩, ⟨0, by decide⟩⟩], by decide⟩
+  outputs := ⟨[.spendable output], by decide⟩
+
+private def rustSpend : codec.Spend where
+  min_spend_height := 0#u64
+  inputs := ⟨.from [⟨⟨zeros, 0#u32⟩, 0#u32⟩] (by scalar_tac)⟩
+  outputs := ⟨.from [.Spendable rustOutput] (by scalar_tac)⟩
+
+theorem spend_digests_refuted : ∃ f, ¬ SpendDigestsMatchesFor @f :=
+  ⟨fun _ _ _ _ => ok (.Err codec.CodecError.SpentCountMismatch), fun h => by
+  obtain ⟨_, ho, hv⟩ := h _ _ _ ones_hash spend rustSpend [output] (.from [rustOutput] (by scalar_tac))
+    ⟨rfl, .cons ⟨⟨bytes_zeros, rfl⟩, rfl⟩ .nil, .cons same_output .nil⟩ (by rw [Slice.from_val]; exact .cons same_output .nil)
+  obtain rfl := ok_inj ho
+  rw [dite_eq_left (show [output].length = spend.inputs.1.length from rfl)] at hv
+  obtain ⟨_, hv, -⟩ := hv
+  cases hv⟩
+
+private def digests : WireCodec.SpendDigests := ⟨zeroHash, zeroHash, zeroHash, zeroHash, zeroHash⟩
+private def preimage : WireCodec.SighashPreimage :=
+  ⟨zeroHash, ⟨0, by decide⟩, digests, ⟨0, by decide⟩, ⟨0, by decide⟩, ⟨0, by decide⟩, .sha2_128s⟩
+private def rustPreimage : codec.SighashPreimage :=
+  ⟨zeros, 0#u64, ⟨zeros, zeros, zeros, zeros, zeros⟩, 0#u64, 0#u64, 0#u32, .Sha2_128s⟩
+
+theorem sighash_refuted : ∃ f, ¬ SighashMatchesFor @f := ⟨fun _ _ _ => ok zeros, fun h =>
+  zeros_not_ones (h _ _ _ ones_hash preimage rustPreimage
+    ⟨bytes_zeros, rfl, ⟨bytes_zeros, bytes_zeros, bytes_zeros, bytes_zeros, bytes_zeros⟩, rfl, rfl,
+      rfl, trivial⟩)⟩
 
 end RulesAeneas

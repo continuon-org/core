@@ -115,7 +115,7 @@
     "rule": [
       {
         "path": "rfcs/specs/wave2-tier1-consensus.md",
-        "text": "with intra-tx and intra-block `OutPoint` uniqueness"
+        "text": "No two inputs in a block may name the same `OutPoint`"
       }
     ],
     "theorems": [
@@ -476,7 +476,7 @@
     "limits": [
       {
         "path": "verification/rules-aeneas/README.md",
-        "text": "`merkle_root_matches` assumes that the hash and the leaf encoding always return, and give the same answer for the same input"
+        "text": "The rows that take a hash function hold for any function that always returns and gives the same answer for the same input."
       },
       {
         "path": "verification/rules-aeneas/README.md",
