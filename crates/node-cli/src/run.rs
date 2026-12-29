@@ -6,7 +6,7 @@
 //! The archive is the only file that cannot be made again.
 
 use crate::args::{Choice, Options};
-use crate::link::{Link, Methods, Shared, Store};
+use crate::link::{refusal, Link, Methods, Shared, Store};
 use crate::testnet::{utc, Testnet, PUBLIC};
 use crate::{local, Result, VERSION};
 use core_types::codec::{BlockHeader, Reader, Wire};
@@ -15,7 +15,7 @@ use devnet::launch;
 use node::archive::DEFAULT_SEGMENT_BYTES;
 use node::error::StoreError;
 use node::fs::DirFs;
-use node::genesis::NetworkConfig;
+use node::genesis::{NetworkConfig, OpenError};
 use node::header_rules::RealHeaders;
 use node::index::{OutPoint, UtxoIndex};
 use node::mempool::{Mempool, MAX_LOST_BLOCKS};
@@ -62,6 +62,7 @@ const _: () = assert!(KEEP_SIGNATURES > RECENT_SERVED && KEEP_SIGNATURES > MAX_L
 /// How long the node waits after it could not drop any, for example because the disk is full.
 const DROP_AGAIN: Duration = Duration::from_secs(600);
 
+const INDEX_FILE: &str = "index.redb";
 const PEERS_FILE: &str = "peers.dat";
 /// Without it a restart could end a first sync for which the seeds have not answered.
 const SYNCED_FILE: &str = "synced";
@@ -200,13 +201,7 @@ impl Parts {
         };
 
         // This locks the directory, so it comes before every other file.
-        let archive = DirFs::open(dir).map_err(at(dir.display()))?;
-        let path = dir.join("index.redb");
-        let index = RedbIndex::open(&path, INDEX_CACHE_BYTES).map_err(at(path.display()))?;
-        let store = network
-            .config
-            .open(archive, DEFAULT_SEGMENT_BYTES, index, Spending::REAL)
-            .map_err(at(dir.display()))?;
+        let store = open_store(dir, &network.config)?;
 
         let clock = Clock::system();
         let now = Now::read(&clock);
@@ -285,6 +280,7 @@ impl Parts {
         let methods = Methods {
             node,
             link: link.clone(),
+            chain: chain.clone(),
             listening,
             network: network.name.clone(),
             seeds: seed_count,
@@ -296,6 +292,32 @@ impl Parts {
             methods,
         })
     }
+}
+
+/// Opens the blocks and their index. A damaged index is made again from the blocks.
+fn open_store(dir: &Path, config: &NetworkConfig) -> Result<Store> {
+    let path = dir.join(INDEX_FILE);
+    let open = |anew: bool| -> std::result::Result<Store, OpenError> {
+        // Only a program that has locked the directory may touch the index.
+        let archive = DirFs::open(dir).map_err(|e| OpenError::Store(e.into()))?;
+        if anew {
+            fs::remove_file(&path).map_err(|e| OpenError::Store(e.into()))?;
+        }
+        let index = RedbIndex::open(&path, INDEX_CACHE_BYTES).map_err(OpenError::Store)?;
+        config.open(archive, DEFAULT_SEGMENT_BYTES, index, Spending::REAL)
+    };
+    let store = open(false).or_else(|error| {
+        let OpenError::Store(StoreError::IndexCorrupt(why)) = error else {
+            return Err(error);
+        };
+        say(format_args!(
+            "{} is damaged: {why}. The node makes it again from the blocks, which takes hours if the \
+             chain is long.",
+            path.display()
+        ));
+        open(true)
+    });
+    Ok(store.map_err(at(dir.display()))?)
 }
 
 /// Whom the node connects to: the seeds, and the peers it knows from its last run.
@@ -359,6 +381,7 @@ fn watch(
     let mut saved = Instant::now();
     let mut told = (None, None);
     let mut told_of_waiting = None;
+    let mut told_of_refusal = None;
     loop {
         // A panic on another thread ends one connection or call, and a stranger must not be able to
         // stop the node with one.
@@ -378,17 +401,29 @@ fn watch(
                 let failure = headers.failure().map(ToString::to_string);
                 (tree.active_height(), tree.best_height(), failure)
             });
-            let tip = (height, best, service.is_synced());
+            let others = service.network().connections();
+            let tip = (height, best, service.is_synced(), others > 0);
             (tip, service.last_failure(), failure)
         })?;
         if let Some(failure) = headers {
             return Some(format!("the headers: {failure}"));
         }
+        let refusal = refusal(chain);
+        let tip = (tip, refusal.is_some());
         if told.0 != Some(tip) {
-            let (height, best, synced) = tip;
-            let state = if synced { "up to date" } else { "syncing" };
+            let ((height, best, synced, has_others), refuses) = tip;
+            let state = match (synced, has_others) {
+                _ if refuses => "but not on the chain with the most work",
+                (_, false) => "not connected to other nodes",
+                (true, _) => "up to date",
+                (false, _) => "syncing",
+            };
             say(format_args!("Height {height} of {best}, {state}."));
             told.0 = Some(tip);
+        }
+        if told_of_refusal != refusal {
+            refusal.iter().for_each(say);
+            told_of_refusal = refusal;
         }
         if told.1 != failure {
             if let Some(failure) = &failure {

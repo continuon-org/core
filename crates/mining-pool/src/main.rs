@@ -9,6 +9,7 @@ use mining_pool::proxy::Proxy;
 use mining_pool::remote::{Limits, Remote};
 use mining_pool::share::BLOCK_UNITS;
 use mining_pool::sign::PoolKey;
+use mining_pool::tell::tell;
 use mining_pool::watch::{digest_on, warnings, Copied, Doubtful, Proven};
 use mining_pool::wire::clean;
 use node_rpc::client::call;
@@ -16,6 +17,7 @@ use node_rpc::hex::Hex;
 use node_rpc::server::Server;
 use serde_json::json;
 use std::error::Error;
+use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::ExitCode;
@@ -23,6 +25,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use wallet::keys::Network;
 use wallet::text::{coins_text, Address};
+
+/// It would end the thread that makes the jobs. See [`tell`].
+#[allow(unused_macros)]
+macro_rules! eprintln {
+    ($($any:tt)*) => {
+        compile_error!("use `tell`, which goes on when nobody reads the message")
+    };
+}
 
 const USAGE: &str = "\
 continuon-pool: a mining pool that never holds miners' coins. FOR TESTS ONLY: a prototype for the local
@@ -108,7 +118,7 @@ fn main() -> ExitCode {
         Err(e) => {
             // It can quote a line that somebody else wrote.
             for line in e.to_string().lines() {
-                eprintln!("{}", clean(line, 1_000));
+                let _ = writeln!(std::io::stderr(), "{}", clean(line, 1_000));
             }
             ExitCode::FAILURE
         }
@@ -192,7 +202,7 @@ fn keep_up_to_date(pool: &Pool) {
         // Each problem is shown once, not four times a second.
         let now = done.err().map_or_else(String::new, |e| e.to_string());
         if now != problem && !now.is_empty() {
-            eprintln!("No new job: {now}");
+            tell(format_args!("No new job: {now}"));
         }
         problem = now;
         std::thread::sleep(POLL);

@@ -103,7 +103,6 @@ impl Place {
             node: self.0.join("no-such-node"),
             node_port,
             miner,
-            pool: None,
             device: None,
             count: Some(3),
         }
@@ -280,7 +279,7 @@ fn nothing_is_hashed_without_the_owners_permission() {
     refused(place.computer(), "permission_unusable");
     place.put("root/etc/machine-id", "0123456789abcdef0123456789abcdef\n");
 
-    let changed: [fn(&mut Permit); 13] = [
+    let changed: [fn(&mut Permit); 14] = [
         |p| p.version += 1,
         |p| p.version -= 1,
         // Its address belongs to the local test network.
@@ -293,6 +292,7 @@ fn nothing_is_hashed_without_the_owners_permission() {
         |p| p.max_watts = 3,
         |p| p.card_watts = 0,
         |p| p.hours_per_day = 0,
+        |p| p.pool = Some(0),
         |p| p.hours_per_day = 25,
         |p| p.price = Some(-1.0),
     ];
@@ -818,6 +818,79 @@ echo '{"event":"stopped","hashes":5}'"#;
     assert_eq!(Path::new(worked_in.trim()), dir);
 }
 
+/// A pool decides who gets the coins, so the owner has to know of it.
+#[test]
+fn the_owner_chooses_the_pool() {
+    let place = Place::new();
+    let (_, page) = place.allow(&place.computer(), &wish(), "yes\n");
+    assert!(page.contains("It mines alone."), "{page}");
+    assert!(!page.contains("on port"), "{page}");
+
+    let pool = Some(19_333);
+    let (done, page) = place.allow(&place.computer(), &Wish { pool, ..wish() }, "yes\n");
+    done.unwrap();
+    for part in [
+        "the pool on port 19333",
+        "you can get nothing for your work",
+    ] {
+        assert!(page.contains(part), "{part} is not in: {page}");
+    }
+    let node = node(&place);
+    let setup = place.setup(node.port(), place.script(OBEDIENT));
+    let (printed, stop) = (Printed::default(), AtomicBool::new(false));
+    std::thread::scope(|threads| {
+        let run = threads.spawn(|| run(&setup, printed.clone(), &stop));
+        wait("mining", || state(&place).0 == "mining");
+        stop.store(true, Ordering::Relaxed);
+        run.join().unwrap().unwrap();
+    });
+    let told = place.told().unwrap();
+    assert!(told.contains(" --pool 19333 "), "{told}");
+    assert!(!told.contains("--solo"), "{told}");
+    // Each place where somebody looks for the address names the pool.
+    let status = status::status(&place.dir(), &place.computer(), &setup.node).unwrap();
+    for shown in [&printed.events()[0], &status, &status["last_status"]] {
+        assert_eq!(shown["pool_port"], 19_333, "{shown}");
+    }
+
+    let pool = Some(0);
+    let (done, _) = place.allow(&place.computer(), &Wish { pool, ..wish() }, "yes\n");
+    assert_eq!(done.unwrap_err().code, "usage");
+}
+
+/// The next start would give it the same again.
+#[test]
+fn a_pool_with_a_fault_needs_a_new_yes() {
+    let place = Place::new();
+    let node = node(&place);
+    let allow = |pool| {
+        let (done, _) = place.allow(&place.computer(), &Wish { pool, ..wish() }, "yes\n");
+        done.unwrap();
+    };
+    let start = |code: &str| {
+        let _ = std::fs::remove_file(place.0.join("told"));
+        let miner = json!({ "event": "error", "code": code, "message": "it pays another" });
+        let setup = place.setup(node.port(), place.script(&format!("echo '{miner}'")));
+        let failure = run(&setup, Printed::default(), &AtomicBool::new(false)).unwrap_err();
+        assert!(failure.message.contains("it pays another"), "{failure}");
+        (failure.code, place.told().is_some())
+    };
+    allow(Some(19_333));
+    // A pool that is away for long, for example, has not kept anything.
+    assert_eq!(start("pool"), ("miner_failed", true));
+    assert_eq!(start("pool_log"), ("pool_log", true));
+    // No miner is started.
+    assert_eq!(start("pool_log"), ("owner_needed", false));
+    let status = status::status(&place.dir(), &place.computer(), &place.0).unwrap();
+    assert_eq!(status["problem"], "owner_needed");
+    assert!(status["next"].as_str().unwrap().contains("it pays another"));
+    // The owner can go on in the same pool, or without one.
+    for pool in [Some(19_333), None] {
+        allow(pool);
+        assert_eq!(start("pool_log"), ("pool_log", true));
+    }
+}
+
 /// After `stopping` a miner may still check a pool's log for longer than it has to pause.
 #[test]
 fn an_honest_miner_is_left_alone() {
@@ -1004,6 +1077,9 @@ fn the_program_tells_an_agent_what_to_do() {
     assert_eq!((code, &answer["code"]), (3, &json!("permission_missing")));
     assert_eq!(answer["needs_owner"], true);
     let (code, answer) = ask(&["allow", "--card-watts", "300"]);
+    assert_eq!((code, &answer["code"]), (3, &json!("owner_needed")));
+    // It would change who gets the coins.
+    let (code, answer) = ask(&["start", "--pool", "5"]);
     assert_eq!((code, &answer["code"]), (3, &json!("owner_needed")));
     for wrong in [
         &["start", "--blocks", "0"][..],

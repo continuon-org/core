@@ -15,11 +15,11 @@ One year of such full blocks, from the [calculator](../tools/node-costs/README.m
 | Blocks | 492 GB | 10.8 GB | `[computed]` |
 | The newest 10,800 blocks, still whole | in the line above | 20.2 GB, once and not each year | `[computed]` |
 | Undo data, to take the last 10,800 blocks back | 0.4 GB, once | 0.4 GB, once | `[computed]`, before the overhead of the database |
-| Unspent coins | 5.2 GB | 5.2 GB | `[computed]`, before the overhead of the database |
+| Unspent coins | 5.5 GB | 5.5 GB | `[computed]`, before the overhead of the database |
 
-The database takes about 2.2 times the bytes in it `[measured]`, so with its list of blocks it comes to about 12 GB on disk after that year. If it kept all undo data, it would be 34 GB (section 7).
+The database takes about 2.2 times the bytes in it `[measured]`, so with its list of blocks it comes to about 13 GB on disk after that year. If it kept all undo data, it would be 35 GB (section 7).
 
-Dropping signatures does not help against blocks that hold few of them. The worst ones only split coins: 50 GB of blocks and up to 201 GB of database in a year. The weight of an output is what limits those.
+Dropping signatures does not help against blocks that hold few of them. The worst ones only split coins: 50 GB of blocks and up to 210 GB of database in a year. The weight of an output is what limits those.
 
 ## 2. How signatures are dropped
 
@@ -45,7 +45,7 @@ A reorganization works at any depth, in both directions. One of more than 15 day
 
 ## 4. When the database is rebuilt
 
-The database can always be made again from the archive. For a block without signatures the node checks the proof of work, that the transactions are the ones the header names, amounts, locks and every other rule. It cannot check the signatures again, nor that the header commits to them.
+The database can always be made again from the archive, and the node does so by itself [if it finds damage](./running-a-node.md#2-stopping-and-restarting). For a block without signatures the node checks the proof of work, that the transactions are the ones the header names, amounts, locks and every other rule. It cannot check the signatures again, nor that the header commits to them.
 
 So it trusts its own disk for that, as it trusts its own database today. Two limits follow:
 

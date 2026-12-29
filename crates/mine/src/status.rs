@@ -46,6 +46,7 @@ pub fn status(dir: &Path, computer: &Computer, node: &Path) -> Result<Value> {
         "problem": permit.as_ref().err().map(|failure| failure.code),
         "limits": permit.as_ref().ok().map(limits),
         "address": permit.as_ref().ok().map(|permit| &permit.address),
+        "pool_port": permit.as_ref().ok().map(|permit| permit.pool),
         "last_status": last_status(dir)?,
         "next": next,
     }))

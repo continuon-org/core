@@ -966,6 +966,68 @@ fn a_check_of_the_log_waits_for_the_node_and_the_pool() {
     assert_eq!(code(&events), Some("pool_log"), "{events:?}");
 }
 
+/// A pool that keeps the blocks for itself must not have hours for it.
+#[test]
+fn a_false_log_is_noticed_soon_after_the_start() {
+    let node = node("log-early-node");
+    let odd = serve(Arc::new(Between {
+        pool: serve(pool("log-early", node)),
+        change: |method: &str| {
+            let other = json!({ "text": "", "next": 0 });
+            (method == "getlog").then_some(Ok(other))
+        },
+    }));
+    let start = Instant::now();
+    let source = work(source::pool(odd, node, &address()));
+    let (clean, events) = Running::start(source, Cpu::new(), settings(node)).end();
+    assert!(!clean);
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+    assert!(
+        start.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+/// A pool can be honest for the first check only.
+#[test]
+fn a_log_that_becomes_false_is_noticed() {
+    let node = node("log-later-false-node");
+    let (asked, cheats) = (
+        Arc::new(AtomicU64::new(0)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (count, now) = (asked.clone(), cheats.clone());
+    let odd = serve(Arc::new(Between {
+        pool: serve(pool("log-later-false", node)),
+        change: move |method: &str| {
+            if method != "getlog" {
+                return None;
+            }
+            count.fetch_add(1, Ordering::SeqCst);
+            let other = json!({ "text": "", "next": 0 });
+            now.load(Ordering::SeqCst).then_some(Ok(other))
+        },
+    }));
+    let settings = Settings {
+        log_check: Duration::from_secs(2),
+        ..settings(node)
+    };
+    // Each check asks for every block, so there should not be many.
+    let cpu = Cpu {
+        time: Duration::from_millis(200),
+        ..Cpu::new()
+    };
+    let source = work(source::pool(odd, node, &address()));
+    let miner = Running::start(source, cpu, settings);
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(asked.load(Ordering::SeqCst) > 0, "no check at the start");
+    assert!(!miner.thread.is_finished(), "{:?}", miner.events);
+    cheats.store(true, Ordering::SeqCst);
+    let (_, events) = miner.end();
+    assert_eq!(code(&events), Some("pool_log"), "{events:?}");
+}
+
 /// The next check could be hours away.
 #[test]
 fn a_check_of_the_log_that_had_to_wait_is_made() {

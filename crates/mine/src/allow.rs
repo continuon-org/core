@@ -20,6 +20,8 @@ pub struct Wish {
     pub price: Option<f64>,
     /// Without one, the coins go to a wallet in the program's directory.
     pub address: Option<String>,
+    /// The local port of a pool. Without one it mines alone.
+    pub pool: Option<u16>,
     pub network: Choice,
     /// The program `continuon-node`, which knows the networks.
     pub node: PathBuf,
@@ -60,6 +62,7 @@ pub fn allow(
         cloud: cloud.clone(),
         network,
         address: String::new(),
+        pool: wish.pool,
         card_watts: wish.card_watts,
         max_watts: wish.max_watts,
         hours_per_day: wish.hours_per_day,
@@ -102,6 +105,8 @@ pub fn allow(
         print(output, &format!("The coins go to {}.\n", permit.address))?;
     }
     usage::prepare(dir)?;
+    // The owner has read about it in the answer to `start`, and has chosen anew.
+    files::remove(&dir.join(files::POOL_FAULT))?;
     let text = serde_json::to_string_pretty(&permit);
     let text = text.map_err(|e| Failure::new("disk", e.to_string()))?;
     files::write(&dir.join(files::PERMIT), &text)?;
@@ -134,6 +139,20 @@ fn describe(dir: &Path, permit: &Permit) -> String {
         Kind::Local => String::new(),
         _ => format!("Its genesis ID is {}.\n", network.genesis_id),
     };
+    let who = match permit.pool {
+        None => format!(
+            "- as long as the node on this computer is honest, the coins go to\n  {to}\n  \
+             It mines alone. For a pool, you would have to allow it with --pool"
+        ),
+        Some(port) => format!(
+            "- to mine in the pool on port {port} of this computer. Each block of the pool pays its\n  \
+             miners, and your part goes to\n  {to}\n  \
+             The pool decides who is paid. If it is dishonest, or if another program takes its\n  \
+             port, you can get nothing for your work until the next check of the pool's log.\n  \
+             The checks come at the start, then after 1, 2, 4 minutes and so on, and at last\n  \
+             every 6 hours. After a false log it does not start again without a new yes"
+        ),
+    };
     format!(
         "Continuon mining, on {on}. These coins have NO VALUE.\n{id}\
          \n\
@@ -142,7 +161,7 @@ fn describe(dir: &Path, permit: &Permit) -> String {
          - up to {} hours of mining in any 24 hours\n\
          - up to {} watts for the card on average, by letting it work {}% of the time.\n  \
            This rests on the {} watts that you gave for full load. Nothing measures it.\n\
-         - as long as the node on this computer is honest, the coins go to\n  {to}\n\
+         {who}.\n\
          \n\
          Electricity of the card: at most {:.2} kWh a day. Cost: {cost}.\n\
          The rest of the computer comes on top. No income is promised.\n\

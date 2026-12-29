@@ -10,6 +10,7 @@ use core_types::Hash32;
 use devnet::genesis::{GENESIS_ID, REGTEST};
 use node::chain::Added;
 use node::fs::DirFs;
+use node::index::{IndexChange, UtxoIndex};
 use node::p2p::frame::{encode, magic, FrameHeader, HEADER_BYTES};
 use node::p2p::message::{Hello, Message, FULL_HISTORY, RECENT_BLOCKS};
 use node::redb_index::RedbIndex;
@@ -573,6 +574,105 @@ fn payments_reach_the_other_node_and_survive_a_restart() {
     let seed = new.address.unwrap().to_string();
     let shop = Node::start(&dirs.of("shop"), &["--seed", &seed]);
     agree(&[&miner, &shop, &new]);
+}
+
+/// The start finds the damage, and nobody has to delete a file by hand.
+#[test]
+fn a_damaged_index_is_made_again() {
+    let dirs = Dir::new();
+    let dir = dirs.of("node");
+    let node = Node::start(&dir, &[]);
+    let payee = [0xa5; 32];
+    let block = node.mine(5, &payee).remove(2);
+    let tip = node.tip();
+    assert!(node.stop().success());
+
+    // One bit of the coin that the third block made, in every copy of it.
+    let block = Block::decode(&block).unwrap();
+    let id = txid(&sha3, block.txs.as_slice()[0].base());
+    let path = dir.join("index.redb");
+    let mut index = std::fs::read(&path).unwrap();
+    let places = index.windows(32).enumerate();
+    let places: Vec<_> = places.filter(|(_, w)| *w == id).map(|(at, _)| at).collect();
+    assert!(!places.is_empty());
+    places.iter().for_each(|at| index[*at] ^= 1);
+    std::fs::write(&path, index).unwrap();
+
+    let node = Node::start(&dir, &[]);
+    assert_eq!((node.height(), node.tip()), (5, tip));
+    node.mine(1, &payee);
+    assert!(node.stop().success());
+    assert_eq!(Node::start(&dir, &[]).height(), 6);
+}
+
+/// A wrong bit got into the index before the index computed its checksum, so the start finds nothing. The
+/// node then refuses a block that all others accept. It must not say that all is well, and what it tells
+/// the operator to do must heal it. It does not do that by itself: hours of work for each restart would
+/// be a gift to anyone who mines a bad block.
+#[test]
+fn a_node_that_refuses_the_best_chain_says_so() {
+    let dirs = Dir::new();
+    let dir = dirs.of("shop");
+    let miner = Node::start(&dirs.of("miner"), &LISTEN);
+    miner.mine(3, &[1; 32]);
+    let seed = miner.address.unwrap().to_string();
+    let with_seed = ["--seed", &seed];
+    let shop = Node::start(&dir, &with_seed);
+    agree(&[&miner, &shop]);
+    let info = |node: &Node| node.call("getnetworkinfo", json!({}));
+    until("it is synced", || info(&shop)["synced"] == true);
+    assert!(shop.stop().success());
+
+    // The coin of the next block is there already, and a block may not make a coin twice.
+    let next = miner.mine(1, &[1; 32]).remove(0);
+    let next = Block::decode(&next).unwrap();
+    let wrong = node::index::OutPoint {
+        txid: txid(&sha3, next.txs.as_slice()[0].base()),
+        vout: 0,
+    };
+    let mut index = RedbIndex::open(dir.join("index.redb"), 1 << 20).unwrap();
+    let change = IndexChange {
+        state: index.state().unwrap().unwrap(),
+        new_blocks: &[],
+        shared: 4,
+        connected: &[],
+        coins: &[(wrong, Some(vec![0; 49]))].into(),
+        undo: &Default::default(),
+        undo_from: node::archive::Position::START,
+    };
+    index.commit(change).unwrap();
+    index.close().unwrap();
+
+    let shop = Node::start(&dir, &with_seed);
+    until("it refuses the block", || {
+        !info(&shop)["last_failure"].is_null()
+    });
+    let id = miner.tip();
+    let failure = info(&shop)["last_failure"].take();
+    let failure = failure.as_str().unwrap();
+    assert!(failure.contains(id.as_str().unwrap()), "{failure}");
+    assert!(failure.contains("delete index.redb"), "{failure}");
+    assert_eq!(info(&shop)["synced"], false);
+    assert_eq!(shop.height(), 3);
+    assert!(shop.stop().success());
+
+    // The index is still the same one.
+    let shop = Node::start(&dir, &with_seed);
+    until("it refuses the block again", || {
+        !info(&shop)["last_failure"].is_null()
+    });
+    assert_eq!(shop.height(), 3);
+    assert!(shop.stop().success());
+
+    std::fs::remove_file(dir.join("index.redb")).unwrap();
+    let shop = Node::start(&dir, &with_seed);
+    agree(&[&miner, &shop]);
+    until("it is synced again", || info(&shop)["synced"] == true);
+    assert_eq!(info(&shop)["last_failure"], Value::Null);
+    // Without anybody to ask, it cannot know.
+    drop(miner);
+    until("it is alone", || info(&shop)["connections"] == 0);
+    assert_eq!(info(&shop)["synced"], false);
 }
 
 /// A limit on the size of files stands for a full disk. The program must not go on with a store that

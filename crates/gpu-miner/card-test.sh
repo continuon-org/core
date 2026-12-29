@@ -183,7 +183,7 @@ ask_owner() {
   local watts
   watts=$(nvidia-smi --query-gpu=power.limit --format=csv,noheader,nounits | head -n 1 | cut -d. -f1)
   echo "To mine for $HOURS hours, the miner needs your yes. The coins have no value."
-  "$bin/continuon-mine" allow --dir "$WORK/long/mine" --network long/network.json --card-watts "$watts" --hours 24 || return 1
+  "$bin/continuon-mine" allow --dir "$WORK/long/mine" --network long/network.json --pool 19343 --card-watts "$watts" --hours 24 || return 1
   echo "Thank you. It now goes on by itself until about $(date -u -d "+$((HOURS * 60 + 10)) minutes" +%H:%M) UTC, and it is $(date -u +%H:%M) UTC now."
   echo "A rental does not end by itself: come back then, and end it."
 }
@@ -200,7 +200,7 @@ mine_long() {
   step "Start a pool for the long test" listens 19343
   nvidia-smi --query-gpu=index,power.draw,temperature.gpu --format=csv,noheader,nounits -l 10 > long/watts.csv 2>> "$LOG" &
   PIDS+=($!)
-  "$bin/continuon-mine" start --dir "$WORK/long/mine" --pool 19343 --node-port 19342 > long/mined.jsonl 2>> "$LOG" &
+  "$bin/continuon-mine" start --dir "$WORK/long/mine" --node-port 19342 > long/mined.jsonl 2>> "$LOG" &
   local miner=$!
   PIDS+=("$miner")
   local start=$SECONDS told=0 before='' hashes grown=$SECONDS name

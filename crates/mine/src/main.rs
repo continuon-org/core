@@ -23,21 +23,22 @@ FOR TESTS ONLY: it knows only test networks, whose coins have no value. Pre-laun
 
 For the owner, in a terminal:
   allow [--local | --network <file>] --card-watts <W> [--max-watts <W>] [--hours <1-24>]
-        [--price <for one kWh>] [--address <rctn1... or tctn1...>]
+        [--price <for one kWh>] [--address <rctn1... or tctn1...>] [--pool <port>]
       Shows what you allow, and asks. --card-watts is what the graphics card draws at full load.
       Without --hours it is 8 in any 24 hours. Without --address it makes a wallet.
       --local is the test network on this computer, and --network one from a file (docs/testnet.md).
       Without either it is the public test network, once it is open. Each needs its own yes.
+      --pool is the port of a pool on this computer (continuon-pool). Without it, it mines alone.
   revoke
       Takes the permission back and stops.
 
 For the owner and for agents, with answers in JSON:
   status      what is allowed, what is running, and what to do next
-  start [--blocks <n>] [--pool <port>] [--device <n>] [--practice]
-      Mines on the network that the owner has allowed, until it is stopped or has as many blocks, or
-      shares of a pool, as given. On the local test network it mines 10 blocks, or at most 1,000.
-      It keeps running, one JSON object on each line. Ctrl-C stops it. It starts a node if none
-      is running. --practice uses the processor in place of a graphics card, with --local only.
+  start [--blocks <n>] [--device <n>] [--practice]
+      Mines on the network and in the pool that the owner has allowed, until it is stopped or has as
+      many blocks, or shares of the pool, as given. On the local test network it mines 10 blocks, or
+      at most 1,000. It keeps running, one JSON object on each line. Ctrl-C stops it. It starts a node
+      if none is running. --practice uses the processor in place of a graphics card, with --local only.
   pause, resume, stop
 
 Everywhere: --dir <directory> in place of ~/.continuon-mine, and for start --node-port <port>.
@@ -120,6 +121,7 @@ fn command(args: &[String]) -> Result<()> {
                 hours_per_day: number(&mut args, "--hours")?.unwrap_or(8),
                 price: price.map_err(|_| usage("--price needs a number such as 0.30"))?,
                 address: args.option("--address").map_err(usage)?,
+                pool: port(&mut args, "--pool")?,
             };
             none(&mut args)?;
             let (mut input, mut output) = (std::io::stdin().lock(), std::io::stdout());
@@ -170,9 +172,10 @@ fn setup(args: &mut Args, dir: PathBuf, computer: Computer, practice: bool) -> R
     if count == Some(0) {
         return Err(usage("--blocks must be at least 1"));
     }
-    let pool = port(args, "--pool")?;
-    if practice && pool.is_some() {
-        return Err(usage("--practice does not work with --pool"));
+    if args.option("--pool").map_err(usage)?.is_some() {
+        let message = "a pool decides who gets the coins, so only the owner chooses one, in their own \
+                       terminal: continuon-mine allow --pool <port>, with the other options of allow";
+        return Err(Failure::new("owner_needed", message));
     }
     Ok(Setup {
         dir,
@@ -183,7 +186,6 @@ fn setup(args: &mut Args, dir: PathBuf, computer: Computer, practice: bool) -> R
             true => vec![text(this()?), "practice-miner".into()],
             false => vec![text(beside("continuon-gpu-miner")?)],
         },
-        pool,
         device: number(args, "--device")?,
         count,
     })
@@ -196,6 +198,11 @@ fn start(setup: &Setup, practice: bool) -> Result<()> {
         let message =
             "--practice is only for the local test network, and the owner has allowed another";
         return Err(usage(message));
+    }
+    if practice && permit.pool.is_some() {
+        return Err(usage(
+            "--practice mines alone, and the owner has allowed a pool",
+        ));
     }
     let miner = setup.miner.first().map(PathBuf::from).unwrap_or_default();
     if !miner.exists() {

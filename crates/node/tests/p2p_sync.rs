@@ -2310,6 +2310,31 @@ fn received_and_invalid_blocks_are_not_hidden() {
     assert_eq!(node.sync.compare(PeerId(3)), Check::Ahead(2, shown));
 }
 
+/// The peer chooses where its answer starts, and each missing block gives the lasting peers more time.
+#[test]
+fn blocks_that_the_node_has_are_not_missing() {
+    let main = chain().grow(1_000, EASY, 1);
+    let more = main.clone().grow(2, EASY, 1);
+    let fork = chain().grow(1_003, EASY, 2);
+    for (chain, start, count) in [
+        (&more, 1_001, 2),
+        (&more, 1_000, 2),
+        (&more, 2, 2),
+        (&more, 1, 2),
+        (&fork, 1, 1_003),
+    ] {
+        let mut node = Node::with(&main);
+        node.connect_as(1, Some(Outbound::Temporary), ip(1));
+        node.answer(1, &chain.headers[start..]);
+        let shown = work((chain.headers.len() as u64 - 1) * EASY_WORK);
+        assert_eq!(
+            node.sync.compare(PeerId(1)),
+            Check::Ahead(count, shown),
+            "{start}"
+        );
+    }
+}
+
 /// A node that is catching up announces nothing until it is done, and then the new blocks at once.
 #[test]
 fn announcements_after_catching_up() {
