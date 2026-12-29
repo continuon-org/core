@@ -35,9 +35,9 @@ class PinnedTools(unittest.TestCase):
             named = re.findall(r"(?:^ *toolchain: |cargo \+|toolchain install )([\d.]+|stable|nightly)\b", text, re.M)
             self.assertEqual(set(named), {rust}, name)
         jobs = (ROOT / ".github/workflows/ci-gates.yml").read_text()
-        g3 = jobs.split("\n  g3-rust-tests:\n", 1)[1].split("\n  g3d-public-api:\n", 1)[0]
+        g3 = jobs.split("\n  g3-permanent-tests:\n", 1)[1].split("\n  g3d-public-api:\n", 1)[0]
         # RUSTUP_TOOLCHAIN wins over the installed default, so both must name it.
-        self.assertEqual(RUST.findall(g3), [version("scripts/release-toolchain.env")] * 2)
+        self.assertEqual(RUST.findall(g3), [version("scripts/release-toolchain.env")] * 4)
         for name in ("aegis-android.yml", "aegis-android-restart.yml"):
             text = (ROOT / ".github/workflows" / name).read_text()
             self.assertEqual(RUST.findall(text), [version("aegis/android/release-toolchain.env")], name)

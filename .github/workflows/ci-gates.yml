@@ -189,8 +189,8 @@ jobs:
           arguments: --all-features
           command-arguments: licenses
 
-  g3-rust-tests:
-    name: "G3: Rust Workspace Tests"
+  g3-permanent-tests:
+    name: "G3: Permanent Rust Tests"
     runs-on: ubuntu-latest
     env:
       RUSTUP_TOOLCHAIN: "1.100.1"  # whatever the repository says
@@ -209,8 +209,31 @@ jobs:
       - name: Check that every permanent test really ran (breaks/README.md)
         run: python3 -I scripts/run_breaks.py # first, on a runner where no other test has run yet
 
-      - name: Run cargo test --workspace (debug + release)
+  g3-workspace:
+    name: "G3: Rust Workspace (${{ matrix.profile }})"
+    needs: g3-permanent-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [debug, release]
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: "1.100.1"  # whatever the repository says
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install the Rust version of the released programs
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.1 # as in scripts/release-toolchain.env
+
+      - name: Cache Cargo registry and build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run cargo test --workspace (one profile)
         env:
+          PROFILE: ${{ matrix.profile }}
           CARGO_TERM_COLOR: never # the lines are counted below
         run: |
           set -euo pipefail
@@ -225,14 +248,32 @@ jobs:
               exit 1
             fi
           }
-          {
-            cargo test --workspace --locked
-          } 2>&1 | tee "$RUNNER_TEMP/tests"
+          case "$PROFILE" in
+            debug) cargo test --workspace --locked 2>&1 | tee "$RUNNER_TEMP/tests" ;;
+            release) cargo test --workspace --locked --release 2>&1 | tee "$RUNNER_TEMP/tests" ;;
+            *) echo "::error::Unknown Rust test profile."; exit 1 ;;
+          esac
           all_reported
-          {
-            cargo test --workspace --locked --release
-          } 2>&1 | tee "$RUNNER_TEMP/tests"
-          all_reported
+          echo "$PROFILE: $started test programs started and $finished reported a result."
+
+  g3-rust-tests:
+    # Preserve the required check name for both PRs and merge groups.
+    name: "G3: Rust Workspace Tests"
+    if: ${{ !cancelled() }}
+    needs: [g3-permanent-tests, g3-workspace]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every part of G3
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'keys == ["g3-permanent-tests", "g3-workspace"] and all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null || {
+            echo "::error::A part of G3 did not succeed; see its own check above."
+            exit 1
+          }
 
   g3d-public-api:
     # Aegis crates ship as libraries: a public-API change must show up in review as a
