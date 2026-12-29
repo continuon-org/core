@@ -640,6 +640,154 @@ fn an_idle_peer_does_not_cost_a_slow_one_its_place() {
     }
 }
 
+/// A second request can use the last place in G7. Even though height 1024
+/// is still open, the node cannot ask for it. The window limit must apply.
+#[test]
+fn a_duplicate_can_fill_the_window() {
+    let chain = chain(WINDOW + 1);
+    let mut node = Node::new(vec![chain.clone()]);
+    node.full(1, 0);
+    assert_eq!(node.asked(), [(1, chain.ids[1..=16].to_vec())]);
+    let mut queue = VecDeque::new();
+    for second in 1..=34 {
+        node.received
+            .fetch_add(32 * u64::from(FULL), Ordering::Relaxed);
+        node.pass(secs(1));
+        if second == 1 {
+            node.connect(2, Some(Outbound::Full), 0, 10);
+            assert_eq!(node.asked(), [(2, vec![chain.ids[1]])]);
+        }
+        if second == 2 {
+            node.full(3, 0);
+        }
+        let gone = node.acts.contains(&Action::Disconnect(PeerId(1)));
+        // At second 32 the 31st group of 32 deliveries has refilled G7.
+        // Twice the measured block time is below the two-second floor.
+        assert_eq!(gone, second == 34, "second {second}");
+        if gone {
+            break;
+        }
+        for _ in 0..32 {
+            for (id, ids) in node.asked() {
+                assert_eq!(id, 3);
+                queue.extend(ids);
+            }
+            let Some(block) = queue.pop_front() else {
+                break;
+            };
+            node.deliver(PeerId(3), block);
+        }
+        if second == 32 {
+            assert_eq!(node.blocks.waiting() + node.blocks.asked(), WINDOW);
+        }
+    }
+}
+
+/// The shorter peer is idle just after two others took 16 blocks each.
+/// The backup can wait, but waiting must not restart the 94-second timer.
+#[test]
+fn a_deferred_backup_preserves_the_first_deadline() {
+    let chain = chain(48);
+    let mut node = Node::new(vec![chain.clone()]);
+    node.full(1, 0);
+    node.full(3, 0);
+    assert_eq!(node.asked().len(), 2);
+    for second in 1..=95 {
+        node.pass_busy(1);
+        if second == 1 {
+            node.connect(2, Some(Outbound::Full), 0, 10);
+        }
+        let gone = node.acts.contains(&Action::Disconnect(PeerId(1)));
+        assert_eq!(gone, second == 95, "second {second}");
+        if second == 47 {
+            assert_eq!(node.asked(), [(2, vec![chain.ids[1]])]);
+        } else if second < 95 {
+            assert!(node.asked().is_empty(), "second {second}");
+        }
+    }
+}
+
+/// A short peer has delivered its last body. Both peers offering more
+/// headers still owe their first replies. The short peer should help now.
+#[test]
+fn a_peer_that_has_delivered_can_help_two_that_have_not() {
+    let chain = chain(64);
+    let mut node = Node::new(vec![chain.clone()]);
+    node.full(1, 0);
+    node.full(3, 0);
+    node.connect(2, Some(Outbound::Full), 0, 33);
+    assert!(node.asked().contains(&(2, vec![chain.ids[33]])));
+    node.pass_busy(1);
+    node.deliver(PeerId(2), chain.ids[33]);
+    assert_eq!(node.asked(), [(2, vec![chain.ids[1]])]);
+}
+
+/// A short catch-up fills just after an immediate backup. A fast aggregate
+/// rate alone cannot tell when the first peer will finish its first answer.
+#[test]
+fn a_slow_supplier_can_finish_after_an_immediate_backup() {
+    let chain = chain(32);
+    let mut node = Node::new(vec![chain.clone()]);
+    node.full(1, 0);
+    node.asked();
+    node.pass_busy(1);
+    node.connect(2, Some(Outbound::Full), 0, 10);
+    assert_eq!(node.asked(), [(2, vec![chain.ids[1]])]);
+    node.pass_busy(1);
+    node.full(3, 0);
+    assert_eq!(node.asked(), [(3, chain.ids[17..=32].to_vec())]);
+    node.pass_busy(58);
+    assert!(!node.acts.contains(&Action::Disconnect(PeerId(1))));
+    node.deliver(PeerId(1), chain.ids[1]);
+    assert_eq!(node.height(), 1);
+}
+
+/// Two peers still have unassigned work. While the node waits to ask a third
+/// one, another second with no bytes halves the estimated speed.
+#[test]
+fn deferring_a_backup_keeps_measuring_the_line() {
+    let chain = chain(40);
+    let mut node = Node::new(vec![chain.clone()]);
+    node.full(1, 0);
+    node.full(3, 0);
+    node.asked();
+    node.received
+        .fetch_add(u64::from(FULL) / 4, Ordering::Relaxed);
+    node.pass(secs(1));
+    node.connect(2, Some(Outbound::Full), 0, 10);
+    node.pass(secs(1));
+    // The eight deliveries open a batch on peer 3 and finish assigning the chain.
+    for block in &chain.ids[17..=24] {
+        node.deliver(PeerId(3), *block);
+    }
+    let asked = node.asked();
+    assert!(asked.contains(&(3, chain.ids[33..=40].to_vec())));
+    assert!(asked.contains(&(2, vec![chain.ids[1]])));
+    // Two full blocks at 1/8 of a block per second take 16 s. Twice that
+    // is 32 s from now. Freezing the estimate at second 1 would give 20 s.
+    node.pass_busy(31);
+    assert!(!node.acts.contains(&Action::Disconnect(PeerId(1))));
+    node.pass_busy(1);
+    assert!(node.acts.contains(&Action::Disconnect(PeerId(1))));
+}
+
+/// The original and backup requests can have equal timestamps. The peer
+/// selected when the timer started keeps its deadline even if its id is larger.
+#[test]
+fn the_first_supplier_keeps_the_timer_when_the_chain_fills() {
+    let chain = chain(32);
+    let mut node = Node::new(vec![chain.clone()]);
+    node.full(3, 0);
+    node.asked();
+    node.connect(1, Some(Outbound::Full), 0, 10);
+    assert_eq!(node.asked(), [(1, vec![chain.ids[1]])]);
+    node.pass_busy(1);
+    node.full(2, 0);
+    node.pass_busy(93);
+    assert!(node.acts.contains(&Action::Disconnect(PeerId(3))));
+    assert!(!node.acts.contains(&Action::Disconnect(PeerId(1))));
+}
+
 /// The stall time doubles with each peer that has to go, from 2 s to 64 s. At the end of a sync it
 /// is at least 20 s, and 94 s while the speed is not known.
 #[test]

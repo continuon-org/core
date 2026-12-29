@@ -19,9 +19,15 @@ ASSUMPTIONS
   false, because the rule that drops silent peers is only for inbound ones. In the node, nine silent
   outbound peers hold at most 9 × 16 = 144 of the 160 places.
 
+Why an idle peer can help immediately in these searches (§8, #827): only the honest peer
+can be idle while some block in the window is still open. At first it has the whole window.
+By the time the window extends past its chain it has already delivered, and no silent peer
+has. The node then asks for a backup without delay. We check the premise below. See
+SyncTimer.lean for the variable deadline, including the case where the backup can wait.
+
 Left out: slow honest peers, and so whether the stall rule disconnects one (the tests in
-`crates/node/tests/p2p_download.rs` check that); peers that show few blocks and deliver none; the longer
-stall time when a peer only has nothing to do; the measured line speed and the rules that use it; the stall
+`crates/node/tests/p2p_download.rs` check that); peers that show few blocks and deliver none; the slot taken by a
+second copy in G7 and the variable stall time; the measured line speed and the rules that use it; the stall
 time that doubles and falls; one block at a time for a peer that held up the sync; requests in groups of
 eight; at most ten peers asked at once; `notfound`; peers that keep only recent blocks; peers that deliver now and then; several chains; blocks
 that the store refuses.
@@ -198,6 +204,8 @@ action tick {
 }
 
 safety [never_stuck] waited ≤ bound
+-- Only the honest peer delivers blocks here. Advancing first witnesses a delivery.
+safety [idle_has_replied] peers.any (fun p => idle p) ∧ (List.range chain).any (fun b => isOpen b) → first > 0
 
 #gen_spec
 -- At most one silent peer is outbound. 8 ticks is the least that holds.

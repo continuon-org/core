@@ -177,8 +177,24 @@ impl Peer {
     }
 }
 
-/// The first missing block holds up the sync.
+/// What has held up the first missing block so far (§8).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pressure {
+    Watch,  // An idle peer can wait before we ask for a second copy.
+    Backup, // An idle peer can help now.
+    End,    // Nothing more can be requested on this chain.
+    Window, // G7 prevents the next request.
+}
+
+impl Pressure {
+    fn blocked(self) -> bool {
+        matches!(self, Self::End | Self::Window)
+    }
+}
+
+/// The timer on the first missing block.
 struct Stall {
+    pressure: Pressure,
     block: Hash32,
     /// Who was asked for it first.
     peer: PeerId,
@@ -910,7 +926,8 @@ impl BlockSync {
 
     fn pass_time(&mut self, now: Now) {
         let asking = self.peers.values().any(|p| !p.owes.is_empty());
-        self.speed.pass(asking, self.stall.is_some(), now.mono);
+        let blocked = self.stall.as_ref().is_some_and(|s| s.pressure.blocked());
+        self.speed.pass(asking, blocked, now.mono);
     }
 
     fn plan<R: HeaderRules>(&mut self, headers: &mut HeaderSync<R>, now: Now) {
@@ -1213,28 +1230,60 @@ impl BlockSync {
         if waits {
             self.drop_silent(|p| !p.outbound, now);
         }
-        // The stall rule starts when the end of the window or of the chain prevents the next request.
-        if first_in(&open, &(0..of_all)).is_none() {
+        // A second request for the first block can use the last place in G7
+        // while one distinct block in the window is still open.
+        let no_more = first_in(&open, &(0..of_all)).is_none();
+        let full = expected >= WINDOW && ids.first().is_some_and(|id| self.holders(id).len() > 1);
+        if no_more || full {
             let at_end = !path.missing.more || of_all < ids.len();
-            self.press(
-                path,
-                if at_end { STALL_AT_END } else { STALL_LEAST },
-                requests,
-                now,
-            );
-            return;
+            let why = if at_end {
+                Pressure::End
+            } else {
+                Pressure::Window
+            };
+            self.press(path, why, requests, now);
+        } else if let Some(why) = self.idle_pressure(path, &open, of_outbound, now) {
+            self.press(path, why, requests, now);
         }
-        // Or when a peer has nothing to do, because only others have what is left. Otherwise a silent
-        // peer could hold the first block as long as it shows more blocks than all others. An inbound
-        // peer is idle in every healthy sync, so it counts only if no outbound one has any block. This
-        // is no sign that somebody is slow, so nobody has to go before the time for one block is over.
-        let is_idle = |(s, count): &(Supplier, usize)| {
-            (s.outbound || of_outbound == 0)
-                && !self.is_busy(s.id)
-                && first_in(&open, &(0..*count)).is_none()
-        };
-        if path.can.iter().any(is_idle) {
-            self.press(path, deadline(MAX_BLOCK_BYTES as u64), requests, now);
+    }
+
+    /// A peer that owes nothing can help when only others have the remaining work.
+    /// Ask it at once if it has delivered a block and none of those others has.
+    fn idle_pressure(
+        &self,
+        path: &Path,
+        open: &BTreeSet<usize>,
+        of_outbound: usize,
+        now: Now,
+    ) -> Option<Pressure> {
+        let mut idle = false;
+        let mut idle_delivered = false;
+        let mut offers = 0;
+        let mut recent = false;
+        let mut delivered = false;
+        for (s, count) in &path.can {
+            // An inbound peer is idle in a healthy sync with outbound suppliers.
+            if !s.outbound && of_outbound != 0 {
+                continue;
+            }
+            let Some(p) = self.peers.get(&s.id) else {
+                continue;
+            };
+            if first_in(open, &(0..*count)).is_some() {
+                offers += 1;
+                recent |= !p.owes.is_empty() && p.waits(now) < SLOW_BLOCK;
+                delivered |= p.took.is_some();
+            } else if p.owes.is_empty() {
+                idle = true;
+                idle_delivered |= p.took.is_some();
+            }
+        }
+        if !idle {
+            None
+        } else if offers >= 2 && recent && (delivered || !idle_delivered) {
+            Some(Pressure::Watch)
+        } else {
+            Some(Pressure::Backup)
         }
     }
 
@@ -1293,9 +1342,8 @@ impl BlockSync {
         }
     }
 
-    /// The first missing block holds up the sync: asks a second peer for it, and gives the first one
-    /// a deadline, of `least` or more.
-    fn press(&mut self, path: &Path, least: Duration, requests: &mut Requests, now: Now) {
+    /// Start the clock once. Delaying a second request never extends this deadline.
+    fn press(&mut self, path: &Path, why: Pressure, requests: &mut Requests, now: Now) {
         let Some(id) = path.missing.ids.first() else {
             return;
         };
@@ -1306,23 +1354,45 @@ impl BlockSync {
         let Some((first, _)) = holders.first() else {
             return;
         };
-        if self.stall.as_ref().is_none_or(|s| s.block != *id) {
-            let busy = self.peers.values().filter(|p| !p.owes.is_empty()).count();
-            let time = match self.speed.block_time(busy) {
-                None => deadline(MAX_BLOCK_BYTES as u64),
-                Some(block) => {
-                    let time = self.stall_time.max(least).max(2 * block);
-                    time.min(deadline(MAX_BLOCK_BYTES as u64))
-                }
-            };
-            if let Some(peer) = self.peers.get_mut(first) {
+        // Start with the full grace. Keep the original target when the
+        // second request has the same timestamp and a smaller peer id.
+        self.stall.take_if(|s| s.block != *id);
+        let stall = self.stall.get_or_insert_with(|| Stall {
+            pressure: Pressure::Watch,
+            block: *id,
+            peer: *first,
+            until: now.mono + deadline(MAX_BLOCK_BYTES as u64),
+        });
+        let was = stall.pressure;
+        if was == Pressure::Watch {
+            if why == Pressure::Watch {
+                return;
+            }
+            if let Some(peer) = self.peers.get_mut(&stall.peer) {
                 peer.one_at_a_time = true;
             }
-            self.stall = Some(Stall {
-                block: *id,
-                peer: *first,
-                until: now.mono + time,
-            });
+            stall.pressure = why;
+        }
+        if why.blocked() && !was.blocked() {
+            stall.pressure = why;
+            // Filling a short chain just after an immediate backup should
+            // still allow a slow first answer. A full window can wait less.
+            if was == Pressure::Watch || why == Pressure::Window {
+                let busy = self.peers.values().filter(|p| !p.owes.is_empty()).count();
+                if let Some(block) = self.speed.block_time(busy) {
+                    let floor = if why == Pressure::End {
+                        STALL_AT_END
+                    } else {
+                        STALL_LEAST
+                    };
+                    let time = self
+                        .stall_time
+                        .max(floor)
+                        .max(2 * block)
+                        .min(deadline(MAX_BLOCK_BYTES as u64));
+                    stall.until = stall.until.min(now.mono + time);
+                }
+            }
         }
         if holders.len() == 1 {
             let others = path.can.iter().map(|(s, _)| s).filter(|s| s.id != *first);
