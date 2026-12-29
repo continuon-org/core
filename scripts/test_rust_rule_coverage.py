@@ -27,6 +27,7 @@ NODE = "crates/node/src/"
 FILES = {**SPECS, "DomainMerkleSpec": "lean/domain-merkle/DomainMerkle/DomainMerkleSpec.lean",
          "RustSpec": "verification/rules-aeneas/RulesAeneas/RustSpec.lean"}
 NO_PROOF = "—"
+DONE = "\n**All four methods are proved, and no rule function is left without a proof.** "
 # What each file of the node calls in `chain_rules`. Together with a method that only a miner needs, these are METHODS.
 CALLS = {"rules.rs": {"link", "chain_work", "outworks", "unmined_header_valid"}, "spending.rs": {"connect"},
          "header_rules.rs": {"outworks"}, "signatures.rs": set(), "genesis.rs": set()}
@@ -58,8 +59,10 @@ def problems(files: dict[str, str]) -> list[str]:
     out = []
     doc = files[DOC]
     listed = {name.removeprefix("core_types::"): entry[:2] for name, entry in read(files[LIST]).items()}
-    claimed = {short(path).removeprefix("core_types::"): claim for path, claim in claims(files[AXIOMS]).items()}
-    theorem = {function: claim[0] for function, claim in claimed.items()}
+    claimed = [(short(path).removeprefix("core_types::"), theorem, statement)
+               for path, theorem, statement in claims(files[AXIOMS])]
+    # "Proved by" names the first statement about a function. The table of statements has all of them.
+    theorem = {function: name for function, name, _ in reversed(claimed)}
     known = {int(n) for n in re.findall(r"^- \*\*A(\d)\. ", doc, re.M)}
     jobs = set(re.findall(r"^    name: (.+)$", files[WORKFLOWS], re.M))
 
@@ -76,13 +79,10 @@ def problems(files: dict[str, str]) -> list[str]:
     for name, (state, _) in listed.items():
         if (state == "proved") != (name in theorem):
             out.append(f"{name} is {state} in {LIST}, but {'has' if name in theorem else 'has no'} statement")
-    counts = re.search(r"\n\*\*No method is proved as a whole yet\.\*\* (\d+) of the (\d+) functions ", doc)
-    methods_proved = [m for m in METHODS if f"chain_rules::{m}" in theorem]
-    want = (sum(state == "proved" for state, _ in listed.values()), len(listed))
-    if not methods_proved and (not counts or tuple(map(int, counts.groups())) != want):
-        out.append(f"the page should say that {want[0]} of the {want[1]} functions have a proof")
-    if methods_proved and counts:
-        out.append(f"the page says that no method is proved, but these are: {methods_proved}")
+    left = sorted({f"chain_rules::{m}" for m in METHODS} - set(theorem)
+                  | {name for name, (state, _) in listed.items() if state != "proved"})
+    if (DONE in doc) == bool(left):
+        out.append(f"the page should {'not ' if left else ''}say that all is proved. Without a proof: {left}")
 
     def proved_by(row: list[str], cell: str, functions: list[str]) -> None:
         cells = [c.strip().strip("`") for c in cell.split(",")]
@@ -101,9 +101,9 @@ def problems(files: dict[str, str]) -> list[str]:
     # The statements.
     statements = rows(table(doc, "Statements"), 7)
     shown = [(row[0].strip("`"), row[1].strip("`")) for row in statements]
-    if sorted(shown) != sorted((t, f) for f, t in theorem.items()):
-        out.append(f"the statements should be those of Axioms.lean: {sorted((t, f) for f, t in theorem.items())}")
-    for _, statement in claimed.values():
+    if sorted(shown) != (right := sorted((t, f) for f, t, _ in claimed)):
+        out.append(f"the statements should be those of Axioms.lean: {right}")
+    for _, _, statement in claimed:
         if not re.search(rf"^def {statement} : Prop :=", files[FILES["RustSpec"]], re.M):
             out.append(f"{statement} is not in RustSpec.lean")
     for row in statements:
@@ -226,20 +226,31 @@ class RustRuleCoverageTests(unittest.TestCase):
         self.assertEqual(self.files[LIST], write({n: e[:2] for n, e in entries.items()}, {n: e[2] for n, e in entries.items()}))
 
     def test_a_function_without_a_proof_is_not_called_proved(self):
-        row = "| `chain_rules::link` | — | A1"
-        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`subsidy_matches`")))
-        row = "`chain_rules::chain_work` | — |\n"
-        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`header_read_matches`")))
-        self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`chain_work_matches`")))
-        row = "`chain_rules::parent_and_times`, `block::check_header` | —, `check_header_matches` |"
-        self.assertIn("'Proved by' should be —, check_header_matches", self.edited(DOC, row, row.replace("—, ", "")))
-        line = next(line for line in self.files[LIST].splitlines() if line.endswith("::parent_and_times"))
-        self.assertIn("is proved in", self.edited(LIST, line, line.replace("unproved", "proved  ")))
-        self.assertIn("is unproved in", self.edited(LIST, "proved    link                            core_types::block",
-                                                    "unproved  link                            core_types::block"))
+        row = "| `chain_rules::link` | `link_matches` | A1"
+        self.assertIn("'Proved by' should be link_matches", self.edited(DOC, row, row.replace("link_m", "subsidy_m")))
+        self.assertIn("'Proved by' should be link_matches", self.edited(DOC, row, row.replace("`link_matches`", "—")))
+        row = "proof of work | `chain_rules::chain_work` | `chain_work_matches` |"
+        for cell in ("—", "`check_header_matches`", "`chain_work_matches`, `check_header_matches`"):
+            with self.subTest(cell=cell):
+                self.assertIn("'Proved by' should be chain_work_matches",
+                              self.edited(DOC, row, row.replace("`chain_work_matches`", cell)))
+        # Without its statement, no row may call the function proved, and the page may not say that all is.
+        found = self.edited(AXIOMS, '"core_types::chain_rules::outworks"', '"core_types::chain_rules::outwork"')
+        for message in ("outworks is proved in", "'Proved by' should be —", "the page should not say that all is proved"):
+            with self.subTest(message=message):
+                self.assertIn(message, found)
+        [line] = [line for line in self.files[LIST].splitlines() if line.endswith("::link")]
+        found = self.edited(LIST, line, line.replace("proved  ", "unproved"))
+        self.assertIn("is unproved in", found)
+        self.assertIn("the page should not say that all is proved", found)
+        # A new function that no proof covers.
+        found = self.edited(LIST, line, line + "\nunproved  link                            core_types::codec::extra")
+        self.assertIn("the page should not say that all is proved. Without a proof: ['codec::extra']", found)
+        self.assertIn("the page should say that all is proved", self.edited(DOC, DONE, "\nAll is proved. "))
 
     def test_names_that_do_not_exist(self):
-        self.assertIn("block_idx is not in", self.edited(DOC, "| 2.2 | `block_id` | `codec::block_id`", "| 2.2 | `block_id` | `codec::block_idx`"))
+        row = "| 2.2 | `block_id` | `chain_rules::link` |"
+        self.assertIn("chain_rules::links is not in", self.edited(DOC, row, row.replace("link", "links")))
         self.assertIn("should be those of Axioms.lean",
                       self.edited(DOC, "| `div_rem_matches` | `u256", "| `div_matches` | `u256"))
         self.assertIn("should be those of Axioms.lean",
@@ -253,29 +264,27 @@ class RustRuleCoverageTests(unittest.TestCase):
         self.assertIn("no job has the name", self.edited(WORKFLOWS, "    name: Rule Code Proofs", "    name: Proofs"))
         self.assertIn("is not in RustSpec.lean",
                       self.edited(FILES["RustSpec"], "def DivRemMatchesStmt :", "def DivRemStmt :"))
-        self.assertIn("does not reach", self.edited(DOC, "| 5 | Subsidy and scheduled supply | `spend::connect_block` |",
-                                                     "| 5 | Subsidy and scheduled supply | `block::check_header` |"))
+        self.assertIn("does not reach", self.edited(DOC, "| 5 | Subsidy and scheduled supply | `chain_rules::connect` |",
+                                                     "| 5 | Subsidy and scheduled supply | `chain_rules::link` |"))
         self.assertIn("is not a test in", self.edited(DOC, "`hashes_are_the_published_functions`", "`hashes_are_right`"))
 
     def test_nothing_is_left_out(self):
         rows = self.files[DOC].splitlines(keepends=True)
         for start, message in (("| 4.3 | `min_spend_height`", "no row for the rule"),
                                ("| `subsidy_matches` |", "should be those of Axioms.lean"),
+                               ("| `whole_block_matches` |", "should be those of Axioms.lean"),
                                ("| `outworks` |", "the four methods"),
                                ("- **A5.", "assumptions that this page does not list")):
             with self.subTest(start=start):
                 [row] = [row for row in rows if row.startswith(start)]
                 self.assertIn(message, self.edited(DOC, row, ""))
-        self.assertIn("empty or missing cell", self.edited(DOC, "proof of work | `chain_rules::chain_work` | — |",
+        self.assertIn("empty or missing cell", self.edited(DOC, "proof of work | `chain_rules::chain_work` | `chain_work_matches` |",
                                                            "proof of work | `chain_rules::chain_work` | |"))
         self.assertIn("no row for the rule", self.edited(RULES, "| 5 | Subsidy and", "| 5 | A new rule | `x` | y |\n| 5 | Subsidy and"))
         row = "`signatures`, `link_unsigned`, `connect_unsigned`, `signature_places`"
         self.assertIn("has connect_unsigned, which the page does not name",
                       self.edited(DOC, row, row.replace(" `connect_unsigned`,", "")))
         self.assertIn("fn_new", self.edited(NODE + "rules.rs", "\nfn chain<", "\nfn fn_new() {}\nfn chain<"))
-        [proved] = re.findall(r"\*\* (\d+) of the", self.files[DOC])
-        self.assertIn(f"the page should say that {proved} of the",
-                      self.edited(DOC, f"** {proved} of the", f"** {int(proved) + 1} of the"))
         # A claim that the script cannot read is an error, not a missing row.
         with self.assertRaises(ValueError):
             self.edited(AXIOMS, "def claims : List Claim := [\n", "def claims : List Claim := [\n  extra,\n")

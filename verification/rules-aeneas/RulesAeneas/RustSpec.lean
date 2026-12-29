@@ -594,4 +594,179 @@ def ConnectBlockMatchesFor (f : ∀ {H V C E : Type}, HashFn H → VerifyFn V �
 
 def ConnectBlockMatchesStmt : Prop := ConnectBlockMatchesFor @core_types.spend.connect_block
 
+/-! ## The four questions of a block store (`chain_rules.rs`)
+
+`HeaderContext` above is what the Rust keeps of a chain. Here the rules read the earlier headers
+themselves, so these statements also say that the Rust takes the right parts from them. -/
+
+/-- `l` holds the identifier of the header `x` and the fields that later blocks need. -/
+structure IsLink (M : WireCodec.Bytes → WireCodec.Hash32) (x : WireCodec.BlockHeader)
+    (l : core_types.chain_rules.BlockLink) : Prop where
+  id : bytes l.id.val = (WireCodec.blockId M x).1
+  parent : bytes l.parent.val = x.prevHash.1
+  timestamp : l.timestamp.val = x.timestamp.1.1
+  nBits : l.n_bits.val = x.nBits.1.1
+
+/-- `f` accepts exactly the blocks that `read_block` accepts, and returns the link of the header. -/
+def LinkMatchesFor (f : ∀ {H : Type}, HashFn H → H → Slice Std.U8 →
+    Result (Option core_types.chain_rules.BlockLink)) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ s : Slice Std.U8, ∃ o, f inst h s = ok o ∧
+      match WireCodec.blockCodec.decodeAll (bytes s.val) with
+      | some b =>
+        if s.val.length ≤ ConsensusRules.Weight.W_MAX ∧ b.rootsMatch M = true then
+          ∃ l, o = some l ∧ IsLink M b.header l
+        else o = none
+      | none => o = none
+
+def LinkMatchesStmt : Prop := LinkMatchesFor @core_types.chain_rules.link
+
+/-- `a` describes the chain `hs`, whose genesis header comes first. The caller, code outside
+`core-types`, has to give it like this. -/
+structure IsChain (M : WireCodec.Bytes → WireCodec.Hash32) (hs : List WireCodec.BlockHeader)
+    (a : core_types.chain_rules.Ancestors) : Prop where
+  height : a.height.val = hs.length
+  work : workOf a.parent_work = ConsensusRules.tipWork (hs.map ConsensusRules.ValidBlock.nBitsOf)
+  genesis : ∃ g, hs.head? = some g ∧ IsLink M g a.genesis
+  recent : ∃ earlier last, hs = earlier ++ last ∧ min hs.length 11 ≤ last.length ∧
+    List.Forall₂ (IsLink M) last a.recent.val
+
+/-- The header `x` may follow the chain `hs`: every rule in `ConsensusRules.ValidBlock.headerValid`
+but the proof of work. -/
+def headerFollows (M : WireCodec.Bytes → WireCodec.Hash32) (hs : List WireCodec.BlockHeader)
+    (x : WireCodec.BlockHeader) : Bool :=
+  let time := ConsensusRules.ValidBlock.timestampOf
+  let nBits := ConsensusRules.ValidBlock.nBitsOf
+  match hs.head?, hs.getLast? with
+  | some genesis, some parent =>
+    decide (x.prevHash = WireCodec.blockId M parent) &&
+      ConsensusRules.timestampValid (hs.map time) (time x) &&
+      ConsensusRules.nBitsValid (nBits genesis) (time genesis) (time parent) hs.length (nBits x)
+  | _, _ => false
+
+/-- `f` answers whether the header at the start of the bytes may follow the chain, proof of work left
+out. -/
+def UnminedHeaderMatchesFor (f : core_types.chain_rules.Ancestors → Slice Std.U8 → Result Bool) :
+    Prop :=
+  ∀ M hs a, IsChain M hs a → ∀ s : Slice Std.U8,
+    f a s = ok (match WireCodec.headerCodec.decode (bytes s.val) with
+      | some (x, _) => headerFollows M hs x
+      | none => false)
+
+def UnminedHeaderMatchesStmt : Prop :=
+  UnminedHeaderMatchesFor core_types.chain_rules.unmined_header_valid
+
+/-- The work of the chain `chain` with `x` at its end, or `none` if `x` is not valid there. Without a
+chain, `x` must be the genesis header of the network, by the rules in
+`ConsensusRules.ValidBlock.validGenesis`. -/
+def chainWorkAfter (net : ConsensusRules.ValidBlock.Network)
+    (chain : Option (List WireCodec.BlockHeader)) (x : WireCodec.BlockHeader) : Option Nat :=
+  match chain with
+  | none =>
+    if x.nonce = ConsensusRules.ValidBlock.zeroHash ∧
+      x.prevHash = ConsensusRules.ValidBlock.zeroHash ∧
+      WireCodec.blockId net.env.hash x = net.env.genesisId then some 0 else none
+  | some hs =>
+    if ConsensusRules.ValidBlock.headerValid net hs x = true then
+      some (ConsensusRules.tipWork ((hs ++ [x]).map ConsensusRules.ValidBlock.nBitsOf)) else none
+
+/-- `f` checks the header at the start of the bytes and returns the work of the new chain. -/
+def ChainWorkMatchesFor (f : ∀ {H F : Type}, HashFn H →
+    core.ops.function.Fn F (Slice Std.U8) Digest32 → H → F → Digest32 →
+    Option core_types.chain_rules.Ancestors → Slice Std.U8 →
+    Result (Option core_types.chainwork.ChainWork)) : Prop :=
+  ∀ {H F : Type} (inst : HashFn H) (inst' : core.ops.function.Fn F (Slice Std.U8) Digest32)
+    (h : H) (b : F) (net : ConsensusRules.ValidBlock.Network), TaggedHash inst h net.env.hash →
+    PlainHash inst' b net.blake3 → ∀ id, bytes id.val = net.env.genesisId.1 →
+      ∀ chain a, Option.Rel (IsChain net.env.hash) chain a →
+        ∀ s : Slice Std.U8, ∃ o, f inst inst' h b id a s = ok o ∧
+          o.map workOf = match WireCodec.headerCodec.decode (bytes s.val) with
+            | some (x, _) => chainWorkAfter net chain x
+            | none => none
+
+def ChainWorkMatchesStmt : Prop := ChainWorkMatchesFor @core_types.chain_rules.chain_work
+
+/-- `f` is the locked comparison of two chains, given the work of each. -/
+def OutworksMatchesFor
+    (f : core_types.chainwork.ChainWork → core_types.chainwork.ChainWork → Result Bool) : Prop :=
+  ∀ a b ns ms, workOf a = ConsensusRules.tipWork ns → workOf b = ConsensusRules.tipWork ms →
+    f a b = ok (ConsensusRules.outworks ns ms)
+
+def OutworksMatchesStmt : Prop := OutworksMatchesFor core_types.chain_rules.outworks
+
+/-- The coins after the transactions of the block `b` at height `h`, or `none` if they are not valid:
+the rules in `ConsensusRules.ValidBlock.validBlock` and `validGenesis` that read them, but for the two
+roots in the header. The genesis block changes no coins. -/
+def coinsAfter (net : ConsensusRules.ValidBlock.Network) (h : Nat) (u : ConsensusRules.Spend.Utxo)
+    (b : WireCodec.Block) : Option ConsensusRules.Spend.Utxo :=
+  let ts : List WireCodec.Transaction := b.txs.1
+  if h = 0 then
+    if ConsensusRules.ValidBlock.genesisBody ts = true then some u else none
+  else if ConsensusRules.Weight.weightValid net.extraSigWeight
+      (ts.map ConsensusRules.ValidBlock.txMeasure) = true then
+    ConsensusRules.Spend.connectBlock net.env h u ts
+  else none
+
+/-- `f` answers whether the transactions of a block are valid, and leaves the coins that the rules
+say. If it does not know, because the set of coins failed, it passes the error on. -/
+def ConnectMatchesFor (f : ∀ {H V C E : Type}, HashFn H → VerifyFn V → core_types.spend.Coins C E →
+    core_types.spend.Env H V → core_types.weight.ExtraSigWeight → Std.U64 → C → Slice Std.U8 →
+    Result (core.result.Result Bool E × C)) : Prop :=
+  ∀ {H V C E : Type} (hash : HashFn H) (verify : VerifyFn V) (coins : core_types.spend.Coins C E)
+    (view : C → View) (Fails : E → Prop) (net : ConsensusRules.ValidBlock.Network) env,
+    SameEnv hash verify net.env env → IsCoins coins view Fails →
+      ∀ extra, net.extraSigWeight = extraOf extra →
+      ∀ (h : Std.U64) c u, view c = ConsensusRules.Spend.lookup u →
+      ∀ s : Slice Std.U8, ∃ r c', f hash verify coins env extra h c s = ok (r, c') ∧
+        let expected := (WireCodec.blockCodec.decodeAll (bytes s.val)).bind (coinsAfter net h.val u)
+        match r with
+        | .Ok true => ∃ u', expected = some u' ∧ view c' = ConsensusRules.Spend.lookup u'
+        | .Ok false => expected = none
+        | .Err e => Fails e
+
+def ConnectMatchesStmt : Prop := ConnectMatchesFor @core_types.chain_rules.connect
+
+/-! ## A whole block (`ARCHITECTURE.md` §8)
+
+A block passes `link`, `chain_work` and `connect` exactly when the locked definition of a valid block
+accepts it, and then leaves the headers, the work and the coins of that definition. -/
+
+/-- What a block store keeps when `chain` is its chain: `a` describes the headers, `h` is the height of
+the next block, and `v` has the unspent outputs. Without a chain, the next block is the genesis block. -/
+def IsStored (M : WireCodec.Bytes → WireCodec.Hash32)
+    (chain : Option ConsensusRules.ValidBlock.ChainState)
+    (a : Option core_types.chain_rules.Ancestors) (h : Std.U64) (v : View) : Prop :=
+  match chain with
+  | none => a = none ∧ h.val = 0 ∧ v = ConsensusRules.Spend.lookup []
+  | some st => (∃ k, a = some k ∧ IsChain M st.headers k) ∧ h.val = st.headers.length ∧
+      v = ConsensusRules.Spend.lookup st.utxo
+
+/-- `connect`, together with `link` and `chain_work` of the Rust, is the locked rule for a whole block.
+All three get the same bytes. If the set of coins failed, nothing is known about the block. -/
+def WholeBlockMatchesFor (connect : ∀ {H V C E : Type}, HashFn H → VerifyFn V →
+    core_types.spend.Coins C E → core_types.spend.Env H V → core_types.weight.ExtraSigWeight →
+    Std.U64 → C → Slice Std.U8 → Result (core.result.Result Bool E × C)) : Prop :=
+  ∀ {H F V C E : Type} (hash : HashFn H) (blake3 : core.ops.function.Fn F (Slice Std.U8) Digest32)
+    (verify : VerifyFn V) (coins : core_types.spend.Coins C E) (view : C → View) (Fails : E → Prop)
+    (net : ConsensusRules.ValidBlock.Network) env b extra, SameEnv hash verify net.env env →
+    PlainHash blake3 b net.blake3 → net.extraSigWeight = extraOf extra → IsCoins coins view Fails →
+      ∀ chain a h c, IsStored net.env.hash chain a h (view c) →
+        ∀ s : Slice Std.U8, ∃ l w r c',
+          core_types.chain_rules.link hash env.hash s = ok l ∧
+          core_types.chain_rules.chain_work hash blake3 env.hash b env.genesis_id a s = ok w ∧
+          connect hash verify coins env extra h c s = ok (r, c') ∧
+          let expected := match chain with
+            | none => ConsensusRules.ValidBlock.validGenesis net (bytes s.val)
+            | some st => ConsensusRules.ValidBlock.validBlock net st (bytes s.val)
+          match r, expected with
+          | .Ok valid, some st =>
+            (∃ k x, l = some k ∧ st.headers.getLast? = some x ∧ IsLink net.env.hash x k) ∧
+              w.map workOf =
+                some (ConsensusRules.tipWork (st.headers.map ConsensusRules.ValidBlock.nBitsOf)) ∧
+              valid = true ∧ view c' = ConsensusRules.Spend.lookup st.utxo
+          | .Ok valid, none => l = none ∨ w = none ∨ valid = false
+          | .Err e, _ => Fails e
+
+def WholeBlockMatchesStmt : Prop := WholeBlockMatchesFor @core_types.chain_rules.connect
+
 end RulesAeneas

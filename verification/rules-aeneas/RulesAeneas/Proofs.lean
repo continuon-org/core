@@ -10,6 +10,7 @@ import RulesAeneas.Signing
 import RulesAeneas.Header
 import RulesAeneas.Weight
 import RulesAeneas.Spend
+import RulesAeneas.WholeBlock
 
 /-! The proofs of the statements in `RustSpec.lean`. -/
 
@@ -126,5 +127,25 @@ theorem connect_block_matches : ConnectBlockMatchesStmt :=
   cases r with
   | Ok _ => exact hr
   | Err e => cases e <;> exact hr
+
+theorem link_matches : LinkMatchesStmt := fun _ _ _ hh s => returns (link_spec hh s)
+
+theorem unmined_header_matches : UnminedHeaderMatchesStmt := fun _ _ _ ha s => by
+  obtain ⟨_, h, rfl⟩ := returns (unmined_header_spec ha s)
+  exact h
+
+theorem chain_work_matches : ChainWorkMatchesStmt := fun _ _ _ _ _ hh hb _ hid _ _ ha s =>
+  returns (chain_work_spec hh hb hid ha s)
+
+theorem outworks_matches : OutworksMatchesStmt := fun a b _ _ ha hb => by
+  obtain ⟨_, h, rfl⟩ := returns (outworks_spec a b)
+  rw [ConsensusRules.outworks, ← ha, ← hb]
+  exact h
+
+theorem connect_matches : ConnectMatchesStmt := fun _ _ _ _ _ _ _ henv hc _ hx h _ _ hu s => by
+  obtain ⟨⟨r, c⟩, he, hr⟩ := returns (connect_spec henv hc hx h hu s)
+  exact ⟨r, c, he, hr⟩
+
+theorem whole_block_matches : WholeBlockMatchesStmt := whole_block
 
 end RulesAeneas

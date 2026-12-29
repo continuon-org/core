@@ -500,4 +500,115 @@ theorem connect_block_refuted : ∃ f, ¬ ConnectBlockMatchesFor @f :=
   revert hv
   decide⟩
 
+/-! ## The four questions of a block store -/
+
+private def blockBytes : Slice Std.U8 :=
+  .from ((WireCodec.blockCodec.encode block).map toRust) (by
+    rw [List.length_map]; exact block_length.trans (by scalar_tac))
+
+private theorem decode_block : WireCodec.blockCodec.decodeAll (bytes blockBytes.val) = some block := by
+  rw [blockBytes, Slice.from_val, bytes_toRust]
+  exact (WireCodec.bijection_stmt _ inferInstance _ _).mpr rfl
+
+private theorem must_link (b : WireCodec.Block)
+    (hl : (WireCodec.blockCodec.encode b).length ≤ 200)
+    (hr : b.rootsMatch (fun _ => zeroHash) = true) : ¬ LinkMatchesFor fun _ _ _ => ok none := fun h => by
+  obtain ⟨o, ho, hv⟩ := h (BuiltinFn (Std.U8 × Slice Std.U8) Digest32) (fun _ => ok zeros)
+    (fun _ => zeroHash) (fun _ _ => ⟨zeros, rfl, bytes_zeros⟩)
+    (.from ((WireCodec.blockCodec.encode b).map toRust) (by
+      rw [List.length_map]; exact hl.trans (by scalar_tac)))
+  obtain rfl := ok_inj ho
+  rw [Slice.from_val, bytes_toRust, List.length_map,
+    (WireCodec.bijection_stmt _ inferInstance _ _).mpr rfl] at hv
+  simp only at hv
+  rw [ite_eq_left ⟨hl.trans (by decide), hr⟩] at hv
+  obtain ⟨_, hv, -⟩ := hv
+  cases hv
+
+theorem link_refuted : ∃ f, ¬ LinkMatchesFor @f :=
+  ⟨fun _ _ _ => ok none, must_link block block_length block_roots⟩
+
+private def nextBytes : Slice Std.U8 :=
+  .from ((WireCodec.headerCodec.encode next).map toRust) (by
+    rw [List.length_map, WireCodec.header_length]; scalar_tac)
+
+private theorem decode_next :
+    WireCodec.headerCodec.decode (bytes nextBytes.val) = some (next, []) := by
+  rw [nextBytes, Slice.from_val, bytes_toRust]
+  have := WireCodec.lawful_stmt.2.1.decode_encode next []
+  rwa [List.append_nil] at this
+
+/-- The first block of the chain that `next` extends, at time 0. -/
+private def first : WireCodec.BlockHeader := { next with timestamp := ⟨⟨0, by decide⟩, by decide⟩ }
+
+private def firstLink : chain_rules.BlockLink := ⟨zeros, zeros, 0#u64, 537919488#u32⟩
+
+private theorem is_link : IsLink (fun _ => zeroHash) first firstLink :=
+  ⟨bytes_zeros, bytes_zeros, rfl, rfl⟩
+
+private def ancestors : chain_rules.Ancestors :=
+  ⟨1#u64, noWork, firstLink, .from [firstLink] (by scalar_tac)⟩
+
+private theorem is_chain : IsChain (fun _ => zeroHash) [first] ancestors where
+  height := rfl
+  work := workOf_noWork
+  genesis := ⟨first, rfl, is_link⟩
+  recent := ⟨[], [first], rfl, by decide, by
+    rw [ancestors, Slice.from_val]; exact .cons is_link .nil⟩
+
+theorem unmined_header_refuted : ∃ f, ¬ UnminedHeaderMatchesFor f := ⟨fun _ _ => ok false, fun h => by
+  have := ok_inj (h _ _ _ is_chain nextBytes)
+  rw [decode_next] at this
+  revert this
+  decide⟩
+
+/-- Every hash is zero and every signature is valid. -/
+private def wholeNetwork : ConsensusRules.ValidBlock.Network :=
+  ⟨network, fun _ => zeroHash, extraOf ⟨0#u64, 0#u64⟩⟩
+
+theorem chain_work_refuted : ∃ f, ¬ ChainWorkMatchesFor @f := ⟨fun _ _ _ _ _ _ _ => ok none, fun h => by
+  obtain ⟨o, ho, hv⟩ := h (BuiltinFn (Std.U8 × Slice Std.U8) Digest32)
+    (BuiltinFn (Slice Std.U8) Digest32) (fun _ => ok zeros) (fun _ => ok zeros)
+    wholeNetwork (fun _ _ => ⟨zeros, rfl, bytes_zeros⟩)
+    (fun _ => ⟨zeros, rfl, bytes_zeros⟩) zeros bytes_zeros (some [first]) (some ancestors) (.some is_chain)
+    nextBytes
+  obtain rfl := ok_inj ho
+  rw [decode_next] at hv
+  have ha : (chainWorkAfter wholeNetwork (some [first]) next).isSome = true := by decide
+  simp only at hv
+  rw [← hv] at ha
+  cases ha⟩
+
+/-- A chain is not better than one with the same work. -/
+theorem outworks_refuted : ∃ f, ¬ OutworksMatchesFor f := ⟨fun _ _ => ok true, fun h => by
+  have := ok_inj (h noWork noWork [] [] workOf_noWork workOf_noWork)
+  revert this
+  decide⟩
+
+/-- The first block takes no coins and is valid. -/
+theorem connect_refuted : ∃ f, ¬ ConnectMatchesFor @f := ⟨fun _ _ _ _ _ _ c _ => ok (.Ok false, c), fun h => by
+  obtain ⟨r, c, ho, hv⟩ := h _ _ store viewOf _ wholeNetwork _ same_env store_is_coins ⟨0#u64, 0#u64⟩ rfl 0#u64
+    (fun _ => none) [] rfl blockBytes
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_inj ho)
+  rw [decode_block] at hv
+  revert hv
+  decide⟩
+
+/-- The same block is a valid genesis block, so the three checks together must accept it. -/
+theorem whole_block_refuted : ∃ f, ¬ WholeBlockMatchesFor @f :=
+  ⟨fun _ _ _ _ _ _ c _ => ok (.Ok false, c), fun h => by
+  obtain ⟨l, w, r, c, -, -, ho, hv⟩ := h (BuiltinFn (Std.U8 × Slice Std.U8) Digest32)
+    (BuiltinFn (Slice Std.U8) Digest32) _ store viewOf _ wholeNetwork _ (fun _ => ok zeros)
+    ⟨0#u64, 0#u64⟩ same_env (fun _ => ⟨zeros, rfl, bytes_zeros⟩) rfl store_is_coins none none 0#u64
+    (fun _ => none) ⟨rfl, rfl, rfl⟩ blockBytes
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (ok_inj ho)
+  have hg : (ConsensusRules.ValidBlock.validGenesis wholeNetwork (bytes blockBytes.val)).isSome =
+      true := by
+    rw [ConsensusRules.ValidBlock.validGenesis, decode_block]
+    decide
+  simp only at hv
+  cases hs : ConsensusRules.ValidBlock.validGenesis wholeNetwork (bytes blockBytes.val) with
+  | none => rw [hs] at hg; cases hg
+  | some st => rw [hs] at hv; cases hv.2.2.1⟩
+
 end RulesAeneas

@@ -4038,6 +4038,175 @@ def block.body_weight_valid
   let s := alloc.vec.Vec.deref measures
   weight.block_weight_valid extra s
 
+/-- [core_types::chain_rules::BlockLink]
+    Source: 'crates/core-types/src/chain_rules.rs', lines 37:0-42:1
+    Visibility: public -/
+structure chain_rules.BlockLink where
+  id : Array Std.U8 32#usize
+  parent : Array Std.U8 32#usize
+  timestamp : Std.U64
+  n_bits : Std.U32
+
+/-- [core_types::chain_rules::Ancestors]
+    Source: 'crates/core-types/src/chain_rules.rs', lines 46:0-54:1
+    Visibility: public -/
+structure chain_rules.Ancestors where
+  height : Std.U64
+  parent_work : chainwork.ChainWork
+  genesis : chain_rules.BlockLink
+  recent : Slice chain_rules.BlockLink
+
+/-- [core_types::chain_rules::link]:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 58:0-72:1
+    Visibility: public -/
+def chain_rules.link
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash : H) (bytes : Slice Std.U8) :
+  Result (Option chain_rules.BlockLink)
+  := do
+  let r ←
+    block.read_block coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+      bytes
+  match r with
+  | core.result.Result.Ok decoded =>
+    let a ←
+      codec.block_id coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash
+        decoded.header
+    let i ← codec.Timestamp.get decoded.header.timestamp
+    let i1 ← codec.NBits.get decoded.header.n_bits
+    ok (some
+      {
+        id := a,
+        parent := decoded.header.prev_hash,
+        timestamp := i,
+        n_bits := i1
+      })
+  | core.result.Result.Err _ => ok none
+
+/-- [core_types::chain_rules::parent_and_times]: loop body 0:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 79:4-82:5 -/
+@[rust_loop_body]
+def chain_rules.parent_and_times_loop.body
+  (iter : core.slice.iter.Iter chain_rules.BlockLink)
+  (parent_id : Array Std.U8 32#usize) (timestamps : alloc.vec.Vec Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter chain_rules.BlockLink) × (Array
+    Std.U8 32#usize) × (alloc.vec.Vec Std.U64)) ((Array Std.U8 32#usize) ×
+    (alloc.vec.Vec Std.U64)))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (parent_id, timestamps))
+  | some earlier =>
+    let timestamps1 ← alloc.vec.Vec.push timestamps earlier.timestamp
+    ok (cont (iter1, earlier.id, timestamps1))
+
+/-- [core_types::chain_rules::parent_and_times]: loop 0:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 79:4-82:5 -/
+@[rust_loop]
+def chain_rules.parent_and_times_loop
+  (iter : core.slice.iter.Iter chain_rules.BlockLink)
+  (parent_id : Array Std.U8 32#usize) (timestamps : alloc.vec.Vec Std.U64) :
+  Result ((Array Std.U8 32#usize) × (alloc.vec.Vec Std.U64))
+  := do
+  loop
+    (fun (iter1, parent_id1, timestamps1) =>
+      chain_rules.parent_and_times_loop.body iter1 parent_id1 timestamps1)
+    (iter, parent_id, timestamps)
+
+/-- [core_types::chain_rules::parent_and_times]:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 75:0-84:1 -/
+def chain_rules.parent_and_times
+  (genesis_id : Array Std.U8 32#usize) (links : Slice chain_rules.BlockLink) :
+  Result ((Array Std.U8 32#usize) × (alloc.vec.Vec Std.U64))
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      links
+  chain_rules.parent_and_times_loop iter genesis_id (alloc.vec.Vec.new Std.U64)
+
+/-- [core_types::chain_rules::header_context]:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 87:0-100:1 -/
+def chain_rules.header_context
+  (chain : chain_rules.Ancestors) (parent_id : Array Std.U8 32#usize)
+  (timestamps : Slice Std.U64) :
+  Result block.HeaderContext
+  := do
+  ok
+    {
+      parent_id,
+      parent_work := chain.parent_work,
+      height := chain.height,
+      genesis_timestamp := chain.genesis.timestamp,
+      genesis_n_bits := chain.genesis.n_bits,
+      timestamps
+    }
+
+/-- [core_types::chainwork::{core_types::chainwork::ChainWork}::ZERO]
+    Source: 'crates/core-types/src/chainwork.rs', lines 50:4-50:50
+    Visibility: public -/
+@[global_simps, irreducible]
+def chainwork.ChainWork.ZERO : chainwork.ChainWork :=
+  let a := Array.repeat 6#usize 0#u64
+  a
+
+/-- [core_types::chain_rules::chain_work]:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 105:0-135:1
+    Visibility: public -/
+def chain_rules.chain_work
+  {H : Type _} {B : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnBTupleShared0SliceU8ArrayU832Inst : core.ops.function.Fn B
+  (Slice Std.U8) (Array Std.U8 32#usize)) (hash : H) (blake3 : B)
+  (genesis_id : Array Std.U8 32#usize) (chain : Option chain_rules.Ancestors)
+  (bytes : Slice Std.U8) :
+  Result (Option chainwork.ChainWork)
+  := do
+  let r ← codec.Reader.new bytes
+  let (r1, _) ← codec.BlockHeader.Insts.Core_typesCodecWire.read r
+  match r1 with
+  | core.result.Result.Ok header =>
+    match chain with
+    | none =>
+      let b ←
+        block.genesis_header_valid
+          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst hash genesis_id
+          header
+      if b
+      then ok (some chainwork.ChainWork.ZERO)
+      else ok none
+    | some a =>
+      let (parent_id, timestamps) ←
+        chain_rules.parent_and_times a.genesis.id a.recent
+      let s := alloc.vec.Vec.deref timestamps
+      let hc ← chain_rules.header_context a parent_id s
+      let r2 ←
+        block.check_header coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+          coreopsfunctionFnBTupleShared0SliceU8ArrayU832Inst hash blake3 hc
+          header
+      match r2 with
+      | core.result.Result.Ok work => ok (some work)
+      | core.result.Result.Err _ => ok none
+  | core.result.Result.Err _ => ok none
+
+/-- [core_types::chain_rules::unmined_header_valid]:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 138:0-144:1
+    Visibility: public -/
+def chain_rules.unmined_header_valid
+  (chain : chain_rules.Ancestors) (bytes : Slice Std.U8) : Result Bool := do
+  let r ← codec.Reader.new bytes
+  let (r1, _) ← codec.BlockHeader.Insts.Core_typesCodecWire.read r
+  match r1 with
+  | core.result.Result.Ok header =>
+    let (parent_id, timestamps) ←
+      chain_rules.parent_and_times chain.genesis.id chain.recent
+    let s := alloc.vec.Vec.deref timestamps
+    let hc ← chain_rules.header_context chain parent_id s
+    let r2 ← block.check_unmined_header hc header
+    core.result.Result.is_ok r2
+  | core.result.Result.Err _ => ok false
+
 /-- [core_types::chainwork::{impl core::cmp::Ord for core_types::chainwork::ChainWork}::cmp]:
     Source: 'crates/core-types/src/chainwork.rs', lines 60:4-62:5
     Visibility: public -/
@@ -4057,163 +4226,86 @@ def chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork.partial_cmp
   let o ← chainwork.ChainWork.Insts.CoreCmpOrd.cmp self other
   ok (some o)
 
+/-- [core_types::chainwork::{impl core::cmp::PartialEq<core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}::eq]:
+    Source: 'crates/core-types/src/chainwork.rs', lines 45:29-45:38
+    Visibility: public -/
+def chainwork.ChainWork.Insts.CoreCmpPartialEqChainWork.eq
+  (self : chainwork.ChainWork) (other : chainwork.ChainWork) :
+  Result Bool
+  := do
+  core.array.equality.PartialEqArray.eq core.cmp.PartialEqU64 self other
+
+/-- Trait implementation: [core_types::chainwork::{impl core::cmp::PartialEq<core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}]
+    Source: 'crates/core-types/src/chainwork.rs', lines 45:29-45:38 -/
+@[reducible]
+impl_def chainwork.ChainWork.Insts.CoreCmpPartialEqChainWork :
+  core.cmp.PartialEq chainwork.ChainWork chainwork.ChainWork := {
+  eq := chainwork.ChainWork.Insts.CoreCmpPartialEqChainWork.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    chainwork.ChainWork.Insts.CoreCmpPartialEqChainWork
+}
+
+/-- Trait implementation: [core_types::chainwork::{impl core::cmp::PartialOrd<core_types::chainwork::ChainWork> for core_types::chainwork::ChainWork}]
+    Source: 'crates/core-types/src/chainwork.rs', lines 65:0-69:1 -/
+@[reducible]
+impl_def chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork :
+  core.cmp.PartialOrd chainwork.ChainWork chainwork.ChainWork := {
+  partialEqInst := chainwork.ChainWork.Insts.CoreCmpPartialEqChainWork
+  partial_cmp :=
+    chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork.partial_cmp
+  lt := core.cmp.PartialOrd.lt.trait_default
+    chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork
+  le := core.cmp.PartialOrd.le.trait_default
+    chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork
+  gt := core.cmp.PartialOrd.gt.trait_default
+    chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork
+  ge := core.cmp.PartialOrd.ge.trait_default
+    chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork
+}
+
+/-- [core_types::chain_rules::outworks]:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 147:0-149:1
+    Visibility: public -/
+def chain_rules.outworks
+  (a : chainwork.ChainWork) (b : chainwork.ChainWork) : Result Bool := do
+  core.cmp.impls.PartialOrdShared.gt
+    chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork a b
+
+/-- [core_types::spend::SpendError]
+    Source: 'crates/core-types/src/spend.rs', lines 64:0-93:1
+    Visibility: public -/
+@[discriminant isize]
+inductive spend.SpendError where
+| MissingCoinbase : spend.SpendError
+| ExtraCoinbase : spend.SpendError
+| GenesisHeight : spend.SpendError
+| CoinbaseHeightMismatch : spend.SpendError
+| CoinbaseAboveLimit : spend.SpendError
+| DuplicateInput : spend.SpendError
+| MissingInput : spend.SpendError
+| WitnessCountMismatch : spend.SpendError
+| TooManyBurns : spend.SpendError
+| SupplyCapExceeded : spend.SpendError
+| OutputsExceedInputs : spend.SpendError
+| AbsoluteLock : spend.SpendError
+| RelativeLock : spend.SpendError
+| ImmatureCoinbase : spend.SpendError
+| KeyMismatch : spend.SpendError
+| InvalidSignature : spend.SpendError
+| OutPointExists : spend.SpendError
+
+/-- [core_types::spend::Env]
+    Source: 'crates/core-types/src/spend.rs', lines 53:0-59:1
+    Visibility: public -/
+structure spend.Env (H : Type _) (V : Type _) where
+  hash : H
+  verify : V
+  genesis_id : Array Std.U8 32#usize
+
 /-- [core_types::codec::tag::SIGHASH]
     Source: 'crates/core-types/src/codec.rs', lines 50:4-50:33
     Visibility: public -/
 @[global_simps, irreducible] def codec.tag.SIGHASH : Std.U8 := 32#u8
-
-/-- [core_types::codec::tag::PREVOUTS]
-    Source: 'crates/core-types/src/codec.rs', lines 51:4-51:34
-    Visibility: public -/
-@[global_simps, irreducible] def codec.tag.PREVOUTS : Std.U8 := 33#u8
-
-/-- [core_types::codec::tag::AMOUNTS]
-    Source: 'crates/core-types/src/codec.rs', lines 52:4-52:33
-    Visibility: public -/
-@[global_simps, irreducible] def codec.tag.AMOUNTS : Std.U8 := 34#u8
-
-/-- [core_types::codec::tag::LOCKING_DIGESTS]
-    Source: 'crates/core-types/src/codec.rs', lines 53:4-53:41
-    Visibility: public -/
-@[global_simps, irreducible] def codec.tag.LOCKING_DIGESTS : Std.U8 := 35#u8
-
-/-- [core_types::codec::tag::INPUT_AGES]
-    Source: 'crates/core-types/src/codec.rs', lines 54:4-54:36
-    Visibility: public -/
-@[global_simps, irreducible] def codec.tag.INPUT_AGES : Std.U8 := 36#u8
-
-/-- [core_types::codec::tag::OUTPUTS]
-    Source: 'crates/core-types/src/codec.rs', lines 55:4-55:33
-    Visibility: public -/
-@[global_simps, irreducible] def codec.tag.OUTPUTS : Std.U8 := 37#u8
-
-/-- [core_types::codec::tag::LOCKING_DIGEST]
-    Source: 'crates/core-types/src/codec.rs', lines 56:4-56:40
-    Visibility: public -/
-@[global_simps, irreducible] def codec.tag.LOCKING_DIGEST : Std.U8 := 48#u8
-
-/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for u32}]
-    Source: 'crates/core-types/src/codec.rs', lines 172:0-180:1 -/
-@[reducible]
-impl_def U32.Insts.Core_typesCodecWire : codec.Wire Std.U32 := {
-  write := U32.Insts.Core_typesCodecWire.write
-  read := U32.Insts.Core_typesCodecWire.read
-  encode := codec.Wire.encode.default U32.Insts.Core_typesCodecWire
-  decode := codec.Wire.decode.default U32.Insts.Core_typesCodecWire
-}
-
-/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for [u8; N]}]
-    Source: 'crates/core-types/src/codec.rs', lines 192:0-200:1 -/
-@[reducible]
-impl_def ArrayU8N.Insts.Core_typesCodecWire (N : Std.Usize) : codec.Wire (Array
-  Std.U8 N) := {
-  write := ArrayU8N.Insts.Core_typesCodecWire.write
-  read := ArrayU8N.Insts.Core_typesCodecWire.read N
-  encode := codec.Wire.encode.default (ArrayU8N.Insts.Core_typesCodecWire N)
-  decode := codec.Wire.decode.default (ArrayU8N.Insts.Core_typesCodecWire N)
-}
-
-/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::BoundedVec<T, LO, HI>}::clone]:
-    Source: 'crates/core-types/src/codec.rs', lines 238:16-238:21
-    Visibility: public -/
-def codec.BoundedVec.Insts.CoreCloneClone.clone
-  {T : Type _} {LO : Std.Usize} {HI : Std.Usize} (corecloneCloneInst :
-  core.clone.Clone T) (self : codec.BoundedVec T LO HI) :
-  Result (codec.BoundedVec T LO HI)
-  := do
-  let v ← alloc.vec.CloneVec.clone corecloneCloneInst self
-  ok v
-
-/-- [core_types::codec::{core_types::codec::Amount}::get]:
-    Source: 'crates/core-types/src/codec.rs', lines 329:4-331:5
-    Visibility: public -/
-def codec.Amount.get (self : codec.Amount) : Result Std.U64 := do
-  ok self
-
-/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::BurnAmount}::clone]:
-    Source: 'crates/core-types/src/codec.rs', lines 335:16-335:21
-    Visibility: public -/
-def codec.BurnAmount.Insts.CoreCloneClone.clone
-  (self : codec.BurnAmount) : Result codec.BurnAmount := do
-  ok self
-
-/-- [core_types::codec::{core_types::codec::BurnAmount}::get]:
-    Source: 'crates/core-types/src/codec.rs', lines 347:4-349:5
-    Visibility: public -/
-def codec.BurnAmount.get (self : codec.BurnAmount) : Result Std.U64 := do
-  ok self
-
-/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Amount}]
-    Source: 'crates/core-types/src/codec.rs', lines 355:8-363:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54 -/
-@[reducible]
-impl_def codec.Amount.Insts.Core_typesCodecWire : codec.Wire codec.Amount := {
-  write := codec.Amount.Insts.Core_typesCodecWire.write
-  read := codec.Amount.Insts.Core_typesCodecWire.read
-  encode := codec.Wire.encode.default codec.Amount.Insts.Core_typesCodecWire
-  decode := codec.Wire.decode.default codec.Amount.Insts.Core_typesCodecWire
-}
-
-/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::Spendable}::clone]:
-    Source: 'crates/core-types/src/codec.rs', lines 422:16-422:21
-    Visibility: public -/
-def codec.Spendable.Insts.CoreCloneClone.clone
-  (self : codec.Spendable) : Result codec.Spendable := do
-  ok self
-
-/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::Burn}::clone]:
-    Source: 'crates/core-types/src/codec.rs', lines 434:16-434:21
-    Visibility: public -/
-def codec.Burn.Insts.CoreCloneClone.clone
-  (self : codec.Burn) : Result codec.Burn := do
-  let ba ← codec.BurnAmount.Insts.CoreCloneClone.clone self.amount
-  let bv ←
-    codec.BoundedVec.Insts.CoreCloneClone.clone core.clone.CloneU8 self.payload
-  ok { amount := ba, payload := bv }
-
-/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::TxOut}::clone]:
-    Source: 'crates/core-types/src/codec.rs', lines 442:16-442:21
-    Visibility: public -/
-def codec.TxOut.Insts.CoreCloneClone.clone
-  (self : codec.TxOut) : Result codec.TxOut := do
-  match self with
-  | codec.TxOut.Spendable __self_0 =>
-    let s ← codec.Spendable.Insts.CoreCloneClone.clone __self_0
-    ok (codec.TxOut.Spendable s)
-  | codec.TxOut.BurnData __self_0 =>
-    let b ← codec.Burn.Insts.CoreCloneClone.clone __self_0
-    ok (codec.TxOut.BurnData b)
-
-/-- [core_types::codec::{impl core::cmp::PartialEq<core_types::codec::OutPoint> for core_types::codec::OutPoint}::eq]:
-    Source: 'crates/core-types/src/codec.rs', lines 472:29-472:38
-    Visibility: public -/
-def codec.OutPoint.Insts.CoreCmpPartialEqOutPoint.eq
-  (self : codec.OutPoint) (other : codec.OutPoint) : Result Bool := do
-  if self.vout = other.vout
-  then
-    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.txid
-      other.txid
-  else ok false
-
-/-- Trait implementation: [core_types::codec::{impl core::cmp::PartialEq<core_types::codec::OutPoint> for core_types::codec::OutPoint}]
-    Source: 'crates/core-types/src/codec.rs', lines 472:29-472:38 -/
-@[reducible]
-impl_def codec.OutPoint.Insts.CoreCmpPartialEqOutPoint : core.cmp.PartialEq
-  codec.OutPoint codec.OutPoint := {
-  eq := codec.OutPoint.Insts.CoreCmpPartialEqOutPoint.eq
-  ne := core.cmp.PartialEq.ne.trait_default
-    codec.OutPoint.Insts.CoreCmpPartialEqOutPoint
-}
-
-/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::OutPoint}]
-    Source: 'crates/core-types/src/codec.rs', lines 372:8-381:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 478:0-478:37 -/
-@[reducible]
-impl_def codec.OutPoint.Insts.Core_typesCodecWire : codec.Wire codec.OutPoint
-  := {
-  write := codec.OutPoint.Insts.Core_typesCodecWire.write
-  read := codec.OutPoint.Insts.Core_typesCodecWire.read
-  encode := codec.Wire.encode.default codec.OutPoint.Insts.Core_typesCodecWire
-  decode := codec.Wire.decode.default codec.OutPoint.Insts.Core_typesCodecWire
-}
 
 /-- [core_types::codec::SpendDigests]
     Source: 'crates/core-types/src/codec.rs', lines 695:0-701:1
@@ -4224,6 +4316,18 @@ structure codec.SpendDigests where
   locking_digests : Array Std.U8 32#usize
   input_ages : Array Std.U8 32#usize
   outputs : Array Std.U8 32#usize
+
+/-- [core_types::codec::SighashPreimage]
+    Source: 'crates/core-types/src/codec.rs', lines 717:0-725:1
+    Visibility: public -/
+structure codec.SighashPreimage where
+  genesis_id : Array Std.U8 32#usize
+  min_spend_height : Std.U64
+  digests : codec.SpendDigests
+  total_input_atoms : Std.U64
+  fee_atoms : Std.U64
+  input_index : Std.U32
+  scheme : codec.SchemeId
 
 /-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SpendDigests}::read]:
     Source: 'crates/core-types/src/codec.rs', lines 377:12-380:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 703:0-709:2
@@ -4289,32 +4393,6 @@ def codec.SpendDigests.Insts.Core_typesCodecWire.read
       core.result.Result.Insts.CoreOpsTry_traitFromResidualResult.from_residual
         codec.SpendDigests (core.convert.FromSame codec.CodecError) residual
     ok (r3, r2)
-
-/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SpendDigests}::write]:
-    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 703:0-709:2
-    Visibility: public -/
-def codec.SpendDigests.Insts.Core_typesCodecWire.write
-  (self : codec.SpendDigests) (out : alloc.vec.Vec Std.U8) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  let out1 ← ArrayU8N.Insts.Core_typesCodecWire.write self.prevouts out
-  let out2 ← ArrayU8N.Insts.Core_typesCodecWire.write self.amounts out1
-  let out3 ←
-    ArrayU8N.Insts.Core_typesCodecWire.write self.locking_digests out2
-  let out4 ← ArrayU8N.Insts.Core_typesCodecWire.write self.input_ages out3
-  ArrayU8N.Insts.Core_typesCodecWire.write self.outputs out4
-
-/-- [core_types::codec::SighashPreimage]
-    Source: 'crates/core-types/src/codec.rs', lines 717:0-725:1
-    Visibility: public -/
-structure codec.SighashPreimage where
-  genesis_id : Array Std.U8 32#usize
-  min_spend_height : Std.U64
-  digests : codec.SpendDigests
-  total_input_atoms : Std.U64
-  fee_atoms : Std.U64
-  input_index : Std.U32
-  scheme : codec.SchemeId
 
 /-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SighashPreimage}::read]:
     Source: 'crates/core-types/src/codec.rs', lines 742:4-757:5
@@ -4440,6 +4518,20 @@ def codec.SighashPreimage.Insts.Core_typesCodecWire.read
         codec.SighashPreimage (core.convert.FromSame codec.CodecError) residual
     ok (r3, r2)
 
+/-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SpendDigests}::write]:
+    Source: 'crates/core-types/src/codec.rs', lines 373:12-375:13; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 703:0-709:2
+    Visibility: public -/
+def codec.SpendDigests.Insts.Core_typesCodecWire.write
+  (self : codec.SpendDigests) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let out1 ← ArrayU8N.Insts.Core_typesCodecWire.write self.prevouts out
+  let out2 ← ArrayU8N.Insts.Core_typesCodecWire.write self.amounts out1
+  let out3 ←
+    ArrayU8N.Insts.Core_typesCodecWire.write self.locking_digests out2
+  let out4 ← ArrayU8N.Insts.Core_typesCodecWire.write self.input_ages out3
+  ArrayU8N.Insts.Core_typesCodecWire.write self.outputs out4
+
 /-- [core_types::codec::{impl core_types::codec::Wire for core_types::codec::SighashPreimage}::write]:
     Source: 'crates/core-types/src/codec.rs', lines 728:4-740:5
     Visibility: public -/
@@ -4475,6 +4567,29 @@ impl_def codec.SighashPreimage.Insts.Core_typesCodecWire : codec.Wire
     codec.SighashPreimage.Insts.Core_typesCodecWire
 }
 
+/-- [core_types::codec::{core_types::codec::SighashPreimage}::message]:
+    Source: 'crates/core-types/src/codec.rs', lines 881:4-884:5
+    Visibility: public -/
+def codec.SighashPreimage.message
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (self : codec.SighashPreimage) (hash : H) :
+  Result (Array Std.U8 32#usize)
+  := do
+  let bytes ←
+    codec.Wire.encode.default codec.SighashPreimage.Insts.Core_typesCodecWire
+      self
+  let s ←
+    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
+      bytes { start := 1#usize }
+  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
+    (codec.tag.SIGHASH, s)
+
+/-- [core_types::codec::tag::LOCKING_DIGEST]
+    Source: 'crates/core-types/src/codec.rs', lines 56:4-56:40
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.LOCKING_DIGEST : Std.U8 := 48#u8
+
 /-- [core_types::codec::single_sig_locking_digest]:
     Source: 'crates/core-types/src/codec.rs', lines 805:0-813:1
     Visibility: public -/
@@ -4493,59 +4608,92 @@ def codec.single_sig_locking_digest
   coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
     (codec.tag.LOCKING_DIGEST, s2)
 
-/-- [core_types::codec::counted]: loop body 0:
-    Source: 'crates/core-types/src/codec.rs', lines 851:4-853:5 -/
-@[rust_loop_body]
-def codec.counted_loop.body
-  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
-  (coreopsfunctionFnFTupleSharedETInst : core.ops.function.Fn F E T)
-  (field : F) (iter : core.slice.iter.Iter E) (out : alloc.vec.Vec Std.U8) :
-  Result (ControlFlow ((core.slice.iter.Iter E) × (alloc.vec.Vec Std.U8))
-    (alloc.vec.Vec Std.U8))
+/-- [core_types::spend::check_witness]:
+    Source: 'crates/core-types/src/spend.rs', lines 213:0-236:1 -/
+def spend.check_witness
+  {H : Type _} {V : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (net : spend.Env H V)
+  (preimage : codec.SighashPreimage) (output : codec.Spendable)
+  (witness : codec.InputWitness) :
+  Result (core.result.Result Unit spend.SpendError)
   := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (done out)
-  | some item =>
-    let t ← coreopsfunctionFnFTupleSharedETInst.call field item
-    let out1 ← WireInst.write t out
-    ok (cont (iter1, out1))
-
-/-- [core_types::codec::counted]: loop 0:
-    Source: 'crates/core-types/src/codec.rs', lines 851:4-853:5 -/
-@[rust_loop]
-def codec.counted_loop
-  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
-  (coreopsfunctionFnFTupleSharedETInst : core.ops.function.Fn F E T)
-  (iter : core.slice.iter.Iter E) (field : F) (out : alloc.vec.Vec Std.U8) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  loop
-    (fun (iter1, out1) => codec.counted_loop.body WireInst
-      coreopsfunctionFnFTupleSharedETInst field iter1 out1)
-    (iter, out)
-
-/-- [core_types::codec::counted]:
-    Source: 'crates/core-types/src/codec.rs', lines 848:0-855:1 -/
-def codec.counted
-  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
-  (coreopsfunctionFnFTupleShared0ETInst : core.ops.function.Fn F E T)
-  (items : Slice E) (field : F) :
-  Result (alloc.vec.Vec Std.U8)
-  := do
-  let i := Slice.len items
-  let i1 ← lift (UScalar.cast .U32 i)
-  let out ← codec.Wire.encode.default U32.Insts.Core_typesCodecWire i1
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      items
-  codec.counted_loop WireInst coreopsfunctionFnFTupleShared0ETInst iter field
-    out
+  let a ←
+    codec.single_sig_locking_digest
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst net.hash
+      witness.scheme witness.pubkey
+  let b ←
+    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a
+      output.locking_digest
+  if b
+  then ok (core.result.Result.Err spend.SpendError.KeyMismatch)
+  else
+    let a1 ←
+      codec.SighashPreimage.message
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst preimage 
+        net.hash
+    let b1 ←
+      coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst.call
+        net.verify (witness.scheme, witness.pubkey, a1, witness.signature)
+    if b1
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err spend.SpendError.InvalidSignature)
 
 /-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}]
     Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
 @[reducible]
 def codec.SpendDigests.compute.closure_4 (H : Type _) := Unit
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::BurnAmount}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 335:16-335:21
+    Visibility: public -/
+def codec.BurnAmount.Insts.CoreCloneClone.clone
+  (self : codec.BurnAmount) : Result codec.BurnAmount := do
+  ok self
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::BoundedVec<T, LO, HI>}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 238:16-238:21
+    Visibility: public -/
+def codec.BoundedVec.Insts.CoreCloneClone.clone
+  {T : Type _} {LO : Std.Usize} {HI : Std.Usize} (corecloneCloneInst :
+  core.clone.Clone T) (self : codec.BoundedVec T LO HI) :
+  Result (codec.BoundedVec T LO HI)
+  := do
+  let v ← alloc.vec.CloneVec.clone corecloneCloneInst self
+  ok v
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::Burn}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 434:16-434:21
+    Visibility: public -/
+def codec.Burn.Insts.CoreCloneClone.clone
+  (self : codec.Burn) : Result codec.Burn := do
+  let ba ← codec.BurnAmount.Insts.CoreCloneClone.clone self.amount
+  let bv ←
+    codec.BoundedVec.Insts.CoreCloneClone.clone core.clone.CloneU8 self.payload
+  ok { amount := ba, payload := bv }
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::Spendable}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 422:16-422:21
+    Visibility: public -/
+def codec.Spendable.Insts.CoreCloneClone.clone
+  (self : codec.Spendable) : Result codec.Spendable := do
+  ok self
+
+/-- [core_types::codec::{impl core::clone::Clone for core_types::codec::TxOut}::clone]:
+    Source: 'crates/core-types/src/codec.rs', lines 442:16-442:21
+    Visibility: public -/
+def codec.TxOut.Insts.CoreCloneClone.clone
+  (self : codec.TxOut) : Result codec.TxOut := do
+  match self with
+  | codec.TxOut.Spendable __self_0 =>
+    let s ← codec.Spendable.Insts.CoreCloneClone.clone __self_0
+    ok (codec.TxOut.Spendable s)
+  | codec.TxOut.BurnData __self_0 =>
+    let b ← codec.Burn.Insts.CoreCloneClone.clone __self_0
+    ok (codec.TxOut.BurnData b)
 
 /-- [core_types::codec::{core_types::codec::SpendDigests}::compute::{impl core::ops::function::Fn<(&'_3 core_types::codec::TxOut,), core_types::codec::TxOut> for core_types::codec::{core_types::codec::SpendDigests}::compute::{closure#4}<'_0, '_1, '_2, H>}::call]:
     Source: 'crates/core-types/src/codec.rs', lines 874:58-874:71 -/
@@ -5004,6 +5152,122 @@ def
     coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
 }
 
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for u32}]
+    Source: 'crates/core-types/src/codec.rs', lines 172:0-180:1 -/
+@[reducible]
+impl_def U32.Insts.Core_typesCodecWire : codec.Wire Std.U32 := {
+  write := U32.Insts.Core_typesCodecWire.write
+  read := U32.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default U32.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default U32.Insts.Core_typesCodecWire
+}
+
+/-- [core_types::codec::counted]: loop body 0:
+    Source: 'crates/core-types/src/codec.rs', lines 851:4-853:5 -/
+@[rust_loop_body]
+def codec.counted_loop.body
+  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
+  (coreopsfunctionFnFTupleSharedETInst : core.ops.function.Fn F E T)
+  (field : F) (iter : core.slice.iter.Iter E) (out : alloc.vec.Vec Std.U8) :
+  Result (ControlFlow ((core.slice.iter.Iter E) × (alloc.vec.Vec Std.U8))
+    (alloc.vec.Vec Std.U8))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done out)
+  | some item =>
+    let t ← coreopsfunctionFnFTupleSharedETInst.call field item
+    let out1 ← WireInst.write t out
+    ok (cont (iter1, out1))
+
+/-- [core_types::codec::counted]: loop 0:
+    Source: 'crates/core-types/src/codec.rs', lines 851:4-853:5 -/
+@[rust_loop]
+def codec.counted_loop
+  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
+  (coreopsfunctionFnFTupleSharedETInst : core.ops.function.Fn F E T)
+  (iter : core.slice.iter.Iter E) (field : F) (out : alloc.vec.Vec Std.U8) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  loop
+    (fun (iter1, out1) => codec.counted_loop.body WireInst
+      coreopsfunctionFnFTupleSharedETInst field iter1 out1)
+    (iter, out)
+
+/-- [core_types::codec::counted]:
+    Source: 'crates/core-types/src/codec.rs', lines 848:0-855:1 -/
+def codec.counted
+  {E : Type _} {T : Type _} {F : Type _} (WireInst : codec.Wire T)
+  (coreopsfunctionFnFTupleShared0ETInst : core.ops.function.Fn F E T)
+  (items : Slice E) (field : F) :
+  Result (alloc.vec.Vec Std.U8)
+  := do
+  let i := Slice.len items
+  let i1 ← lift (UScalar.cast .U32 i)
+  let out ← codec.Wire.encode.default U32.Insts.Core_typesCodecWire i1
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      items
+  codec.counted_loop WireInst coreopsfunctionFnFTupleShared0ETInst iter field
+    out
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::OutPoint}]
+    Source: 'crates/core-types/src/codec.rs', lines 372:8-381:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 478:0-478:37 -/
+@[reducible]
+impl_def codec.OutPoint.Insts.Core_typesCodecWire : codec.Wire codec.OutPoint
+  := {
+  write := codec.OutPoint.Insts.Core_typesCodecWire.write
+  read := codec.OutPoint.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.OutPoint.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.OutPoint.Insts.Core_typesCodecWire
+}
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Amount}]
+    Source: 'crates/core-types/src/codec.rs', lines 355:8-363:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 367:0-367:54 -/
+@[reducible]
+impl_def codec.Amount.Insts.Core_typesCodecWire : codec.Wire codec.Amount := {
+  write := codec.Amount.Insts.Core_typesCodecWire.write
+  read := codec.Amount.Insts.Core_typesCodecWire.read
+  encode := codec.Wire.encode.default codec.Amount.Insts.Core_typesCodecWire
+  decode := codec.Wire.decode.default codec.Amount.Insts.Core_typesCodecWire
+}
+
+/-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for [u8; N]}]
+    Source: 'crates/core-types/src/codec.rs', lines 192:0-200:1 -/
+@[reducible]
+impl_def ArrayU8N.Insts.Core_typesCodecWire (N : Std.Usize) : codec.Wire (Array
+  Std.U8 N) := {
+  write := ArrayU8N.Insts.Core_typesCodecWire.write
+  read := ArrayU8N.Insts.Core_typesCodecWire.read N
+  encode := codec.Wire.encode.default (ArrayU8N.Insts.Core_typesCodecWire N)
+  decode := codec.Wire.decode.default (ArrayU8N.Insts.Core_typesCodecWire N)
+}
+
+/-- [core_types::codec::tag::OUTPUTS]
+    Source: 'crates/core-types/src/codec.rs', lines 55:4-55:33
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.OUTPUTS : Std.U8 := 37#u8
+
+/-- [core_types::codec::tag::INPUT_AGES]
+    Source: 'crates/core-types/src/codec.rs', lines 54:4-54:36
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.INPUT_AGES : Std.U8 := 36#u8
+
+/-- [core_types::codec::tag::LOCKING_DIGESTS]
+    Source: 'crates/core-types/src/codec.rs', lines 53:4-53:41
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.LOCKING_DIGESTS : Std.U8 := 35#u8
+
+/-- [core_types::codec::tag::AMOUNTS]
+    Source: 'crates/core-types/src/codec.rs', lines 52:4-52:33
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.AMOUNTS : Std.U8 := 34#u8
+
+/-- [core_types::codec::tag::PREVOUTS]
+    Source: 'crates/core-types/src/codec.rs', lines 51:4-51:34
+    Visibility: public -/
+@[global_simps, irreducible] def codec.tag.PREVOUTS : Std.U8 := 33#u8
+
 /-- [core_types::codec::{core_types::codec::SpendDigests}::compute]:
     Source: 'crates/core-types/src/codec.rs', lines 859:4-876:5
     Visibility: public -/
@@ -5068,543 +5332,6 @@ def codec.SpendDigests.compute
         input_ages := a3,
         outputs := a4
       })
-
-/-- [core_types::codec::{core_types::codec::SighashPreimage}::message]:
-    Source: 'crates/core-types/src/codec.rs', lines 881:4-884:5
-    Visibility: public -/
-def codec.SighashPreimage.message
-  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (self : codec.SighashPreimage) (hash : H) :
-  Result (Array Std.U8 32#usize)
-  := do
-  let bytes ←
-    codec.Wire.encode.default codec.SighashPreimage.Insts.Core_typesCodecWire
-      self
-  let s ←
-    alloc.vec.Vec.index (core.slice.index.SliceIndexRangeFromUsizeSlice Std.U8)
-      bytes { start := 1#usize }
-  coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash
-    (codec.tag.SIGHASH, s)
-
-/-- [core_types::emission::MAX_SUPPLY_CAP]
-    Source: 'crates/core-types/src/emission.rs', lines 12:0-12:57
-    Visibility: public -/
-@[global_simps, irreducible]
-def emission.MAX_SUPPLY_CAP : Std.U64 := 2100000000000000#u64
-
-/-- [core_types::emission::FRONTIER_PERIOD_BLOCKS]
-    Source: 'crates/core-types/src/emission.rs', lines 15:0-15:50
-    Visibility: public -/
-@[global_simps, irreducible]
-def emission.FRONTIER_PERIOD_BLOCKS : Std.U64 := 2629800#u64
-
-/-- [core_types::emission::scheduled_supply_after]:
-    Source: 'crates/core-types/src/emission.rs', lines 21:0-24:1
-    Visibility: public -/
-def emission.scheduled_supply_after (height : Std.U64) : Result Std.U64 := do
-  let h ← lift (UScalar.cast .U128 height)
-  let i ← lift (UScalar.cast .U128 emission.MAX_SUPPLY_CAP)
-  let i1 ← i * h
-  let i2 ← lift (UScalar.cast .U128 emission.FRONTIER_PERIOD_BLOCKS)
-  let i3 ← h + i2
-  let i4 ← i1 / i3
-  ok (UScalar.cast .U64 i4)
-
-/-- [core_types::emission::subsidy_at_height]:
-    Source: 'crates/core-types/src/emission.rs', lines 30:0-35:1
-    Visibility: public -/
-def emission.subsidy_at_height (height : Std.U64) : Result Std.U64 := do
-  let o ← lift (U64.checked_sub height 1#u64)
-  match o with
-  | none => ok 0#u64
-  | some parent =>
-    let i ← emission.scheduled_supply_after height
-    let i1 ← emission.scheduled_supply_after parent
-    i - i1
-
-/-- [core_types::merkle::verify_domain_merkle_proof]: loop body 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 162:4-169:5
-    Visibility: public -/
-@[rust_loop_body]
-def merkle.verify_domain_merkle_proof_loop.body
-  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H) (iter : core.slice.iter.Iter (Array Std.U8 32#usize))
-  (cur : Array Std.U8 32#usize) (idx : Std.U64) :
-  Result (ControlFlow ((core.slice.iter.Iter (Array Std.U8 32#usize)) × (Array
-    Std.U8 32#usize) × Std.U64) (Array Std.U8 32#usize))
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (done cur)
-  | some sibling =>
-    let i ← lift (idx &&& 1#u64)
-    let cur1 ←
-      if i = 0#u64
-      then
-        merkle.hash_internal_node
-          coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain cur
-          sibling
-      else
-        merkle.hash_internal_node
-          coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain
-          sibling cur
-    let idx1 ← idx >>> 1#i32
-    ok (cont (iter1, cur1, idx1))
-
-/-- [core_types::merkle::verify_domain_merkle_proof]: loop 0:
-    Source: 'crates/core-types/src/merkle.rs', lines 162:4-169:5
-    Visibility: public -/
-@[rust_loop]
-def merkle.verify_domain_merkle_proof_loop
-  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (iter : core.slice.iter.Iter (Array Std.U8 32#usize)) (hash_domain : H)
-  (cur : Array Std.U8 32#usize) (idx : Std.U64) :
-  Result (Array Std.U8 32#usize)
-  := do
-  loop
-    (fun (iter1, cur1, idx1) => merkle.verify_domain_merkle_proof_loop.body
-      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain iter1 cur1
-      idx1)
-    (iter, cur, idx)
-
-/-- [core_types::merkle::verify_domain_merkle_proof]:
-    Source: 'crates/core-types/src/merkle.rs', lines 142:0-171:1
-    Visibility: public -/
-def merkle.verify_domain_merkle_proof
-  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
-  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (hash_domain : H) (leaf_bytes : Slice Std.U8) (leaf_index : Std.U64)
-  (leaf_count : Std.U64) (proof : Slice (Array Std.U8 32#usize))
-  (expected_root : Array Std.U8 32#usize) :
-  Result Bool
-  := do
-  let o ← merkle.expected_merkle_depth leaf_count
-  match o with
-  | none => ok false
-  | some depth =>
-    if leaf_index >= leaf_count
-    then ok false
-    else
-      let i := Slice.len proof
-      if i != depth
-      then ok false
-      else
-        let cur ←
-          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash_domain
-            (merkle.LEAF_DOMAIN_TAG, leaf_bytes)
-        let iter ←
-          SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-            proof
-        let cur1 ←
-          merkle.verify_domain_merkle_proof_loop
-            coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst iter
-            hash_domain cur leaf_index
-        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 cur1
-          expected_root
-
-/-- [core_types::merkle::domain_merkle_root]:
-    Source: 'crates/core-types/src/merkle.rs', lines 211:0-217:1
-    Visibility: public -/
-def merkle.domain_merkle_root
-  {H : Type _} {L : Type _}
-  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
-  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
-  (hash_domain : H) (leaves : Slice L) :
-  Result (Option (Array Std.U8 32#usize))
-  := do
-  merkle.padded_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
-    coreconvertAsRefLSliceU8Inst hash_domain leaves
-
-/-- [core_types::spend::COINBASE_MATURITY]
-    Source: 'crates/core-types/src/spend.rs', lines 26:0-26:39
-    Visibility: public -/
-@[global_simps, irreducible] def spend.COINBASE_MATURITY : Std.U64 := 720#u64
-
-/-- [core_types::spend::MAX_BURN_OUTPUTS]
-    Source: 'crates/core-types/src/spend.rs', lines 29:0-29:38
-    Visibility: public -/
-@[global_simps, irreducible] def spend.MAX_BURN_OUTPUTS : Std.Usize := 1#usize
-
-/-- [core_types::spend::UtxoEntry]
-    Source: 'crates/core-types/src/spend.rs', lines 33:0-37:1
-    Visibility: public -/
-structure spend.UtxoEntry where
-  output : codec.Spendable
-  create_height : Std.U64
-  is_coinbase : Bool
-
-/-- Trait declaration: [core_types::spend::Coins]
-    Source: 'crates/core-types/src/spend.rs', lines 42:0-50:1
-    Visibility: public -/
-structure spend.Coins (Self : Type _) (Self_Error : Type _) where
-  take : Self → codec.OutPoint → Result ((core.result.Result (Option
-    spend.UtxoEntry) Self_Error) × Self)
-  add : Self → codec.OutPoint → spend.UtxoEntry → Result
-    ((core.result.Result Bool Self_Error) × Self)
-
-/-- [core_types::spend::Env]
-    Source: 'crates/core-types/src/spend.rs', lines 53:0-59:1
-    Visibility: public -/
-structure spend.Env (H : Type _) (V : Type _) where
-  hash : H
-  verify : V
-  genesis_id : Array Std.U8 32#usize
-
-/-- [core_types::spend::SpendError]
-    Source: 'crates/core-types/src/spend.rs', lines 64:0-93:1
-    Visibility: public -/
-@[discriminant isize]
-inductive spend.SpendError where
-| MissingCoinbase : spend.SpendError
-| ExtraCoinbase : spend.SpendError
-| GenesisHeight : spend.SpendError
-| CoinbaseHeightMismatch : spend.SpendError
-| CoinbaseAboveLimit : spend.SpendError
-| DuplicateInput : spend.SpendError
-| MissingInput : spend.SpendError
-| WitnessCountMismatch : spend.SpendError
-| TooManyBurns : spend.SpendError
-| SupplyCapExceeded : spend.SpendError
-| OutputsExceedInputs : spend.SpendError
-| AbsoluteLock : spend.SpendError
-| RelativeLock : spend.SpendError
-| ImmatureCoinbase : spend.SpendError
-| KeyMismatch : spend.SpendError
-| InvalidSignature : spend.SpendError
-| OutPointExists : spend.SpendError
-
-/-- [core_types::spend::Failure]
-    Source: 'crates/core-types/src/spend.rs', lines 97:0-101:1
-    Visibility: public -/
-@[discriminant isize]
-inductive spend.Failure (E : Type _) where
-| Invalid : spend.SpendError → spend.Failure E
-| Local : E → spend.Failure E
-
-/-- [core_types::spend::total_out]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
-@[rust_loop_body]
-def spend.total_out_loop.body
-  (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
-  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × Std.U128)
-    Std.U128)
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (done total)
-  | some output =>
-    let i ←
-      match output with
-      | codec.TxOut.Spendable s =>
-        do
-        let i1 ← codec.Amount.get s.amount
-        ok (UScalar.cast .U128 i1)
-      | codec.TxOut.BurnData b =>
-        do
-        let i1 ← codec.BurnAmount.get b.amount
-        ok (UScalar.cast .U128 i1)
-    let total1 ← total + i
-    ok (cont (iter1, total1))
-
-/-- [core_types::spend::total_out]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
-@[rust_loop]
-def spend.total_out_loop
-  (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
-  Result Std.U128
-  := do
-  loop
-    (fun (iter1, total1) => spend.total_out_loop.body iter1 total1)
-    (iter, total)
-
-/-- [core_types::spend::total_out]:
-    Source: 'crates/core-types/src/spend.rs', lines 104:0-113:1 -/
-def spend.total_out (outputs : Slice codec.TxOut) : Result Std.U128 := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      outputs
-  spend.total_out_loop iter 0#u128
-
-/-- [core_types::spend::total_in]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
-@[rust_loop_body]
-def spend.total_in_loop.body
-  (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
-  Result (ControlFlow ((core.slice.iter.Iter codec.Spendable) × Std.U128)
-    Std.U128)
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (done total)
-  | some output =>
-    let i ← codec.Amount.get output.amount
-    let i1 ← lift (UScalar.cast .U128 i)
-    let total1 ← total + i1
-    ok (cont (iter1, total1))
-
-/-- [core_types::spend::total_in]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
-@[rust_loop]
-def spend.total_in_loop
-  (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
-  Result Std.U128
-  := do
-  loop
-    (fun (iter1, total1) => spend.total_in_loop.body iter1 total1)
-    (iter, total)
-
-/-- [core_types::spend::total_in]:
-    Source: 'crates/core-types/src/spend.rs', lines 115:0-121:1 -/
-def spend.total_in (spent : Slice codec.Spendable) : Result Std.U128 := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      spent
-  spend.total_in_loop iter 0#u128
-
-/-- [core_types::spend::burn_count]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
-@[rust_loop_body]
-def spend.burn_count_loop.body
-  (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
-  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × Std.Usize)
-    Std.Usize)
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (done count)
-  | some output =>
-    match output with
-    | codec.TxOut.Spendable _ => ok (cont (iter1, count))
-    | codec.TxOut.BurnData _ =>
-      let count1 ← count + 1#usize
-      ok (cont (iter1, count1))
-
-/-- [core_types::spend::burn_count]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
-@[rust_loop]
-def spend.burn_count_loop
-  (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
-  Result Std.Usize
-  := do
-  loop
-    (fun (iter1, count1) => spend.burn_count_loop.body iter1 count1)
-    (iter, count)
-
-/-- [core_types::spend::burn_count]:
-    Source: 'crates/core-types/src/spend.rs', lines 123:0-131:1 -/
-def spend.burn_count (outputs : Slice codec.TxOut) : Result Std.Usize := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      outputs
-  spend.burn_count_loop iter 0#usize
-
-/-- [core_types::spend::create]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
-@[rust_loop_body]
-def spend.create_loop.body
-  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
-  Clause0_Error) (txid : Array Std.U8 32#usize) (create_height : Std.U64)
-  (is_coinbase : Bool) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
-  (vout : Std.U32) :
-  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × C × Std.U32)
-    ((core.result.Result Unit (spend.Failure Clause0_Error)) × C))
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (done (core.result.Result.Ok (), coins))
-  | some output =>
-    match output with
-    | codec.TxOut.Spendable output1 =>
-      let (r, coins1) ←
-        CoinsInst.add coins { txid, vout }
-          { output := output1, create_height, is_coinbase }
-      match r with
-      | core.result.Result.Ok b =>
-        if b
-        then let vout1 ← vout + 1#u32
-             ok (cont (iter1, coins1, vout1))
-        else
-          ok (done (core.result.Result.Err (spend.Failure.Invalid
-            spend.SpendError.OutPointExists), coins1))
-      | core.result.Result.Err e =>
-        ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
-    | codec.TxOut.BurnData _ =>
-      let vout1 ← vout + 1#u32
-      ok (cont (iter1, coins, vout1))
-
-/-- [core_types::spend::create]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
-@[rust_loop]
-def spend.create_loop
-  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
-  Clause0_Error) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
-  (txid : Array Std.U8 32#usize) (create_height : Std.U64) (is_coinbase : Bool)
-  (vout : Std.U32) :
-  Result ((core.result.Result Unit (spend.Failure Clause0_Error)) × C)
-  := do
-  loop
-    (fun (iter1, coins1, vout1) => spend.create_loop.body CoinsInst txid
-      create_height is_coinbase iter1 coins1 vout1)
-    (iter, coins, vout)
-
-/-- [core_types::spend::create]:
-    Source: 'crates/core-types/src/spend.rs', lines 134:0-158:1 -/
-def spend.create
-  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
-  Clause0_Error) (coins : C) (txid : Array Std.U8 32#usize)
-  (outputs : Slice codec.TxOut) (create_height : Std.U64) (is_coinbase : Bool)
-  :
-  Result ((core.result.Result Unit (spend.Failure Clause0_Error)) × C)
-  := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      outputs
-  spend.create_loop CoinsInst iter coins txid create_height is_coinbase 0#u32
-
-/-- [core_types::spend::check_age]:
-    Source: 'crates/core-types/src/spend.rs', lines 161:0-173:1 -/
-def spend.check_age
-  (height : Std.U64) (input : codec.TxIn) (entry : spend.UtxoEntry) :
-  Result (core.result.Result Unit spend.SpendError)
-  := do
-  let o ← lift (U64.checked_sub height entry.create_height)
-  match o with
-  | none => ok (core.result.Result.Err spend.SpendError.RelativeLock)
-  | some age =>
-    let i ← lift (UScalar.cast .U64 input.min_input_age_blocks)
-    if age < i
-    then ok (core.result.Result.Err spend.SpendError.RelativeLock)
-    else
-      if entry.is_coinbase
-      then
-        if age < spend.COINBASE_MATURITY
-        then ok (core.result.Result.Err spend.SpendError.ImmatureCoinbase)
-        else ok (core.result.Result.Ok ())
-      else ok (core.result.Result.Ok ())
-
-/-- [core_types::spend::take_inputs]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
-@[rust_loop_body]
-def spend.take_inputs_loop.body
-  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
-  Clause0_Error) (height : Std.U64) (iter : core.slice.iter.Iter codec.TxIn)
-  (coins : C) (spent : alloc.vec.Vec codec.Spendable) :
-  Result (ControlFlow ((core.slice.iter.Iter codec.TxIn) × C × (alloc.vec.Vec
-    codec.Spendable)) ((core.result.Result (alloc.vec.Vec codec.Spendable)
-    (spend.Failure Clause0_Error)) × C))
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
-  match o with
-  | none => ok (done (core.result.Result.Ok spent, coins))
-  | some input =>
-    let (r, coins1) ← CoinsInst.take coins input.prevout
-    match r with
-    | core.result.Result.Ok o1 =>
-      match o1 with
-      | none =>
-        ok (done (core.result.Result.Err (spend.Failure.Invalid
-          spend.SpendError.MissingInput), coins1))
-      | some entry =>
-        let r1 ← spend.check_age height input entry
-        match r1 with
-        | core.result.Result.Ok _ =>
-          let spent1 ← alloc.vec.Vec.push spent entry.output
-          ok (cont (iter1, coins1, spent1))
-        | core.result.Result.Err e =>
-          ok (done (core.result.Result.Err (spend.Failure.Invalid e), coins1))
-    | core.result.Result.Err e =>
-      ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
-
-/-- [core_types::spend::take_inputs]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
-@[rust_loop]
-def spend.take_inputs_loop
-  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
-  Clause0_Error) (iter : core.slice.iter.Iter codec.TxIn) (coins : C)
-  (height : Std.U64) (spent : alloc.vec.Vec codec.Spendable) :
-  Result ((core.result.Result (alloc.vec.Vec codec.Spendable) (spend.Failure
-    Clause0_Error)) × C)
-  := do
-  loop
-    (fun (iter1, coins1, spent1) => spend.take_inputs_loop.body CoinsInst
-      height iter1 coins1 spent1)
-    (iter, coins, spent)
-
-/-- [core_types::spend::take_inputs]:
-    Source: 'crates/core-types/src/spend.rs', lines 177:0-195:1 -/
-def spend.take_inputs
-  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
-  Clause0_Error) (coins : C) (height : Std.U64) (inputs : Slice codec.TxIn) :
-  Result ((core.result.Result (alloc.vec.Vec codec.Spendable) (spend.Failure
-    Clause0_Error)) × C)
-  := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      inputs
-  spend.take_inputs_loop CoinsInst iter coins height (alloc.vec.Vec.new
-    codec.Spendable)
-
-/-- [core_types::spend::amounts]:
-    Source: 'crates/core-types/src/spend.rs', lines 198:0-210:1 -/
-def spend.amounts
-  (spent : Slice codec.Spendable) (outputs : Slice codec.TxOut) :
-  Result (core.result.Result (Std.U64 × Std.U64) spend.SpendError)
-  := do
-  let total_in ← spend.total_in spent
-  let total_out ← spend.total_out outputs
-  let cap ← lift (UScalar.cast .U128 codec.MAX_SUPPLY_ATOMS)
-  if total_in > cap
-  then ok (core.result.Result.Err spend.SpendError.SupplyCapExceeded)
-  else
-    if total_out > cap
-    then ok (core.result.Result.Err spend.SpendError.SupplyCapExceeded)
-    else
-      let o ← lift (U128.checked_sub total_in total_out)
-      match o with
-      | none =>
-        ok (core.result.Result.Err spend.SpendError.OutputsExceedInputs)
-      | some fee =>
-        let i ← lift (UScalar.cast .U64 total_in)
-        let i1 ← lift (UScalar.cast .U64 fee)
-        ok (core.result.Result.Ok (i, i1))
-
-/-- [core_types::spend::check_witness]:
-    Source: 'crates/core-types/src/spend.rs', lines 213:0-236:1 -/
-def spend.check_witness
-  {H : Type _} {V : Type _}
-  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
-  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
-  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
-  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (net : spend.Env H V)
-  (preimage : codec.SighashPreimage) (output : codec.Spendable)
-  (witness : codec.InputWitness) :
-  Result (core.result.Result Unit spend.SpendError)
-  := do
-  let a ←
-    codec.single_sig_locking_digest
-      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst net.hash
-      witness.scheme witness.pubkey
-  let b ←
-    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a
-      output.locking_digest
-  if b
-  then ok (core.result.Result.Err spend.SpendError.KeyMismatch)
-  else
-    let a1 ←
-      codec.SighashPreimage.message
-        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst preimage 
-        net.hash
-    let b1 ←
-      coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst.call
-        net.verify (witness.scheme, witness.pubkey, a1, witness.signature)
-    if b1
-    then ok (core.result.Result.Ok ())
-    else ok (core.result.Result.Err spend.SpendError.InvalidSignature)
 
 /-- [core_types::spend::check_witnesses]: loop body 0:
     Source: 'crates/core-types/src/spend.rs', lines 259:4-274:1 -/
@@ -5703,6 +5430,340 @@ def spend.check_witnesses
     | core.result.Result.Err _ =>
       ok (core.result.Result.Err spend.SpendError.MissingInput)
 
+/-- [core_types::codec::{core_types::codec::Amount}::get]:
+    Source: 'crates/core-types/src/codec.rs', lines 329:4-331:5
+    Visibility: public -/
+def codec.Amount.get (self : codec.Amount) : Result Std.U64 := do
+  ok self
+
+/-- [core_types::spend::total_in]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
+@[rust_loop_body]
+def spend.total_in_loop.body
+  (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.Spendable) × Std.U128)
+    Std.U128)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done total)
+  | some output =>
+    let i ← codec.Amount.get output.amount
+    let i1 ← lift (UScalar.cast .U128 i)
+    let total1 ← total + i1
+    ok (cont (iter1, total1))
+
+/-- [core_types::spend::total_in]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
+@[rust_loop]
+def spend.total_in_loop
+  (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
+  Result Std.U128
+  := do
+  loop
+    (fun (iter1, total1) => spend.total_in_loop.body iter1 total1)
+    (iter, total)
+
+/-- [core_types::spend::total_in]:
+    Source: 'crates/core-types/src/spend.rs', lines 115:0-121:1 -/
+def spend.total_in (spent : Slice codec.Spendable) : Result Std.U128 := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      spent
+  spend.total_in_loop iter 0#u128
+
+/-- [core_types::codec::{core_types::codec::BurnAmount}::get]:
+    Source: 'crates/core-types/src/codec.rs', lines 347:4-349:5
+    Visibility: public -/
+def codec.BurnAmount.get (self : codec.BurnAmount) : Result Std.U64 := do
+  ok self
+
+/-- [core_types::spend::total_out]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
+@[rust_loop_body]
+def spend.total_out_loop.body
+  (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × Std.U128)
+    Std.U128)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done total)
+  | some output =>
+    let i ←
+      match output with
+      | codec.TxOut.Spendable s =>
+        do
+        let i1 ← codec.Amount.get s.amount
+        ok (UScalar.cast .U128 i1)
+      | codec.TxOut.BurnData b =>
+        do
+        let i1 ← codec.BurnAmount.get b.amount
+        ok (UScalar.cast .U128 i1)
+    let total1 ← total + i
+    ok (cont (iter1, total1))
+
+/-- [core_types::spend::total_out]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
+@[rust_loop]
+def spend.total_out_loop
+  (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
+  Result Std.U128
+  := do
+  loop
+    (fun (iter1, total1) => spend.total_out_loop.body iter1 total1)
+    (iter, total)
+
+/-- [core_types::spend::total_out]:
+    Source: 'crates/core-types/src/spend.rs', lines 104:0-113:1 -/
+def spend.total_out (outputs : Slice codec.TxOut) : Result Std.U128 := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      outputs
+  spend.total_out_loop iter 0#u128
+
+/-- [core_types::spend::amounts]:
+    Source: 'crates/core-types/src/spend.rs', lines 198:0-210:1 -/
+def spend.amounts
+  (spent : Slice codec.Spendable) (outputs : Slice codec.TxOut) :
+  Result (core.result.Result (Std.U64 × Std.U64) spend.SpendError)
+  := do
+  let total_in ← spend.total_in spent
+  let total_out ← spend.total_out outputs
+  let cap ← lift (UScalar.cast .U128 codec.MAX_SUPPLY_ATOMS)
+  if total_in > cap
+  then ok (core.result.Result.Err spend.SpendError.SupplyCapExceeded)
+  else
+    if total_out > cap
+    then ok (core.result.Result.Err spend.SpendError.SupplyCapExceeded)
+    else
+      let o ← lift (U128.checked_sub total_in total_out)
+      match o with
+      | none =>
+        ok (core.result.Result.Err spend.SpendError.OutputsExceedInputs)
+      | some fee =>
+        let i ← lift (UScalar.cast .U64 total_in)
+        let i1 ← lift (UScalar.cast .U64 fee)
+        ok (core.result.Result.Ok (i, i1))
+
+/-- [core_types::spend::UtxoEntry]
+    Source: 'crates/core-types/src/spend.rs', lines 33:0-37:1
+    Visibility: public -/
+structure spend.UtxoEntry where
+  output : codec.Spendable
+  create_height : Std.U64
+  is_coinbase : Bool
+
+/-- [core_types::spend::COINBASE_MATURITY]
+    Source: 'crates/core-types/src/spend.rs', lines 26:0-26:39
+    Visibility: public -/
+@[global_simps, irreducible] def spend.COINBASE_MATURITY : Std.U64 := 720#u64
+
+/-- [core_types::spend::check_age]:
+    Source: 'crates/core-types/src/spend.rs', lines 161:0-173:1 -/
+def spend.check_age
+  (height : Std.U64) (input : codec.TxIn) (entry : spend.UtxoEntry) :
+  Result (core.result.Result Unit spend.SpendError)
+  := do
+  let o ← lift (U64.checked_sub height entry.create_height)
+  match o with
+  | none => ok (core.result.Result.Err spend.SpendError.RelativeLock)
+  | some age =>
+    let i ← lift (UScalar.cast .U64 input.min_input_age_blocks)
+    if age < i
+    then ok (core.result.Result.Err spend.SpendError.RelativeLock)
+    else
+      if entry.is_coinbase
+      then
+        if age < spend.COINBASE_MATURITY
+        then ok (core.result.Result.Err spend.SpendError.ImmatureCoinbase)
+        else ok (core.result.Result.Ok ())
+      else ok (core.result.Result.Ok ())
+
+/-- [core_types::spend::Failure]
+    Source: 'crates/core-types/src/spend.rs', lines 97:0-101:1
+    Visibility: public -/
+@[discriminant isize]
+inductive spend.Failure (E : Type _) where
+| Invalid : spend.SpendError → spend.Failure E
+| Local : E → spend.Failure E
+
+/-- Trait declaration: [core_types::spend::Coins]
+    Source: 'crates/core-types/src/spend.rs', lines 42:0-50:1
+    Visibility: public -/
+structure spend.Coins (Self : Type _) (Self_Error : Type _) where
+  take : Self → codec.OutPoint → Result ((core.result.Result (Option
+    spend.UtxoEntry) Self_Error) × Self)
+  add : Self → codec.OutPoint → spend.UtxoEntry → Result
+    ((core.result.Result Bool Self_Error) × Self)
+
+/-- [core_types::spend::take_inputs]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
+@[rust_loop_body]
+def spend.take_inputs_loop.body
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (height : Std.U64) (iter : core.slice.iter.Iter codec.TxIn)
+  (coins : C) (spent : alloc.vec.Vec codec.Spendable) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxIn) × C × (alloc.vec.Vec
+    codec.Spendable)) ((core.result.Result (alloc.vec.Vec codec.Spendable)
+    (spend.Failure Clause0_Error)) × C))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (core.result.Result.Ok spent, coins))
+  | some input =>
+    let (r, coins1) ← CoinsInst.take coins input.prevout
+    match r with
+    | core.result.Result.Ok o1 =>
+      match o1 with
+      | none =>
+        ok (done (core.result.Result.Err (spend.Failure.Invalid
+          spend.SpendError.MissingInput), coins1))
+      | some entry =>
+        let r1 ← spend.check_age height input entry
+        match r1 with
+        | core.result.Result.Ok _ =>
+          let spent1 ← alloc.vec.Vec.push spent entry.output
+          ok (cont (iter1, coins1, spent1))
+        | core.result.Result.Err e =>
+          ok (done (core.result.Result.Err (spend.Failure.Invalid e), coins1))
+    | core.result.Result.Err e =>
+      ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
+
+/-- [core_types::spend::take_inputs]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
+@[rust_loop]
+def spend.take_inputs_loop
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (iter : core.slice.iter.Iter codec.TxIn) (coins : C)
+  (height : Std.U64) (spent : alloc.vec.Vec codec.Spendable) :
+  Result ((core.result.Result (alloc.vec.Vec codec.Spendable) (spend.Failure
+    Clause0_Error)) × C)
+  := do
+  loop
+    (fun (iter1, coins1, spent1) => spend.take_inputs_loop.body CoinsInst
+      height iter1 coins1 spent1)
+    (iter, coins, spent)
+
+/-- [core_types::spend::take_inputs]:
+    Source: 'crates/core-types/src/spend.rs', lines 177:0-195:1 -/
+def spend.take_inputs
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (coins : C) (height : Std.U64) (inputs : Slice codec.TxIn) :
+  Result ((core.result.Result (alloc.vec.Vec codec.Spendable) (spend.Failure
+    Clause0_Error)) × C)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      inputs
+  spend.take_inputs_loop CoinsInst iter coins height (alloc.vec.Vec.new
+    codec.Spendable)
+
+/-- [core_types::spend::create]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
+@[rust_loop_body]
+def spend.create_loop.body
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (txid : Array Std.U8 32#usize) (create_height : Std.U64)
+  (is_coinbase : Bool) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
+  (vout : Std.U32) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × C × Std.U32)
+    ((core.result.Result Unit (spend.Failure Clause0_Error)) × C))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (core.result.Result.Ok (), coins))
+  | some output =>
+    match output with
+    | codec.TxOut.Spendable output1 =>
+      let (r, coins1) ←
+        CoinsInst.add coins { txid, vout }
+          { output := output1, create_height, is_coinbase }
+      match r with
+      | core.result.Result.Ok b =>
+        if b
+        then let vout1 ← vout + 1#u32
+             ok (cont (iter1, coins1, vout1))
+        else
+          ok (done (core.result.Result.Err (spend.Failure.Invalid
+            spend.SpendError.OutPointExists), coins1))
+      | core.result.Result.Err e =>
+        ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
+    | codec.TxOut.BurnData _ =>
+      let vout1 ← vout + 1#u32
+      ok (cont (iter1, coins, vout1))
+
+/-- [core_types::spend::create]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
+@[rust_loop]
+def spend.create_loop
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
+  (txid : Array Std.U8 32#usize) (create_height : Std.U64) (is_coinbase : Bool)
+  (vout : Std.U32) :
+  Result ((core.result.Result Unit (spend.Failure Clause0_Error)) × C)
+  := do
+  loop
+    (fun (iter1, coins1, vout1) => spend.create_loop.body CoinsInst txid
+      create_height is_coinbase iter1 coins1 vout1)
+    (iter, coins, vout)
+
+/-- [core_types::spend::create]:
+    Source: 'crates/core-types/src/spend.rs', lines 134:0-158:1 -/
+def spend.create
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (coins : C) (txid : Array Std.U8 32#usize)
+  (outputs : Slice codec.TxOut) (create_height : Std.U64) (is_coinbase : Bool)
+  :
+  Result ((core.result.Result Unit (spend.Failure Clause0_Error)) × C)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      outputs
+  spend.create_loop CoinsInst iter coins txid create_height is_coinbase 0#u32
+
+/-- [core_types::spend::burn_count]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
+@[rust_loop_body]
+def spend.burn_count_loop.body
+  (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × Std.Usize)
+    Std.Usize)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done count)
+  | some output =>
+    match output with
+    | codec.TxOut.Spendable _ => ok (cont (iter1, count))
+    | codec.TxOut.BurnData _ =>
+      let count1 ← count + 1#usize
+      ok (cont (iter1, count1))
+
+/-- [core_types::spend::burn_count]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
+@[rust_loop]
+def spend.burn_count_loop
+  (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (iter1, count1) => spend.burn_count_loop.body iter1 count1)
+    (iter, count)
+
+/-- [core_types::spend::burn_count]:
+    Source: 'crates/core-types/src/spend.rs', lines 123:0-131:1 -/
+def spend.burn_count (outputs : Slice codec.TxOut) : Result Std.Usize := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      outputs
+  spend.burn_count_loop iter 0#usize
+
+/-- [core_types::spend::MAX_BURN_OUTPUTS]
+    Source: 'crates/core-types/src/spend.rs', lines 29:0-29:38
+    Visibility: public -/
+@[global_simps, irreducible] def spend.MAX_BURN_OUTPUTS : Std.Usize := 1#usize
+
 /-- [core_types::spend::apply_spend]:
     Source: 'crates/core-types/src/spend.rs', lines 278:0-316:1
     Visibility: public -/
@@ -5769,6 +5830,100 @@ def spend.apply_spend
           | core.result.Result.Err e =>
             ok (core.result.Result.Err (spend.Failure.Invalid e), coins1)
         | core.result.Result.Err e => ok (core.result.Result.Err e, coins1)
+
+/-- [core_types::spend::apply_spends]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
+@[rust_loop_body]
+def spend.apply_spends_loop.body
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (net : spend.Env H V) (height : Std.U64)
+  (iter : core.slice.iter.Iter codec.Transaction) (coins : C) (fees : Std.U128)
+  :
+  Result (ControlFlow ((core.slice.iter.Iter codec.Transaction) × C ×
+    Std.U128) ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) ×
+    C))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (core.result.Result.Ok fees, coins))
+  | some tx =>
+    let (r, coins1) ←
+      spend.apply_spend coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+        coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+        CoinsInst net height coins tx
+    match r with
+    | core.result.Result.Ok fee =>
+      let i ← lift (UScalar.cast .U128 fee)
+      let fees1 ← fees + i
+      ok (cont (iter1, coins1, fees1))
+    | core.result.Result.Err e => ok (done (core.result.Result.Err e, coins1))
+
+/-- [core_types::spend::apply_spends]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
+@[rust_loop]
+def spend.apply_spends_loop
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (iter : core.slice.iter.Iter codec.Transaction)
+  (net : spend.Env H V) (height : Std.U64) (coins : C) (fees : Std.U128) :
+  Result ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) × C)
+  := do
+  loop
+    (fun (iter1, coins1, fees1) => spend.apply_spends_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+      coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+      CoinsInst net height iter1 coins1 fees1)
+    (iter, coins, fees)
+
+/-- [core_types::spend::apply_spends]:
+    Source: 'crates/core-types/src/spend.rs', lines 358:0-377:1 -/
+def spend.apply_spends
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (net : spend.Env H V) (height : Std.U64) (coins : C)
+  (rest : Slice codec.Transaction) :
+  Result ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) × C)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      rest
+  spend.apply_spends_loop coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+    coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+    CoinsInst iter net height coins 0#u128
+
+/-- [core_types::codec::{impl core::cmp::PartialEq<core_types::codec::OutPoint> for core_types::codec::OutPoint}::eq]:
+    Source: 'crates/core-types/src/codec.rs', lines 472:29-472:38
+    Visibility: public -/
+def codec.OutPoint.Insts.CoreCmpPartialEqOutPoint.eq
+  (self : codec.OutPoint) (other : codec.OutPoint) : Result Bool := do
+  if self.vout = other.vout
+  then
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.txid
+      other.txid
+  else ok false
+
+/-- Trait implementation: [core_types::codec::{impl core::cmp::PartialEq<core_types::codec::OutPoint> for core_types::codec::OutPoint}]
+    Source: 'crates/core-types/src/codec.rs', lines 472:29-472:38 -/
+@[reducible]
+impl_def codec.OutPoint.Insts.CoreCmpPartialEqOutPoint : core.cmp.PartialEq
+  codec.OutPoint codec.OutPoint := {
+  eq := codec.OutPoint.Insts.CoreCmpPartialEqOutPoint.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    codec.OutPoint.Insts.CoreCmpPartialEqOutPoint
+}
 
 /-- [core_types::spend::is_named]: loop body 0:
     Source: 'crates/core-types/src/spend.rs', lines 319:4-325:1 -/
@@ -5899,78 +6054,41 @@ def spend.check_inputs_differ
       rest
   spend.check_inputs_differ_loop iter (alloc.vec.Vec.new codec.OutPoint)
 
-/-- [core_types::spend::apply_spends]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
-@[rust_loop_body]
-def spend.apply_spends_loop.body
-  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
-  (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst : core.ops.function.Fn H
-  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
-  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
-  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
-  C Clause2_Error) (net : spend.Env H V) (height : Std.U64)
-  (iter : core.slice.iter.Iter codec.Transaction) (coins : C) (fees : Std.U128)
-  :
-  Result (ControlFlow ((core.slice.iter.Iter codec.Transaction) × C ×
-    Std.U128) ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) ×
-    C))
-  := do
-  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+/-- [core_types::emission::FRONTIER_PERIOD_BLOCKS]
+    Source: 'crates/core-types/src/emission.rs', lines 15:0-15:50
+    Visibility: public -/
+@[global_simps, irreducible]
+def emission.FRONTIER_PERIOD_BLOCKS : Std.U64 := 2629800#u64
+
+/-- [core_types::emission::MAX_SUPPLY_CAP]
+    Source: 'crates/core-types/src/emission.rs', lines 12:0-12:57
+    Visibility: public -/
+@[global_simps, irreducible]
+def emission.MAX_SUPPLY_CAP : Std.U64 := 2100000000000000#u64
+
+/-- [core_types::emission::scheduled_supply_after]:
+    Source: 'crates/core-types/src/emission.rs', lines 21:0-24:1
+    Visibility: public -/
+def emission.scheduled_supply_after (height : Std.U64) : Result Std.U64 := do
+  let h ← lift (UScalar.cast .U128 height)
+  let i ← lift (UScalar.cast .U128 emission.MAX_SUPPLY_CAP)
+  let i1 ← i * h
+  let i2 ← lift (UScalar.cast .U128 emission.FRONTIER_PERIOD_BLOCKS)
+  let i3 ← h + i2
+  let i4 ← i1 / i3
+  ok (UScalar.cast .U64 i4)
+
+/-- [core_types::emission::subsidy_at_height]:
+    Source: 'crates/core-types/src/emission.rs', lines 30:0-35:1
+    Visibility: public -/
+def emission.subsidy_at_height (height : Std.U64) : Result Std.U64 := do
+  let o ← lift (U64.checked_sub height 1#u64)
   match o with
-  | none => ok (done (core.result.Result.Ok fees, coins))
-  | some tx =>
-    let (r, coins1) ←
-      spend.apply_spend coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
-        coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
-        CoinsInst net height coins tx
-    match r with
-    | core.result.Result.Ok fee =>
-      let i ← lift (UScalar.cast .U128 fee)
-      let fees1 ← fees + i
-      ok (cont (iter1, coins1, fees1))
-    | core.result.Result.Err e => ok (done (core.result.Result.Err e, coins1))
-
-/-- [core_types::spend::apply_spends]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
-@[rust_loop]
-def spend.apply_spends_loop
-  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
-  (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst : core.ops.function.Fn H
-  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
-  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
-  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
-  C Clause2_Error) (iter : core.slice.iter.Iter codec.Transaction)
-  (net : spend.Env H V) (height : Std.U64) (coins : C) (fees : Std.U128) :
-  Result ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) × C)
-  := do
-  loop
-    (fun (iter1, coins1, fees1) => spend.apply_spends_loop.body
-      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
-      coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
-      CoinsInst net height iter1 coins1 fees1)
-    (iter, coins, fees)
-
-/-- [core_types::spend::apply_spends]:
-    Source: 'crates/core-types/src/spend.rs', lines 358:0-377:1 -/
-def spend.apply_spends
-  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
-  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
-  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
-  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
-  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
-  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
-  C Clause2_Error) (net : spend.Env H V) (height : Std.U64) (coins : C)
-  (rest : Slice codec.Transaction) :
-  Result ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) × C)
-  := do
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      rest
-  spend.apply_spends_loop coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
-    coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
-    CoinsInst iter net height coins 0#u128
+  | none => ok 0#u64
+  | some parent =>
+    let i ← emission.scheduled_supply_after height
+    let i1 ← emission.scheduled_supply_after parent
+    i - i1
 
 /-- [core_types::spend::connect_block]:
     Source: 'crates/core-types/src/spend.rs', lines 381:0-422:1
@@ -6042,6 +6160,144 @@ def spend.connect_block
     | codec.BaseTx.Spend _ =>
       ok (core.result.Result.Err (spend.Failure.Invalid
         spend.SpendError.MissingCoinbase), coins)
+
+/-- [core_types::chain_rules::connect]:
+    Source: 'crates/core-types/src/chain_rules.rs', lines 156:0-183:1
+    Visibility: public -/
+def chain_rules.connect
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (spendCoinsInst :
+  spend.Coins C Clause2_Error) (net : spend.Env H V)
+  (extra : weight.ExtraSigWeight) (height : Std.U64) (coins : C)
+  (bytes : Slice Std.U8) :
+  Result ((core.result.Result Bool Clause2_Error) × C)
+  := do
+  let r ←
+    codec.Wire.decode.default codec.Block.Insts.Core_typesCodecWire bytes
+  match r with
+  | core.result.Result.Ok decoded =>
+    let txs ← codec.BoundedVec.as_slice decoded.txs
+    if height = 0#u64
+    then
+      let b ← block.genesis_body_valid txs
+      ok (core.result.Result.Ok b, coins)
+    else
+      let b ← block.body_weight_valid extra txs
+      if b
+      then
+        let (r1, coins1) ←
+          spend.connect_block
+            coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+            coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+            spendCoinsInst net height coins txs
+        match r1 with
+        | core.result.Result.Ok _ => ok (core.result.Result.Ok true, coins1)
+        | core.result.Result.Err f =>
+          match f with
+          | spend.Failure.Invalid _ => ok (core.result.Result.Ok false, coins1)
+          | spend.Failure.Local e => ok (core.result.Result.Err e, coins1)
+      else ok (core.result.Result.Ok false, coins)
+  | core.result.Result.Err _ => ok (core.result.Result.Ok false, coins)
+
+/-- [core_types::merkle::verify_domain_merkle_proof]: loop body 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 162:4-169:5
+    Visibility: public -/
+@[rust_loop_body]
+def merkle.verify_domain_merkle_proof_loop.body
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) (iter : core.slice.iter.Iter (Array Std.U8 32#usize))
+  (cur : Array Std.U8 32#usize) (idx : Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter (Array Std.U8 32#usize)) × (Array
+    Std.U8 32#usize) × Std.U64) (Array Std.U8 32#usize))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done cur)
+  | some sibling =>
+    let i ← lift (idx &&& 1#u64)
+    let cur1 ←
+      if i = 0#u64
+      then
+        merkle.hash_internal_node
+          coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain cur
+          sibling
+      else
+        merkle.hash_internal_node
+          coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain
+          sibling cur
+    let idx1 ← idx >>> 1#i32
+    ok (cont (iter1, cur1, idx1))
+
+/-- [core_types::merkle::verify_domain_merkle_proof]: loop 0:
+    Source: 'crates/core-types/src/merkle.rs', lines 162:4-169:5
+    Visibility: public -/
+@[rust_loop]
+def merkle.verify_domain_merkle_proof_loop
+  {H : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (iter : core.slice.iter.Iter (Array Std.U8 32#usize)) (hash_domain : H)
+  (cur : Array Std.U8 32#usize) (idx : Std.U64) :
+  Result (Array Std.U8 32#usize)
+  := do
+  loop
+    (fun (iter1, cur1, idx1) => merkle.verify_domain_merkle_proof_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst hash_domain iter1 cur1
+      idx1)
+    (iter, cur, idx)
+
+/-- [core_types::merkle::verify_domain_merkle_proof]:
+    Source: 'crates/core-types/src/merkle.rs', lines 142:0-171:1
+    Visibility: public -/
+def merkle.verify_domain_merkle_proof
+  {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :
+  core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (hash_domain : H) (leaf_bytes : Slice Std.U8) (leaf_index : Std.U64)
+  (leaf_count : Std.U64) (proof : Slice (Array Std.U8 32#usize))
+  (expected_root : Array Std.U8 32#usize) :
+  Result Bool
+  := do
+  let o ← merkle.expected_merkle_depth leaf_count
+  match o with
+  | none => ok false
+  | some depth =>
+    if leaf_index >= leaf_count
+    then ok false
+    else
+      let i := Slice.len proof
+      if i != depth
+      then ok false
+      else
+        let cur ←
+          coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst.call hash_domain
+            (merkle.LEAF_DOMAIN_TAG, leaf_bytes)
+        let iter ←
+          SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+            proof
+        let cur1 ←
+          merkle.verify_domain_merkle_proof_loop
+            coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst iter
+            hash_domain cur leaf_index
+        core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 cur1
+          expected_root
+
+/-- [core_types::merkle::domain_merkle_root]:
+    Source: 'crates/core-types/src/merkle.rs', lines 211:0-217:1
+    Visibility: public -/
+def merkle.domain_merkle_root
+  {H : Type _} {L : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreconvertAsRefLSliceU8Inst : core.convert.AsRef L (Slice Std.U8))
+  (hash_domain : H) (leaves : Slice L) :
+  Result (Option (Array Std.U8 32#usize))
+  := do
+  merkle.padded_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+    coreconvertAsRefLSliceU8Inst hash_domain leaves
 
 /-- [core_types::timestamps::template_timestamp]:
     Source: 'crates/core-types/src/timestamps.rs', lines 53:0-67:1

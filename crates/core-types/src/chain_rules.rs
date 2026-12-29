@@ -14,8 +14,9 @@
 //!
 //! The hash and signature functions are arguments, as in the modules above.
 //!
-//! Status: its rules are admitted under `ARCHITECTURE.md` section 8(a). The proofs of these answers
-//! for every input, which section 8 asks for before Mainnet, are not merged yet (#80).
+//! Status: its rules are admitted under `ARCHITECTURE.md` section 8(a). For every input,
+//! `verification/rules-aeneas` proves that the Lean translations of these functions give the answers
+//! of the locked rules. That proof trusts the translator.
 
 // The Lean translation has no model for `?` on an `Option` or for `Result::ok`.
 #![allow(clippy::question_mark, clippy::manual_ok_err)]

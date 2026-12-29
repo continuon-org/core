@@ -137,6 +137,11 @@ translate() { # <target> <new folder>
     --start-from core_types::block::body_weight_valid \
     --start-from core_types::spend::apply_spend \
     --start-from core_types::spend::connect_block \
+    --start-from core_types::chain_rules::link \
+    --start-from core_types::chain_rules::chain_work \
+    --start-from core_types::chain_rules::unmined_header_valid \
+    --start-from core_types::chain_rules::outworks \
+    --start-from core_types::chain_rules::connect \
     --start-from core_types::merkle::verify_domain_merkle_proof \
     --start-from core_types::codec::block_id \
     --start-from core_types::codec::txid \

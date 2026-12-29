@@ -5,70 +5,7 @@
 # unproved  needs a proof before the candidate freeze, of its own or as part of its callers. This list may only get
 #           shorter. A new entry needs a reason after "  # ".
 
-proved    connect                         core_types::block::body_weight_valid
-proved    chain_work                      core_types::block::check_header
-proved    connect                         core_types::block::genesis_body_valid
-proved    chain_work                      core_types::block::genesis_header_valid
-proved    link                            core_types::block::read_block
-proved    outworks                        core_types::chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp
-proved    link                            core_types::codec::block_id
-proved    chain_work,connect              core_types::codec::{impl Wire for BlockHeader}::read
-proved    connect                         core_types::codec::{impl Wire for Block}::write
-proved    connect                         core_types::spend::connect_block
-unproved  chain_work                      core_types::chain_rules::chain_work
-unproved  connect                         core_types::chain_rules::connect
-unproved  chain_work                      core_types::chain_rules::header_context
-unproved  link                            core_types::chain_rules::link
-unproved  outworks                        core_types::chain_rules::outworks
-unproved  chain_work                      core_types::chain_rules::parent_and_times
-unproved  connect                         core_types::codec::Wire::decode
-unproved  connect                         core_types::codec::Wire::encode
-unproved  connect                         core_types::codec::{Amount}::new
-unproved  connect                         core_types::codec::{BoundedVec<T, LO, HI>}::as_slice
-unproved  connect                         core_types::codec::{BurnAmount}::new
-unproved  connect                         core_types::codec::{Coinbase}::new
-unproved  link                            core_types::codec::{NBits}::get
-unproved  connect                         core_types::codec::{Reader<'a>}::array
-unproved  connect                         core_types::codec::{Reader<'a>}::byte
-unproved  connect                         core_types::codec::{Reader<'a>}::finish
-unproved  connect                         core_types::codec::{Reader<'a>}::literal
-unproved  chain_work,connect              core_types::codec::{Reader<'a>}::new
-unproved  connect                         core_types::codec::{Reader<'a>}::take
-unproved  connect                         core_types::codec::{SchemeId}::byte
-unproved  link                            core_types::codec::{Timestamp}::get
-unproved  connect                         core_types::codec::{Transaction}::new
-unproved  connect                         core_types::codec::{impl Wire for Amount}::read
-unproved  connect                         core_types::codec::{impl Wire for Amount}::write
-unproved  connect                         core_types::codec::{impl Wire for BaseTx}::read
-unproved  connect                         core_types::codec::{impl Wire for BaseTx}::write
-unproved  connect                         core_types::codec::{impl Wire for Block}::read
-unproved  connect                         core_types::codec::{impl Wire for BoundedVec<T, LO, HI>}::read
-unproved  connect                         core_types::codec::{impl Wire for BoundedVec<T, LO, HI>}::write
-unproved  connect                         core_types::codec::{impl Wire for BurnAmount}::read
-unproved  connect                         core_types::codec::{impl Wire for BurnAmount}::write
-unproved  connect                         core_types::codec::{impl Wire for Burn}::read
-unproved  connect                         core_types::codec::{impl Wire for Burn}::write
-unproved  connect                         core_types::codec::{impl Wire for CompactSize}::read
-unproved  connect                         core_types::codec::{impl Wire for CompactSize}::write
-unproved  connect                         core_types::codec::{impl Wire for InputWitness}::read
-unproved  connect                         core_types::codec::{impl Wire for InputWitness}::write
-unproved  connect                         core_types::codec::{impl Wire for OutPoint}::read
-unproved  connect                         core_types::codec::{impl Wire for OutPoint}::write
-unproved  connect                         core_types::codec::{impl Wire for SchemeId}::read
-unproved  connect                         core_types::codec::{impl Wire for SchemeId}::write
-unproved  connect                         core_types::codec::{impl Wire for Spendable}::read
-unproved  connect                         core_types::codec::{impl Wire for Spendable}::write
-unproved  connect                         core_types::codec::{impl Wire for Transaction}::read
-unproved  connect                         core_types::codec::{impl Wire for Transaction}::write
-unproved  connect                         core_types::codec::{impl Wire for TxIn}::read
-unproved  connect                         core_types::codec::{impl Wire for TxIn}::write
-unproved  connect                         core_types::codec::{impl Wire for TxOut}::read
-unproved  connect                         core_types::codec::{impl Wire for TxOut}::write
-unproved  connect                         core_types::codec::{impl Wire for [u8; N]}::read
-unproved  connect                         core_types::codec::{impl Wire for [u8; N]}::write
-unproved  connect                         core_types::codec::{impl Wire for u32}::read
-unproved  connect                         core_types::codec::{impl Wire for u32}::write
-unproved  connect                         core_types::codec::{impl Wire for u64}::read
-unproved  connect                         core_types::codec::{impl Wire for u64}::write
-unproved  connect                         core_types::codec::{impl Wire for u8}::read
-unproved  connect                         core_types::codec::{impl Wire for u8}::write
+proved    chain_work                      core_types::chain_rules::chain_work
+proved    connect                         core_types::chain_rules::connect
+proved    link                            core_types::chain_rules::link
+proved    outworks                        core_types::chain_rules::outworks

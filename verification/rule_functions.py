@@ -50,13 +50,13 @@ def short(path: str) -> str:
     return re.sub(r"\{[^{}]*\}", lambda braces: re.sub(r"\b(?:\w+::)+", "", braces[0]), path)
 
 
-def claims(axioms: str) -> dict[str, tuple[str, str]]:
-    """The path of each function with a statement of its own, with the theorem and the statement."""
+def claims(axioms: str) -> list[tuple[str, str, str]]:
+    """The path of a function, the theorem and the statement, for every statement. A function can have more than one."""
     entry = r"⟨`RulesAeneas\.(\w+), `RulesAeneas\.(\w+),\s*`[\w.]+,\s*\"([^\"\n]+)\",\s*`RulesAeneas\.\w+⟩"
     found = re.search(r"^def claims : List Claim := \[\n(.*?)\]\n", axioms, re.M | re.S)
     if not found or not re.fullmatch(rf"\s*{entry}(?:,\s*{entry})*", found[1]):
         raise ValueError("cannot read the list of claims in Axioms.lean")
-    return {path: (theorem, statement) for theorem, statement, path in re.findall(entry, found[1])}
+    return [(path, theorem, statement) for theorem, statement, path in re.findall(entry, found[1])]
 
 
 def pattern(path: str) -> str:
@@ -142,8 +142,8 @@ def reached(root: Path) -> dict[str, tuple[str, list[str]]]:
     for file in sorted((root / "crates/core-types").rglob("*.rs")):
         if b"automatically_derived" in file.read_bytes():
             raise ValueError(f"{file.relative_to(root)} has the attribute automatically_derived")
-    paths = claims((root / AXIOMS.relative_to(ROOT)).read_text(encoding="utf-8"))
-    proved = {short(path): pattern(path) for path in paths}
+    axioms = (root / AXIOMS.relative_to(ROOT)).read_text(encoding="utf-8")
+    proved = {short(path): pattern(path) for path, _, _ in claims(axioms)}
     found: dict[str, tuple[str, list[str]]] = {}
     with tempfile.TemporaryDirectory() as folder:
         for method in METHODS:
