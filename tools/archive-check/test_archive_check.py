@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import json
@@ -342,6 +343,20 @@ class FormatRulesAndEdgeCasesTests(unittest.TestCase):
                 archive_check.check_archive(root)
             self.assertEqual(ctx.exception.problem.file, "blk00001.dat")
             self.assertEqual(ctx.exception.problem.exit_code, 1)
+
+        # A segment without its old signatures is not damage, but it cannot be read.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "thin00000.dat").write_bytes(b"PQRBTHIN")
+            (root / "blk00001.dat").write_bytes(FIXED_BLK00001)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(archive_check.main([tmp]), 3)
+            self.assertIn("thin00000.dat", stderr.getvalue())
+            self.assertIn("not a sign of damage", stderr.getvalue())
+            # While the whole file is there, the other one may be unfinished and does not count.
+            (root / "blk00000.dat").write_bytes(FIXED_BLK00000)
+            self.assertEqual(archive_check.check_archive(root)["segment_count"], 2)
 
         # Malformed or unexpected filenames in directory.
         for bad_name in ("blk0001.dat", "blk000000.dat", "blk00001.dat.tmp", "stray.txt",

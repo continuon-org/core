@@ -8,7 +8,7 @@ use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
 use crate::share::{miner_id, Tail};
 use crate::sign::PoolKey;
 use crate::unsent::Unsent;
-use core_types::codec::{block_id, pow_context, Block, Wire};
+use core_types::codec::{block_id, pow_context, Block, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::Hash32;
 use node::rules::sha3;
 use node_rpc::client::{call, CallError};
@@ -322,9 +322,13 @@ impl State {
     fn plan(&mut self, template: &Template, active: &[bool]) -> Result<Planned, PoolError> {
         let (height, reward) = (template.height, template.reward_atoms);
         let shares = self.ledger.book().shares();
+        // Much deeper than any block that is asked for again.
+        let settled = self.settled_below(template).saturating_sub(1_000);
+        let counts = |at: usize| active.get(at).is_some_and(|active| *active);
+        self.ledger.settle(settled, counts);
         let paid = match self.first {
             // Before the first share there is nobody to pay but the log's first miner.
-            Some(first) if shares == 0 && reward > 0 => {
+            Some(first) if shares == 0 && reward >= MIN_SPENDABLE_ATOMS => {
                 if self.ledger.miners().is_empty() {
                     self.payee_known(&first)?;
                 }
@@ -332,9 +336,7 @@ impl State {
             }
             _ => {
                 let (book, rules) = (self.ledger.book(), &self.ledger.rules);
-                let claims = book.claims(rules, shares, reward, |at| {
-                    active.get(at).is_some_and(|active| *active)
-                });
+                let claims = book.claims(rules, shares, reward, counts);
                 split(rules, &claims, reward)
             }
         };

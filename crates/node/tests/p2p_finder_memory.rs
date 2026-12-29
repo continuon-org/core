@@ -64,10 +64,7 @@ fn a_full_address_table() {
 /// G27: 100,000 addresses in as many groups, which is the worst case, stay below 32 MiB.
 #[test]
 fn addresses_passed_on() {
-    let now = Now {
-        unix: START,
-        mono: Duration::ZERO,
-    };
+    let at = |mono| Now { unix: START, mono };
     let hello = Hello {
         max_version: 1,
         min_version: 1,
@@ -78,13 +75,19 @@ fn addresses_passed_on() {
         flags: 1,
         agent: String::new(),
     };
-    let mut finder = Finder::new(Config::default(), hash, [1; 32], now);
-    for id in 0..3 {
-        finder.connected(PeerId(id), addr(id as u32), None, &hello, now);
+    let mut finder = Finder::new(Config::default(), hash, [1; 32], at(Duration::ZERO));
+    for id in 0..112 {
+        let from = addr(id as u32);
+        finder.connected(PeerId(id), from, None, &hello, at(Duration::ZERO));
     }
+    // In 8 hours and 20 minutes, because C25 allows no more, and they are remembered for 20.
     let (bytes, passed) = peak_memory(|| {
-        let send = |n| finder.addresses(PeerId(0), &[claim(n)], 1, now).len();
-        (10..150_010).map(send).sum::<usize>()
+        let mut send = |n| {
+            let now = at(Duration::from_millis(200) * n);
+            let news = [claim(1_000 + n)];
+            finder.addresses(PeerId(0), &news, 1, now).len()
+        };
+        (0..150_000).map(&mut send).sum::<usize>()
     });
     assert_eq!(passed, 300_000);
     assert!(bytes < 32 * MIB, "{bytes} bytes");

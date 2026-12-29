@@ -1,6 +1,6 @@
 //! Measures the hash rate of `search`, and checks while measuring that the work was done.
 
-use crate::{pow_hash_at, Miner, Result};
+use crate::{pow_hash_at, Miner, Result, MAX_RUN};
 use std::time::{Duration, Instant};
 
 /// Numbers below 2^232: one hash in 2^24 meets it. Every hit is recomputed on the CPU, and the
@@ -17,9 +17,6 @@ pub const BENCH_TARGET: [u8; 32] = {
 /// for the time limit that desktop systems put on a card that also drives a screen.
 const RUN_TIME: Duration = Duration::from_millis(200);
 
-/// Largest single run. [`BENCH_TARGET`] gives about 64 hits in it, far below the capacity.
-const MAX_RUN: u32 = 1 << 30;
-
 #[derive(Clone, Copy, Debug)]
 pub struct BenchReport {
     pub hashes: u64,
@@ -35,7 +32,7 @@ impl BenchReport {
 }
 
 /// Runs `search` for at least `duration`, starting with runs of `first_run` hashes and doubling
-/// them until one takes [`RUN_TIME`]. Those warm-up runs are not counted.
+/// them until one takes [`RUN_TIME`] or has [`MAX_RUN`] hashes. Those warm-up runs are not counted.
 pub fn bench(
     miner: &Miner,
     target: &[u8; 32],

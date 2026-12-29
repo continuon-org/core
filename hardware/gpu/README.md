@@ -11,11 +11,17 @@ Each counter costs 3 BLAKE3 compressions and one Keccak-f[1600] permutation. The
 
 It is the GPU part of [#95](https://github.com/continuon-org/core/issues/95), licensed `MIT OR Apache-2.0` like the rest of the repository. It is written from the BLAKE3 paper and FIPS 202, and contains no code from another miner or hash library. The program here only checks and measures. The miner that uses the kernel is [`continuon-gpu-miner`](../../docs/gpu-miner.md).
 
-**No speed is claimed.** The kernel has not been timed on any graphics card.
+**Measured once:**
+
+| Card | Speed | Power (median) | Per joule | When and how |
+| --- | --- | --- | --- | --- |
+| RTX 4090, limit 450 W, driver 580.196.07 | 3.326 GH/s | 418 W | 0.0080 GH | 2026-12-28, [`card-test.sh`](../../crates/gpu-miner/card-test.sh) at 802aafc, 300 s on a rented computer, 75 °C, 2,655 MHz |
+
+The kernel was written to be easy to check, so a tuned one can be faster ([below](#known-room-for-improvement)).
 
 ## Measure a card
 
-Run this on a machine you own or control, never on a hosted one ([`AGENTS.md`](../../AGENTS.md) §3, item 5):
+Run this on a machine that you own, or have rented from a provider whose terms allow mining. Never run it in GitHub Actions, Codespaces or an AI provider's sandbox ([`AGENTS.md`](../../AGENTS.md) §3, item 5). [`card-test.sh`](../../crates/gpu-miner/card-test.sh) does this and more in one go, for example on a rented card.
 
 ```bash
 cargo run --release -p pow-gpu -- bench

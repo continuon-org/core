@@ -19,8 +19,8 @@ Scope:
 
 * Transactions are the decoded values of `WireCodec.CodecSpec`. Its types
   already enforce the wire rules used here: bounded non-empty input and output
-  lists, amounts in `1..=MAX_SUPPLY_ATOMS`, and only `Spendable` coinbase
-  outputs. `txid`, `locking_digest` and the signed message are its functions.
+  lists, spendable amounts in `MIN_SPENDABLE_ATOMS..=MAX_SUPPLY_ATOMS`, and only
+  `Spendable` coinbase outputs. `txid`, `locking_digest` and the signed message are its functions.
 * `subsidyAtHeight` is the one of `MonetaryInvariants.EmissionSpec`.
 * `SHA3-256` and `SLH-DSA.Verify` are fields of `Env`, and the statements hold
   for every choice of them. No collision resistance is assumed. Where a

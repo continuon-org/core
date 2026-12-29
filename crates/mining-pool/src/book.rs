@@ -5,14 +5,10 @@
 //! other, and all balances together are always 0: nobody, and not the operator, holds the rest.
 
 use crate::share::BLOCK_UNITS;
+use core_types::codec::MIN_SPENDABLE_ATOMS;
 use core_types::Hash32;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-
-/// No block pays less than this to anybody, whatever a pool promises: 0.00001 CTN, the smallest
-/// coin there will be. It costs more than that to spend a coin,
-/// so nobody loses anything.
-pub const LEAST_OUTPUT: u64 = 1_000;
 
 /// A miner's number in the log, in the order of arrival.
 pub type Miner = u32;
@@ -96,6 +92,40 @@ pub struct Claim {
 pub struct Book {
     shares: Vec<(Miner, u64)>,
     found: Vec<Found>,
+    settled: Settled,
+}
+
+/// The accounts after the first blocks, for which nobody asks again whether they count. Without it, every
+/// job would add up all blocks since the first one.
+#[derive(Debug, Clone, Default)]
+struct Settled {
+    blocks: usize,
+    accounts: BTreeMap<Miner, Account>,
+}
+
+impl Settled {
+    fn add(&mut self, found: &Found, counts: bool) {
+        let at = self.blocks;
+        self.blocks += 1;
+        if !counts {
+            return;
+        }
+        for &(miner, change) in &found.changes {
+            let account = self.accounts.entry(miner).or_default();
+            account.balance += change;
+            if account.balance <= 0 {
+                account.since = None;
+            }
+            if account.balance > 0 && account.since.is_none() {
+                account.since = Some(at);
+            }
+        }
+        for (miner, _) in &found.paid {
+            if let Some(account) = self.accounts.get_mut(miner) {
+                account.since = account.since.map(|_| at);
+            }
+        }
+    }
 }
 
 impl Book {
@@ -166,27 +196,24 @@ impl Book {
     }
 
     /// The balances after the blocks whose place `counts` accepts. The others are not in the active
-    /// chain, so their payments never happened.
+    /// chain, so their payments never happened. It is not asked for those that are settled.
     pub fn accounts(&self, counts: impl Fn(usize) -> bool) -> BTreeMap<Miner, Account> {
-        let mut accounts: BTreeMap<Miner, Account> = BTreeMap::new();
-        for (at, found) in self.found.iter().enumerate().filter(|(at, _)| counts(*at)) {
-            for &(miner, change) in &found.changes {
-                let account = accounts.entry(miner).or_default();
-                account.balance += change;
-                if account.balance <= 0 {
-                    account.since = None;
-                }
-                if account.balance > 0 && account.since.is_none() {
-                    account.since = Some(at);
-                }
-            }
-            for (miner, _) in &found.paid {
-                if let Some(account) = accounts.get_mut(miner) {
-                    account.since = account.since.map(|_| at);
-                }
-            }
+        let mut settled = self.settled.clone();
+        for found in &self.found[settled.blocks..] {
+            settled.add(found, counts(settled.blocks));
         }
-        accounts
+        settled.accounts
+    }
+
+    /// Fixes for good which of the first blocks count, up to the first one from `lowest` on. After that,
+    /// `counts` is not asked for them any more.
+    pub fn settle(&mut self, lowest: u64, counts: impl Fn(usize) -> bool) {
+        while let Some(found) = self.found.get(self.settled.blocks) {
+            if found.height >= lowest {
+                break;
+            }
+            self.settled.add(found, counts(self.settled.blocks));
+        }
     }
 
     /// Everybody's claim on a block that pays `reward`, comes after the first `shares` shares and
@@ -283,11 +310,11 @@ fn in_order(rules: &Rules, claims: &[Claim]) -> (Vec<Claim>, usize) {
 
 /// The outputs of a block that pays `reward`, which is what the claims add up to.
 ///
-/// The outputs always add up to `reward`, and none is below [`LEAST_OUTPUT`]. A block with a
+/// The outputs always add up to `reward`, and none is below [`MIN_SPENDABLE_ATOMS`]. A block with a
 /// smaller reward pays nobody.
 pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> {
     let (order, due) = in_order(rules, claims);
-    if reward < LEAST_OUTPUT || order.is_empty() {
+    if reward < MIN_SPENDABLE_ATOMS || order.is_empty() {
         return Vec::new();
     }
     let (mut claimed, mut room, mut count) = (0u64, 0u64, 0);
@@ -311,7 +338,7 @@ pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> 
         // Without the smallest one, which waits, the others get more. The last one gets it all.
         let smallest = (0..paid.len()).rev().min_by_key(|&at| payments[at].1);
         match smallest {
-            Some(at) if payments[at].1 < LEAST_OUTPUT => paid.remove(at),
+            Some(at) if payments[at].1 < MIN_SPENDABLE_ATOMS => paid.remove(at),
             _ => return payments,
         };
     }

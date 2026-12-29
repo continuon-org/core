@@ -296,7 +296,7 @@ fn a_network_starts_only_with_its_own_valid_genesis_block() {
 fn a_block_longer_than_the_weight_limit_is_refused() {
     let (genesis_id, genesis, _) = fixture();
     let output = TxOut::Spendable(Spendable {
-        amount: Amount::new(1).unwrap(),
+        amount: Amount::new(1_000).unwrap(),
         locking_digest: [0; 32],
     });
     let coinbase = Coinbase::new(

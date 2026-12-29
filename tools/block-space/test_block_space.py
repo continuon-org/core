@@ -189,11 +189,13 @@ class TestPrimitivesAndVectors(unittest.TestCase):
 
         # Height-0 Coinbase with Spendable output must fail `coinbaseOutputsOk`
         with self.assertRaises(bs.CodecError):
-            bs.CoinbaseTx(0, b"", (bs.SpendableOut(1, b"\x00" * 32),)).validate()
+            bs.CoinbaseTx(0, b"", (bs.SpendableOut(1_000, b"\x00" * 32),)).validate()
 
-        # Zero-value Spendable output forbidden (§4.1 / CodecSpec.lean `Amount`)
-        with self.assertRaises(bs.CodecError):
-            bs.SpendableOut(0, b"\x00" * 32).validate()
+        # No Spendable output below 1,000 atoms (§4.1 / CodecSpec.lean `Amount`)
+        for atoms in (0, 999):
+            with self.assertRaises(bs.CodecError):
+                bs.SpendableOut(atoms, b"\x00" * 32).validate()
+        bs.SpendableOut(1_000, b"\x00" * 32).validate()
 
         # Trailing bytes on Block forbidden (`Codec.decodeAll`)
         min_blk = bs.make_block_with_roots((bs.make_coinbase_tx(0, 0, b""),))

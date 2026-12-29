@@ -1,14 +1,13 @@
 //! The owner gives the permission, in a terminal.
 
 use crate::computer::Computer;
-use crate::permit::{self, Permit, NETWORK, VERSION};
+use crate::network::{Choice, Kind, TestNetwork};
+use crate::permit::{self, Permit, VERSION};
 use crate::{files, usage, Failure, Result};
 use core_types::codec::SchemeId;
-use devnet::genesis::GENESIS_ID;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use wallet::cli;
-use wallet::file::to_hex;
 use wallet::keys::{Branch, KeyPath};
 use wallet::text::Address;
 
@@ -21,6 +20,9 @@ pub struct Wish {
     pub price: Option<f64>,
     /// Without one, the coins go to a wallet in the program's directory.
     pub address: Option<String>,
+    pub network: Choice,
+    /// The program `continuon-node`, which knows the networks.
+    pub node: PathBuf,
 }
 
 /// Shows everything, asks, and writes the permission.
@@ -46,11 +48,17 @@ pub fn allow(
         let message = "only the owner of the computer can allow mining, by typing in a terminal";
         return Err(Failure::new("owner_needed", message));
     }
+    let network = TestNetwork::find(&wish.network, &wish.node)?;
+    // Before the question, so that nothing is allowed that cannot be kept.
+    let file = match &wish.network {
+        Choice::File(path) => files::read(path)?,
+        _ => None,
+    };
     let mut permit = Permit {
         version: VERSION,
         computer: computer.id()?,
         cloud: cloud.clone(),
-        network: NETWORK.name().into(),
+        network,
         address: String::new(),
         card_watts: wish.card_watts,
         max_watts: wish.max_watts,
@@ -61,7 +69,7 @@ pub fn allow(
     let wrong = |reason: &str| Failure::new("usage", reason);
     permit.check_limits().map_err(wrong)?;
     if let Some(address) = &wish.address {
-        let parsed = Address::parse_for(NETWORK, address);
+        let parsed = Address::parse_for(permit.network.addresses(), address);
         parsed.map_err(|e| wrong(&format!("{address}: {e}")))?;
         permit.address.clone_from(address);
     }
@@ -83,8 +91,14 @@ pub fn allow(
     )?;
 
     files::make_dir(dir)?;
+    let place = permit.network.place(dir);
+    files::make_dir(&place)?;
+    if let Some(file) = file {
+        // If it has changed since, the node's first block is not the one of the permission.
+        files::write(&place.join(files::NETWORK), &file)?;
+    }
     if permit.address.is_empty() {
-        permit.address = own_wallet(dir)?;
+        permit.address = own_wallet(&place, &permit.network)?;
         print(output, &format!("The coins go to {}.\n", permit.address))?;
     }
     usage::prepare(dir)?;
@@ -102,7 +116,7 @@ fn describe(dir: &Path, permit: &Permit) -> String {
     let to = match permit.address.as_str() {
         "" => format!(
             "a wallet in {} that you control. Its file is not encrypted",
-            dir.join(files::WALLET).display()
+            permit.network.place(dir).join(files::WALLET).display()
         ),
         address => address.to_owned(),
     };
@@ -110,8 +124,18 @@ fn describe(dir: &Path, permit: &Permit) -> String {
         Some(cost) => format!("{cost:.2} a day in your currency"),
         None => "unknown, because you gave no price".into(),
     };
+    let network = &permit.network;
+    let on = match network.kind {
+        Kind::Local => "the local test network".into(),
+        Kind::Public => format!("the public test network {}", network.name),
+        Kind::File => format!("the test network {} from your file", network.name),
+    };
+    let id = match network.kind {
+        Kind::Local => String::new(),
+        _ => format!("Its genesis ID is {}.\n", network.genesis_id),
+    };
     format!(
-        "Continuon mining, on the local test network. These coins have NO VALUE.\n\
+        "Continuon mining, on {on}. These coins have NO VALUE.\n{id}\
          \n\
          What you allow, for you and for programs that you run, such as an AI agent:\n\
          - to start and stop mining on this computer\n\
@@ -132,27 +156,26 @@ fn describe(dir: &Path, permit: &Permit) -> String {
 }
 
 /// The first address of the wallet in the directory, which is made if it is not there.
-fn own_wallet(dir: &Path) -> Result<String> {
+fn own_wallet(dir: &Path, network: &TestNetwork) -> Result<String> {
     let path = dir.join(files::WALLET);
     let failed = |e: String| Failure::new("wallet", e);
     let name = path
         .to_str()
         .ok_or_else(|| failed("the directory's name is not valid Unicode".into()))?;
     if !path.exists() {
-        let genesis = to_hex(&GENESIS_ID);
         let args = [
             "new",
             name,
             "--network",
-            NETWORK.name(),
+            network.addresses().name(),
             "--genesis",
-            &genesis,
+            &network.genesis_id,
         ];
         let args = args.map(str::to_owned);
         cli::run(&args, &mut std::io::empty(), &mut std::io::sink()).map_err(failed)?;
     }
     let wallet = cli::read_wallet(name).map_err(failed)?;
-    if wallet.network != NETWORK || wallet.genesis_id != GENESIS_ID {
+    if wallet.network != network.addresses() || Some(wallet.genesis_id) != network.genesis() {
         return Err(failed(format!("{name} is for another network")));
     }
     let first = KeyPath {

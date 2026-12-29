@@ -13,6 +13,7 @@ use mining_pool::miner::Problem;
 use mining_pool::share::chance;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
+use pow_gpu::MAX_RUN;
 use serde::Deserialize;
 use serde_json::json;
 use std::collections::VecDeque;
@@ -23,12 +24,11 @@ use std::thread::{sleep, Scope};
 use std::time::{Duration, Instant};
 
 /// Wanted time of one run on the card. Until it ends, a card that also drives a screen can do nothing
-/// else, and a pause or a new block has to wait. Not measured on a card yet.
+/// else, and a pause or a new block has to wait.
 const RUN_TIME: Duration = Duration::from_millis(100);
 
-/// The first run, and the largest one.
+/// The first run. The largest is [`MAX_RUN`].
 const FIRST_RUN: u32 = 1 << 16;
-const MAX_RUN: u32 = 1 << 30;
 
 /// Hits that one run should have on average at most. The kernel has room for 4,096.
 const HITS: f64 = 4.0;
@@ -69,11 +69,16 @@ const LOG_RETRY: Duration = Duration::from_secs(5);
 
 /// How often a solved block is sent to a node that does not answer, a second apart.
 const BLOCK_TRIES: u32 = 30;
+const BLOCK_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 1_000 });
+
+const WRONG_NETWORK: &str = "wrong_network";
 
 type Fault = (&'static str, String);
 
 pub struct Settings {
     pub node: SocketAddr,
+    /// The genesis ID of the only network that the owner allows. A short test has none.
+    pub network: Option<Hash32>,
     /// Hashes a second, as a guess until the first run of full size. It decides how good a share must be.
     pub speed: f64,
     /// Percent of the time in which the card works.
@@ -152,6 +157,7 @@ pub struct Shared {
 
 #[derive(Deserialize)]
 struct ChainInfo {
+    genesis_id: Hex<Hash32>,
     tip: Hex<Hash32>,
 }
 
@@ -384,6 +390,8 @@ pub fn run(
     let mut fault = shared.lock().fault.take();
     match pool {
         Ok(None) => {}
+        // Another network's node can say nothing about the log.
+        Ok(Some(_)) if matches!(fault, Some((WRONG_NETWORK, _))) => {}
         // Also after a fault: a pool that hides a job could answer with an error.
         Ok(Some(record)) => match check_pool(&record) {
             Ok(warnings) => {
@@ -425,7 +433,7 @@ impl Drop for Done<'_> {
 
 /// How large the next run is. It must not take much longer than [`RUN_TIME`], nor have too many hits.
 fn run_size(size: u32, chance: f64) -> u32 {
-    // Not above 2^30 before it is converted, and at least 1 after it.
+    // Not above `MAX_RUN` before it is converted, and at least 1 after it.
     let most = (HITS / chance).min(f64::from(MAX_RUN)) as u32;
     size.min(most).max(1)
 }
@@ -629,7 +637,7 @@ fn send_block(
         match sent.map_err(Problem::from) {
             Err(Problem::Away(_)) if tries < BLOCK_TRIES => {
                 tries += 1;
-                sleep(Duration::from_secs(1));
+                sleep(BLOCK_PAUSE);
             }
             other => break other,
         }
@@ -655,6 +663,8 @@ fn send_block(
         }
         Err(problem) => {
             shared.change(|state| {
+                // The next call that this node answers ends this.
+                state.clock.set_away(matches!(problem, Problem::Away(_)));
                 if state.solved == Some(work.parent) {
                     state.solved = None;
                 }
@@ -721,7 +731,18 @@ fn serve_source<'scope>(
         }
         drop(state);
 
-        let next = source.latest();
+        let mut next = source.latest();
+        // After the work was made, so that the card never gets any of another network.
+        match on_the_network(shared, settings) {
+            Ok(true) => {}
+            Ok(false) => {
+                let message = "your node now belongs to another network than the owner has allowed";
+                shared.fail(WRONG_NETWORK, message.into());
+                continue;
+            }
+            // Then nobody can say whose work it is.
+            Err(problem) => next = next.and(Err(problem)),
+        }
         asked = Some(Instant::now());
         wait = match &next {
             Ok(Some(_)) => SHORT_WAIT,
@@ -756,6 +777,19 @@ fn serve_source<'scope>(
             }
         }
     }
+}
+
+/// Whether the miner's node is on the network that the owner allows. Another program can have taken its
+/// port since the start.
+fn on_the_network(shared: &Shared, settings: &Settings) -> Result<bool, Problem> {
+    let Some(allowed) = settings.network else {
+        return Ok(true);
+    };
+    let clock = shared.lock().clock.clone();
+    let info: Result<ChainInfo, _> = clock.ask(|| call(settings.node, "getchaininfo", json!({})));
+    let info = info.map_err(Problem::of_node);
+    clock.set_away(matches!(info, Err(Problem::NodeAway(_))));
+    Ok(info?.genesis_id.0 == allowed)
 }
 
 /// Checks the pool's log while the miner works. If the miner's node is away, this waits for it. A pool can
@@ -845,6 +879,13 @@ fn skip_share(
     Ok(())
 }
 
+/// The tip of the miner's own node. The clock stands still from now on if the node is away.
+fn look_at_node(clock: &Clock, settings: &Settings) -> Option<Hash32> {
+    let info: Result<ChainInfo, _> = clock.ask(|| call(settings.node, "getchaininfo", json!({})));
+    clock.set_away(info.is_err());
+    info.ok().map(|info| info.tip.0)
+}
+
 fn send_share(
     shared: &Shared,
     settings: &Settings,
@@ -852,6 +893,11 @@ fn send_share(
     share: &Found,
     say: &(dyn Fn(Event) + Sync),
 ) -> Result<(), Problem> {
+    let clock = shared.lock().clock.clone();
+    if clock.away() {
+        // Many shares can wait, and a slow pool must not hide behind a node that is back.
+        look_at_node(&clock, settings);
+    }
     loop {
         match source.send_share(&share.work, share.nonce)? {
             Sent::Accepted => {
@@ -879,11 +925,8 @@ fn send_share(
             Sent::Away => {}
         }
         // The pool cannot be reached. The share counts as long as its tip is the latest.
-        let clock = shared.lock().clock.clone();
-        let info: Result<ChainInfo, _> =
-            clock.ask(|| call(settings.node, "getchaininfo", json!({})));
-        clock.set_away(info.is_err());
-        let old = info.is_ok_and(|info| info.tip.0 != share.work.parent);
+        let tip = look_at_node(&clock, settings);
+        let old = tip.is_some_and(|tip| tip != share.work.parent);
         let mut state = shared.lock();
         let ends = state.stop || state.done;
         // Each of the others could take as long, so they are left too.
@@ -954,10 +997,14 @@ mod tests {
     use crate::source::LONGEST_WAIT;
     use core_types::u256::U256;
     use mining_pool::miner::Miner;
+    use node_rpc::jsonrpc::{result, Params, RpcError, Service};
+    use node_rpc::server::Server;
+    use serde_json::value::RawValue;
 
     fn settings() -> Settings {
         Settings {
             node: ([127, 0, 0, 1], 1).into(),
+            network: None,
             speed: 1.0,
             load: 100,
             most_load: 100,
@@ -1112,6 +1159,83 @@ mod tests {
         });
         pass();
         assert_eq!(clock.now().pools.as_secs(), 30);
+    }
+
+    /// The miner stops sending a solved block, because its own node is still away. A pool that is slow just
+    /// then cannot be blamed.
+    #[test]
+    fn a_node_that_never_took_a_block_is_still_away() {
+        // Nobody listens there.
+        let settings = Settings {
+            node: "127.0.0.1:1".parse().unwrap(),
+            ..settings()
+        };
+        let shared = Shared::new(&settings, Arc::default());
+        let work = Arc::new(Work {
+            block: vec![0; 200],
+            ..empty_work()
+        });
+        shared.lock().work = Some(work.clone());
+        keep(&shared, &work, vec![([1; 32], true)], 1);
+        let clock = shared.lock().clock.clone();
+        let before = clock.now().pools;
+        shared.lock().blocks.pop_front().unwrap();
+        send_block(&shared, &settings, &work, &[1; 32], &|_| ());
+        shared.lock().look_at_blocks();
+        clock.pass(Duration::from_secs(10));
+        assert_eq!(clock.now().pools, before);
+        clock.set_away(false);
+        clock.pass(Duration::from_secs(10));
+        assert!(clock.now().pools >= before + Duration::from_secs(10));
+    }
+
+    /// Many shares can wait when the miner's own node comes back. The time that a slow pool takes for them
+    /// counts again.
+    #[test]
+    fn the_clock_runs_for_waiting_shares_when_the_node_is_back() {
+        struct Tip;
+        impl Service for Tip {
+            fn call(&self, method: &str, _: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+                assert_eq!(method, "getchaininfo");
+                result(&json!({ "tip": Hex([0; 32]), "genesis_id": Hex([0; 32]) }))
+            }
+        }
+        let server = Server::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let back = server.address().unwrap();
+        std::thread::spawn(move || server.serve(Arc::new(Tip)));
+
+        // Nobody listens at the first one.
+        for (node, away) in [("127.0.0.1:1".parse().unwrap(), true), (back, false)] {
+            let settings = Settings { node, ..settings() };
+            let shared = Shared::new(&settings, Arc::default());
+            let clock = shared.lock().clock.clone();
+            clock.set_away(true);
+            let mut source = Source::Pool {
+                miner: Box::new(Miner::new(node, [1; 32], 3, [0; 7])),
+                without: None,
+            };
+            // It is of no pool, so nothing is sent.
+            let share = Found {
+                work: Arc::new(empty_work()),
+                nonce: [0; 32],
+                solves: false,
+                at: Duration::ZERO,
+            };
+            assert!(send_share(&shared, &settings, &mut source, &share, &|_| ()).is_err());
+            assert_eq!(clock.away(), away);
+        }
+    }
+
+    /// `docs/gpu-miner.md` says how much of a slow pool a pause can hide: one question for work, which is up
+    /// to three calls. `models/Blame.lean` takes 40 seconds for each.
+    #[test]
+    fn a_pause_hides_at_most_two_minutes() {
+        let text = include_str!("../../../docs/gpu-miner.md");
+        assert!(text.contains("up to three calls, so at most two minutes"));
+        assert_eq!(
+            3 * mining_pool::miner::ANSWER_TIME,
+            Duration::from_secs(120)
+        );
     }
 
     #[test]

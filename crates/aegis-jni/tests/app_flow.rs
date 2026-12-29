@@ -786,6 +786,7 @@ fn the_summary_before_a_release_is_the_one_from_confirm_checked_again() {
     for (t, decision, result) in [(NOW + DAY, "WAIT", "too_early"), (NOW + DAY + 3600, "MATCH", "show")] {
         let s = app.review(&id, &chain(t), t);
         assert_eq!((&s["decision"], &s["built"]), (&Value::from(decision), &Value::from(false)), "{s}");
+        assert_eq!(s["releasable"], result == "show", "{s}");
         for k in ["network", "txid", "outputs", "inputs", "fee", "vsize", "fee_rate", "debit"] {
             assert_eq!(s[k], first[k], "{k}");
         }
@@ -1100,6 +1101,7 @@ fn export_android_restart_fixtures() {
     let (config, _, ledger) = m.last();
     let (psbt, _) = wallet_psbt(BOB_SCRIPT, 50_000, 151);
     std::fs::write(dir.join("config"), config).unwrap();
+    std::fs::write(dir.join("account"), aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap())).unwrap();
     std::fs::write(dir.join("ledger"), ledger).unwrap();
     std::fs::write(dir.join("psbt"), psbt).unwrap();
     let (mut app, mut disk, _, id) = instructed_hold();
@@ -2534,6 +2536,89 @@ fn pay_and_sign(app: &mut App, m: &mut Mem, c: &aegis_jni::codec::ChainInput, pa
     (r["txid"].as_str().unwrap().to_owned(), s, funding)
 }
 
+/// §3.5: what the phone sends is the transaction it has just checked, whatever
+/// the screens ask for, and only for a payment it built.
+#[test]
+fn only_the_payment_just_checked_can_be_sent() {
+    let k = |n: u32| k256::Scalar::from(n);
+    let (_, mut m) = enrolled();
+    let mut app = started(&m, 0);
+    app.tick(40 * DAY);
+    let synced = |began: u64| {
+        let mut c = history(NOW, &[], &[]);
+        c.began = Some(("one".into(), began));
+        c
+    };
+    let c = synced(40 * DAY);
+    let (id, signed, _) = pay_and_sign(&mut app, &mut m, &c, 0, 50_000, [k(5), k(6)], NOW);
+    let raw = signed.serialize();
+    let mut wrong = signed.clone();
+    wrong.locktime ^= 1;
+    let sends = |app: &App| app.to_send(&id).ok().map(|(_, t)| t);
+
+    // A wallet built this one, so the wallet sends it.
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    assert_eq!(sends(&app), None);
+    for e in &mut app.extras {
+        e.built = true;
+    }
+    assert_eq!(sends(&app), None, "not checked since");
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    assert_eq!(sends(&app), Some(raw.clone()));
+    assert!(app.to_send(&"00".repeat(32)).is_err(), "another payment");
+    // A result that does not match takes the earlier one back, and so do a
+    // sync that is too old or missing and a save that failed.
+    let old = synced(40 * DAY - 3601);
+    for (what, returned, chain) in [("changed", wrong.serialize(), Some(&c)), ("an old sync", raw.clone(), Some(&old)), ("no sync", raw.clone(), None)] {
+        assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+        assert!(sends(&app).is_some());
+        app.check_signed(&mut m, &id, &returned, chain, NOW);
+        assert_eq!(sends(&app), None, "{what}");
+    }
+    let nonces = std::mem::take(&mut app.signed_nonces);
+    m.fail = true;
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "HOLD");
+    m.fail = false;
+    assert_eq!(sends(&app), None, "a save that failed");
+    app.signed_nonces = nonces;
+    // Nor does one whose coins are spent since, or a restart, keep it.
+    assert_eq!(app.check_signed(&mut m, &id, &raw, Some(&c), NOW)["decision"], "MATCH");
+    app.state.spent.push(signed.txid());
+    assert_eq!(sends(&app), None);
+    assert_eq!(sends(&started(&m, 40 * DAY)), None);
+}
+
+/// Two payments are released: only the one checked last can be sent, only under
+/// its own name, and only while it is released.
+#[test]
+fn a_payment_is_sent_only_under_its_own_name() {
+    let k = |n: u32| k256::Scalar::from(n);
+    let (_, mut m) = enrolled();
+    let mut app = started(&m, 0);
+    app.tick(40 * DAY);
+    let mut c = history(NOW, &[], &[]);
+    c.began = Some(("one".into(), 40 * DAY));
+    let paid = [(0, 50_000, [k(5), k(6)]), (10, 40_000, [k(7), k(8)])].map(|(pad, pay, k)| {
+        let (id, signed, _) = pay_and_sign(&mut app, &mut m, &c, pad, pay, k, NOW);
+        (id, signed.serialize())
+    });
+    for e in &mut app.extras {
+        e.built = true;
+    }
+    for (checked, other) in [(0, 1), (1, 0)] {
+        let (id, raw) = &paid[checked];
+        assert_eq!(app.check_signed(&mut m, id, raw, Some(&c), NOW)["decision"], "MATCH");
+        assert_eq!(app.to_send(id).ok().map(|(_, t)| t).as_ref(), Some(raw));
+        assert!(app.to_send(&paid[other].0).is_err(), "the other payment, which is released too");
+    }
+    // A sync after the check can end the payment.
+    let (id, _) = &paid[1];
+    for a in &mut app.state.approvals {
+        a.status = Status::Voided;
+    }
+    assert!(app.to_send(id).is_err(), "another payment spent its coins");
+}
+
 /// Two payments in one sitting, before any sync shows the first.
 #[test]
 fn a_nonce_repeated_from_a_payment_this_phone_checked_is_withheld() {
@@ -3197,6 +3282,41 @@ fn a_built_payment_refused_later_gives_no_evidence_against_the_computer() {
         let r = if hold { app.release(&mut m, &id, &after, t) } else { app.redisplay(&mut m, &id, &after, t) };
         assert_eq!((&r["result"], &r["decision"]), (&Value::from("refused"), &Value::from("REJECT")), "{r}");
         assert_eq!((r["built"] == true, r["proposal"].is_string()), (from == "phone", from != "phone"), "{r}");
+    }
+}
+
+/// The summary and a refusal at Confirm say whether this phone made the
+/// payment, so the screens need not work it out: a warning about the computer,
+/// and evidence against it, are only for a payment that a computer made.
+#[test]
+fn the_summary_and_a_refusal_say_whether_the_phone_built_the_payment() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let c = synced_wallet(NOW, &funding);
+    let (mut app, mut m) = enrolled();
+    let payment = app.build(&request(30_000, "2", false, false), &c, NOW);
+    let script = format!(r#""payee":"Alice","sats":30000,"script":"{ALICE_SCRIPT}""#);
+    let ways = [
+        (format!("{{{script},\"built\":true}}"), true),
+        (MOVE.to_string(), true),
+        (r#"{"move":"0014"}"#.to_string(), true),
+        (String::new(), false),
+        (r#"{"payee":"Alice","sats":30000}"#.to_string(), false),
+        // A payment request that was scanned to compare with a wallet's payment.
+        (format!("{{{script}}}"), false),
+        (format!("{{{script},\"built\":false}}"), false),
+        (r#"{"move":false,"payee":"Alice","sats":30000}"#.to_string(), false),
+        ("not JSON".to_string(), false),
+    ];
+    for (how, built) in &ways {
+        assert_eq!(app.check_as(&psbt_of(&payment), &c, NOW, how)["built"], *built, "{how}");
+    }
+    no_change(&mut app, &mut m, NOW);
+    for (how, built) in ways {
+        assert_eq!(app.check_as(&psbt_of(&payment), &c, NOW, &how)["built"], built, "{how}");
+        let r = app.confirm_as(&mut m, &psbt_of(&payment), &c, NOW, &how, "MATCH");
+        if how != "not JSON" {
+            assert_eq!((&r["result"], &r["tampering"], &r["built"]), (&Value::from("refused"), &Value::from(true), &Value::from(built)), "{how}: {r}");
+        }
     }
 }
 
@@ -3996,8 +4116,11 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert_eq!(r["result"], "show", "{r}");
     let id = r["txid"].as_str().unwrap();
     let began = 40 * DAY;
+    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
     let from = |boot: &str, date: u64, began: Option<u64>| {
         let mut v: Value = serde_json::from_str(&chain_json(date, "[]", "[]", "[]")).unwrap();
+        v["origin"] = json!({"account": account, "window": {"external": 20, "internal": 20}});
+        v["unconfirmed"] = json!([]);
         if let Some(b) = began {
             v["began"] = json!({"boot": boot, "uptime": b});
         }
@@ -4032,9 +4155,7 @@ fn an_old_sync_never_passes_for_a_new_one() {
     assert!(!shows(&mut again(""), &mut m, &from("", NOW, new), NOW));
     // Data that no check may use gets no date from its age.
     let mut v: Value = serde_json::from_str(&raw(NOW, new)).unwrap();
-    let account = aegis_jni::codec::account_tag(app.enroll.as_ref().unwrap());
-    v["origin"] = json!({"account": account, "window": {"external": 0, "internal": 0}});
-    v["unconfirmed"] = json!([]);
+    v["origin"]["window"] = json!({"external": 0, "internal": 0});
     assert_eq!(again("one").chain(&v.to_string(), NOW).unwrap().chain.synced_at, 0);
     // Its history still serves, and the Receive screen warns without a date.
     let c = app.receive_chain(&raw(NOW, new), NOW).unwrap();
@@ -4155,6 +4276,47 @@ fn the_app_is_told_when_to_sync() {
         assert_eq!((&s["check"], &s["date"], &s["release"]), (&json!(false), &json!(false), &json!(false)), "{s}");
         assert_eq!(s["summary"], "Chain data out of date. Sync again.");
     }
+}
+
+/// F-11: hours that wrapped to 25 hours, to a negative time and to 24 hours.
+#[test]
+fn a_cooling_off_period_is_read_as_typed_or_refused() {
+    use aegis_jni::app::read_hours;
+    for (typed, seconds) in [("24", 86_400), (" 168 ", 604_800), ("0030", 108_000), ("87600", 315_360_000)] {
+        assert_eq!(read_hours(typed, NOW), Ok(seconds), "{typed}");
+    }
+    let long = "This cooling-off period is too long.";
+    let short = "The cooling-off period must be at least 24 hours.";
+    let words = "Enter the cooling-off period in whole hours, at least 24.";
+    for (typed, why) in [
+        ("5124095576030456", long),
+        ("2562047788015216", long),
+        ("2562047788015215", long),
+        ("99999999999999999999", long),
+        ("23", short),
+        ("0", short),
+        ("", words),
+        ("-24", words),
+        ("+24", words),
+        ("24.5", words),
+        ("1e9", words),
+        ("٢٤", words),
+    ] {
+        assert_eq!(read_hours(typed, NOW).unwrap_err(), why, "{typed}");
+    }
+    // To the last second of the year 9999, and one hour further.
+    let last = 253_402_300_799;
+    assert_eq!(read_hours("24", last - DAY), Ok(DAY));
+    assert_eq!(read_hours("25", last - DAY).unwrap_err(), long);
+}
+
+/// F-11: an end that no clock can show was an internal error.
+#[test]
+fn a_wait_without_an_end_is_still_a_wait() {
+    let (mut app, mut m) = enrolled();
+    assert_eq!(app.add_payee(&mut m, "Bob", BOB, Method::Scanned, u64::MAX, NOW, NOW - 3600, UNUSED)["result"], "ok");
+    let s = app.check(&wallet_psbt(BOB_SCRIPT, 50_000, 151).0, &chain(NOW), NOW, None);
+    assert_eq!((&s["decision"], &s["release_time"]), (&json!("WAIT"), &json!(u64::MAX)), "{s}");
 }
 
 /// §4.4: an address that stays on the screen gets its warning when the sync is a
@@ -4565,5 +4727,58 @@ fn a_wrong_date_does_not_come_back() {
             let r = app.release(&mut Mem::authed(), &held, &chain(t), t);
             assert_eq!(r["result"], if done { "show" } else { "too_early" }, "{hours} ahead, at {h}: {r}");
         }
+    }
+}
+
+/// What the screens show without working anything out themselves: which label a
+/// waiting payment and a new address get, and what the replace-by-fee button asks for.
+#[test]
+fn the_view_says_what_waits_and_what_the_next_step_is() {
+    let (app, _, _, _) = instructed_hold();
+    for (t, due) in [(NOW, false), (NOW + DAY - 1, false), (NOW + DAY, true)] {
+        let v = app.view(t, t);
+        assert_eq!((&v["approvals"][0]["release_at"], &v["approvals"][0]["due"]), (&Value::from(NOW + DAY), &Value::from(due)), "{t}: {v}");
+    }
+
+    let (mut app, mut m) = enrolled();
+    app.state.payees[0].addresses[0].added_at = NOW;
+    let until = app.view(NOW, NOW)["payees"][0]["addresses"][0]["cooling_until"].as_u64().unwrap();
+    assert!(until >= NOW + DAY, "{until}");
+    for (t, cooling) in [(until - 1, true), (until, false)] {
+        assert_eq!(app.view(t, t)["payees"][0]["addresses"][0]["cooling"], cooling, "{t}");
+    }
+
+    let rbf = |app: &App, t| app.view(t, t)["rbf"].clone();
+    let allow = |app: &mut App, m: &mut Mem, v: &Value| {
+        let s = parse_setting(&json!({"kind": "allow_rbf", "value": v}).to_string()).unwrap();
+        assert_eq!(app.set_rule(m, s, NOW, NOW)["result"], "ok");
+    };
+    app.state.rules.allow_rbf = false;
+    let start = rbf(&app, NOW);
+    assert_eq!(start, json!({"waits": false, "next": true}));
+    allow(&mut app, &mut m, &start["next"]);
+    let waiting = rbf(&app, NOW);
+    assert_eq!(waiting, json!({"waits": true, "next": false}));
+    assert_eq!(rbf(&app, NOW + DAY), json!({"waits": false, "next": false}), "allowed: the button disallows it");
+    allow(&mut app, &mut m, &waiting["next"]);
+    assert_eq!(rbf(&app, NOW), start, "the waiting change is gone");
+}
+
+/// §5.3: from 20 receive or 10 change addresses up to 1,000. The rule is the
+/// core's, whatever a screen sends.
+#[test]
+fn a_window_outside_the_bounds_is_refused() {
+    let (mut app, mut m) = enrolled();
+    let bounds = &app.view(NOW, NOW)["window_bounds"];
+    assert_eq!(bounds, &json!({"external": [20, 1000], "internal": [10, 1000]}));
+    for (chain, refused, tightest) in [("external", [0, 19, 1001], 20), ("internal", [0, 9, 1001], 10)] {
+        let set = |n: u32| parse_setting(&json!({"kind": "window", "chain": chain, "value": n}).to_string()).unwrap();
+        for n in refused {
+            let (before, writes) = (app.state.clone(), m.writes.len());
+            let r = app.change_rule(&mut m, set(n), "", NOW);
+            assert_eq!(r["error"], format!("Enter a number from {tightest} to 1000."), "{chain} {n}: {r}");
+            assert_eq!((&app.state, m.writes.len()), (&before, writes));
+        }
+        assert_eq!(app.change_rule(&mut m, set(tightest), "", NOW)["result"], "ok");
     }
 }

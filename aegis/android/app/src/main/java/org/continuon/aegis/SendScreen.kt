@@ -26,14 +26,16 @@ internal fun MainActivity.sendOffer(ui: Ui, txid: String, returned: ByteArray): 
 /** Sync and check the signer's result once more, then send it. */
 private fun MainActivity.send(txid: String, returned: ByteArray): Unit = synced(Aegis.Need.RELEASE, true) {
     val r = Aegis.checkSigned(txid, returned)
-    if (r.getString("decision") != "MATCH" || r.isNull("tx") || !r.optBoolean("built")) {
+    // Rust sends nothing else than what it has just passed. This only leads the
+    // owner back to the reason.
+    if (r.getString("decision") != "MATCH" || !r.optBoolean("built")) {
         // The sync may have shown it spent or replaced: say what the check says.
         return@synced replace { signedResult(txid, returned) }
     }
     // A Trezor session that is over would draw its page over this one.
     TrezorDesk.left()
     val s = Sending(txid, returned)
-    ChainSync.send(unhex(r.getString("tx")), mainExecutor) {
+    ChainSync.send(txid, mainExecutor) {
         s.answer = it
         s.page?.invoke()
     }

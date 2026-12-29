@@ -3,8 +3,9 @@
 
 use core_types::chainwork::ChainWork;
 use core_types::Hash32;
+use node::p2p::budget::Budgets;
 use node::p2p::finder::*;
-use node::p2p::message::{AddrEntry, Hello, MAX_ADDRESSES};
+use node::p2p::message::{AddrEntry, Hello, Message, MAX_ADDRESSES};
 use node::p2p::peers::{Check, Group, InboundPeer, Outbound, PeerId};
 use node::p2p::table::*;
 use sha3::{Digest, Sha3_256};
@@ -1971,6 +1972,70 @@ fn nobody_to_pass_an_address_on_to() {
     assert_eq!(to, [(id, later[0])]);
 }
 
+/// C25 at its limit and one past it.
+#[test]
+fn a_peer_is_told_only_so_many_addresses() {
+    let mut node = Node::new(Config::default());
+    let (from, to) = (node.inbound(v6(1, 1), 1), node.inbound(v6(2, 1), 1));
+    let mut n = 0;
+    let mut told = |node: &mut Node, mono| {
+        n += 1;
+        let out = node
+            .finder
+            .addresses(from, &[claim(v4(n, 1), START)], 1, at(mono));
+        out.into_iter().map(|(id, _)| id).collect::<Vec<_>>()
+    };
+    for _ in 0..100 {
+        assert_eq!(told(&mut node, T0), [to]);
+    }
+    let ten = 10 * SECOND;
+    assert_eq!(told(&mut node, T0), []);
+    assert_eq!(told(&mut node, ten - Duration::from_nanos(1)), []);
+    assert_eq!(told(&mut node, ten), [to]);
+    assert_eq!(told(&mut node, ten), []);
+    // Others get it in its place, two of them if there are two.
+    let other = node.inbound(v6(3, 1), 1);
+    assert_eq!(told(&mut node, ten), [other]);
+    let mut others = [other, node.inbound(v6(4, 1), 1)];
+    others.sort();
+    for _ in 0..20 {
+        let mut got = told(&mut node, ten);
+        got.sort();
+        assert_eq!(got, others);
+    }
+}
+
+/// Strangers send a node made-up addresses, each within C8. What the node passes on must not use up
+/// the budgets that its peers have for it. They would stop reading from it, and its blocks would wait
+/// behind the addresses until the peers give up on their requests and disconnect.
+#[test]
+fn a_flood_does_not_use_up_the_budgets_of_a_nodes_peers() {
+    let mut node = Node::new(Config::default());
+    let strangers: Vec<_> = (0..200).map(|n| node.inbound(v4(n, 1), 0)).collect();
+    let mut peers: BTreeMap<_, _> = (0..8)
+        .map(|n| (node.inbound(v6(n, 1), 1), Budgets::new(T0)))
+        .collect();
+    let mut dropped = 0;
+    // 1,500 a second for two minutes.
+    for n in 0..180_000 {
+        let now = at(SECOND * n / 1_500);
+        let news = [claim(v6(100 + n, 1), now.unix)];
+        let from = strangers[n as usize % strangers.len()];
+        for (peer, entry) in node.finder.addresses(from, &news, 1, now) {
+            let payload = Message::Addr(vec![entry]).encode_payload().unwrap();
+            let budgets = peers.get_mut(&peer).unwrap();
+            budgets.charge(payload.len() as u32, now.mono);
+            let open = budgets.open_at(now.mono);
+            assert_eq!(
+                open, now.mono,
+                "after {n} addresses, {peer:?} stops reading"
+            );
+            dropped += 1 - budgets.addresses(1, now.mono);
+        }
+    }
+    assert_eq!(dropped, 0, "the peers' C8 drops nothing either");
+}
+
 /// Of the addresses that turned out to be its own, a node keeps 16, among them the one it was
 /// told at the start.
 #[test]
@@ -2038,9 +2103,10 @@ fn old_claims_are_not_passed_on() {
 fn passed_on_addresses_are_remembered_up_to_a_limit() {
     let passed = |node: &mut Node, from, addr: SocketAddr| {
         // The claim is late enough each time, so only G27 can stop it.
+        // Within 20 h, but slowly enough for C25.
         let now = Now {
             unix: START + 21 * 3_600 * (1 + node.next),
-            mono: SECOND,
+            mono: SECOND * node.next as u32 / 5,
         };
         node.next += 1;
         let entry = [claim(addr, now.unix)];
@@ -2049,7 +2115,9 @@ fn passed_on_addresses_are_remembered_up_to_a_limit() {
     let node = || {
         let mut node = Node::new(Config::default());
         let from = node.inbound(v6(1, 1), 1);
-        node.inbound(v6(2, 1), 1);
+        for n in 2..112 {
+            node.inbound(v6(n, 1), 1);
+        }
         (node, from)
     };
 
@@ -2261,6 +2329,8 @@ struct World {
     links: HashMap<(usize, PeerId), (usize, PeerId)>,
     next: u64,
     messages: usize,
+    /// Addresses passed on, for each link and direction.
+    passed_on: HashMap<(usize, PeerId), u64>,
 }
 
 impl World {
@@ -2283,6 +2353,7 @@ impl World {
             links: HashMap::new(),
             next: 0,
             messages: 0,
+            passed_on: HashMap::new(),
         }
     }
 
@@ -2322,6 +2393,7 @@ impl World {
             self.messages += 1;
             for (peer, entry) in self.nodes[to].addresses(id, &entries, entries.len(), now) {
                 let (b, there) = self.links[&(to, peer)];
+                *self.passed_on.entry((to, peer)).or_default() += 1;
                 waiting.push((b, there, vec![entry]));
             }
         }
@@ -2363,6 +2435,12 @@ fn an_honest_network_connects() {
     let connections = world.links.len() / 2;
     let most = NODES * NODES * 2 + 3 * connections;
     assert!(world.messages <= most, "{} of {most}", world.messages);
+    // C25 never acts on them.
+    let busiest = world.passed_on.values().max();
+    assert!(
+        busiest.is_some_and(|n| *n < PASS_ON_BURST / 2),
+        "{busiest:?}"
+    );
     let before = world.messages;
     for minute in 1..60 {
         world.step(at(minute * MINUTE));
@@ -2411,11 +2489,13 @@ fn a_flood_through_honest_nodes() {
     for second in 0..60 {
         world.step(at(second * SECOND));
     }
-    let now = at(MINUTE);
+    // Two a second, so that the others pass on many of them (C25).
+    let when = |n: u32| at(MINUTE + SECOND * n / 2);
+    let now = when(3_000);
     let spy = PeerId(u64::MAX);
-    world.nodes[7].connected(spy, v4(9_000, 1), None, &hello(1), now);
+    world.nodes[7].connected(spy, v4(9_000, 1), None, &hello(1), at(MINUTE));
     for n in 0..3_000 {
-        world.deliver(7, spy, &claims([v6(n, 1)]), now);
+        world.deliver(7, spy, &claims([v6(n, 1)]), when(n));
     }
     let (mut made_up, mut all) = (0, 0);
     for node in &mut world.nodes {
@@ -2432,7 +2512,7 @@ fn a_flood_through_honest_nodes() {
         for n in 0..11 {
             let mut got = None;
             let id = PeerId(1 << 40 | n);
-            let now = at(MINUTE + 10 * SECOND);
+            let now = at(now.mono + 10 * SECOND);
             node.dial(now, |addr, _| {
                 got = Some(addr);
                 Some(id)

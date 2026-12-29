@@ -58,6 +58,7 @@ pub fn aegis_jni::app::App::script_kind_name(&[u8]) -> &'static str
 pub fn aegis_jni::app::App::set_rule<S: aegis_jni::app::Sink>(&mut self, &mut S, aegis_check::state::Setting, u64, u64) -> serde_json::value::Value
 pub fn aegis_jni::app::App::sync_plan(&self) -> aegis_jni::codec::R<aegis_jni::sync::Plan>
 pub fn aegis_jni::app::App::tick(&mut self, u64)
+pub fn aegis_jni::app::App::to_send(&self, &str) -> aegis_jni::codec::R<(aegis_jni::sync::Plan, alloc::vec::Vec<u8>)>
 pub fn aegis_jni::app::App::trezor_plan<S: aegis_jni::app::Sink>(&mut self, &mut S, &str, &aegis_jni::codec::ChainInput, u64) -> core::result::Result<aegis_trezor::plan::Plan, serde_json::value::Value>
 pub fn aegis_jni::app::App::view(&self, u64, u64) -> serde_json::value::Value
 impl aegis_jni::app::App
@@ -70,6 +71,7 @@ pub fn aegis_jni::app::default_rules() -> aegis_check::rules::Rules
 pub fn aegis_jni::app::parse_descriptor(&str, aegis_check::address::Network) -> aegis_jni::codec::R<aegis_check::bip32::Enrollment>
 pub fn aegis_jni::app::parse_intended(&str) -> aegis_jni::codec::R<core::option::Option<aegis_check::rules::Intended>>
 pub fn aegis_jni::app::parse_setting(&str) -> aegis_jni::codec::R<aegis_check::state::Setting>
+pub fn aegis_jni::app::read_hours(&str, u64) -> aegis_jni::codec::R<u64>
 pub mod aegis_jni::codec
 pub enum aegis_jni::codec::BackupMethod
 pub aegis_jni::codec::BackupMethod::SpareSigner
@@ -267,7 +269,7 @@ pub fn aegis_jni::describe::signed(&aegis_check::signed::SignedFinding) -> alloc
 pub fn aegis_jni::describe::signed_advice(&[aegis_check::signed::SignedFinding]) -> &'static str
 pub fn aegis_jni::describe::signed_report(&[aegis_check::signed::SignedFinding]) -> serde_json::value::Value
 pub mod aegis_jni::ffi
-#[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appAddPayee<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jobject::JObject<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime, aegis_jni::java_time::JavaTime, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jstring
+#[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appAddPayee<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jobject::JObject<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appBackupFrame<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jobject::JObject<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appBackupReset<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appBuild<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime) -> jni_sys::jstring
@@ -284,6 +286,7 @@ pub mod aegis_jni::ffi
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appObserve<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jobject::JObject<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appOpen<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni::wrapper::objects::jprimitive_array::JByteArray<'l>, jni::wrapper::objects::jprimitive_array::JByteArray<'l>, aegis_jni::java_time::JavaTime, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jlong
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appPayRequest<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jstring
+#[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appPrepareSend<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appReadPayee<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appReceive<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jobject::JObject<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appRecover<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, jni::wrapper::objects::jobject::JObject<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime) -> jni_sys::jstring
@@ -298,7 +301,7 @@ pub mod aegis_jni::ffi
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appTick(jni::wrapper::jnienv::JNIEnv<'_>, jni::wrapper::objects::jclass::JClass<'_>, jni_sys::jlong, aegis_jni::java_time::JavaTime) -> jni_sys::jboolean
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_appView<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni_sys::jlong, aegis_jni::java_time::JavaTime, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_bbqrFrames<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni::wrapper::objects::jprimitive_array::JByteArray<'l>, jni_sys::jboolean, jni_sys::jint) -> jni_sys::jstring
-#[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_chainBroadcast<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jprimitive_array::JByteArray<'l>, jni::wrapper::objects::jobject::JObject<'l>) -> jni_sys::jstring
+#[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_chainBroadcast<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jobject::JObject<'l>) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_chainHead<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni::wrapper::objects::jstring::JString<'l>) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_chainStore<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime, jni::wrapper::objects::jstring::JString<'l>, aegis_jni::java_time::JavaTime) -> jni_sys::jstring
 #[no_mangle] pub system fn aegis_jni::ffi::Java_org_continuon_aegis_Native_chainSync<'l>(jni::wrapper::jnienv::JNIEnv<'l>, jni::wrapper::objects::jclass::JClass<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jstring::JString<'l>, jni::wrapper::objects::jprimitive_array::JByteArray<'l>, aegis_jni::java_time::JavaTime, jni::wrapper::objects::jobject::JObject<'l>) -> jni_sys::jstring

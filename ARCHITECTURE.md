@@ -1,6 +1,6 @@
 # ARCHITECTURE.md — Minimalist Store-of-Value Stack (Testnet v0 Tier-1 Baseline)
 
-- **Status:** Testnet v0 Tier-1 consensus wire & monetary baseline ([`wave2-tier1-consensus.md`](./rfcs/specs/wave2-tier1-consensus.md) `v5.9`, [`#92`](https://github.com/continuon-org/core/issues/92), [`#126`](https://github.com/continuon-org/core/issues/126)), synchronized with `RFC-001`–`RFC-004`. **Ratification fixes the Testnet v0 target specification; no rule may be wired into live consensus code until it independently satisfies the §8 Consensus Admission Rule (`G1` `*Spec.lean` + `G2` proofs + CI Rust ↔ Lean vectors). Pre-Mainnet gates (§5 and `wave2` §7, including Mainnet emission ratification under `#126`) remain open until Mainnet freeze.**
+- **Status:** Testnet v0 Tier-1 consensus wire & monetary baseline ([`wave2-tier1-consensus.md`](./rfcs/specs/wave2-tier1-consensus.md) `v5.10`, [`#92`](https://github.com/continuon-org/core/issues/92), [`#126`](https://github.com/continuon-org/core/issues/126)), synchronized with `RFC-001`–`RFC-004`. **Ratification fixes the Testnet v0 target specification; no rule may be wired into live consensus code until it independently satisfies the §8 Consensus Admission Rule (`G1` `*Spec.lean` + `G2` proofs + CI Rust ↔ Lean vectors). Pre-Mainnet gates (§5 and `wave2` §7, including Mainnet emission ratification under `#126`) remain open until Mainnet freeze.**
 - **Governance anchor:** [`CONSTITUTION.md`](./CONSTITUTION.md). Where this document and the Constitution disagree, the Constitution wins. This document explains the design. It is not in the §1.7 specification manifest, whose files and order of precedence `wave2` §6.1 lists.
 - **Purpose:** Lock the Tier-1 consensus-byte, Proof-of-Work, difficulty/fork-choice, witness-metering, spend-authorization, and Testnet v0 monetary-emission specifications for **`crates/node`** (`#86`, `#87`, `#114`), while explicitly delineating the remaining pre-Mainnet gates (§1.3 ossification) and off-consensus subsystems.
 
@@ -36,9 +36,9 @@ Adversaries are defined by **capability and cost**, not by geography. Each line 
 
 ---
 
-## 3. Ratified Testnet v0 Tier-1 Consensus Baseline (`wave2-tier1-consensus.md` `v5.9`)
+## 3. Ratified Testnet v0 Tier-1 Consensus Baseline (`wave2-tier1-consensus.md` `v5.10`)
 
-| Layer | Ratified Testnet v0 Baseline (`#92`, `#126`, `wave2` `v5.9`) | Rationale | Ratifying RFC / Tracking |
+| Layer | Ratified Testnet v0 Baseline (`#92`, `#126`, `wave2` `v5.10`) | Rationale | Ratifying RFC / Tracking |
 | --- | --- | --- | --- |
 | **Consensus & Fork Choice** | Linear Nakamoto chain, `T = 120 s`, `W_MAX = B_MAX = 2,097,152` (`2 MiB`); flat cumulative target work `W(T) = ⌊2²⁵⁶ / (T + 1)⌋` over `T = expand(header.n_bits)` in a `≥ 320-bit` (`U384`/`U512`) accumulator (`chain_work(0) = 0`, accumulated for `h ≥ 1`) | Simplest formally tractable topology; `2⁶⁴ · W(1) = 2³¹⁹ < 2³²⁰` cannot overflow; `PoEM` rejected; equal-work tie-breaking stays off-consensus | [`RFC-001`](./rfcs/001-consensus-and-propagation.md), #86, #92, #114 |
 | **Genesis (`h = 0`) & `ASERT-2d` (`h ≥ 1`)** | Per-network `expected_genesis_id: Bytes32`; height `0` is unmined (`nonce == [0u8; 32]`, `prev_hash == [0u8; 32]`, `0` coinbase outputs, accepted iff `block_id(header) == network.expected_genesis_id`). For `h ≥ 1`: parent-anchored 256-bit integer `ASERT` (`H = 172,800 s`, `height_delta = h - 1`, `time_delta = parent.ts - genesis.ts`, `MIN_TARGET = 1`, `MAX_TARGET = 2²⁵²`), `block.ts ≥ parent.ts`, `block.ts > mtp11`, `block.ts ≤ 2⁴⁰`; local `> local_clock + 900` deferred as `not-yet-valid` (never invalid-cached) | Eliminates height-0 nonce-fork races, pre-launch head starts, and backward-timestamp ASERT sawtooth timewarps; makes `mtp11` an `O(1)` index lookup `ts[h - k + ⌊k/2⌋]` (`k = min(h, 11)`) | [`RFC-001`](./rfcs/001-consensus-and-propagation.md), [`RFC-004`](./rfcs/004-contributor-incentives-and-launch.md), #41, #86, #92, #114 |
@@ -55,7 +55,7 @@ Adversaries are defined by **capability and cost**, not by geography. Each line 
 
 ## 4. Decisions That Become Permanent at Mainnet
 
-Under Constitution §1.3 these cannot be revisited after launch. `#92` and [`wave2-tier1-consensus.md`](./rfcs/specs/wave2-tier1-consensus.md) (`v5.9`) fix the Testnet v0 Tier-1 baseline below so `G1` `*Spec.lean` proofs, differential vectors, and open hardware work (#95) exercise the target architecture; remaining pre-Mainnet gates (§5 and `wave2` §7) must close explicitly before Mainnet freeze.
+Under Constitution §1.3 these cannot be revisited after launch. `#92` and [`wave2-tier1-consensus.md`](./rfcs/specs/wave2-tier1-consensus.md) (`v5.10`) fix the Testnet v0 Tier-1 baseline below so `G1` `*Spec.lean` proofs, differential vectors, and open hardware work (#95) exercise the target architecture; remaining pre-Mainnet gates (§5 and `wave2` §7) must close explicitly before Mainnet freeze.
 
 ### 4.1 Cryptographic agility & explicit witness-key binding
 An ossified chain cannot migrate keys after a cryptanalytic surprise. Every spendable output commits to `locking_digest = SHA3-256(0x30 ‖ template_tag ‖ params)` (`template_tag = 0x00` for `SingleSig`, where `params = scheme_id ‖ pubkey_32B`), and genesis enables **two** hash-based FIPS 205 parameter sets from independent hash families:
@@ -81,7 +81,7 @@ Under [`CONSTITUTION.md`](./CONSTITUTION.md) §§1.1–1.2 (**strictly 0 % premi
 With a hard cap and no tail emission, long-run security is paid **entirely by fees** once block subsidies taper (coinbase maturity `COINBASE_MATURITY = 720` blocks `≈ 24 h`). Under unified 1-D `block_weight ≤ 2,097,152` (`+471` UTXO-creation surcharge per `41 B` `TxOut::Spendable` `= 512` weight/UTXO; `0` UTXO surcharge on `10..=90 B` `TxOut::BurnData`; `extra_sig_weight = 0`):
 
 - A `1`-input / `1`-`Spendable`-output `SingleSig` transaction is `7,987` wire bytes and `8,458` weight units (`247`/block alongside a 1-out empty-tag `Coinbase` = `2,089,795` weight; `248` = `2,098,253` rejected); a `1`-input / `2`-`Spendable`-output transaction (payment + change) is `8,028` wire bytes and `8,970` weight units (**`233`/block → `≈ 1.94 tx/s ≈ 61.2 M tx/year`** `[estimate]`).
-- New `Spendable` UTXOs per block are bounded by `≤ 4,095` (loose structure-free ceiling) and **`4,049` exact attainable maximum** (`190,012` wire B, `2,097,091` weight across `Coinbase` + `3` 1-input `Spend`s), blocking `1→52,200` toxic-dust UTXO state-bloat DoS without storage rent or confiscation (`amount ≥ 1` atom).
+- New `Spendable` UTXOs per block are bounded by `≤ 4,095` (loose structure-free ceiling) and **`4,049` exact attainable maximum** (`190,012` wire B, `2,097,091` weight across `Coinbase` + `3` 1-input `Spend`s), blocking `1→52,200` toxic-dust UTXO state-bloat DoS without storage rent or confiscation (`amount ≥ 1,000` atoms, 0.00001 CTN).
 - Illustration only: at `≈ 61.2 M tx/year`, a \$100 M/year fee security budget implies `≈ \$1.63` average fee per transaction; \$1 B/year implies `≈ \$16.30` `[estimate]`. The emission schedule keeps subsidy-funded mining going through ~Year `150` (about `0.04 %`/yr of supply by then; not by itself a security guarantee), giving L2 payment channels (`#105`) and compact hash-based signatures (`#63`) longer to build fee demand without changing the eventual fee-only steady state.
 
 ### 4.4 Canonical wire codecs, global domain-tag registry & HBM/template boundaries

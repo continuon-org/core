@@ -30,6 +30,8 @@ object Reminders {
     const val ACTION_COUNT = "org.continuon.aegis.COUNT"
     const val EXTRA_TXID = "txid"
     private const val HOUR = 3600L
+    /** No phone runs for ten years. A later time could pass a Long, and would then fire at once. */
+    private const val FAR = 10 * 365 * 24 * HOUR
     // Notifications are told apart by their tag (the full txid), never a hash.
     const val NOTIFICATION = 1
 
@@ -88,7 +90,7 @@ object Reminders {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         // Inexact is enough for "about an hour"; it needs no exact-alarm permission.
-        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, (Aegis.uptime() + secs) * 1000, pi)
+        am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, (Aegis.uptime() + minOf(secs, FAR)) * 1000, pi)
     }
 
     /** Post the reminder for a held payment now (also called at Confirm). */
@@ -102,7 +104,7 @@ object Reminders {
         val lines = StringBuilder()
         if (brief != null) for (i in 0 until brief.length()) {
             val b = brief.getJSONObject(i)
-            lines.append("${b.getString("name")}: ${b.getLong("sats")} sats to ${b.getString("address")}\n")
+            lines.append("${b.getString("name")}: ${b.getString("sats")} sats to ${b.getString("address")}\n")
         }
         lines.append("On hold until at least ${Ui.time(a.getLong("release_at"))}. Scammers often push for urgent payments. If anyone is rushing you, cancel.")
         val cancel = PendingIntent.getBroadcast(

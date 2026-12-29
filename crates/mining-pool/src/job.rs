@@ -5,7 +5,7 @@ use crate::ledger::{HeaderRest, Mark};
 use core_types::asert::expand;
 use core_types::codec::{
     tag, tx_merkle_root, txid, witness_commitment_root, wtxid, Amount, BaseTx, Block, BlockHeader,
-    BoundedVec, CodecError, Coinbase, Spendable, Transaction, TxOut, Wire,
+    BoundedVec, CodecError, Coinbase, Spendable, Transaction, TxOut, Wire, MIN_SPENDABLE_ATOMS,
 };
 use core_types::emission::subsidy_at_height;
 use core_types::merkle::{
@@ -88,6 +88,15 @@ pub fn with_payments(
     Ok(block)
 }
 
+/// The least that the coinbase at `height` pays if nobody keeps anything back: the subsidy, or
+/// nothing if that is less than the smallest coin (wave 2 §5).
+pub fn least_reward(height: u64) -> u64 {
+    match subsidy_at_height(height) {
+        0..MIN_SPENDABLE_ATOMS => 0,
+        subsidy => subsidy,
+    }
+}
+
 /// What a miner gets: the header, and the proof that it contains this coinbase.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Work {
@@ -148,7 +157,7 @@ impl Work {
     }
 
     /// Checks everything that a miner without a node can: the header contains this coinbase, which
-    /// is a pool's, and which pays at least the whole subsidy.
+    /// is a pool's, and which pays at least [`least_reward`].
     pub fn check(&self) -> Result<Checked, &'static str> {
         let bytes = [&[0; 32][..], &self.header.0].concat();
         let header = BlockHeader::decode(&bytes).map_err(|_| "the header does not decode")?;
@@ -168,7 +177,7 @@ impl Work {
             return Err("the coinbase has another height");
         }
         let total: u64 = payments.iter().map(|(_, atoms)| atoms).sum();
-        if total < subsidy_at_height(self.height) {
+        if total < least_reward(self.height) {
             return Err("the coinbase does not pay the whole subsidy");
         }
         Ok(Checked {

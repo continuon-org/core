@@ -358,6 +358,16 @@ impl ArchiveFs for SimDisk {
         self.state().change(name, Change::SetLen(len as usize))
     }
 
+    /// The file is gone at once, also after a power cut.
+    fn remove(&mut self, name: &str) -> io::Result<()> {
+        let mut state = self.state();
+        if state.step() {
+            return Err(fault());
+        }
+        let file = state.files.remove(name);
+        file.map(drop).ok_or(io::ErrorKind::NotFound.into())
+    }
+
     fn sync_file(&mut self, name: &str) -> io::Result<()> {
         let mut state = self.state();
         let fails = state.step();
@@ -437,18 +447,6 @@ fn open_database<T>(
 }
 
 impl SimDisk {
-    fn remove(&mut self, name: &str) -> io::Result<()> {
-        let mut state = self.state();
-        if state.step() {
-            return Err(fault());
-        }
-        state
-            .files
-            .remove(name)
-            .map(drop)
-            .ok_or(io::ErrorKind::NotFound.into())
-    }
-
     /// Until the directory is synced, a power cut may lose the file under both names. That is
     /// harsher than a real disk, which keeps the old name.
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {

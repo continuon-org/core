@@ -394,7 +394,9 @@ fn the_lowest_fee_and_the_smallest_change() {
     assert_eq!(named(107_934), [payment]);
     // So is a payment of that size.
     assert_eq!(change(&[50_000], 7_930).0, [7_930, 33_100]);
-    assert_eq!(pay(&[50_000], 7_929, LOWEST), Err(PayError::TooSmall));
+    for atoms in [1, 999, 1_000, 7_929] {
+        assert_eq!(pay(&[50_000], atoms, LOWEST), Err(PayError::TooSmall));
+    }
 }
 
 /// A payment instead of another pays for both (`docs/mempool.md` §4 rule 1).

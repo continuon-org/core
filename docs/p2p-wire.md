@@ -378,7 +378,7 @@ Rules:
 - `getaddr` may be sent once per connection, by the side that opened it. Any other `getaddr` is ignored. The answer is one `addr` with a random sample of at most 1,000 known addresses, without those last seen more than 30 days ago. A node reuses the same sample for 24 h, so that repeated requests do not map its whole table. A sample with fewer than 1,000 entries may be topped up once an hour. Otherwise a node that is asked just after its start would answer with nothing for a day.
 - A node may send its own address in an `addr` with one entry. It does so at most once in 24 h per connection.
 - A node sends no `addr` to an inbound peer whose `hello` had bit 0 of `flags` clear, except as the answer to `getaddr`, because the peer may use that connection for blocks only. It drops every `addr` from a block-only or temporary peer of its own.
-- A receiver looks only at an `addr` of at most 10 entries for passing on. It passes an entry on to two other peers if the address is new to its table, or if `last_seen` is at least 20 h later than the value it holds. It does not if `last_seen` is more than 30 days ago, or if it has passed that address on in the last 20 h (G27). Without this stopping rule, one announcement doubles at each hop until every link has used up C8.
+- A receiver looks only at an `addr` of at most 10 entries for passing on. It passes an entry on to two other peers if the address is new to its table, or if `last_seen` is at least 20 h later than the value it holds. It does not if `last_seen` is more than 30 days ago, or if it has passed that address on in the last 20 h (G27). No peer gets more than C25 allows. Without this stopping rule, one announcement doubles at each hop until every link has used up C8.
 - A connection changes nothing that the node tells others about the address of its peer. `last_seen` and `services` stay as others claimed them. The node sets both when the connection to a full peer of its own ends, and never for a block-only or temporary one.
 - `last_seen` is a claim. A receiver limits it to its own current time and never treats it as proof.
 - Addresses that cannot be public (loopback, private, link-local, multicast) are dropped on public networks.
@@ -544,10 +544,13 @@ A limit shared by several peers can itself be a weapon, if hostile peers use it 
 | C22 | Header syncs with this peer that failed (section 7.1) | 1 per 10 min | Send it no `getheaders` until then |
 | C23 | Answer bytes sent to this peer | 32 MiB burst, then 2 MiB per second | Wait before sending more |
 | C24 | The node's own messages that wait to be sent: requests, announcements, pushes | 256 KiB, each frame counted with 64 bytes on top | Do not send |
+| C25 | Addresses passed on to this peer. The node's own address and the answer to `getaddr` do not count | 100 burst, then 1 per 10 s | Pass them on to other peers, or to nobody |
 
 C6 and C7 do not count a `block`, `blocktxn`, `cmpctblock`, `headers` or `tx` that answers a request, or a push that the node uses. C10 to C14, C21, C22 and G5 bound those. In C21 a requested transaction counts as 262,144 bytes until it arrives, and an orphan counts until it enters the mempool. A charge made after reading may take a budget below zero, and reading then stops until it is positive again. A frame that is neither an answer nor a push is also charged if it breaks a rule or does not arrive whole. Otherwise a peer could connect again and repeat it for nothing. In G23 only bytes that have arrived count, so holding requests open uses up nothing there. The burst of 64 in C16 lets the largest relayed transaction through.
 
 C18 was 16 in earlier drafts. That stopped honest peers: a syncing peer that asks for 16 blocks one at a time, as C12 allows, reaches it, and the node then read its other messages only between two blocks. Two honest nodes that do this to each other could block each other: each stops reading until it has sent an answer, and neither can send. In a test with socket buffers of 32 KiB, no block arrived and both connections ended after 94 s. Larger buffers can hide this. An honest peer can have 33 requests open under C10, C12 and C14, and a `ping`, a `getaddr` and three `getblocktxn` on top.
+
+C25 keeps what strangers send out of the budgets of honest peers. Without it, a flood of made-up addresses to several nodes used up C7 between nodes that only passed them on. Each then stopped reading the others, their blocks waited behind the addresses, and after 30 s of waiting for an answer honest nodes disconnected each other. The rate is what C8 of the peer takes, so a faster one brings it nothing. The burst is a tenth of the one in C7. In simulated networks of 1,000 honest nodes, no link passed on more than 30 addresses.
 
 C23 also acts on an honest peer that downloads from one node at more than 2 MiB per second. A sync from ten peers over a 100 Mbit/s line stays below that.
 
@@ -692,7 +695,7 @@ At step 4 the node checks everything itself. No step trusts a peer's height, ser
 | OPEN-12 | Address groups by operator | /16 and /32 | Whether a map can be maintained without a trusted publisher |
 | OPEN-13 | Limits in section 11 | As listed | Measurements in slice N4 |
 | OPEN-14 | Messages for light clients: Merkle proofs, filters, history proofs | None. A light client can already sync headers | [#96](https://github.com/continuon-org/core/issues/96) |
-| OPEN-15 | Serving old blocks without signatures | None. A node serves a block whole or not at all | A decision on pruning witnesses in #86 |
+| OPEN-15 | Serving old blocks without signatures | None. A node serves a block whole or not at all, and one that [dropped old signatures](./node-storage.md) answers `notfound` | What the testnet shows about how many nodes keep everything |
 
 [RFC-006](https://github.com/continuon-org/core/pull/88) was a draft on the node's internal design: storage, threads and dependencies. It was closed on 2026-12-25. This file covers only what crosses the connection, and took from that draft headers-first sync, address groups, compact blocks and the bounded deferral queue.
 

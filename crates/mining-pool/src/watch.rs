@@ -125,6 +125,11 @@ impl Copied {
         })
     }
 
+    /// Whether a program in this directory has seen the pool's log before.
+    pub fn seen_before(&self) -> bool {
+        self.earlier.is_some()
+    }
+
     pub fn audit(&self) -> Result<Report> {
         audit(self.info.rules, &self.log, self.node, self.height)
             .map_err(|e| Problem::of_node(e).into())

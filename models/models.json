@@ -61,6 +61,60 @@
         "anySecond": "never_stuck",
         "onlyFull": "never_stuck"
       }
+    },
+    "Blame.lean": {
+      "sections": {
+        "docs/gpu-miner.md ## 2. What it does": "f91eaa9b87f4c4981e5e1e0c0c727684672be0bc399f8c9293b6d60055de86a7"
+      },
+      "claims": [
+        "honest_not_blamed",
+        "honest_shares_not_blamed",
+        "idle_is_noticed"
+      ],
+      "mistakes": {
+        "noWaits": "idle_is_noticed",
+        "noEnd": "idle_is_noticed",
+        "poolBlamesNode": "idle_is_noticed",
+        "ownBanked": "idle_is_noticed",
+        "nodeIsPools": "honest_not_blamed",
+        "awayIsPools": "honest_not_blamed",
+        "solvedIsPools": "honest_not_blamed",
+        "pauseCounts": "honest_not_blamed",
+        "lateIsPools": "honest_shares_not_blamed",
+        "solvedLasts": "idle_is_noticed"
+      }
+    },
+    "Swap.lean": {
+      "sections": {
+        "rfcs/proposals/003-coin-types.md ### 4.3 `0x03` swap": "dca312fa2f4df1b2066c3fbbaa7976b060c0ef9e297c7498661ac7c65f32a60a",
+        "rfcs/proposals/003-coin-types.md ### 6.2 Swaps": "66ac383d7ca517a96f52c19ea5efe73a807b93ba0ed4642665862c4afd969b64"
+      },
+      "claims": [
+        "taker_never_loses_both",
+        "maker_never_loses_both",
+        "taker_gets_one",
+        "maker_gets_one"
+      ],
+      "mistakes": {}
+    },
+    "SwapRun.lean": {
+      "sections": {
+        "rfcs/proposals/003-coin-types.md ### 4.3 `0x03` swap": "dca312fa2f4df1b2066c3fbbaa7976b060c0ef9e297c7498661ac7c65f32a60a",
+        "rfcs/proposals/003-coin-types.md ### 6.2 Swaps": "66ac383d7ca517a96f52c19ea5efe73a807b93ba0ed4642665862c4afd969b64"
+      },
+      "claims": [
+        "taker_never_loses_both",
+        "maker_never_loses_both",
+        "taker_gets_one",
+        "maker_gets_one"
+      ],
+      "mistakes": {
+        "takerFirst": "taker_gets_one",
+        "shortMargin": "taker_gets_one",
+        "unburied": "maker_never_loses_both",
+        "showLate": "maker_never_loses_both",
+        "oldJoint": "taker_never_loses_both"
+      }
     }
   }
 }

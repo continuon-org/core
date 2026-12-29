@@ -203,7 +203,7 @@ fn threat_model_quotes_the_efficiency_leads_of_the_chip_row() {
 #[test]
 fn reference_profiles_match_documented_estimates() {
     // Source: documented `[estimate]` input table in `a1_rental::reference_profiles`:
-    //   [0] RTX 4090 spot:  2.5 GH/s, 350 W, Some($0.40/hr), Some(150_000), $1_800, sunk=false
+    //   [0] RTX 4090 spot:  3.326 GH/s, 418 W (measured, hardware/gpu/README.md), Some($0.40/hr), Some(150_000), $1_800, sunk=false
     //   [1] H100/B200 spot: 4.5 GH/s, 700 W, Some($2.00/hr), Some(100_000), $30_000, sunk=false
     //   [2] VU13P FPGA:    12.0 GH/s, 300 W, Some($1.50/hr), Some(25_000),  $5_000, sunk=false
     //   [3] ASIC:         900.0 GH/s, 400 W, None,           None,          $1_431, sunk=true
@@ -221,8 +221,8 @@ fn reference_profiles_match_documented_estimates() {
     assert_eq!(p.len(), 4);
 
     assert_eq!(p[0].name, "Consumer GPU (RTX 4090 spot) [est]");
-    assert_rel_close(p[0].gh_per_sec, 2.5, "p[0].gh_per_sec");
-    assert_rel_close(p[0].watts, 350.0, "p[0].watts");
+    assert_rel_close(p[0].gh_per_sec, 3.326, "p[0].gh_per_sec");
+    assert_rel_close(p[0].watts, 418.0, "p[0].watts");
     assert_rel_close(
         p[0].spot_rental_usd_per_hr.expect("p[0] rental"),
         0.4,
@@ -496,15 +496,20 @@ fn evaluate_attack_cost_spot_liquidity_boundary_and_hardware_modes() {
 #[test]
 fn combined_rental_fills_cheapest_class_first() {
     // Source: hand arithmetic on the documented rental inputs.
-    // Pool: 150_000*2.5 + 100_000*4.5 + 25_000*12 = 375_000 + 450_000 + 300_000
-    //     = 1_125_000 GH/s = 1.125 PH/s.
-    // USD per GH/s-hour: FPGA 1.50/12 = 1/8, RTX 4090 0.40/2.5 = 4/25, H100 2.00/4.5 = 4/9.
-    // The pool matches 1.125 / (1/140) = 157.5 MW of GPUs and 1.125 / (9/4) = 1/2 MW of ASICs.
+    // Pool: 150_000*3.326 + 100_000*4.5 + 25_000*12 = 498_900 + 450_000 + 300_000
+    //     = 1_248_900 GH/s = 1.2489 PH/s.
+    // USD per GH/s-hour: RTX 4090 0.40/3.326 = 0.1203, FPGA 1.50/12 = 0.125, H100 2.00/4.5 = 0.4444.
+    // The pool matches 1.2489 / (1_663/209_000) = 261_020.1/1_663 = 156.96 MW of GPUs and
+    // 1.2489 / (9/4) = 4_163/7_500 = 0.555 MW of ASICs.
     let rows = run_combined_rental(&reference_profiles(), 120.0);
     assert_eq!(rows.len(), 6);
     for (i, r) in rows.iter().enumerate() {
-        assert_rel_close(r.pool_ph_per_sec, 1.125, &format!("combined[{i}].pool"));
-        let matches_mw = if i < 3 { 157.5 } else { 0.5 };
+        assert_rel_close(r.pool_ph_per_sec, 1.2489, &format!("combined[{i}].pool"));
+        let matches_mw = if i < 3 {
+            261020.1 / 1663.0
+        } else {
+            4163.0 / 7500.0
+        };
         assert_rel_close(
             r.pool_matches_mw,
             matches_mw,
@@ -513,31 +518,44 @@ fn combined_rental_fills_cheapest_class_first() {
         assert_eq!(
             r.rented_units.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
             [
-                "FPGA (VU13P-class spot) [est]",
                 "Consumer GPU (RTX 4090 spot) [est]",
+                "FPGA (VU13P-class spot) [est]",
                 "AI Datacenter GPU (H100/B200 spot) [est]",
             ]
         );
     }
 
-    // Cold-start 1 MW: 50_000/7 GH/s fits in FPGAs alone: 12_500/21 units, 6_250/7 USD/h.
-    assert_rel_close(rows[0].rented_units[0].1, 12500.0 / 21.0, "1 MW FPGAs");
+    // Cold-start 1 MW: 1_663_000/209 GH/s fits in GPUs alone: 500_000/209 units, 200_000/209 USD/h.
+    assert_rel_close(rows[0].rented_units[0].1, 500000.0 / 209.0, "1 MW GPUs");
     assert_eq!(rows[0].rented_units[1].1, 0.0);
-    assert_rel_close(rows[0].one_hour_opex_usd, 6250.0 / 7.0, "1 MW 1h");
+    assert_rel_close(rows[0].one_hour_opex_usd, 200000.0 / 209.0, "1 MW 1h");
 
-    // Cold-start 100 MW: 5_000_000/7 GH/s. No single class is large enough, but together they are:
-    //   all 25_000 FPGAs (300_000 GH/s, 37_500 USD/h), all 150_000 RTX 4090s (375_000 GH/s,
-    //   60_000 USD/h), then 5_000_000/7 - 675_000 = 275_000/7 GH/s from 550_000/63 H100s
-    //   (1_100_000/63 USD/h).
-    //   1h = 97_500 + 1_100_000/63 = 7_242_500/63, 6b = 1_448_500/63, 24h = 57_940_000/21.
+    // Cold-start 100 MW: 166_300_000/209 GH/s. No single class is large enough, but two together are:
+    //   all 150_000 RTX 4090s (498_900 GH/s, 60_000 USD/h), then (166_300_000/209 - 498_900) / 12
+    //   = 15_507_475/627 = 24_732.8 of the 25_000 FPGAs (15_507_475/418 USD/h), and no H100.
+    //   1h = 60_000 + 15_507_475/418 = 40_587_475/418, 6b = 8_117_495/418, 24h = 487_049_700/209.
     let big = &rows[2];
     assert_eq!(big.feasibility, SpotFeasibility::Feasible);
-    assert_rel_close(big.rented_units[0].1, 25000.0, "100 MW FPGAs");
-    assert_rel_close(big.rented_units[1].1, 150000.0, "100 MW RTX 4090s");
-    assert_rel_close(big.rented_units[2].1, 550000.0 / 63.0, "100 MW H100s");
-    assert_rel_close(big.one_hour_opex_usd, 7242500.0 / 63.0, "100 MW 1h");
-    assert_rel_close(big.six_block_opex_usd, 1448500.0 / 63.0, "100 MW 6b");
-    assert_rel_close(big.day_opex_usd, 57940000.0 / 21.0, "100 MW 24h");
+    assert_rel_close(big.rented_units[0].1, 150000.0, "100 MW RTX 4090s");
+    assert_rel_close(big.rented_units[1].1, 15507475.0 / 627.0, "100 MW FPGAs");
+    assert_eq!(big.rented_units[2].1, 0.0, "100 MW H100s");
+    assert_rel_close(big.one_hour_opex_usd, 40587475.0 / 418.0, "100 MW 1h");
+    assert_rel_close(big.six_block_opex_usd, 8117495.0 / 418.0, "100 MW 6b");
+    assert_rel_close(big.day_opex_usd, 487049700.0 / 209.0, "100 MW 24h");
+
+    // Cold-start 110 MW needs all three: 182_930_000/209 GH/s, less 798_900 from the first two,
+    //   leaves 15_959_900/209 GH/s for 15_959_900/940.5 = 31_919_800/1_881 H100s at 2 USD/h.
+    //   1h = 60_000 + 37_500 + 63_839_600/1_881.
+    let p = reference_profiles();
+    let all = evaluate_combined_rental("110 MW", 110.0, p[0], &p[0..3], 120.0);
+    assert_eq!(all.rented_units[0].1, 150000.0);
+    assert_eq!(all.rented_units[1].1, 25000.0);
+    assert_rel_close(all.rented_units[2].1, 31919800.0 / 1881.0, "110 MW H100s");
+    assert_rel_close(
+        all.one_hour_opex_usd,
+        97500.0 + 63839600.0 / 1881.0,
+        "110 MW 1h",
+    );
     assert!(run_a1_matrices(120.0, 0.05)[6..9]
         .iter()
         .all(|r| r.feasibility == SpotFeasibility::ExceedsSpotLiquidity));
@@ -550,7 +568,7 @@ fn combined_rental_fills_cheapest_class_first() {
         assert!(r.day_opex_usd.is_infinite());
         assert_eq!(
             r.rented_units.iter().map(|(_, u)| *u).collect::<Vec<_>>(),
-            [25000.0, 150000.0, 100000.0]
+            [150000.0, 25000.0, 100000.0]
         );
     }
 }
@@ -605,19 +623,21 @@ fn run_a1_matrices_matches_exact_fraction_table() {
     // `block_time_secs = 120` (`six_block_hours = 720 / 3600 = 1/5`) and
     // `industrial_usd_per_kwh = 1/20` ($0.05/kWh):
     //
-    // Cold-Start (`Honest = RTX 4090`: 5/2 GH/s, 350 W => 5/700 = 1/140 PH/s per MW):
-    //   [0]  1 MW vs RTX 4090: ph=1/140, units=20_000/7 <= 150_000 (Feasible),
-    //        6b=1_600/7, 1h=8_000/7, 24h=192_000/7, sunk=0, tot1h=8_000/7
-    //   [1]  1 MW vs H100:     ph=1/140, units=100_000/63 <= 100_000 (Feasible),
-    //        6b=40_000/63, 1h=200_000/63, 24h=1_600_000/21, sunk=0, tot1h=200_000/63
-    //   [2]  1 MW vs VU13P:    ph=1/140, units=12_500/21 <= 25_000 (Feasible),
-    //        6b=1_250/7, 1h=6_250/7, 24h=150_000/7, sunk=0, tot1h=6_250/7
-    //   [3..5]   10 MW: 10x units & OPEX (all Feasible: 28_571.4 < 150k, 15_873.0 < 100k, 5_952.4 < 25k)
-    //   [6..8]  100 MW: 100x units & OPEX (all ExceedsSpotLiquidity: 285_714.3 > 150k, 158_730.2 > 100k, 59_523.8 > 25k)
+    // Cold-Start (`Honest = RTX 4090`: 3.326 GH/s, 418 W => 1_000_000/418 * 3.326 = 1_663_000/209 GH/s
+    // = 1_663/209_000 PH/s per MW):
+    //   [0]  1 MW vs RTX 4090: units=500_000/209 <= 150_000 (Feasible),
+    //        1h=units*2/5=200_000/209, 6b=40_000/209, 24h=4_800_000/209, sunk=0, tot1h=1h
+    //   [1]  1 MW vs H100:     units=1_663_000/209 / (9/2)=3_326_000/1_881 <= 100_000 (Feasible),
+    //        1h=units*2=6_652_000/1_881, 6b=1_330_400/1_881, 24h=53_216_000/627, sunk=0, tot1h=1h
+    //   [2]  1 MW vs VU13P:    units=1_663_000/209 / 12=415_750/627 <= 25_000 (Feasible),
+    //        1h=units*3/2=207_875/209, 6b=41_575/209, 24h=4_989_000/209, sunk=0, tot1h=1h
+    //   [3..5]   10 MW: 10x units & OPEX (all Feasible: 23_923.4 < 150k, 17_682.1 < 100k, 6_630.8 < 25k)
+    //   [6..8]  100 MW: 100x units & OPEX (all ExceedsSpotLiquidity: 239_234.4 > 150k, 176_820.8 > 100k, 66_307.8 > 25k)
     //
     // Mature (`Honest = ASIC`: 900 GH/s, 400 W => 900/400 = 9/4 PH/s per MW):
-    //   [9]  1 MW vs RTX 4090: ph=9/4, units=900_000 > 150_000 (ExceedsSpotLiquidity),
-    //        6b=72_000, 1h=360_000, 24h=8_640_000, sunk=0, tot1h=360_000
+    //   [9]  1 MW vs RTX 4090: ph=9/4, units=2_250_000/3.326=1_125_000_000/1_663 > 150_000
+    //        (ExceedsSpotLiquidity), 1h=450_000_000/1_663, 6b=90_000_000/1_663,
+    //        24h=10_800_000_000/1_663, sunk=0, tot1h=1h
     //   [10] 1 MW vs H100:     ph=9/4, units=500_000 > 100_000 (ExceedsSpotLiquidity),
     //        6b=200_000, 1h=1_000_000, 24h=24_000_000, sunk=0, tot1h=1_000_000
     //   [11] 1 MW vs VU13P:    ph=9/4, units=187_500 > 25_000 (ExceedsSpotLiquidity),
@@ -656,127 +676,127 @@ fn run_a1_matrices_matches_exact_fraction_table() {
             COLD,
             1.0,
             GPU,
-            1.0 / 140.0,
+            1663.0 / 209000.0,
             GPU,
-            20000.0 / 7.0,
+            500000.0 / 209.0,
             SpotFeasibility::Feasible,
-            1600.0 / 7.0,
-            8000.0 / 7.0,
-            192000.0 / 7.0,
+            40000.0 / 209.0,
+            200000.0 / 209.0,
+            4800000.0 / 209.0,
             0.0,
-            8000.0 / 7.0,
+            200000.0 / 209.0,
         ),
         (
             COLD,
             1.0,
             GPU,
-            1.0 / 140.0,
+            1663.0 / 209000.0,
             H100,
-            100000.0 / 63.0,
+            3326000.0 / 1881.0,
             SpotFeasibility::Feasible,
-            40000.0 / 63.0,
-            200000.0 / 63.0,
-            1600000.0 / 21.0,
+            1330400.0 / 1881.0,
+            6652000.0 / 1881.0,
+            53216000.0 / 627.0,
             0.0,
-            200000.0 / 63.0,
+            6652000.0 / 1881.0,
         ),
         (
             COLD,
             1.0,
             GPU,
-            1.0 / 140.0,
+            1663.0 / 209000.0,
             FPGA,
-            12500.0 / 21.0,
+            415750.0 / 627.0,
             SpotFeasibility::Feasible,
-            1250.0 / 7.0,
-            6250.0 / 7.0,
-            150000.0 / 7.0,
+            41575.0 / 209.0,
+            207875.0 / 209.0,
+            4989000.0 / 209.0,
             0.0,
-            6250.0 / 7.0,
+            207875.0 / 209.0,
         ),
         (
             COLD,
             10.0,
             GPU,
-            1.0 / 14.0,
+            1663.0 / 20900.0,
             GPU,
-            200000.0 / 7.0,
+            5000000.0 / 209.0,
             SpotFeasibility::Feasible,
-            16000.0 / 7.0,
-            80000.0 / 7.0,
-            1920000.0 / 7.0,
+            400000.0 / 209.0,
+            2000000.0 / 209.0,
+            48000000.0 / 209.0,
             0.0,
-            80000.0 / 7.0,
+            2000000.0 / 209.0,
         ),
         (
             COLD,
             10.0,
             GPU,
-            1.0 / 14.0,
+            1663.0 / 20900.0,
             H100,
-            1000000.0 / 63.0,
+            33260000.0 / 1881.0,
             SpotFeasibility::Feasible,
-            400000.0 / 63.0,
-            2000000.0 / 63.0,
-            16000000.0 / 21.0,
+            13304000.0 / 1881.0,
+            66520000.0 / 1881.0,
+            532160000.0 / 627.0,
             0.0,
-            2000000.0 / 63.0,
+            66520000.0 / 1881.0,
         ),
         (
             COLD,
             10.0,
             GPU,
-            1.0 / 14.0,
+            1663.0 / 20900.0,
             FPGA,
-            125000.0 / 21.0,
+            4157500.0 / 627.0,
             SpotFeasibility::Feasible,
-            12500.0 / 7.0,
-            62500.0 / 7.0,
-            1500000.0 / 7.0,
+            415750.0 / 209.0,
+            2078750.0 / 209.0,
+            49890000.0 / 209.0,
             0.0,
-            62500.0 / 7.0,
+            2078750.0 / 209.0,
         ),
         (
             COLD,
             100.0,
             GPU,
-            5.0 / 7.0,
+            1663.0 / 2090.0,
             GPU,
-            2000000.0 / 7.0,
+            50000000.0 / 209.0,
             SpotFeasibility::ExceedsSpotLiquidity,
-            160000.0 / 7.0,
-            800000.0 / 7.0,
-            19200000.0 / 7.0,
+            4000000.0 / 209.0,
+            20000000.0 / 209.0,
+            480000000.0 / 209.0,
             0.0,
-            800000.0 / 7.0,
+            20000000.0 / 209.0,
         ),
         (
             COLD,
             100.0,
             GPU,
-            5.0 / 7.0,
+            1663.0 / 2090.0,
             H100,
-            10000000.0 / 63.0,
+            332600000.0 / 1881.0,
             SpotFeasibility::ExceedsSpotLiquidity,
-            4000000.0 / 63.0,
-            20000000.0 / 63.0,
-            160000000.0 / 21.0,
+            133040000.0 / 1881.0,
+            665200000.0 / 1881.0,
+            5321600000.0 / 627.0,
             0.0,
-            20000000.0 / 63.0,
+            665200000.0 / 1881.0,
         ),
         (
             COLD,
             100.0,
             GPU,
-            5.0 / 7.0,
+            1663.0 / 2090.0,
             FPGA,
-            1250000.0 / 21.0,
+            41575000.0 / 627.0,
             SpotFeasibility::ExceedsSpotLiquidity,
-            125000.0 / 7.0,
-            625000.0 / 7.0,
-            15000000.0 / 7.0,
+            4157500.0 / 209.0,
+            20787500.0 / 209.0,
+            498900000.0 / 209.0,
             0.0,
-            625000.0 / 7.0,
+            20787500.0 / 209.0,
         ),
         (
             MATURE,
@@ -784,13 +804,13 @@ fn run_a1_matrices_matches_exact_fraction_table() {
             ASIC,
             2.25,
             GPU,
-            900000.0,
+            1125000000.0 / 1663.0,
             SpotFeasibility::ExceedsSpotLiquidity,
-            72000.0,
-            360000.0,
-            8640000.0,
+            90000000.0 / 1663.0,
+            450000000.0 / 1663.0,
+            10800000000.0 / 1663.0,
             0.0,
-            360000.0,
+            450000000.0 / 1663.0,
         ),
         (
             MATURE,
@@ -840,13 +860,13 @@ fn run_a1_matrices_matches_exact_fraction_table() {
             ASIC,
             22.5,
             GPU,
-            9000000.0,
+            11250000000.0 / 1663.0,
             SpotFeasibility::ExceedsSpotLiquidity,
-            720000.0,
-            3600000.0,
-            86400000.0,
+            900000000.0 / 1663.0,
+            4500000000.0 / 1663.0,
+            108000000000.0 / 1663.0,
             0.0,
-            3600000.0,
+            4500000000.0 / 1663.0,
         ),
         (
             MATURE,
@@ -896,13 +916,13 @@ fn run_a1_matrices_matches_exact_fraction_table() {
             ASIC,
             225.0,
             GPU,
-            90000000.0,
+            112500000000.0 / 1663.0,
             SpotFeasibility::ExceedsSpotLiquidity,
-            7200000.0,
-            36000000.0,
-            864000000.0,
+            9000000000.0 / 1663.0,
+            45000000000.0 / 1663.0,
+            1080000000000.0 / 1663.0,
             0.0,
-            36000000.0,
+            45000000000.0 / 1663.0,
         ),
         (
             MATURE,
@@ -976,10 +996,10 @@ fn run_a1_matrices_matches_exact_fraction_table() {
     //     day_opex = 80.0 * 24 = 1_920.0
     //     sunk_capex = 3_577_500.0, total_1h = 3_577_580.0
     let custom_rows = run_a1_matrices(300.0, 0.08);
-    // Row 0 (Cold-Start 1 MW GPU vs GPU, rented): 1h = 8_000/7, 6b = (8_000/7) * 1/2 = 4_000/7.
+    // Row 0 (Cold-Start 1 MW GPU vs GPU, rented): 1h = 200_000/209, 6b = 1h * 1/2 = 100_000/209.
     assert_rel_close(
         custom_rows[0].six_block_opex_usd,
-        4000.0 / 7.0,
+        100000.0 / 209.0,
         "a1_matrix custom (300s, $0.08/kWh)[0]: six_block_opex_usd",
     );
     assert_attack_cost_row(

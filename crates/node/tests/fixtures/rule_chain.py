@@ -120,7 +120,7 @@ def merkle_root(ids):
     return level[0]
 
 
-OUTPUT = b"\x00" + u64(1) + b"\x11" * 32
+OUTPUT = b"\x00" + u64(1_000) + b"\x11" * 32
 
 
 def coinbase(height, tag=b"", outputs=1):

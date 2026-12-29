@@ -8,7 +8,7 @@ How Continuon updates code it did not write: Rust crates, compilers, GitHub Acti
 - **A clear need:** a bug we hit, or a feature we use.
 - **A planned check** of all versions for known flaws: before the public testnet, before the candidate freeze and before each release.
 
-Every Monday, CI also looks up the Rust and Android libraries in a public database of known flaws. It fails for a flaw in a library of the [node, the wallets or the mining pool](../.github/workflows/library-flaws.yml) or [inside the Aegis app](../aegis/android/README.md#safety-gate). Flaws in other build tools are only listed.
+Every Monday, CI also looks up the Rust and Android libraries in a public database of known flaws. It fails for a flaw in a library of the [node, the wallets, the mining pool or the miners](../.github/workflows/library-flaws.yml) or [inside the Aegis app](../aegis/android/README.md#safety-gate). Flaws in other build and test libraries are only listed.
 
 A newer version is not a reason by itself. A flaw we decide not to fix yet is written down with the reason and a date to look again, in [`accepted-library-flaws.json`](../scripts/accepted-library-flaws.json) or, for Aegis, [`accepted-findings.json`](../aegis/android/accepted-findings.json).
 

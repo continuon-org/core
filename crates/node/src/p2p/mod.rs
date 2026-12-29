@@ -26,7 +26,7 @@
 //! - [`peers`]: the types that all sides share.
 //! - [`service`]: joins the connections with the choice of peers, header sync and block sync.
 //!
-//! Implemented limits of document §11: C1 to C14, C18 to C20, C22 to C24, G1 to G14, G20,
+//! Implemented limits of document §11: C1 to C14, C18 to C20, C22 to C25, G1 to G14, G20,
 //! G21 and G24 to G31. The others belong to the relay of transactions.
 
 pub mod blocks;

@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /** An enrolled address to pay, [shown] as Rust writes the payee's name, and the amount a scanned request asked for.
  * [amount] and [rate] keep what the owner typed, for Back. */
-private class Pay(val payee: String, val shown: String, val script: String, val address: String, val sats: Long?) {
+private class Pay(val payee: String, val shown: String, val script: String, val address: String, val sats: String?) {
     var amount = sats?.toString() ?: ""
     var rate = ""
 }
@@ -27,7 +27,7 @@ internal fun MainActivity.pay(): Unit = page {
                 val r = Aegis.payRequest(s)
                 if (r.optString("result") != "ok") replace { refusedRequest(errorText(r)) }
                 else {
-                    val to = Pay(r.getString("payee"), r.getString("shown"), r.getString("script"), r.getString("address"), if (r.isNull("sats")) null else r.getLong("sats"))
+                    val to = Pay(r.getString("payee"), r.getString("shown"), r.getString("script"), r.getString("address"), if (r.isNull("sats")) null else r.getString("sats"))
                     replace { amount(to) }
                 }
             })
@@ -92,7 +92,7 @@ private fun MainActivity.already(ask: JSONObject, r: JSONObject): Unit = page {
     val payments = r.getJSONArray("payments")
     val same = (0 until payments.length()).any { payments.getJSONObject(it).getBoolean("same") }
     title(if (same) "You already approved this payment" else "You already approved a payment like this one")
-    text("${r.getString("shown")}, ${Ui.sats(ask.getLong("sats"))}. " + (if (same) "If it never reached the network, continue with it instead of paying twice." else "If that payment reached the network, this one pays a second time."), color = Ui.AMBER)
+    text("${r.getString("shown")}, ${Ui.sats(ask.getString("sats"))}. " + (if (same) "If it never reached the network, continue with it instead of paying twice." else "If that payment reached the network, this one pays a second time."), color = Ui.AMBER)
     earlier(payments)
     for (i in 0 until payments.length()) {
         val p = payments.getJSONObject(i)
@@ -122,7 +122,7 @@ internal fun Ui.earlier(payments: JSONArray) {
         val paid = p.getJSONArray("brief")
         if (paid.length() == 0) text("A transfer to yourself", bold = true)
         brief(paid)
-        val fee = if (p.isNull("fee")) "" else "Fee ${Ui.sats(p.getLong("fee"))}, "
+        val fee = if (p.isNull("fee")) "" else "Fee ${Ui.sats(p.getString("fee"))}, "
         text("$fee${if (p.getString("status") == "held") "on hold" else "released"}, confirmed by you ${Ui.time(p.getLong("confirmed_at"))}")
     }
 }
@@ -131,7 +131,7 @@ internal fun Ui.earlier(payments: JSONArray) {
 internal fun Ui.brief(paid: JSONArray?) {
     for (j in 0 until (paid?.length() ?: 0)) {
         val b = paid!!.getJSONObject(j)
-        text("${b.getString("name")}: ${Ui.sats(b.getLong("sats"))}", bold = true)
+        text("${b.getString("name")}: ${Ui.sats(b.getString("sats"))}", bold = true)
         text(b.getString("address"), mono = true, size = 13f)
     }
 }

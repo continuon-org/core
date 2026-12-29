@@ -147,6 +147,10 @@ pub struct App {
     /// settling a loosening on time never counts as an owner write.
     saved: Config,
     saved_bytes: Vec<u8>,
+    /// The last signed payment that [`App::check_signed`] passed and that this
+    /// phone may send ([`App::to_send`]). Not stored: after a restart the
+    /// signer's result is checked again first.
+    sendable: Option<(Txid, Vec<u8>)>,
 }
 
 /// The [`Store`] the state methods commit through.
@@ -389,7 +393,8 @@ fn summary_json(s: &Summary, relay_error: Option<String>) -> Value {
         "vsize": s.vsize,
         "fee_rate": s.fee_rate,
         "debit": s.debit,
-        "release_time": s.release_time,
+        // Later than any clock can show, all the same.
+        "release_time": s.release_time.map(|t| u64::try_from(t).unwrap_or(u64::MAX)),
         "relay_error": relay_error,
     })
 }
@@ -505,6 +510,7 @@ impl App {
             backup_text: BbqrDecoder::for_text(),
             saved,
             saved_bytes,
+            sendable: None,
         })
     }
 
@@ -652,7 +658,7 @@ impl App {
     /// made for another account or network is refused, and one that did not
     /// scan the whole active window reads as never synced, so checks HOLD
     /// until the next sync (§5.3, §5.5). An imported file has no origin and
-    /// is trusted as it is, so signet and testnet accounts, which sync, refuse it.
+    /// is trusted as it is, so only a regtest account takes it.
     pub fn chain(&self, json: &str, now: u64) -> R<ChainInput> {
         let (mut c, origin) = codec::chain_parse_origin(json)?;
         let head = ChainHead { origin, tip: c.chain.tip, mtp: c.chain.mtp, synced_at: c.chain.synced_at, began: c.began.clone() };
@@ -672,7 +678,7 @@ impl App {
             if w.external > o.window.external || w.internal > o.window.internal {
                 at = 0;
             }
-        } else if self.enroll.as_ref().is_some_and(|e| matches!(e.network, Network::Signet | Network::Testnet)) {
+        } else if self.enroll.as_ref().is_some_and(|e| e.network != Network::Regtest) {
             return Err("The chain data was not synced for this account. Sync again.".into());
         }
         // The phone clock can be set back, or have been ahead at the sync, and
@@ -705,7 +711,8 @@ impl App {
     /// checker calls old.
     fn dates(&self, chain: &ChainInput, now: u64) -> bool {
         let at = chain.chain.synced_at;
-        at != 0 && self.sync_age(chain).is_some() && now.checked_sub(at).is_some_and(|a| a <= Need::Date.max_age())
+        let new = |age: Option<u64>| age.is_some_and(|a| a <= Need::Date.max_age());
+        at != 0 && new(self.sync_age(chain)) && new(now.checked_sub(at))
     }
 
     /// [`App::chain`] for what may only be done on a sync from the last hour:
@@ -1451,6 +1458,8 @@ impl App {
     /// `proposal`, for the evidence. `release_at` is when a WAIT can be released,
     /// or null if the hold does not cover a limit the payment is over now, such
     /// as a cap tightened since: then the release time alone does not end it.
+    /// `releasable` says whether the screen may offer the release;
+    /// [`App::release`] checks everything again.
     pub fn review(&self, id: &str, chain: &ChainInput, now: u64) -> Value {
         let found = txid_parse(id).ok().and_then(|txid| {
             let a = self.state.approval(&txid).filter(|a| a.status == Status::Held && !self.state.spent.contains(&txid))?;
@@ -1461,6 +1470,7 @@ impl App {
         };
         let mut v = self.check(&extra.psbt, chain, now, a.intended.clone());
         v["built"] = json!(extra.built);
+        v["releasable"] = json!(v["decision"] == "MATCH" && v["relay_error"].is_null());
         if !extra.built && v["tampering"] == true {
             v["proposal"] = json!(hex(&extra.psbt));
         }
@@ -1758,6 +1768,7 @@ impl App {
     /// with the account's earlier signatures in `chain` (§5.4 step 6),
     /// whatever its age. What was not compared never changes the decision; `history_note` tells the owner.
     pub fn check_signed<S: Sink>(&mut self, sink: &mut S, txid: &str, returned: &[u8], chain: Option<&ChainInput>, now: u64) -> Value {
+        self.sendable = None;
         let txid = match txid_parse(txid) {
             Ok(t) => t,
             Err(e) => return json!({"decision": "HOLD", "findings": [e]}),
@@ -1828,8 +1839,24 @@ impl App {
         r["history_note"] = json!(describe::earlier(c.earlier, old));
         r["history_gap"] = json!(old || c.earlier.is_none_or(|e| e.unverified > 0));
         // The app offers to send only what it built (§3.5).
-        r["built"] = json!(self.extras.iter().any(|e| e.txid == txid && e.built));
+        let built = self.extras.iter().any(|e| e.txid == txid && e.built);
+        r["built"] = json!(built);
+        if built && c.decision == Decision::Matched && chain.is_some_and(|c| self.dates(c, now)) {
+            self.sendable = c.tx.map(|t| (txid, t));
+        }
         r
+    }
+
+    /// The signed payment to send (§3.5), and where from. Only one that this
+    /// phone built and that the last [`App::check_signed`] passed, on a sync
+    /// from the last hour: the screens choose when to send, not what.
+    pub fn to_send(&self, txid: &str) -> R<(crate::sync::Plan, Vec<u8>)> {
+        let txid = txid_parse(txid)?;
+        let live = self.state.approval(&txid).is_some_and(|a| a.status == Status::Released) && !self.state.spent.contains(&txid);
+        match &self.sendable {
+            Some((t, raw)) if *t == txid && live => Ok((self.sync_plan()?, raw.clone())),
+            _ => Err("This payment was not checked on this phone just now. Scan the signer's result again.".into()),
+        }
     }
 
     // ------------------------------------------------------------ Payee book and rules
@@ -1917,8 +1944,15 @@ impl App {
     /// [`App::set_rule`] with the stored snapshot, or an empty string. One of
     /// any age says which loosenings have taken effect, and without a usable one
     /// none has, so that tightening a rule never waits for a sync. Only one that
-    /// [`App::dated_chain`] takes dates a new loosening.
+    /// [`App::dated_chain`] takes dates a new loosening. A window outside
+    /// [`window_bounds`] is refused.
     pub fn change_rule<S: Sink>(&mut self, sink: &mut S, setting: Setting, chain: &str, now: u64) -> Value {
+        if let Setting::Window(which, n) = &setting {
+            let (least, most) = window_bounds(*which);
+            if !(least..=most).contains(n) {
+                return json!({"result": "error", "error": format!("Enter a number from {least} to {most}.")});
+            }
+        }
         let c = self.chain(chain, now).ok();
         let mtp = c.as_ref().map_or(0, |c| c.chain.mtp);
         if !c.is_some_and(|c| self.dates(&c, now)) && self.loosens(&setting, now, mtp) {
@@ -1931,7 +1965,7 @@ impl App {
         let n = self.network();
         let extras = self.extras.clone();
         match self.with_store(sink, now.min(mtp), extras, |st, c| st.set(c, setting, Clocks::new(now, mtp))) {
-            Ok(at) => json!({"result": "ok", "effective_at": at}),
+            Ok(at) => json!({"result": "ok", "effective_at": at, "waits": at > now}),
             Err(e) => state_err(e, n),
         }
     }
@@ -2020,6 +2054,7 @@ impl App {
         let n = self.network();
         let clocks = Clocks::new(now, mtp);
         let st = self.state.settled(clocks);
+        let rbf_waits = st.pending_from(clocks).iter().any(|(_, s)| matches!(s, Setting::AllowRbf(_)));
         json!({
             "enroll": self.enroll.as_ref().map(|e| json!({
                 "descriptor": e.descriptor,
@@ -2043,6 +2078,13 @@ impl App {
             "timer": if st.waiting() { json!("wait") } else if st.counting() { json!("month") } else { Value::Null },
             "rules": codec::rules_json(&st.rules),
             "window": {"external": st.window.external, "internal": st.window.internal},
+            "window_bounds": {
+                "external": window_bounds(aegis_check::rules::Chain::External),
+                "internal": window_bounds(aegis_check::rules::Chain::Internal),
+            },
+            // What the replace-by-fee button asks for. While allowing it waits,
+            // the button drops that: asking again would start the day over.
+            "rbf": {"waits": rbf_waits, "next": !st.rules.allow_rbf && !rbf_waits},
             "pending": st.pending_from(clocks).into_iter().map(|(at, s)| {
                 let mut setting = codec::setting_json(s);
                 if let Some(p) = setting["payee"].as_str().map(shown) {
@@ -2055,14 +2097,18 @@ impl App {
                 "shown": shown(&e.name),
                 "cooling_off": e.cooling_off,
                 "cap": e.cap, "day_cap": e.day_cap, "month_cap": e.month_cap,
-                "addresses": e.addresses.iter().map(|a| json!({
-                    "address": address(n, &a.script).map(|x| grouped(&x)),
-                    "script": hex(&a.script),
-                    "usable": script_kind(&a.script).standard(),
-                    "added_at": a.added_at,
-                    "cooling_until": st.cooling_until(e, a, clocks),
-                    "method": match a.method { Method::Scanned => "scanned", Method::TypedAndConfirmed => "typed" },
-                })).collect::<Vec<_>>(),
+                "addresses": e.addresses.iter().map(|a| {
+                    let until = st.cooling_until(e, a, clocks);
+                    json!({
+                        "address": address(n, &a.script).map(|x| grouped(&x)),
+                        "script": hex(&a.script),
+                        "usable": script_kind(&a.script).standard(),
+                        "added_at": a.added_at,
+                        "cooling_until": until,
+                        "cooling": until > now,
+                        "method": match a.method { Method::Scanned => "scanned", Method::TypedAndConfirmed => "typed" },
+                    })
+                }).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             // A cancelled one is kept only to count again if it turns up on chain.
             "approvals": st.approvals.iter().filter(|a| a.status != Status::Cancelled).map(|a| {
@@ -2070,11 +2116,14 @@ impl App {
                 let held = x.filter(|_| a.status == Status::Held).and_then(|x| decoded(&x.psbt).ok());
                 // For the reminders, in seconds that the phone clock cannot move.
                 let timer = held.as_ref().and_then(|p| st.hold_timer(p));
+                let release_at = held.as_ref().map_or(a.release_at, |p| st.wait_end(p, a.release_at, clocks));
                 json!({
                     "txid": txid_display(&a.txid),
                     "status": codec::status_name(a.status),
                     "confirmed_at": a.confirmed_at,
-                    "release_at": held.as_ref().map_or(a.release_at, |p| st.wait_end(p, a.release_at, clocks)),
+                    "release_at": release_at,
+                    // Only which label the button to the review gets.
+                    "due": now >= release_at,
                     "waited": timer.map(|t| t.0),
                     "left": timer.map(|t| t.1),
                     "debit": a.debit,
@@ -2103,9 +2152,40 @@ impl App {
     }
 }
 
+/// The smallest and the largest address window that the app sets (§5.3). The
+/// smallest is the one of a new account.
+fn window_bounds(chain: aegis_check::rules::Chain) -> (u32, u32) {
+    let least = match chain {
+        aegis_check::rules::Chain::External => 20,
+        aegis_check::rules::Chain::Internal => 10,
+    };
+    (least, aegis_check::state::MAX_WINDOW)
+}
+
 fn ran_since(began: &Option<(String, u64)>, boot: &str, uptime: u64) -> Option<u64> {
     let (then, at) = began.as_ref()?;
     (!then.is_empty() && then == boot).then(|| uptime.checked_sub(*at))?
+}
+
+/// The last second of the year 9999, after which a phone shows no sensible date.
+const LAST_DATE: u64 = 253_402_300_799;
+
+/// The cooling-off period in seconds from the hours that the owner typed. A
+/// shorter one than a day is refused, not made longer without a word, and so is
+/// one whose end is no date.
+pub fn read_hours(typed: &str, now: u64) -> R<u64> {
+    let typed = typed.trim();
+    if typed.is_empty() || !typed.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Enter the cooling-off period in whole hours, at least 24.".into());
+    }
+    // Only too many digits are left to fail.
+    typed
+        .parse::<u64>()
+        .ok()
+        .and_then(|h| h.checked_mul(3600))
+        .filter(|s| now.checked_add(*s).is_some_and(|end| end <= LAST_DATE))
+        .ok_or_else(|| "This cooling-off period is too long.".to_string())
+        .and_then(|s| if s < DAY { Err("The cooling-off period must be at least 24 hours.".into()) } else { Ok(s) })
 }
 
 /// An unsigned decimal with at most `places` decimals, times 10^`places`.

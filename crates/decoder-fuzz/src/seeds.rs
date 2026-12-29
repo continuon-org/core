@@ -22,6 +22,11 @@ fn object(name: &str) -> Object {
         .unwrap_or_else(|| panic!("no object {name}"))
 }
 
+/// The coinbase of height 1 with the smallest coin. Lean exports none with an output there.
+pub fn first_coinbase() -> Vec<u8> {
+    [&[0, 1][..], &[0; 8], &[1, 0, 0xe8, 3], &[0; 6], &[0xaa; 32]].concat()
+}
+
 /// Every seed as an object.
 pub fn objects() -> Vec<Input> {
     let vectors = Json::vectors();
@@ -46,8 +51,7 @@ pub fn objects() -> Vec<Input> {
             bytes: row.get("block").bytes(),
         });
     }
-    // Lean exports no coinbase at height 1 with an output.
-    let first = [&[0, 1][..], &[0; 8], &[1, 0, 1], &[0; 7], &[0xaa; 32]].concat();
+    let first = first_coinbase();
     out.push(Input {
         object: Object::Transaction,
         bytes: [&first[..], &[0]].concat(),
@@ -218,7 +222,7 @@ pub fn blocks_at_the_limits() -> [Vec<u8>; 4] {
     const LIMIT: usize = 2_097_152;
     const INPUTS: usize = 264;
     let burn = [&[1][..], &[0; 9]].concat();
-    let spendable = [&[0, 1][..], &[0; 7], &[0xaa; 32]].concat();
+    let spendable = [&[0, 0xe8, 3][..], &[0; 6], &[0xaa; 32]].concat();
 
     let block = |outputs: &[u8], length: usize| {
         let mut txs = vec![1, 1, 0, 0, 0];
@@ -277,7 +281,7 @@ pub fn inputs(target: Target) -> Vec<Vec<u8>> {
 /// element and raise the count in one step, which it hardly ever does byte by byte.
 pub fn dictionary() -> Vec<Vec<u8>> {
     let short = |object, bytes: Vec<u8>| Input { object, bytes }.write().1;
-    let spendable = [&[0, 1][..], &[0; 7], &[0xaa; 32]].concat();
+    let spendable = [&[0, 0xe8, 3][..], &[0; 6], &[0xaa; 32]].concat();
     let burn = [&[1][..], &[0; 9]].concat();
     let input = [&[0x11; 32][..], &[0; 8]].concat();
     let witness = [&[0, 1][..], &[0x22; 32], &[0x33; 7_856]].concat();

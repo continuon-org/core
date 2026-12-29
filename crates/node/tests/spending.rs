@@ -15,6 +15,8 @@ use node::index::{OutPoint, UtxoIndex};
 use node::rules::{blake3, sha3, Rules};
 use node::spending::Spending;
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The easiest target, which about every 16th nonce meets.
 const N_BITS: u32 = 0x2010_0000;
@@ -86,12 +88,12 @@ fn block(prev_hash: Hash32, timestamp: u64, n_bits: u32, txs: Vec<Transaction>) 
     }
 }
 
-fn open() -> (Store, Hash32) {
+fn open(spending: Spending) -> (Store, Hash32) {
     let genesis = block([0; 32], 0, N_BITS, vec![coinbase(0, vec![])]);
     let genesis_id = block_id(&sha3, &genesis.header);
     let rules = Rules {
         genesis_id,
-        spending: Spending::REAL,
+        spending,
     };
     let disk = SimDisk::new(Fault::Never);
     let index = TestIndex::default();
@@ -116,11 +118,11 @@ fn mine(store: &Store, txs: Vec<Transaction>) -> Vec<u8> {
 
 #[test]
 fn real_signatures_spend_the_coins_of_a_coinbase() {
-    let (mut store, genesis_id) = open();
+    let (mut store, genesis_id) = open(Spending::REAL);
     let keys = Key::pair();
     // As many outputs as a transaction can have. The payment takes the last two.
-    let mut outputs: Vec<_> = (1..=1022).map(|atoms| pay(atoms, [0xee; 32])).collect();
-    outputs.extend([pay(1000, keys[0].digest()), pay(500, keys[1].digest())]);
+    let mut outputs: Vec<_> = (1..=1022).map(|n| pay(1000 + n, [0xee; 32])).collect();
+    outputs.extend([pay(1000, keys[0].digest()), pay(5000, keys[1].digest())]);
     let first = coinbase(1, outputs);
     let first_id = txid(&sha3, first.base());
     let mut txs = vec![first.clone()];
@@ -130,7 +132,7 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
         txs = vec![coinbase(height + 1, vec![])];
     }
 
-    // Takes both coins, pays 1,300 atoms, burns 90 and leaves a fee of 110.
+    // Takes both coins, pays 5,800 atoms, burns 90 and leaves a fee of 110.
     let inputs = [1022, 1023].map(|vout| TxIn {
         prevout: codec::OutPoint {
             txid: first_id,
@@ -145,9 +147,9 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
     let body = Spend {
         min_spend_height: 721,
         inputs: BoundedVec::new(inputs.to_vec()).unwrap(),
-        outputs: BoundedVec::new(vec![burn, pay(1300, [0xab; 32])]).unwrap(),
+        outputs: BoundedVec::new(vec![burn, pay(5800, [0xab; 32])]).unwrap(),
     };
-    let spent = [(1000, &keys[0]), (500, &keys[1])].map(|(atoms, key)| Spendable {
+    let spent = [(1000, &keys[0]), (5000, &keys[1])].map(|(atoms, key)| Spendable {
         amount: Amount::new(atoms).unwrap(),
         locking_digest: key.digest(),
     });
@@ -158,7 +160,7 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
                 genesis_id,
                 min_spend_height: 721,
                 digests,
-                total_input_atoms: 1500,
+                total_input_atoms: 6000,
                 fee_atoms: 110,
                 input_index,
                 scheme: key.scheme,
@@ -243,11 +245,125 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
         (OutPoint { txid, vout }, coin)
     };
     let mut expected: BTreeMap<_, _> = (0..1022)
-        .map(|vout| coin(&first, 1, vout, u64::from(vout) + 1, 0xee, 1))
+        .map(|vout| coin(&first, 1, vout, 1001 + u64::from(vout), 0xee, 1))
         .collect();
     expected.extend([
-        coin(&good, 721, 1, 1300, 0xab, 0),
+        coin(&good, 721, 1, 5800, 0xab, 0),
         coin(&miner, 721, 0, most, 0xcd, 1),
     ]);
     assert_eq!(store.index().contents().unwrap().coins, expected);
+}
+
+/// A block with 40 signatures gets the same answer, and the same coins, on any number of cores. The
+/// signatures are stand-ins, because making so many real ones takes too long.
+#[test]
+fn a_block_gets_the_same_answer_on_any_number_of_cores() {
+    const PUBKEY: [u8; 32] = [7; 32];
+    const SCHEME: SchemeId = SchemeId::Shake128s;
+    static BY_OTHER_THREADS: AtomicUsize = AtomicUsize::new(0);
+    fn seal_valid(
+        _: SchemeId,
+        _: &[u8; 32],
+        message: &Hash32,
+        signature: &[u8; SIGNATURE_BYTES],
+    ) -> bool {
+        if std::thread::current().name() == Some("signatures") {
+            BY_OTHER_THREADS.fetch_add(1, Ordering::Relaxed);
+        }
+        // The later the signature in the block, the sooner its check ends.
+        std::thread::sleep(std::time::Duration::from_micros(signature[32].into()));
+        signature[..32] == sha3(0xff, message)
+    }
+    let owner = single_sig_locking_digest(&sha3, SCHEME, &PUBKEY);
+
+    // Ten payments with four inputs of 1,000 atoms each. They leave a fee of 1 atom each.
+    let payments = |genesis_id, first_id, forged: &[usize]| -> Vec<Transaction> {
+        let payment = |n: usize| {
+            let inputs = (0..4).map(|i| TxIn {
+                prevout: codec::OutPoint {
+                    txid: first_id,
+                    vout: (4 * n + i) as u32,
+                },
+                min_input_age_blocks: 0,
+            });
+            let body = Spend {
+                min_spend_height: 0,
+                inputs: BoundedVec::new(inputs.collect()).unwrap(),
+                outputs: BoundedVec::new(vec![pay(3999, [n as u8; 32])]).unwrap(),
+            };
+            let spent = [Spendable {
+                amount: Amount::new(1000).unwrap(),
+                locking_digest: owner,
+            }; 4];
+            let digests = SpendDigests::compute(&sha3, &body, &spent).unwrap();
+            let witness = (0..4).map(|i| {
+                let preimage = SighashPreimage {
+                    genesis_id,
+                    min_spend_height: 0,
+                    digests,
+                    total_input_atoms: 4000,
+                    fee_atoms: 1,
+                    input_index: i as u32,
+                    scheme: SCHEME,
+                };
+                let mut signature = Box::new([0; SIGNATURE_BYTES]);
+                signature[..32].copy_from_slice(&sha3(0xff, &preimage.message(&sha3)));
+                signature[0] ^= u8::from(forged.contains(&(4 * n + i)));
+                signature[32] = 200 - 5 * (4 * n + i) as u8;
+                InputWitness {
+                    scheme: SCHEME,
+                    pubkey: PUBKEY,
+                    signature,
+                }
+            });
+            let witness = BoundedVec::new(witness.collect()).unwrap();
+            Transaction::new(BaseTx::Spend(body), witness).unwrap()
+        };
+        (0..10).map(payment).collect()
+    };
+
+    let mut results = vec![];
+    for cores in [1, 2, 3, 4, 8, 40] {
+        BY_OTHER_THREADS.store(0, Ordering::Relaxed);
+        let cores = NonZeroUsize::new(cores).unwrap();
+        let (mut store, genesis_id) =
+            open(Spending::with_test_signatures(seal_valid).with_cores(cores));
+        let first = coinbase(1, vec![pay(1000, owner); 40]);
+        let first_id = txid(&sha3, first.base());
+        let mut txs = vec![first];
+        for height in 1..=720 {
+            let block = mine(&store, txs);
+            assert_eq!(store.add_block(&block).unwrap(), Added::Active);
+            txs = vec![coinbase(height + 1, vec![])];
+        }
+        let most = subsidy_at_height(721) + 10;
+        let with = |store: &Store, atoms, payments| {
+            let miner = coinbase(721, vec![pay(atoms, [0xcd; 32])]);
+            mine(store, [vec![miner], payments].concat())
+        };
+        for forged in [&[0][..], &[1], &[20], &[38], &[39], &[0, 39], &[17, 18, 19]] {
+            let block = with(&store, most, payments(genesis_id, first_id, forged));
+            assert!(!store.check_template(&block).unwrap(), "{cores} {forged:?}");
+            let added = store.add_block(&block).unwrap();
+            assert_eq!(added, Added::Invalid, "{cores} {forged:?}");
+        }
+        // All signatures are valid, but the block is not.
+        let good = payments(genesis_id, first_id, &[]);
+        let block = with(&store, most + 1, good.clone());
+        assert_eq!(store.add_block(&block).unwrap(), Added::Invalid, "{cores}");
+        let block = with(&store, most, good);
+        for reads in [0, 39, 49] {
+            store.index().reads_until_failure.set(Some(reads));
+            let answer = store.check_template(&block);
+            assert!(matches!(answer, Err(StoreError::Io(_))), "{cores} {reads}");
+        }
+        assert_eq!(store.add_block(&block).unwrap(), Added::Active, "{cores}");
+        let coins = store.index().contents().unwrap().coins;
+        // One for each payment and one for the miner.
+        assert_eq!(coins.len(), 11, "{cores}");
+        results.push(coins);
+        let helped = BY_OTHER_THREADS.load(Ordering::Relaxed) > 0;
+        assert_eq!(helped, cores.get() > 1, "{cores}");
+    }
+    assert!(results.windows(2).all(|pair| pair[0] == pair[1]));
 }

@@ -468,7 +468,6 @@ class MainActivity : Activity() {
         button("Save (needs unlock)") {
             val d = desc.text.toString()
             val n = net.text.toString().trim()
-            if (n == "mainnet") return@button toast("This build is for test networks only.")
             withAuth("Enroll account", { h, s -> Native.appEnroll(h, s, d, n, Aegis.now()) }) { r ->
                 if (r.optString("result") == "ok") resetHome() else toast(errorText(r))
             }
@@ -678,7 +677,8 @@ class MainActivity : Activity() {
         title(decision)
         val findings = s.optJSONArray("findings") ?: JSONArray()
         for (i in 0 until findings.length()) text(findings.getString(i), color = Ui.decisionColor(decision))
-        val built = built(intended)
+        // Built on this phone (§3.5), says Rust: no computer took part.
+        val built = s.optBoolean("built")
         if (built && decision == "REJECT") {
             text("Something changed since this phone built the payment, such as a payee you removed or a new address of yours that your wallet used meanwhile. Build it again.", color = Ui.RED)
         } else if (s.optBoolean("tampering")) {
@@ -736,11 +736,6 @@ class MainActivity : Activity() {
         button("Not what I intended") { if (built) resetHome() else notIntended(psbt, s) }
     }
 
-    /** Built on this phone (§3.5): the instruction came with the payment from
-     * Rust, or says it is a move (§4.6), and no computer took part. Another
-     * amount is another payment. */
-    private fun built(intended: String) = intended.isNotEmpty() && JSONObject(intended).let { it.optBoolean("built") || it.opt("move").let { m -> m == true || m is String } }
-
     private fun intendedField(intended: String, k: String): String =
         if (intended.isEmpty()) "" else JSONObject(intended).opt(k)?.toString() ?: ""
 
@@ -762,7 +757,7 @@ class MainActivity : Activity() {
                 Reminders.scheduleAll(this)
                 reset { held(txid) }
             }
-            "refused" -> if (built(intended)) replace { summary(psbt, intended) } else {
+            "refused" -> if (r.optBoolean("built")) replace { summary(psbt, intended) } else {
                 if (intended.isNotEmpty()) r.put("intended", JSONObject(intended))
                 refused(r, psbt)
             }
@@ -842,7 +837,7 @@ class MainActivity : Activity() {
         val approval = (0 until list.length()).map { list.getJSONObject(it) }.find { it.getString("txid") == txid }
         ui.brief(approval?.optJSONArray("brief"))
         // A transfer to yourself records no debit.
-        approval?.getLong("debit")?.takeIf { it > 0 }?.let { ui.text("Total leaving the wallet, with the fee: ${Ui.sats(it)}") }
+        approval?.getString("debit")?.takeIf { it != "0" }?.let { ui.text("Total leaving the wallet, with the fee: ${Ui.sats(it)}") }
         val img = ImageView(this)
         ui.add(img, ui.dp(360))
         val d = QrDisplay(img)
@@ -894,7 +889,6 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ Payments and holds (§5.6)
 
     internal fun approvals(): Unit = page {
-        val now = Aegis.now()
         title("Payments and holds")
         val view = Aegis.view()
         if (view.optString("result") == "error") {
@@ -910,15 +904,14 @@ class MainActivity : Activity() {
             gap()
             brief(p.optJSONArray("brief"))
             // A transfer to yourself records no debit, though its fee leaves the wallet.
-            val debit = p.getLong("debit").takeIf { it > 0 }?.let { "Debit ${Ui.sats(it)} · " } ?: ""
+            val debit = p.getString("debit").takeIf { it != "0" }?.let { "Debit ${Ui.sats(it)} · " } ?: ""
             text("${debit}confirmed ${Ui.time(p.getLong("confirmed_at"))}", size = 13f)
             if (p.getString("status") == "held") {
-                val release = p.getLong("release_at")
-                text("On hold until at least ${Ui.time(release)}", color = Ui.AMBER)
+                text("On hold until at least ${Ui.time(p.getLong("release_at"))}", color = Ui.AMBER)
                 button("Cancel payment") { cancel(txid) }
                 val blocked = p.optBoolean("cancel_only")
                 if (blocked) text("Instruction unavailable. Cancel this hold to free its reservation.", color = Ui.RED)
-                button(if (now >= release) "Review and release" else "Show the full summary", !blocked) { review(txid) }
+                button(if (p.getBoolean("due")) "Review and release" else "Show the full summary", !blocked) { review(txid) }
             } else {
                 text(when (p.getString("status")) {
                     "voided" -> "Released, then replaced on chain"
@@ -935,7 +928,7 @@ class MainActivity : Activity() {
     /** The owner has just read the summary again ([review]). If the sync changed
      * the decision, show that and ask for no unlock. */
     internal fun release(txid: String) = synced(Aegis.Need.RELEASE, true) {
-        if (!releasable(Aegis.review(txid))) return@synced refreshed(txid)
+        if (!Aegis.review(txid).optBoolean("releasable")) return@synced refreshed(txid)
         val generation = Aegis.generation()
         authenticate("Release held payment", null) {
             val r = Aegis.release(txid, generation)
@@ -979,7 +972,6 @@ class MainActivity : Activity() {
             return@page
         }
         val p = view.getJSONArray("payees")
-        val now = Aegis.now()
         for (i in 0 until p.length()) {
             val e = p.getJSONObject(i)
             val name = e.getString("name")
@@ -995,8 +987,7 @@ class MainActivity : Activity() {
                     text("Unusable: Bitcoin has not activated this address type, so anyone could take coins sent there. Aegis refuses every payment to it. Ask $shown for another address.", color = Ui.RED, size = 13f)
                     continue
                 }
-                val until = a.getLong("cooling_until")
-                if (until > now) text("New: payments wait until at least ${Ui.time(until)}", color = Ui.AMBER, size = 13f)
+                if (a.getBoolean("cooling")) text("New: payments wait until at least ${Ui.time(a.getLong("cooling_until"))}", color = Ui.AMBER, size = 13f)
             }
             text(payeeCaps(e), size = 13f)
             button("Limits for $shown") { go { payeeLimits(name) } }
@@ -1068,11 +1059,10 @@ class MainActivity : Activity() {
         } else null
         button("Save (needs unlock)") {
             if (confirm != null && !confirm.isChecked) return@button toast("Confirm the address with the payee first.")
-            val h = (hours.text.toString().toLongOrNull() ?: 0L).coerceAtLeast(24L)
             val n = name.text.toString()
             // Comparing the address with the payee can take longer than an hour.
             synced(Aegis.Need.DATE, true) {
-                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, h * 3600) }) { r ->
+                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, hours.text.toString()) }) { r ->
                     if (r.optString("result") == "ok") {
                         Reminders.scheduleAll(this)
                         reset { payees() }
@@ -1095,19 +1085,17 @@ class MainActivity : Activity() {
         text("Tightening applies at once. Loosening needs a chain sync from the last hour and takes effect after 24 hours. $PHONE_OFF", size = 13f)
         for ((k, label) in CAPS) {
             text(label, bold = true)
-            val e = edit(label, r.getLong(k).toString(), number = true)
+            val e = edit(label, r.getString(k), number = true)
             button("Save $label (needs unlock)") {
                 val value = e.text.toString().toLongOrNull() ?: return@button toast("Enter a number.")
                 setRule(JSONObject().put("kind", k).put("value", value))
             }
         }
-        val rbf = r.getBoolean("allow_rbf")
-        val pending = v.getJSONArray("pending")
-        val waits = (0 until pending.length()).any { pending.getJSONObject(it).getJSONObject("setting").getString("kind") == "allow_rbf" }
-        // While allowing it waits, the button drops that. Asking again would start the 24 hours over.
-        val label = if (rbf) "Disallow replace-by-fee" else if (waits) "Keep replace-by-fee disallowed" else "Allow replace-by-fee"
+        val rbf = v.getJSONObject("rbf")
+        val next = rbf.getBoolean("next")
+        val label = if (next) "Allow replace-by-fee" else if (rbf.getBoolean("waits")) "Keep replace-by-fee disallowed" else "Disallow replace-by-fee"
         button("$label (needs unlock)") {
-            setRule(JSONObject().put("kind", "allow_rbf").put("value", !rbf && !waits))
+            setRule(JSONObject().put("kind", "allow_rbf").put("value", next))
         }
         button("Address windows") { go { windows() } }
         text("Limits for one payee are in the payee book.", size = 13f)
@@ -1124,9 +1112,9 @@ class MainActivity : Activity() {
     private fun saveRule(setting: JSONObject, back: MainActivity.() -> Unit) {
         unlocked("Change a rule", { a -> Aegis.setRule(a, setting) }) { r ->
             if (r.optString("result") == "ok") {
-                val at = r.getLong("effective_at")
-                if (at > Aegis.now()) Reminders.scheduleAll(this)
-                toast(if (at > Aegis.now()) "Takes effect ${Ui.time(at)} at the earliest." else "Applied.")
+                val waits = r.getBoolean("waits")
+                if (waits) Reminders.scheduleAll(this)
+                toast(if (waits) "Takes effect ${Ui.time(r.getLong("effective_at"))} at the earliest." else "Applied.")
                 show { back() }
             } else {
                 toast(errorText(r))

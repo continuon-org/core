@@ -1,6 +1,6 @@
 # Which rule code is proved
 
-A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function.
+A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function. Three more methods of `ChainRules` take a block back that this node accepted before and whose signatures it has [dropped](./node-storage.md). [They are listed below](#between-the-node-and-the-rule-code).
 
 **No method is proved as a whole yet.** 10 of the 129 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
 
@@ -77,7 +77,7 @@ Reads the bytes of a block. `connect` reads them again with the same functions, 
 | 3.1 | A height-0 coinbase has no outputs and no witness | `codec::{Coinbase}::new`, `codec::{Transaction}::new` | —, — |
 | 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
 | 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 4.1 | Output formats and amounts, no zero-value coin | `codec::{impl Wire for TxOut}::read`, `codec::{Amount}::new`, `codec::{BurnAmount}::new` | —, —, — |
+| 4.1 | Output formats and amounts, no coin below 1,000 atoms | `codec::{impl Wire for TxOut}::read`, `codec::{Amount}::new`, `codec::{BurnAmount}::new` | —, —, — |
 | 4.2 | Transaction, witness and block formats, with every count limit | `codec::{impl Wire for Block}::read`, `codec::{impl Wire for Transaction}::read`, `codec::{impl Wire for BaseTx}::read`, `codec::{impl Wire for InputWitness}::read`, `codec::{impl Wire for BoundedVec<T, LO, HI>}::read`, `codec::{impl Wire for CompactSize}::read` | —, —, —, —, —, — |
 | 4.2 | A coinbase has only `Spendable` outputs | `codec::{Coinbase}::new` | — |
 | 4.2 | No witness for a coinbase, one for each input of a spend | `codec::{Transaction}::new` | — |
@@ -147,16 +147,23 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 | File | Functions | Tests |
 | --- | --- | --- |
 | `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
+| `rules.rs` | `signatures`, `link_unsigned`, `connect_unsigned`, `signature_places` | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
+| `spending.rs` | `connect_unsigned` | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 | `rules.rs` | `sha3`, `blake3` | `hashes_are_the_published_functions` in `rules.rs` |
 | `rules.rs` | `signature_valid`, `verify` | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
 | `spending.rs` | `connect`, `env` | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
+| `signatures.rs` | `on_cores`, `help`, `helpers`, `cores`, `is_valid` | `a_block_gets_the_same_answer_on_any_number_of_cores` in `spending.rs` |
 | `spending.rs` | `take`, `add`, `key` | `the_blocks_of_the_specification` in `spend_vectors.rs` |
 | `header_rules.rs` | `chain_work`, `outworks` | `headers_get_the_same_answers` in `rules.rs` |
 | `spending.rs` | `encode_coin`, `decode_coin` | `only_the_bytes_of_a_coin_are_read_as_one`, `a_damaged_coin_is_a_local_failure` in `spend_vectors.rs` |
 
 `header_rules.rs` checks the headers that peers send, before the node asks for their blocks. It cannot make a bad block valid, but with wrong arguments the node would never ask for a good one.
 
-The other functions in these three files are for a miner, for waiting payments, for tests or for the choice of which headers to download: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `threshold`, `height_bound`, `less`.
+The functions for blocks without signatures are a second way for a block into the active chain, when the node rebuilds its index or returns to a branch. `connect_unsigned` calls the same `chain_rules::connect` with a signature check that always says yes. `link_unsigned` does not call the rule code: it reads the block and compares the transaction root itself, and does not check the witness root. Both are right only if the node really accepted the block before. The store sees to that, because it drops signatures only from blocks of the active chain ([`node-storage.md`](./node-storage.md) sections 2 and 4). A proof of the four methods does not cover this, so it needs its own proof or an exception as well.
+
+`signatures.rs` checks the signatures of a block on several cores. For this it gives `connect` a check that answers "valid" before the signature has been checked, and refuses the block afterwards if one was invalid. The proofs assume a check that always gives the same answer to the same question. So they apply to the node only with the argument at the top of that file, which no proof covers. The tests at the end of the file try it with checks that end in different orders.
+
+The other functions in these files are for a miner, for waiting payments, for tests or for the choice of which headers to download: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `with_cores`, `threshold`, `height_bound`, `less`.
 
 ## What keeps this page true
 

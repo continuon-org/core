@@ -1,12 +1,13 @@
 name: Protocol Models
 # Checks the Veil models of our protocol rules (models/README.md). Not a required check: it runs only
-# when one of these paths changes. A test (scripts/test_protocol_models.py) checks the documents listed.
+# when one of these paths changes. A test (scripts/test_protocol_models.py) checks that they include each described document.
 on:
   pull_request:
     paths:
       - '.github/workflows/protocol-models.yml'
-      - 'docs/p2p-wire.md'
+      - 'docs/**'
       - 'models/**'
+      - 'rfcs/**'
       - 'scripts/install_lean.sh'
   workflow_dispatch:
 permissions:

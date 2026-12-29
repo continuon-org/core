@@ -11,16 +11,22 @@
 //! archive up to there. An index of another archive is therefore refused, even one that differs
 //! in a single early block.
 //!
+//! [`ChainStore::drop_signatures`] drops the signatures of old blocks, and only of blocks that were in
+//! the active chain at that moment, so that the node had checked them. A block without them is
+//! therefore one that this node has accepted, also for a rebuild of the index or a return to its
+//! branch. Every other block stays whole and is checked in full whenever it is needed.
+//!
 //! Status: prototype. Validity, chain work and the comparison of two chains are not
 //! decided here but asked of [`ChainRules`]. An implementation of it may be used outside tests only
 //! if its rules are admitted under `ARCHITECTURE.md` §8(a), as those of [`crate::rules`] are.
 
-use crate::archive::{BlockArchive, Position, RecordMark};
+use crate::archive::{corrupt, BlockArchive, Position, Record, RecordMark};
 use crate::error::StoreError;
 use crate::fs::ArchiveFs;
 use crate::index::{BlockEntry, CoinChanges, IndexChange, IndexState, OutPoint, UtxoIndex};
 pub use core_types::chain_rules::BlockLink;
 use core_types::chainwork::ChainWork;
+use core_types::codec::SIGNATURE_BYTES;
 use core_types::Hash32;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -64,6 +70,30 @@ pub trait ChainRules {
     /// valid. The changes made for an invalid block are dropped.
     fn connect(&self, block: &[u8], height: u64, coins: &mut Coins<'_>)
         -> Result<bool, StoreError>;
+
+    /// Where the signatures of a valid block start, ascending. Each has [`SIGNATURE_BYTES`]. Only
+    /// these can be dropped later.
+    fn signatures(&self, _block: &[u8]) -> Vec<u32> {
+        Vec::new()
+    }
+
+    /// [`link`](ChainRules::link) for a block that has zeros in the place of its signatures. All that
+    /// the header commits to is checked but these.
+    fn link_unsigned(&self, block: &[u8]) -> Option<BlockLink> {
+        self.link(block)
+    }
+
+    /// [`connect`](ChainRules::connect) without the check of the signatures. The store asks this only
+    /// about a block that `connect` has accepted before. That answer still holds, because a block's
+    /// ID fixes all blocks before it and so the coins that it spends.
+    fn connect_unsigned(
+        &self,
+        block: &[u8],
+        height: u64,
+        coins: &mut Coins<'_>,
+    ) -> Result<bool, StoreError> {
+        self.connect(block, height, coins)
+    }
 }
 
 /// What the store knows about the end of a chain without reading it again.
@@ -322,15 +352,16 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         Ok((&self.index, &self.rules))
     }
 
-    /// The archived block with this ID, on any branch.
+    /// The archived block with this ID, on any branch, if its signatures are still here.
     pub fn block(&self, id: &Hash32) -> Result<Option<Vec<u8>>, StoreError> {
         let number = self.number(id)?;
         let entry = number.map(|number| self.entry(number)).transpose()?;
-        entry.map(|entry| self.read_block(&entry)).transpose()
+        let record = entry.map(|entry| self.read_block(&entry)).transpose()?;
+        Ok(record.filter(|r| r.is_whole).map(|record| record.block))
     }
 
-    /// The length of the archived block with this ID, on any branch. Its record is checked now, so
-    /// that [`ChainStore::read_part`] can read it in parts.
+    /// The length of the archived block with this ID, on any branch, if its signatures are still here.
+    /// Its record is checked now, so that [`ChainStore::read_part`] can read it in parts.
     pub fn block_size(&self, id: &Hash32) -> Result<Option<u32>, StoreError> {
         let Some(number) = self.number(id)? else {
             return Ok(None);
@@ -338,16 +369,66 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         let record = self.archive.read(self.entry(number)?.at)?;
         let record = record.ok_or(StoreError::IndexCorrupt("a block is not in the archive"))?;
         // The archive stores no block longer than `MAX_BLOCK_BYTES`.
-        Ok(Some(record.block.len() as u32))
+        Ok(record.is_whole.then_some(record.block.len() as u32))
     }
 
     /// Fills `part` with the bytes of an archived block from `offset` on. Ask for its
-    /// [`ChainStore::block_size`] first.
+    /// [`ChainStore::block_size`] first. Without its signatures, only the other parts can be read.
     pub fn read_part(&self, id: &Hash32, offset: u64, part: &mut [u8]) -> Result<(), StoreError> {
         let number = self.number(id)?;
         let number = number.ok_or(StoreError::IndexCorrupt("no block with this ID"))?;
         let start = self.entry(number)?.at;
         self.archive.read_part(start, offset, part)
+    }
+
+    /// Drops the signatures of one segment of the archive, if all its blocks of the active chain have
+    /// at least `keep` blocks after them. Returns whether there was one, so that the caller can go on.
+    ///
+    /// Blocks on other branches keep theirs, because this node may never have checked them. An error
+    /// loses nothing, and the call may be tried again.
+    pub fn drop_signatures(&mut self, keep: u64) -> Result<bool, StoreError> {
+        if self.needs_reopen {
+            return Err(StoreError::NeedsReopen);
+        }
+        let deepest = self.height().checked_sub(keep);
+        let Some(last) = deepest.map(|h| self.active_block(h)).transpose()?.flatten() else {
+            return Ok(false);
+        };
+        // A block is archived after its parent, so the active blocks in earlier segments are older.
+        let Some(segment) = self.archive.first_whole(last.at.segment) else {
+            return Ok(false);
+        };
+        let (index, rules) = (&self.index, &self.rules);
+        let cuts = |record: &Record| {
+            let at = record.mark.start;
+            let link = rules.link(&record.block);
+            let link = link.ok_or(corrupt(at, "the archived block does not parse"))?;
+            let number = index.number(&link.id)?;
+            let entry = number.map(|number| index.block(number)).transpose()?;
+            let Some(entry) = entry.flatten() else {
+                return Ok(Vec::new());
+            };
+            if entry.at != at || index.active(entry.height)? != number {
+                return Ok(Vec::new());
+            }
+            let cuts = rules.signatures(&record.block);
+            // What stays must be enough to read the block again.
+            let mut left = record.block.clone();
+            for &cut in &cuts {
+                let signature = left.get_mut(cut as usize..).unwrap_or_default();
+                signature
+                    .iter_mut()
+                    .take(SIGNATURE_BYTES)
+                    .for_each(|byte| *byte = 0);
+            }
+            if rules.link_unsigned(&left) != Some(link) {
+                return Err(corrupt(at, "the block would not parse without signatures"));
+            }
+            Ok(cuts)
+        };
+        self.archive
+            .thin_out(segment, SIGNATURE_BYTES as u32, cuts)?;
+        Ok(true)
     }
 
     /// The earliest block known to be invalid among this archived one and its ancestors.
@@ -501,10 +582,14 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
 
         while let Some(number) = path.pop() {
             let entry = self.entry(number)?;
-            let block = self.read_block(&entry)?;
-            let (valid, changes, before) = Coins::ask(&self.index, &pending, |coins| {
-                self.rules.connect(&block, entry.height, coins)
-            })?;
+            let Record {
+                block, is_whole, ..
+            } = self.read_block(&entry)?;
+            let (valid, changes, before) =
+                Coins::ask(&self.index, &pending, |coins| match is_whole {
+                    true => self.rules.connect(&block, entry.height, coins),
+                    false => self.rules.connect_unsigned(&block, entry.height, coins),
+                })?;
             if !valid {
                 return Ok(Some(number));
             }
@@ -641,8 +726,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
                 reason,
             };
             let link = self
-                .rules
-                .link(&record.block)
+                .link(&record)
                 .ok_or(corrupt("the archived block does not parse"))?;
             let is_genesis = self.next_number() == 0;
             if is_genesis && link.id != self.genesis.id {
@@ -799,17 +883,24 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         Ok(height < self.active_len && self.index.active(height)? == Some(number))
     }
 
-    fn read_block(&self, entry: &BlockEntry) -> Result<Vec<u8>, StoreError> {
+    fn link(&self, record: &Record) -> Option<BlockLink> {
+        match record.is_whole {
+            true => self.rules.link(&record.block),
+            false => self.rules.link_unsigned(&record.block),
+        }
+    }
+
+    fn read_block(&self, entry: &BlockEntry) -> Result<Record, StoreError> {
         let record = self.archive.read(entry.at)?;
         let record = record.ok_or(StoreError::IndexCorrupt("a block is not in the archive"))?;
         // The archive only vouches for the record, not for its being the one the index means.
-        let link = self.rules.link(&record.block);
+        let link = self.link(&record);
         if link.is_none_or(|link| link.id != entry.id) {
             return Err(StoreError::IndexCorrupt(
                 "the archive holds another block at this position",
             ));
         }
-        Ok(record.block)
+        Ok(record)
     }
 }
 

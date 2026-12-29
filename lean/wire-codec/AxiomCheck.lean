@@ -33,6 +33,7 @@ import WireCodec
 #print axioms WireCodec.swapped_txIn_fails_layout
 #print axioms WireCodec.old_sighash_fails_lengths
 #print axioms WireCodec.long_burn_fails_limits
+#print axioms WireCodec.no_smallest_coin_fails_limits
 #print axioms WireCodec.loose_witness_count_fails_limits
 #print axioms WireCodec.uncapped_nbits_fails
 #print axioms WireCodec.leaf_as_node_fails_merkle_tags
