@@ -48,8 +48,8 @@ def toyEnv : Env := ⟨toyHash, toyVerify, fill32 0x99⟩
 
 /-! ## Builders -/
 
-/-- `n` coins of one atom, `1..=MAX_SUPPLY_ATOMS`. -/
-def amt (n : Nat) (h : decide (1 ≤ (toU64 n).1 ∧ (toU64 n).1 ≤ MAX_SUPPLY_ATOMS) = true := by decide) :
+/-- `n` atoms, `MIN_SPENDABLE_ATOMS..=MAX_SUPPLY_ATOMS`. -/
+def amt (n : Nat) (h : decide (MIN_SPENDABLE_ATOMS ≤ (toU64 n).1 ∧ (toU64 n).1 ≤ MAX_SUPPLY_ATOMS) = true := by decide) :
     Amount := ⟨toU64 n, h⟩
 
 structure Key where
@@ -223,7 +223,7 @@ def txTwoOfThree : Transaction :=
 
 /-- A coinbase with two outputs. -/
 def cbTwo : Transaction :=
-  coinbaseTx H0 ⟨[pay keyA (amt 1), pay keyB (amt 2)], by decide⟩ rfl
+  coinbaseTx H0 ⟨[pay keyA (amt 1000), pay keyB (amt 2000)], by decide⟩ rfl
 
 /-- `txA` carrying a signature for a spend with another output. -/
 def txAltered : Transaction :=
@@ -239,7 +239,7 @@ input amount. -/
 def txLiedAmount : Transaction :=
   ⟨.spend sA, ⟨[sign sA [payTo keyA (amt 6000)] 0 keyA], by decide⟩, rfl⟩
 
-def cb (n : Nat) (h : decide (1 ≤ (toU64 n).1 ∧ (toU64 n).1 ≤ MAX_SUPPLY_ATOMS) = true := by decide) :
+def cb (n : Nat) (h : decide (MIN_SPENDABLE_ATOMS ≤ (toU64 n).1 ∧ (toU64 n).1 ≤ MAX_SUPPLY_ATOMS) = true := by decide) :
     Transaction := coinbaseTx H0 ⟨[pay keyA (amt n h)], by simp [MAX_TX_OUTPUTS]⟩ rfl
 def cbEmpty (height : Nat := H0) : Transaction :=
   coinbaseTx height ⟨[], by decide⟩ (by simp [coinbaseOutputsOk])
@@ -306,13 +306,13 @@ def rows : List Row := [
   { name := "burn one atom too many", txs := [cbEmpty, txA 0 0 (burn 5001)], valid := false },
   { name := "inputs above the supply cap",
     txs := [cbEmpty, spendTx (mkSpend ⟨[input (coin 0x04 0), input (coin 0x05 0)], by decide⟩
-      ⟨[pay keyA (amt 1)], by decide⟩) [coinMax, coinMax] [keyA, keyA]], valid := false },
+      ⟨[pay keyA (amt 1000)], by decide⟩) [coinMax, coinMax] [keyA, keyA]], valid := false },
   { name := "inputs and outputs at the supply cap",
     txs := [cbEmpty, spendTx (sOne (coin 0x04 0) (pay keyA (amt 2100000000000000))) [coinMax] [keyA]],
     valid := true },
   { name := "outputs above the supply cap",
     txs := [cbEmpty, spendTx (mkSpend ⟨[input (coin 0x04 0)], by decide⟩
-      ⟨[pay keyA (amt 2100000000000000), pay keyA (amt 1)], by decide⟩) [coinMax] [keyA]],
+      ⟨[pay keyA (amt 2099999999999001), pay keyA (amt 1000)], by decide⟩) [coinMax] [keyA]],
     valid := false },
   -- §4.3 height locks
   { name := "min_spend_height reached", txs := [cbEmpty, txA 1000], valid := true },

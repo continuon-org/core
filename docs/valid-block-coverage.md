@@ -31,7 +31,7 @@ A new or changed rule in wave 2 needs a row here. [`test_valid_block_coverage.py
 | 3.3 | `n_bits` is the difficulty that the parent sets | `nBitsValid`, `asertNextTarget`, `compress` | AsertSpec |
 | 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `asertNextTarget`, `asertPoly`, `shiftBy`, `clampTarget` | AsertSpec |
 | 3.3 | `pow_hash` is at most the target | `powValid` | ChainSpec |
-| 4.1 | Output formats and amounts, no zero-value coin | `txOutCodec`, `amountCodec`, `burnAmountCodec` | CodecSpec |
+| 4.1 | Output formats and amounts, no coin below 1,000 atoms | `txOutCodec`, `amountCodec`, `burnAmountCodec` | CodecSpec |
 | 4.1 | A burn never becomes a coin | `createdFrom` | SpendSpec |
 | 4.2 | Transaction, witness and block formats, with every count limit | `baseTxCodec`, `txWitnessCodec`, `blockCodec` | CodecSpec |
 | 4.2 | A coinbase has only `Spendable` outputs | `coinbaseOutputsOk` | CodecSpec |

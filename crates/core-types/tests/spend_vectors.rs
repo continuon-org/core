@@ -281,18 +281,18 @@ fn coin_coinbase_spend() -> (Utxo, Transaction, Transaction) {
         vout: 0,
     };
     let entry = UtxoEntry {
-        output: output(5),
+        output: output(5_000),
         create_height: 900,
         is_coinbase: false,
     };
     let parent = Utxo::from([(prevout, entry)]);
 
-    let outputs = BoundedVec::new(vec![TxOut::Spendable(output(1))]).unwrap();
+    let outputs = BoundedVec::new(vec![TxOut::Spendable(output(1_000))]).unwrap();
     let coinbase = Coinbase::new(1000, BoundedVec::new(vec![]).unwrap(), outputs).unwrap();
     let coinbase =
         Transaction::new(BaseTx::Coinbase(coinbase), BoundedVec::new(vec![]).unwrap()).unwrap();
     let burn = Burn {
-        amount: BurnAmount::new(5).unwrap(),
+        amount: BurnAmount::new(5_000).unwrap(),
         payload: BoundedVec::new(vec![]).unwrap(),
     };
     let input = TxIn {
@@ -369,12 +369,12 @@ fn the_transactions_of_a_whole_block() {
     let block = encode(vec![coinbase, spend]);
     let (valid, after) = run(0, 1000, 9, &block);
     assert_eq!(valid, Ok(true));
-    // The burned coin is gone, and the coinbase has one of 1 atom.
+    // The burned coin is gone, and the coinbase has one of 1,000 atoms.
     let entries: Vec<_> = after
         .values()
         .map(|e| (e.output.amount.get(), e.is_coinbase))
         .collect();
-    assert_eq!(entries, [(1, true)]);
+    assert_eq!(entries, [(1_000, true)]);
     assert_eq!(run(0, 1001, 9, &block).0, Ok(false));
     // The limit is 2^21 = 2,097,152, and the block weighs its bytes plus 471 for the output that
     // can be spent.

@@ -240,7 +240,7 @@ fn valid_objects() {
 fn boundary_inputs() {
     let vectors = Json::vectors();
     let rows = vectors.get("boundary").arr();
-    assert_eq!(rows.len(), 70);
+    assert_eq!(rows.len(), 73);
     for row in rows {
         let (kind, name) = (row.get("kind").str(), row.get("name").str());
         let result = accepts(kind, &row.get("bytes").bytes());
@@ -448,6 +448,11 @@ fn rejection_reasons() {
         ("header", "timestamp 2^40 + 1", TimestampOutOfRange),
         ("header", "target above 2^252", NonCanonicalNBits),
         ("tx_out", "spendable 0", AmountOutOfRange),
+        (
+            "tx_out",
+            "spendable below the smallest coin",
+            AmountOutOfRange,
+        ),
         ("tx_out", "burn above the cap", AmountOutOfRange),
         ("tx_out", "burn payload 81", CountOutOfRange),
         ("tx_out", "unknown output tag", UnknownTag),
@@ -456,7 +461,7 @@ fn rejection_reasons() {
         ("base_tx", "coinbase with a burn", InvalidCoinbaseOutputs),
         (
             "base_tx",
-            "height 0 with a 1-atom output",
+            "height 0 with the smallest output",
             InvalidCoinbaseOutputs,
         ),
         (
@@ -492,8 +497,10 @@ fn count_limits_come_before_elements() {
 
 #[test]
 fn constructors_enforce_the_same_limits() {
-    assert_eq!(Amount::new(0), Err(CodecError::AmountOutOfRange));
-    assert_eq!(Amount::new(5).unwrap().get(), 5);
+    for atoms in [0, 1, 999] {
+        assert_eq!(Amount::new(atoms), Err(CodecError::AmountOutOfRange));
+    }
+    assert_eq!(Amount::new(1_000).unwrap().get(), 1_000);
     assert_eq!(BurnAmount::new(0).unwrap().get(), 0);
     assert_eq!(BurnAmount::new(7).unwrap().get(), 7);
     assert_eq!(

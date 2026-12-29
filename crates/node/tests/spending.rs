@@ -121,8 +121,8 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
     let (mut store, genesis_id) = open(Spending::REAL);
     let keys = Key::pair();
     // As many outputs as a transaction can have. The payment takes the last two.
-    let mut outputs: Vec<_> = (1..=1022).map(|atoms| pay(atoms, [0xee; 32])).collect();
-    outputs.extend([pay(1000, keys[0].digest()), pay(500, keys[1].digest())]);
+    let mut outputs: Vec<_> = (1..=1022).map(|n| pay(1000 + n, [0xee; 32])).collect();
+    outputs.extend([pay(1000, keys[0].digest()), pay(5000, keys[1].digest())]);
     let first = coinbase(1, outputs);
     let first_id = txid(&sha3, first.base());
     let mut txs = vec![first.clone()];
@@ -132,7 +132,7 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
         txs = vec![coinbase(height + 1, vec![])];
     }
 
-    // Takes both coins, pays 1,300 atoms, burns 90 and leaves a fee of 110.
+    // Takes both coins, pays 5,800 atoms, burns 90 and leaves a fee of 110.
     let inputs = [1022, 1023].map(|vout| TxIn {
         prevout: codec::OutPoint {
             txid: first_id,
@@ -147,9 +147,9 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
     let body = Spend {
         min_spend_height: 721,
         inputs: BoundedVec::new(inputs.to_vec()).unwrap(),
-        outputs: BoundedVec::new(vec![burn, pay(1300, [0xab; 32])]).unwrap(),
+        outputs: BoundedVec::new(vec![burn, pay(5800, [0xab; 32])]).unwrap(),
     };
-    let spent = [(1000, &keys[0]), (500, &keys[1])].map(|(atoms, key)| Spendable {
+    let spent = [(1000, &keys[0]), (5000, &keys[1])].map(|(atoms, key)| Spendable {
         amount: Amount::new(atoms).unwrap(),
         locking_digest: key.digest(),
     });
@@ -160,7 +160,7 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
                 genesis_id,
                 min_spend_height: 721,
                 digests,
-                total_input_atoms: 1500,
+                total_input_atoms: 6000,
                 fee_atoms: 110,
                 input_index,
                 scheme: key.scheme,
@@ -245,10 +245,10 @@ fn real_signatures_spend_the_coins_of_a_coinbase() {
         (OutPoint { txid, vout }, coin)
     };
     let mut expected: BTreeMap<_, _> = (0..1022)
-        .map(|vout| coin(&first, 1, vout, u64::from(vout) + 1, 0xee, 1))
+        .map(|vout| coin(&first, 1, vout, 1001 + u64::from(vout), 0xee, 1))
         .collect();
     expected.extend([
-        coin(&good, 721, 1, 1300, 0xab, 0),
+        coin(&good, 721, 1, 5800, 0xab, 0),
         coin(&miner, 721, 0, most, 0xcd, 1),
     ]);
     assert_eq!(store.index().contents().unwrap().coins, expected);
@@ -276,7 +276,7 @@ fn a_block_gets_the_same_answer_on_any_number_of_cores() {
     }
     let owner = single_sig_locking_digest(&sha3, SCHEME, &PUBKEY);
 
-    // Ten payments with four inputs of 100 atoms each. They leave a fee of 1 atom each.
+    // Ten payments with four inputs of 1,000 atoms each. They leave a fee of 1 atom each.
     let payments = |genesis_id, first_id, forged: &[usize]| -> Vec<Transaction> {
         let payment = |n: usize| {
             let inputs = (0..4).map(|i| TxIn {
@@ -289,10 +289,10 @@ fn a_block_gets_the_same_answer_on_any_number_of_cores() {
             let body = Spend {
                 min_spend_height: 0,
                 inputs: BoundedVec::new(inputs.collect()).unwrap(),
-                outputs: BoundedVec::new(vec![pay(399, [n as u8; 32])]).unwrap(),
+                outputs: BoundedVec::new(vec![pay(3999, [n as u8; 32])]).unwrap(),
             };
             let spent = [Spendable {
-                amount: Amount::new(100).unwrap(),
+                amount: Amount::new(1000).unwrap(),
                 locking_digest: owner,
             }; 4];
             let digests = SpendDigests::compute(&sha3, &body, &spent).unwrap();
@@ -301,7 +301,7 @@ fn a_block_gets_the_same_answer_on_any_number_of_cores() {
                     genesis_id,
                     min_spend_height: 0,
                     digests,
-                    total_input_atoms: 400,
+                    total_input_atoms: 4000,
                     fee_atoms: 1,
                     input_index: i as u32,
                     scheme: SCHEME,
@@ -328,7 +328,7 @@ fn a_block_gets_the_same_answer_on_any_number_of_cores() {
         let cores = NonZeroUsize::new(cores).unwrap();
         let (mut store, genesis_id) =
             open(Spending::with_test_signatures(seal_valid).with_cores(cores));
-        let first = coinbase(1, vec![pay(100, owner); 40]);
+        let first = coinbase(1, vec![pay(1000, owner); 40]);
         let first_id = txid(&sha3, first.base());
         let mut txs = vec![first];
         for height in 1..=720 {

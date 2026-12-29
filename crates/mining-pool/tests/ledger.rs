@@ -45,11 +45,17 @@ fn entry(work: Work, shares: usize, paid: &[(u32, u64)]) -> Entry {
     }
 }
 
-/// A right job on the block `parent`. It pays 5 atoms to the first miner and 4 to the second.
+/// A right job on the block `parent`. It pays 5,000 atoms to the first miner and 4,000 to the second.
 fn job_on(parent: Hash32, ledger: &Ledger, number: u8, shares: usize, height: u64) -> Entry {
     let mark = ledger.mark().unwrap_or(NO_LOG);
-    let work = block(number, parent, height, &mark, &[(PAYEE, 5), ([2; 32], 4)]);
-    entry(work, shares, &[(0, 5), (1, 4)])
+    let work = block(
+        number,
+        parent,
+        height,
+        &mark,
+        &[(PAYEE, 5_000), ([2; 32], 4_000)],
+    );
+    entry(work, shares, &[(0, 5_000), (1, 4_000)])
 }
 
 fn job(ledger: &Ledger, number: u8, shares: usize, height: u64) -> Entry {
@@ -167,14 +173,14 @@ fn a_job_shows_its_payments() {
         head: [7; 32],
         ..mark
     };
-    let right = [(PAYEE, 5), ([2; 32], 4)];
-    let log = [(0, 5), (1, 4)];
+    let right = [(PAYEE, 5_000), ([2; 32], 4_000)];
+    let log = [(0, 5_000), (1, 4_000)];
     let parent = [6; 32];
     let good = block(1, parent, 1, &mark, &right);
 
     // A header that pays the operator, commits to another log, or has another height.
     let mut wrong = vec![
-        entry(block(1, parent, 1, &mark, &[([3; 32], 9)]), 0, &log),
+        entry(block(1, parent, 1, &mark, &[([3; 32], 9_000)]), 0, &log),
         entry(block(1, parent, 1, &other_log, &right), 0, &log),
         entry(block(1, parent, 1, &other_head, &right), 0, &log),
     ];
@@ -184,7 +190,12 @@ fn a_job_shows_its_payments() {
     }
     wrong.push(other);
     // The log says something else than the header.
-    for paid in [&[(1, 4), (0, 5)][..], &[(0, 5)], &[(0, 4), (1, 5)], &[]] {
+    for paid in [
+        &[(1, 4_000), (0, 5_000)][..],
+        &[(0, 5_000)],
+        &[(0, 4_000), (1, 5_000)],
+        &[],
+    ] {
         wrong.push(entry(good.clone(), 0, paid));
     }
     // A proof that is not one.
@@ -194,21 +205,21 @@ fn a_job_shows_its_payments() {
     more.path.push(Hex([0; 32]));
     wrong.push(entry(more, 0, &log));
     // Impossible payments, although the header has them.
-    let twice = [(PAYEE, 5), (PAYEE, 5)];
+    let twice = [(PAYEE, 5_000), (PAYEE, 5_000)];
     wrong.push(entry(
         block(1, parent, 1, &mark, &twice),
         0,
-        &[(0, 5), (0, 5)],
+        &[(0, 5_000), (0, 5_000)],
     ));
-    let much = [(PAYEE, MAX_SUPPLY_ATOMS), ([2; 32], 1)];
+    let much = [(PAYEE, MAX_SUPPLY_ATOMS), ([2; 32], 1_000)];
     let much = block(1, parent, 1, &mark, &much);
-    wrong.push(entry(much, 0, &[(0, MAX_SUPPLY_ATOMS), (1, 1)]));
-    wrong.push(entry(good.clone(), 0, &[(0, 5), (1, 0)]));
+    wrong.push(entry(much, 0, &[(0, MAX_SUPPLY_ATOMS), (1, 1_000)]));
+    wrong.push(entry(good.clone(), 0, &[(0, 5_000), (1, 0)]));
     wrong.push(entry(good.clone(), 0, &[(0, u64::MAX), (1, 1)]));
     for (at, entry) in wrong.iter().enumerate() {
         assert_eq!(ledger.apply(entry), Err(Fault::Payments), "{at}");
     }
-    let stranger = ledger.apply(&entry(good.clone(), 0, &[(0, 5), (2, 4)]));
+    let stranger = ledger.apply(&entry(good.clone(), 0, &[(0, 5_000), (2, 4_000)]));
     assert_eq!(stranger, Err(Fault::UnknownMiner));
     ledger.apply(&entry(good, 0, &log)).unwrap();
     assert_eq!(ledger.jobs()[1].paid, log);
@@ -265,7 +276,7 @@ fn blocks() {
     assert_eq!(ledger.apply(&weak), Err(Fault::TooWeak));
     assert!(ledger.book().found().is_empty());
     ledger.apply(&good).unwrap();
-    assert_eq!(ledger.book().found()[0].paid, [(0, 5), (1, 4)]);
+    assert_eq!(ledger.book().found()[0].paid, [(0, 5_000), (1, 4_000)]);
     assert_eq!(ledger.apply(&good), Err(Fault::Repeated));
     // Its share still counts, and is no second block.
     let tail = work(&ledger, 0, None);

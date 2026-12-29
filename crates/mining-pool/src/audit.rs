@@ -1,7 +1,7 @@
 //! Checks a pool from the outside: its log, against the chain of a node that the auditor trusts.
 
 use crate::book::{split, Rules};
-use crate::job::read_coinbase;
+use crate::job::{least_reward, read_coinbase};
 use crate::journal::parse;
 use crate::ledger::{Entry as LogEntry, Job, Ledger};
 use crate::miner::Problem;
@@ -9,8 +9,7 @@ use crate::pool::LogPage;
 use crate::share::{level, units, BLOCK_UNITS};
 use core_types::asert::expand;
 use core_types::block::expected_n_bits;
-use core_types::codec::{pow_context, Block, BlockHeader, Wire};
-use core_types::emission::subsidy_at_height;
+use core_types::codec::{pow_context, Block, BlockHeader, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::u256::U256;
 use core_types::Hash32;
 use node::rules::sha3;
@@ -499,14 +498,14 @@ fn payments_right(
     job: &Job,
 ) -> Result<(), &'static str> {
     let reward: u64 = job.paid.iter().map(|(_, atoms)| atoms).sum();
-    if reward < subsidy_at_height(job.height) {
+    if reward < least_reward(job.height) {
         return Err("it does not pay the whole subsidy");
     }
     if !known {
         return Ok(());
     }
     // Before the first share there is nobody to pay but the first miner.
-    if job.shares == 0 && reward > 0 {
+    if job.shares == 0 && reward >= MIN_SPENDABLE_ATOMS {
         let right = job.paid == [(0, reward)];
         return right
             .then_some(())

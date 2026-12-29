@@ -30,6 +30,7 @@ MAX_U64 = (1 << 64) - 1
 
 MAX_CONSENSUS_TIMESTAMP = 1 << 40
 MAX_SUPPLY_ATOMS = 2_100_000_000_000_000
+MIN_SPENDABLE_ATOMS = 1_000  # wave 2 section 4.1
 MAX_BURN_PAYLOAD = 80
 MAX_MINER_TAG = 100
 MAX_TX_INPUTS = 1024
@@ -303,8 +304,8 @@ class SpendableOut:
 
     def validate(self) -> None:
         amt = _require_exact_int(self.amount, "Spendable.amount")
-        if not (1 <= amt <= MAX_SUPPLY_ATOMS):
-            raise CodecError(f"Spendable amount out of range 1..=MAX_SUPPLY_ATOMS: {amt}")
+        if not (MIN_SPENDABLE_ATOMS <= amt <= MAX_SUPPLY_ATOMS):
+            raise CodecError(f"Spendable amount out of range MIN_SPENDABLE_ATOMS..=MAX_SUPPLY_ATOMS: {amt}")
         _require_bytes_len(self.locking_digest, 32, "locking_digest")
 
 
@@ -837,7 +838,7 @@ def make_coinbase_tx(
     block_height: int,
     spendable_count: int,
     miner_tag: bytes = b"",
-    amount_each: int = 1,
+    amount_each: int = MIN_SPENDABLE_ATOMS,
 ) -> Transaction:
     outputs = tuple(SpendableOut(amount=amount_each, locking_digest=DUMMY_DIGEST) for _ in range(spendable_count))
     return Transaction(
@@ -860,7 +861,7 @@ def make_spend_tx(
         for idx in range(input_count)
     )
     outs: list[TxOut] = [
-        SpendableOut(amount=1, locking_digest=DUMMY_DIGEST) for _ in range(spendable_outputs)
+        SpendableOut(amount=MIN_SPENDABLE_ATOMS, locking_digest=DUMMY_DIGEST) for _ in range(spendable_outputs)
     ]
     for plen in burn_payload_lengths:
         outs.append(BurnDataOut(burn_amount=0, payload=b"B" * plen))

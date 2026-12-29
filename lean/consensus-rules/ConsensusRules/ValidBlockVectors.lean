@@ -245,7 +245,7 @@ def equalStart : ChainState := equalChain.1
 def SUBSIDY12 : Nat := 798532829
 
 def cb12 (atoms : Nat)
-    (h : decide (1 ≤ (toU64 atoms).1 ∧ (toU64 atoms).1 ≤ MAX_SUPPLY_ATOMS) = true := by decide) :
+    (h : decide (MIN_SPENDABLE_ATOMS ≤ (toU64 atoms).1 ∧ (toU64 atoms).1 ≤ MAX_SUPPLY_ATOMS) = true := by decide) :
     Transaction := coinbaseTx 12 ⟨[pay keyA (amt atoms h)], by simp [MAX_TX_OUTPUTS]⟩ rfl
 
 /-- Spends `op`, which holds `prev`, into `outs`. Signed by `k` for the network

@@ -64,7 +64,7 @@ Gives the next block, ready except for its proof of work, with one coinbase outp
 | `block` | The whole block. Its first 32 bytes are the nonce, which is zero |
 | `target` | The proof of work must not be above it |
 | `height`, `parent` | Where the block belongs |
-| `reward_atoms` | What the coinbase pays: the subsidy and the fees |
+| `reward_atoms` | The subsidy and the fees. The coinbase pays all of it, or nothing if it is less than the smallest coin (`min_spendable_atoms`) |
 | `fee_atoms` | The fees in it |
 
 A miner tries nonces until the header's `pow_hash` ([Wave 2 §2.2](../rfcs/specs/wave2-tier1-consensus.md#22-identity-and-pow)), read with the highest byte first, is not above `target`. The header is the first 144 bytes of the block. Then it sends the block to `submitblock`. It should ask for a new template every few seconds, because the time, the transactions or the parent may have changed.

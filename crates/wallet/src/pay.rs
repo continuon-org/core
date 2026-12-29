@@ -115,10 +115,10 @@ pub fn pay(
     if to.network != wallet.network {
         return Err(PayError::WrongNetwork);
     }
-    let payment = Amount::new(atoms).map_err(|_| PayError::BadAmount)?;
-    if atoms < MIN_OUTPUT {
+    if (1..MIN_OUTPUT).contains(&atoms) {
         return Err(PayError::TooSmall);
     }
+    let payment = Amount::new(atoms).map_err(|_| PayError::BadAmount)?;
     let next_height = found.height.saturating_add(1);
 
     let mut coins: Vec<&Coin> = found.coins.iter().collect();

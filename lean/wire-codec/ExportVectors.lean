@@ -167,7 +167,7 @@ def ramp (start : UInt8) : Hash32 :=
 def signature (a b c : UInt8) : FixedBytes SIGNATURE_BYTES :=
   fixed SIGNATURE_BYTES (a :: (List.replicate 7854 b ++ [c]))
 
-def atoms (n : Nat) (h : decide (1 ≤ n ∧ n ≤ MAX_SUPPLY_ATOMS) = true) : Amount :=
+def atoms (n : Nat) (h : decide (MIN_SPENDABLE_ATOMS ≤ n ∧ n ≤ MAX_SUPPLY_ATOMS) = true) : Amount :=
   ⟨⟨n, Nat.lt_of_le_of_lt (of_decide_eq_true h).2 (by decide)⟩, h⟩
 def burnAtoms (n : Nat) (h : decide (n ≤ MAX_SUPPLY_ATOMS) = true) : BurnAmount :=
   ⟨⟨n, Nat.lt_of_le_of_lt (of_decide_eq_true h) (by decide)⟩, h⟩
@@ -191,7 +191,7 @@ def edgeHeader : BlockHeader where
   nBits := ⟨⟨0x01010000, by decide⟩, by decide⟩
 
 def outA : TxOut := .spendable ⟨atoms 0x01020304050607 (by decide), ramp 0x80⟩
-def outMin : TxOut := .spendable ⟨atoms 1 (by decide), fill 0x01⟩
+def outMin : TxOut := .spendable ⟨atoms MIN_SPENDABLE_ATOMS (by decide), fill 0x01⟩
 def outMax : TxOut := .spendable ⟨atoms MAX_SUPPLY_ATOMS (by decide), fill 0x02⟩
 def burnA : TxOut := .burnData ⟨burnAtoms 0x0203040506 (by decide), ⟨[0x70, 0x71, 0x72], by decide⟩⟩
 def burnEmpty : TxOut := .burnData ⟨burnAtoms 0 (by decide), ⟨[], by decide⟩⟩
@@ -271,7 +271,7 @@ def S1 : SignedSpend where
 def signedB : SignedSpend where
   genesisId := ramp 0xe0
   spend := spendB
-  spent := ⟨[⟨atoms 0x01020304050607 (by decide), ramp 0x90⟩, ⟨atoms 1 (by decide), ramp 0xb0⟩], rfl⟩
+  spent := ⟨[⟨atoms 0x01020304050607 (by decide), ramp 0x90⟩, ⟨atoms 1000 (by decide), ramp 0xb0⟩], rfl⟩
   totalInputAtoms := ⟨0x3132333435363738, by decide⟩
   feeAtoms := ⟨0x4142434445464748, by decide⟩
   inputIndex := ⟨0x51525354, by decide⟩
@@ -370,10 +370,13 @@ def boundaryInputs : List (String × String × Bool × List (Bytes × Nat)) :=
    ("trailing byte", "header", false, one (hdr ++ [0])),
    ("one byte short", "header", false, one (hdr.take 143)),
    ("spendable 0", "tx_out", false, amount 0x00 0 (fill 3).1),
-   ("spendable 1", "tx_out", true, amount 0x00 1 (fill 3).1),
+   ("spendable 1", "tx_out", false, amount 0x00 1 (fill 3).1),
+   ("spendable below the smallest coin", "tx_out", false, amount 0x00 999 (fill 3).1),
+   ("spendable of the smallest coin", "tx_out", true, amount 0x00 1000 (fill 3).1),
    ("spendable at the cap", "tx_out", true, amount 0x00 2100000000000000 (fill 3).1),
    ("spendable above the cap", "tx_out", false, amount 0x00 2100000000000001 (fill 3).1),
    ("burn 0", "tx_out", true, amount 0x01 0 [0]),
+   ("burn below the smallest coin", "tx_out", true, amount 0x01 999 [0]),
    ("burn at the cap", "tx_out", true, amount 0x01 2100000000000000 [0]),
    ("burn above the cap", "tx_out", false, amount 0x01 2100000000000001 [0]),
    ("burn payload 80", "tx_out", true, [(0x01 :: leBytes 8 1 ++ [80], 1), ([0x77], 80)]),
@@ -382,7 +385,7 @@ def boundaryInputs : List (String × String × Bool × List (Bytes × Nat)) :=
    ("unknown output tag", "tx_out", false, one (0x02 :: out.drop 1)),
    ("miner tag 100", "base_tx", true, [(0x00 :: leBytes 8 5 ++ [100], 1), ([0x74], 100), ([0], 1)]),
    ("miner tag 101", "base_tx", false, [(0x00 :: leBytes 8 5 ++ [101], 1), ([0x74], 101), ([0], 1)]),
-   ("height 0 with a 1-atom output", "base_tx", false,
+   ("height 0 with the smallest output", "base_tx", false,
      one (0x00 :: (leBytes 8 0 ++ [0, 1] ++ txOutCodec.encode outMin))),
    ("height 2^32 with an output", "base_tx", true,
      one (0x00 :: (leBytes 8 (2 ^ 32) ++ [0, 1] ++ txOutCodec.encode outMin))),

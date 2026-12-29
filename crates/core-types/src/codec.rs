@@ -20,6 +20,8 @@ use crate::Hash32;
 pub const MAX_CONSENSUS_TIMESTAMP: u64 = 1 << 40;
 /// Largest amount of one output (§4.1).
 pub const MAX_SUPPLY_ATOMS: u64 = 2_100_000_000_000_000;
+/// The smallest coin: 0.00001 CTN.
+pub const MIN_SPENDABLE_ATOMS: u64 = 1_000;
 pub const MAX_BURN_PAYLOAD: usize = 80;
 pub const MAX_MINER_TAG: usize = 100;
 pub const MAX_TX_INPUTS: usize = 1024;
@@ -304,13 +306,13 @@ impl NBits {
     }
 }
 
-/// The amount of a spendable output, `1..=MAX_SUPPLY_ATOMS`.
+/// The amount of a spendable output, `MIN_SPENDABLE_ATOMS..=MAX_SUPPLY_ATOMS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Amount(u64);
 
 impl Amount {
     pub fn new(atoms: u64) -> Result<Self, CodecError> {
-        if (1..=MAX_SUPPLY_ATOMS).contains(&atoms) {
+        if (MIN_SPENDABLE_ATOMS..=MAX_SUPPLY_ATOMS).contains(&atoms) {
             Ok(Amount(atoms))
         } else {
             Err(CodecError::AmountOutOfRange)

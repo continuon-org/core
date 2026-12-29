@@ -95,9 +95,9 @@ class TestVectorSuiteAndSpecComputedValues(unittest.TestCase):
         vec_lines, vec_failures = cc.verify_codec_vectors_dict(data)
         self.assertEqual(vec_failures, [])
         # Expected row count from vectors/codec_vectors.json by section:
-        # 12 compact_size + 26 valid + 70 boundary + 58 byte_sweep + 6 blocks
-        # + 6 roots + 2 signed + 2 locks + 2 pow + 123 hashes = 307 rows.
-        self.assertEqual(len(vec_lines), 307)
+        # 12 compact_size + 26 valid + 73 boundary + 59 byte_sweep + 6 blocks
+        # + 6 roots + 2 signed + 2 locks + 2 pow + 123 hashes = 311 rows.
+        self.assertEqual(len(vec_lines), 311)
 
         spec_lines, spec_failures = cc.verify_spec_computed_values()
         self.assertEqual(spec_failures, [])
@@ -112,10 +112,10 @@ class TestVectorSuiteAndSpecComputedValues(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(stderr.getvalue(), "")
         out_lines = stdout.getvalue().strip().splitlines()
-        # 307 vector lines + 28 spec lines + 1 SUMMARY line = 336 lines.
-        self.assertEqual(len(out_lines), 336)
+        # 311 vector lines + 28 spec lines + 1 SUMMARY line = 340 lines.
+        self.assertEqual(len(out_lines), 340)
         self.assertTrue(all(line.startswith("[PASS] ") for line in out_lines[:-1]))
-        self.assertEqual(out_lines[-1], "SUMMARY: all 335 checks passed")
+        self.assertEqual(out_lines[-1], "SUMMARY: all 339 checks passed")
 
     def test_cli_fails_with_exit_1_on_any_vector_difference(self) -> None:
         vectors_path = REPO_ROOT / "vectors" / "codec_vectors.json"
@@ -134,7 +134,7 @@ class TestVectorSuiteAndSpecComputedValues(unittest.TestCase):
                 rc = cc.run_cli(["--vectors", str(bad_path)])
         self.assertEqual(rc, 1)
         self.assertIn("[FAIL] vectors.blocks[0] G-0", stdout.getvalue())
-        self.assertIn("FAILED: 1 of 335 checks differed", stderr.getvalue())
+        self.assertIn("FAILED: 1 of 339 checks differed", stderr.getvalue())
 
     def test_each_expected_field_is_compared(self) -> None:
         # One row per section is enough: spoil one published value at a time and
@@ -282,10 +282,12 @@ class TestHandWorkedCodecsAndLimits(unittest.TestCase):
             with self.assertRaises(cc.CodecError):
                 cc.decode_header(bytes(bad_v))
 
-        # TxOut refusals: Spendable amount 0, Spendable amount MAX+1, Burn amount MAX+1,
+        # TxOut refusals: Spendable amounts 0 and 999, Spendable amount MAX+1, Burn amount MAX+1,
         # Burn payload 81 B, unknown tag 0x02, trailing byte.
-        with self.assertRaises(cc.CodecError):
-            cc.decode_tx_out(b"\x00" + (0).to_bytes(8, "little") + b"\xaa" * 32)
+        for atoms in (0, 999):
+            with self.assertRaises(cc.CodecError):
+                cc.decode_tx_out(b"\x00" + atoms.to_bytes(8, "little") + b"\xaa" * 32)
+        cc.decode_tx_out(b"\x00" + (1_000).to_bytes(8, "little") + b"\xaa" * 32)
         with self.assertRaises(cc.CodecError):
             cc.decode_tx_out(
                 b"\x00" + (cc.MAX_SUPPLY_ATOMS + 1).to_bytes(8, "little") + b"\xaa" * 32
