@@ -13,7 +13,7 @@ use mining_pool::pool::LogPage;
 use node_rpc::client::call;
 use node_rpc::hex::Hex;
 use node_rpc::jsonrpc::{result, Params, RpcError, Service};
-use parts::{mine_alone, serve, start_node, Place};
+use parts::{mine_alone, pass_on, serve, start_node, Place};
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::io::{PipeReader, Write};
@@ -41,9 +41,7 @@ impl Service for Moody {
                 None => Err(RpcError::new(RpcError::INTERNAL, "not now")),
             };
         }
-        let params: Value = params.read()?;
-        call(self.node, method, params)
-            .map_err(|e| RpcError::new(RpcError::INTERNAL, e.to_string()))
+        pass_on(self.node, method, params.read()?)
     }
 }
 

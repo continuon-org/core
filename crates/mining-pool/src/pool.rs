@@ -1,6 +1,7 @@
 //! The pool between its miners and its node. It has no address of its own. Its key signs jobs and can
 //! move no coins.
 
+use crate::audit::DEEPEST_STEP;
 use crate::book::{split, Rules};
 use crate::job::{coinbase_weight, with_payments, Work};
 use crate::journal::Journal;
@@ -139,6 +140,11 @@ struct Template {
 struct ChainInfo {
     height: u64,
     tip: Hex<Hash32>,
+}
+
+#[derive(Deserialize)]
+struct NetworkInfo {
+    first_sync_done: bool,
 }
 
 #[derive(Deserialize)]
@@ -485,6 +491,19 @@ impl Pool {
             "coinbase_weight": coinbase_weight(payees),
         });
         let template: Template = call(self.node, "getblocktemplate", params)?;
+        // In this order: a node that starts again in between has not caught up.
+        self.caught_up()?;
+        let highest = {
+            let state = self.state()?;
+            state.ledger.jobs().iter().map(|job| job.height).max()
+        };
+        if highest.is_some_and(|highest| template.height.saturating_add(DEEPEST_STEP) < highest) {
+            // Nobody could tell this job from one that an operator made to be paid for easy work.
+            return Err(PoolError::Other(
+                "the node's chain ends more than 100 blocks below the pool's highest job. If it stays \
+                 there, the pool needs a new log",
+            ));
+        }
         let compared = self.adopt_blocks(&template)?;
         let active = self.active_blocks(&template)?;
         let info: ChainInfo = call(self.node, "getchaininfo", json!({}))?;
@@ -675,6 +694,10 @@ impl Pool {
             let params = json!({ "block": Hex(block), "prefer": true });
             submitted = call(self.node, "submitblock", params)?;
         }
+        if submitted.status == "unknown_parent" {
+            // The node may just lack the blocks before it. Then the next refresh sends it again.
+            self.caught_up()?;
+        }
         // Such a block can be good later. The next start tries it once more.
         let judged = !matches!(&*submitted.status, "too_early" | "unknown_parent");
         self.state()?.unsent.answered(block, judged);
@@ -689,6 +712,19 @@ impl Pool {
             self.state()?.own = Some((block.into(), info.tip.0, info.height));
         }
         Ok(submitted.status)
+    }
+
+    /// Fails while the node still downloads the chain. Until then its tip is an old block.
+    fn caught_up(&self) -> Result<(), PoolError> {
+        match call::<NetworkInfo>(self.node, "getnetworkinfo", json!({})) {
+            Ok(info) if !info.first_sync_done => {
+                let message = "the node still downloads the chain or looks for the best one";
+                Err(PoolError::Other(message))
+            }
+            // The node of the local test network has no network to learn a chain from.
+            Err(CallError::Refused { code, .. }) if code == RpcError::UNKNOWN_METHOD => Ok(()),
+            answer => Ok(answer.map(|_| ())?),
+        }
     }
 
     fn choose(&self) -> Result<MutexGuard<'_, ()>, PoolError> {

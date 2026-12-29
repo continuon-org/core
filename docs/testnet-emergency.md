@@ -52,7 +52,7 @@ The same ID means the same chain up to that block. Different IDs in the newest b
 
 **The maintainer** finds the first block where the chains differ. The notice gives its height and both IDs, and says which one follows the rules and why.
 
-**Node operators** install the current release if theirs is older, then restart the node so that it connects again at once. Then they compare their chain at the height in the notice. If their ID is not the right one, they [start fresh](#starting-fresh), because a node does not check its old blocks again. Do not count payments as final until the notice says that it is over.
+**Node operators** install the current release if theirs is older, then restart the node so that it connects again at once. After ten minutes they compare their chain at the height in the notice. If their ID is not the right one, it depends on the notice. If both chains follow the rules, they keep the data and look for a connection problem, because the node switches by itself. If the notice says that the other chain breaks a rule, they [start fresh](#starting-fresh), because a node does not check its old blocks again. Do not count payments as final until the notice says that it is over.
 
 ### 2. Blocks are slow or have stopped
 
@@ -100,10 +100,11 @@ Install only a release that a notice or [`docs/testnet.md`](./testnet.md) names.
 
 This removes bad blocks that a node has accepted. The network and the wallet stay the same.
 
-1. Stop the node.
+1. If a mining pool or a miner uses the node, stop it. Then stop the node.
 2. Rename its data directory. Do not delete it until the incident is over, because it can show what happened.
 3. Start the current release with an empty directory and the same `--seed` addresses as before, if you used any. The addresses of other nodes were in the old directory.
 4. Check that the height rises, and compare your chain at the height in the notice.
+5. Start the pool or the miner again when `first_sync_done` is `true` in `continuon-node status`. If the pool then says that the node's chain ends far below its highest job, it needs a new directory, and the work in its window is lost.
 
 ## When the testnet is reset
 

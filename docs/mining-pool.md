@@ -118,6 +118,8 @@ Five rules keep the log honest, and a log that breaks one does not replay:
 - **A share is for a job on the same block as the newest job, with no job on another block in between.** A pool could otherwise accept shares and keep them back, give out jobs on the next blocks that do not count them, and write them down up to 15 blocks later, after one more job on the old block. In a test, an operator that did no work got all of the first 12 blocks this way.
 - **The header of a job has a coinbase with exactly these payments.** Only so is the work for it work for the pool. An operator could otherwise mine for itself, keep the blocks, and write down the hashes that found none.
 
+The pool makes no job while its node downloads the chain or looks for the best one (`first_sync_done` in [`getnetworkinfo`](./node-rpc.md#getnetworkinfo)). Such a job would be for an old block. Miners keep the last job until then, and the pool sends a block that they find once the node has caught up.
+
 After a restart the pool reads the log again and repeats every check. A half-written last line is cut off. The log is on the disk before a job that pays for it goes out. The pool keeps only three other things: the addresses of those who [worked in the last hour](./mining-pool-remote.md#4-limits), its [key](./mining-pool-remote.md#2-messages), and each found block until its node has answered for it, in the folder `unsent-blocks`. If the pool stops in between, it sends the block after the next start.
 
 All lines form a hash chain. The digest after each line is a SHA3-256 hash of the digest before it (32 zero bytes at the start) and of the line as the pool writes it, without the end of the line. The digest after the last line before the job stands in the `miner_tag` of the coinbase, so **each block fixes the work it pays for before it is found**. The digest of the first line stands there too, as the name of the log.
@@ -306,7 +308,7 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 **Smaller limits:**
 
 - If a miner's program sends a block and the pool crashes before it has the share, the pool finds the block at its next start. It counts as the miner's share only if there is no newer job and the log already names the miner.
-- A reorganization of more than 100 blocks needs a restart of the pool. If the pool's node loses more than 100 blocks, the audit calls the next jobs a fault for good, and only a new log helps.
+- A reorganization of more than 100 blocks needs a restart of the pool. If the pool's node loses more than 100 blocks, the pool makes no job until the node is back at that height, because the audit would call it a fault for good. If the chain itself has become that much shorter, only a new log helps.
 - A coinbase with more than about 434 payees leaves no room for the heaviest cluster of waiting transactions (1,875,000), which then waits for a block of somebody else `[computed]`.
 - The first eight blocks' worth of work is shared by fewer people and is therefore paid better.
 

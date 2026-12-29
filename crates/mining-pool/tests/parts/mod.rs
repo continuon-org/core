@@ -9,12 +9,13 @@ use devnet::genesis::{genesis_block, GENESIS_ID};
 use node::chain::ChainStore;
 use node::fs::DirFs;
 use node::index::MemoryIndex;
-use node_rpc::client::call;
+use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
-use node_rpc::jsonrpc::Service;
+use node_rpc::jsonrpc::{RpcError, Service};
 use node_rpc::mining::solve;
 use node_rpc::server::Server;
 use node_rpc::service::Node;
+use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -97,6 +98,14 @@ pub fn node_with(place: &Path, clock: fn() -> u64) -> SocketAddr {
 pub fn ticking() -> u64 {
     static SECONDS: AtomicU64 = AtomicU64::new(0);
     NOW + SECONDS.fetch_add(1, Ordering::SeqCst)
+}
+
+/// Asks the node for a program that stands between it and the pool.
+pub fn pass_on(node: SocketAddr, method: &str, params: Value) -> Result<Box<RawValue>, RpcError> {
+    call(node, method, params).map_err(|e| match e {
+        CallError::Refused { code, message } => RpcError::new(code, message),
+        e => RpcError::new(RpcError::INTERNAL, e.to_string()),
+    })
 }
 
 /// Runs `continuon-pool mine` for `count` shares in the directory.
