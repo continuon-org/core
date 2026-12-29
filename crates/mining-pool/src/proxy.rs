@@ -8,7 +8,7 @@
 //! - what the pool says beside that is compared with the log, as far as anybody relies on it.
 
 use crate::job::{Checked, Work};
-use crate::journal::parse;
+use crate::journal::{lines, parse};
 use crate::ledger::{line_head, Entry, Fault, HeaderRest, Ledger, LIVE_JOBS};
 use crate::pool::{
     Accepted, JobParams, LogPage, LogParams, NoParams, ParentBlock, PayeeParams, PoolInfo,
@@ -234,20 +234,14 @@ impl Copy {
             return Err("the pool's rules are out of range".into());
         }
         let mut ledger = Ledger::new(&genesis_id.0, rules);
-        let mut head = [0; 32];
-        for line in text.lines() {
-            let entry = parse(line).map_err(|e| e.to_string())?;
-            ledger.apply(&entry).map_err(|e| e.to_string())?;
-            head = line_head(&head, line.as_bytes());
-            if ledger.heads().last() != Some(&head) {
-                return Err("the pool does not write a line like this".into());
-            }
+        for line in lines(text) {
+            ledger.read(line)?;
         }
         Ok(Copy {
             text: text.to_owned(),
             by: None,
             rest: String::new(),
-            head,
+            head: ledger.heads().last().copied().unwrap_or([0; 32]),
             places: VecDeque::new(),
             ends: BTreeMap::new(),
             signed: BTreeMap::new(),
@@ -312,9 +306,8 @@ impl Copy {
             return Ok((0, Vec::new()));
         };
         let mut shares = Vec::new();
-        for line in self.rest[..end].lines() {
-            let entry = parse(line).map_err(|e| e.to_string())?;
-            self.ledger.apply(&entry).map_err(|e| e.to_string())?;
+        for line in lines(&self.rest[..end]) {
+            let entry = self.ledger.read(line)?;
             if let Entry::Share(job, miner, tail) = entry {
                 let payee = self.ledger.payee(miner).ok_or("there is no such miner")?;
                 shares.push((job, *payee, nonce(payee, &tail.0)));
@@ -1550,6 +1543,50 @@ mod tests {
         assert_eq!(allowed(17_280, 0), 64);
         assert_eq!(allowed(518_400, 0), 64);
         assert_eq!(allowed(518_400, 518_144), 9);
+    }
+
+    /// A pool may sign what it likes, also lines that it does not write. A copy with such a line would not
+    /// open again after a restart, so the program says at once that the pool is at fault.
+    #[test]
+    fn lines_that_no_pool_writes() {
+        let first = |space: &str, end: &str| {
+            let rules = serde_json::to_string(&Rules::DEFAULT).unwrap();
+            let id = "00".repeat(32);
+            let random = "00".repeat(16);
+            format!(
+                r#"{{"pool":{{"genesis_id":"{id}","rules":{rules},{space}"random":"{random}"}}}}{end}"#
+            )
+        };
+        let own = first("", "\n");
+        assert_eq!(
+            Copy::new(&own).map(|copy| copy.length()).ok(),
+            Some(own.len())
+        );
+        for text in [first(" ", "\n"), first("", "\r\n")] {
+            let fault = Copy::new(&text).err();
+            assert_eq!(
+                fault.as_deref(),
+                Some("the pool does not write a line like this")
+            );
+        }
+        for (space, end, is_right) in [("", "\n", true), (" ", "\n", false), ("", "\r\n", false)] {
+            let mut copy = Copy::new(&own).unwrap();
+            let miner = format!(r#"{{"miner":{space}"{}"}}"#, "07".repeat(32));
+            copy.add(&format!("{miner}{end}{{\"job\"\n")).unwrap();
+            let own_head = line_head(&[0; 32], own.trim_end().as_bytes());
+            let line = format!("{miner}{}", end.trim_end_matches('\n'));
+            copy.sign(
+                0,
+                [0; std::mem::size_of::<HeaderRest>()],
+                line_head(&own_head, line.as_bytes()),
+            );
+            let read = copy.confirm().map(|(bytes, _)| bytes);
+            assert_eq!(
+                read.ok(),
+                is_right.then_some(miner.len() + 1),
+                "{space:?} {end:?}"
+            );
+        }
     }
 
     /// Lines that look like jobs cost no memory of their own, however many come.

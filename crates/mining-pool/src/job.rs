@@ -5,7 +5,8 @@ use crate::ledger::{HeaderRest, Mark};
 use core_types::asert::expand;
 use core_types::codec::{
     tag, tx_merkle_root, txid, witness_commitment_root, wtxid, Amount, BaseTx, Block, BlockHeader,
-    BoundedVec, CodecError, Coinbase, Spendable, Transaction, TxOut, Wire, MIN_SPENDABLE_ATOMS,
+    BoundedVec, CodecError, Coinbase, Spendable, Transaction, TxOut, Wire, MAX_BLOCK_TXS,
+    MIN_SPENDABLE_ATOMS,
 };
 use core_types::emission::subsidy_at_height;
 use core_types::merkle::{
@@ -54,7 +55,8 @@ fn contains(header: &BlockHeader, coinbase: &BaseTx, transactions: u64, path: &[
         hash_internal_node(&sha3, &node, sibling)
     });
     let counted = [&transactions.to_le_bytes()[..], &root].concat();
-    expected_merkle_depth(transactions) == Some(path.len())
+    transactions <= MAX_BLOCK_TXS as u64
+        && expected_merkle_depth(transactions) == Some(path.len())
         && sha3(tag::TX_ROOT, &counted) == header.tx_merkle_root
 }
 
@@ -186,5 +188,38 @@ impl Work {
             payments,
             mark,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No block has more than 4,096 transactions, so no work for one with more is worth anything.
+    #[test]
+    fn a_job_has_at_most_as_many_transactions_as_a_block() {
+        let mark = Mark {
+            log: [1; 32],
+            head: [2; 32],
+        };
+        for (transactions, depth, fits) in [(4_096, 12, true), (4_097, 13, false)] {
+            let base = coinbase(1, &mark, &[([7; 32], 5_000)]).unwrap();
+            let path = vec![[9; 32]; depth];
+            let leaf = sha3(LEAF_DOMAIN_TAG, &txid(&sha3, &base));
+            let root = path.iter().fold(leaf, |node, sibling| {
+                hash_internal_node(&sha3, &node, sibling)
+            });
+            let genesis = devnet::genesis::genesis_block().unwrap();
+            let mut header = Block::decode(&genesis).unwrap().header;
+            header.tx_merkle_root = sha3(
+                tag::TX_ROOT,
+                &[&u64::to_le_bytes(transactions)[..], &root].concat(),
+            );
+            assert_eq!(
+                contains(&header, &base, transactions, &path),
+                fits,
+                "{transactions}"
+            );
+        }
     }
 }

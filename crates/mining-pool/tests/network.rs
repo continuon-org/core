@@ -844,13 +844,22 @@ fn the_auditor_finds_changes() {
     );
     // A job's payments change.
     let at = nth("{\"job\"", 11);
-    let mut changed: Value = serde_json::from_str(lines[at]).unwrap();
-    let atoms = changed["job"]["paid"][0][1].as_u64().unwrap();
-    changed["job"]["paid"][0][1] = json!(atoms - 1);
-    let changed = changed.to_string();
+    let mut changed = parse(lines[at]).unwrap();
+    let Entry::Job { paid, .. } = &mut changed else {
+        panic!("{changed:?}");
+    };
+    paid[0].1 -= 1;
+    let changed = serde_json::to_string(&changed).unwrap();
     let mut all = lines.clone();
     all[at] = &changed;
     assert!(faults(all).contains("the payments make no sense"));
+    // The same entries in another spelling. The blocks commit to the bytes of the lines.
+    for changed in [lines[at].replace(':', ": "), format!("{}\r", lines[at])] {
+        let mut all = lines.clone();
+        all[at] = &changed;
+        let fault = format!("line {}: the pool does not write a line like this", at + 1);
+        assert_eq!(faults(all), fault);
+    }
     // Another promise than the one the blocks commit to.
     let other = Rules {
         least_payout_atoms: 1,
@@ -1588,7 +1597,9 @@ impl TwoCopies {
             }
             jobs += u32::from(is_job);
         }
-        let lines = copy.iter().map(|entry| json!(entry).to_string() + "\n");
+        let lines = copy
+            .iter()
+            .map(|entry| serde_json::to_string(entry).unwrap() + "\n");
         lines.collect()
     }
 }

@@ -112,7 +112,7 @@ impl Settled {
         }
         for &(miner, change) in &found.changes {
             let account = self.accounts.entry(miner).or_default();
-            account.balance += change;
+            account.balance = account.balance.saturating_add(change);
             if account.balance <= 0 {
                 account.since = None;
             }
@@ -231,7 +231,8 @@ impl Book {
         let earned = earnings(&window, reward);
         let mut accounts = self.accounts(counts);
         for &(miner, atoms) in &earned {
-            accounts.entry(miner).or_default().balance += atoms as i64;
+            let balance = &mut accounts.entry(miner).or_default().balance;
+            *balance = balance.saturating_add(atoms as i64);
         }
         let size = u128::from(rules.window_blocks * BLOCK_UNITS);
         let claims = accounts.into_iter().map(|(miner, account)| {
