@@ -391,9 +391,10 @@ impl HeaderTree {
     }
 
     /// Stores headers that passed the rules and follow each other. One that is stored already or has
-    /// no stored parent is left out. Applies G21: `syncs` are the last stored headers of the other
+    /// no stored parent is left out. Then applies G21: `syncs` are the last stored headers of the other
     /// syncs in progress, and `in_sync` tells whether these headers belong to one too. If not, G21 can
-    /// end their own branch, and the rest of them is not stored.
+    /// end their own branch, but only by the work of all of them together. Halfway they could count as
+    /// the branch with the least work, although the last of them makes it the best one.
     pub fn store(
         &mut self,
         headers: Vec<NewHeader>,
@@ -402,17 +403,17 @@ impl HeaderTree {
         rules: &impl HeaderRules,
     ) {
         let gone = self.change(|t, state| {
-            let mut gone = Vec::new();
+            let own = headers.last().filter(|_| in_sync).map(|(id, _, _)| *id);
             for header in headers {
-                if state.beside >= state.limit {
-                    let own = in_sync.then_some(&header.2.prev_hash);
-                    let mut tips = HashSet::new();
-                    for id in syncs.iter().chain(own) {
-                        tips.extend(t.number(id)?);
-                    }
-                    gone.extend(trim(t, state, tips)?);
-                }
                 insert(t, state, header, rules)?;
+            }
+            let mut gone = Vec::new();
+            if state.beside > state.limit {
+                let mut tips = HashSet::new();
+                for id in syncs.iter().chain(&own) {
+                    tips.extend(t.number(id)?);
+                }
+                gone = trim(t, state, tips)?;
             }
             if state.settled != state.best {
                 let fork = fork(t, &state.settled, &state.best)?;

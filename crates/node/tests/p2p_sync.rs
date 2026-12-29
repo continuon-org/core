@@ -1588,15 +1588,38 @@ fn headers_beside_the_best_chain() {
 
     let one = main.clone().cut(999).grow(1, EASY, 4);
     add(&mut node, &one);
-    assert_eq!(node.sync.tree().count(), 1_301 + 90_000 + 1);
-    // The 19 small ones up to 518.2, and the last 5,250 headers of the large one.
-    assert_eq!(SIDE_HEADERS_KEPT, 100_000 - 19 * 250 - 5_250);
+    assert_eq!(node.sync.tree().count(), 1_301 + 90_000);
+    // The 19 small ones up to 518.2, and the last 5,251 headers of the large one.
+    assert_eq!(SIDE_HEADERS_KEPT, 100_001 - 19 * 250 - 5_251);
     assert!((0..19).all(|n| !has(&node, &small[n].ids[501 + n])));
     assert!((19..101).all(|n| has(&node, &small[n].tip())));
-    let left = 450 + 69_500;
+    let left = 450 + 69_499;
     assert!(has(&node, &large.ids[left]) && !has(&node, &large.ids[left + 1]));
     assert!(large.ids[..left].iter().all(|id| has(&node, id)));
     assert!(has(&node, &one.tip()) && has(&node, &best.tip()));
+}
+
+/// A stranger fills the list of side headers, and then a peer shows a short chain with more work than
+/// all others. Its first headers have the least work of all, but its last one makes it the best chain.
+#[test]
+fn full_side_branches_do_not_keep_out_a_better_chain() {
+    // Five hard blocks weigh as much as 5,461 easy ones.
+    let better = chain().grow(5, HARD, 1);
+    assert!(5 * HARD_WORK > 5_400 * EASY_WORK);
+    for room in [0, 1, 3] {
+        let main = chain().grow(4_000, EASY, 2);
+        let mut node = Node::with(&main);
+        let count = MAX_SIDE_HEADERS - room;
+        for n in 0..count.div_ceil(3_900) {
+            let length = (count - n * 3_900).min(3_900);
+            let side = main.clone().cut(50).grow(length, EASY, 3 + n as u8);
+            assert!(node.sync.add_own_chain(side.headers));
+        }
+        assert_eq!(node.sync.tree().count(), 4_001 + count);
+        node.connect(1, true, ip(1));
+        assert_eq!(node.serve(1, &better), 5);
+        assert_eq!(node.best(), better.tip(), "with room for {room}");
+    }
 }
 
 /// Headers that leave the best or the active chain count, and those that join one do not any more.
@@ -1645,8 +1668,8 @@ fn headers_that_change_sides() {
         add(&mut node, &side.grow(40_000, EASY, 8 + n as u8));
     }
     assert!(old.ids.iter().all(|id| node.sync.tree().contains(id)));
-    // At 100,000, 10,000 go, and 20,000 more come. That happens twice.
-    assert_eq!(node.sync.tree().count(), 11 + 1_000 + 50_002 + 100_000);
+    // At 120,000, 30,000 go.
+    assert_eq!(node.sync.tree().count(), 11 + 1_000 + 50_002 + 90_000);
 }
 
 /// When the headers of a sync become the best chain, they make no more room for others.
@@ -1668,10 +1691,10 @@ fn a_sync_that_becomes_the_best_chain() {
     (0..3).for_each(|_| assert_eq!(node.serve(1, &better), 2_000));
     assert_eq!(node.best(), better.ids[46_000]);
     assert_eq!(node.sync.tree().count(), 1 + 40 + 46_000 + 60_000);
-    // 60,000 are on neither that chain nor the active one now. One past 100,000, 10,000 go.
+    // 60,000 are on neither that chain nor the active one now. At 100,001, 10,001 go.
     add(&mut node, 40_001, 5);
     assert_eq!(node.sync.syncs(), 1);
-    assert_eq!(node.sync.tree().count(), 1 + 40 + 46_000 + 90_001);
+    assert_eq!(node.sync.tree().count(), 1 + 40 + 46_000 + 90_000);
 }
 
 /// A branch that grows by announcements counts too, so it cannot pass the limit.
@@ -1708,9 +1731,9 @@ fn a_trim_during_two_syncs() {
             .sync
             .add_own_chain(side.grow(35_000, EASY, 3 + n as u8).headers));
     }
-    // The locator has the block at 481, so the sync has stored 3,981 headers after 500. With 96,019
-    // others, 6,019 had to go, and 8,981 more came after that.
-    assert_eq!(node.sync.tree().count(), 1_001 + 3_981 + 98_981);
+    // The locator has the block at 481, so the sync has stored 3,981 headers after 500. Of the 105,000
+    // others, 15,000 had to go.
+    assert_eq!(node.sync.tree().count(), 1_001 + 3_981 + 90_000);
     assert!(node.sync.tree().contains(&weak.ids[4_481]));
     node.serve_all(1, &weak);
     assert!(node.sync.tree().contains(&weak.tip()));
@@ -1744,6 +1767,7 @@ fn a_sync_that_leaves_an_old_branch() {
     assert_eq!(node.sync.tree().count(), 1_001 + 100_001);
     // The peer has only `main`. Now all of them count.
     node.answer(2, &main.headers[1..]);
+    assert_eq!(node.sync.tree().count(), 1_001 + 90_000);
     add(&mut node, 1, 6);
     assert_eq!(node.sync.tree().count(), 1_001 + 90_001);
 }

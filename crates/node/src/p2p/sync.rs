@@ -1011,8 +1011,7 @@ impl<R: HeaderRules> HeaderSync<R> {
     }
 
     /// Stores headers that follow each other. `in_sync` tells whether they belong to a sync that is
-    /// not in the list during this call. If not, G21 can end their own branch, and the rest of them
-    /// is not stored.
+    /// not in the list during this call. If not, G21 can end their own branch.
     fn store(&mut self, headers: Vec<(Hash32, ChainWork, BlockHeader)>, in_sync: bool) {
         let syncs: Vec<_> = self.syncs.iter().map(|s| s.stored).collect();
         self.tree.store(headers, &syncs, in_sync, &self.rules);
