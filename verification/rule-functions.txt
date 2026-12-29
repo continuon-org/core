@@ -12,13 +12,9 @@ proved    chain_work                      core_types::block::genesis_header_vali
 proved    link                            core_types::block::read_block
 proved    outworks                        core_types::chainwork::{impl PartialOrd<ChainWork> for ChainWork}::partial_cmp
 proved    link                            core_types::codec::block_id
-proved    connect                         core_types::codec::single_sig_locking_digest
-proved    connect                         core_types::codec::txid
-proved    connect                         core_types::codec::{SighashPreimage}::message
-proved    connect                         core_types::codec::{SpendDigests}::compute
 proved    chain_work,connect              core_types::codec::{impl Wire for BlockHeader}::read
 proved    connect                         core_types::codec::{impl Wire for Block}::write
-proved    connect                         core_types::emission::subsidy_at_height
+proved    connect                         core_types::spend::connect_block
 unproved  chain_work                      core_types::chain_rules::chain_work
 unproved  connect                         core_types::chain_rules::connect
 unproved  chain_work                      core_types::chain_rules::header_context
@@ -27,14 +23,10 @@ unproved  outworks                        core_types::chain_rules::outworks
 unproved  chain_work                      core_types::chain_rules::parent_and_times
 unproved  connect                         core_types::codec::Wire::decode
 unproved  connect                         core_types::codec::Wire::encode
-unproved  connect                         core_types::codec::{Amount}::get
 unproved  connect                         core_types::codec::{Amount}::new
 unproved  connect                         core_types::codec::{BoundedVec<T, LO, HI>}::as_slice
-unproved  connect                         core_types::codec::{BurnAmount}::get
 unproved  connect                         core_types::codec::{BurnAmount}::new
-unproved  connect                         core_types::codec::{Coinbase}::block_height
 unproved  connect                         core_types::codec::{Coinbase}::new
-unproved  connect                         core_types::codec::{Coinbase}::outputs
 unproved  link                            core_types::codec::{NBits}::get
 unproved  connect                         core_types::codec::{Reader<'a>}::array
 unproved  connect                         core_types::codec::{Reader<'a>}::byte
@@ -44,9 +36,7 @@ unproved  chain_work,connect              core_types::codec::{Reader<'a>}::new
 unproved  connect                         core_types::codec::{Reader<'a>}::take
 unproved  connect                         core_types::codec::{SchemeId}::byte
 unproved  link                            core_types::codec::{Timestamp}::get
-unproved  connect                         core_types::codec::{Transaction}::base
 unproved  connect                         core_types::codec::{Transaction}::new
-unproved  connect                         core_types::codec::{Transaction}::witness
 unproved  connect                         core_types::codec::{impl Wire for Amount}::read
 unproved  connect                         core_types::codec::{impl Wire for Amount}::write
 unproved  connect                         core_types::codec::{impl Wire for BaseTx}::read
@@ -82,18 +72,3 @@ unproved  connect                         core_types::codec::{impl Wire for u64}
 unproved  connect                         core_types::codec::{impl Wire for u64}::write
 unproved  connect                         core_types::codec::{impl Wire for u8}::read
 unproved  connect                         core_types::codec::{impl Wire for u8}::write
-unproved  connect                         core_types::spend::amounts
-unproved  connect                         core_types::spend::apply_spend
-unproved  connect                         core_types::spend::apply_spends
-unproved  connect                         core_types::spend::burn_count
-unproved  connect                         core_types::spend::check_age
-unproved  connect                         core_types::spend::check_inputs_differ
-unproved  connect                         core_types::spend::check_witness
-unproved  connect                         core_types::spend::check_witnesses
-unproved  connect                         core_types::spend::connect_block
-unproved  connect                         core_types::spend::create
-unproved  connect                         core_types::spend::is_named
-unproved  connect                         core_types::spend::name_inputs
-unproved  connect                         core_types::spend::take_inputs
-unproved  connect                         core_types::spend::total_in
-unproved  connect                         core_types::spend::total_out

@@ -28,9 +28,11 @@ The state of [Proofs of the Rust rule code](../../docs/roadmap.md#proofs-of-the-
 | `check_header` in `block.rs` | The same, then `powValid` in `ChainSpec.lean`, then the chain work that `blockWork` adds up | `check_header_matches` |
 | `genesis_header_valid` and `genesis_body_valid` in `block.rs` | The rules in `validGenesis` in `ValidBlockSpec.lean` for the header and for the transactions | `genesis_header_matches`, `genesis_body_matches` |
 | `body_weight_valid` in `block.rs`, with `weight.rs` | `weightValid` in `WeightSpec.lean`, over the length of each transaction's encoding, for every surcharge | `body_weight_matches` |
+| `apply_spend` in `spend.rs` | `applySpend` in `SpendSpec.lean`: accepts the same transactions after the coinbase, with the same fee and the same unspent outputs afterwards | `apply_spend_matches` |
+| `connect_block` in `spend.rs` | `connectBlock` in `SpendSpec.lean`, the same for all transactions of a block, for at most 4,096 of them | `connect_block_matches` |
 | `expand` and `compress` in `asert.rs`, which the header reader uses | `expand`, `canonicalNBits` and `compress` in `CodecSpec.lean` | `expand_matches`, `compress_matches` |
 
-Every row is checked by the `Rule Code Proofs` job and holds for every input. The rows that take a hash function hold for any function that always returns and gives the same answer for the same input. `merkle_root_matches` assumes the same of the conversion of a leaf to bytes, and `write_block_matches` assumes that the bytes fit in memory. All rows rest on the translation tools, as listed [below](#what-this-does-not-show).
+Every row is checked by the `Rule Code Proofs` job and holds for every input. The rows that take a hash function hold for any function that always returns and gives the same answer for the same input. `merkle_root_matches` assumes the same of the conversion of a leaf to bytes, and `write_block_matches` assumes that the bytes fit in memory. The two spending rows also take the signature check and the set of unspent outputs. They hold for any check that always returns and gives the same answer for the same input, and for any set whose operations do what `IsCoins` in `RustSpec.lean` says or report an error. All rows rest on the translation tools, as listed [below](#what-this-does-not-show).
 
 Read [`RulesAeneas/RustSpec.lean`](./RulesAeneas/RustSpec.lean) for exactly what is claimed. It adds no rule. It says that the Rust follows the rules in the locked specs, so it is evidence and not part of the frozen specification (`consensus_spec_files`). The translation adds no axioms, and the proofs use only `propext`, `Classical.choice` and `Quot.sound`. They found no bug in the Rust.
 
@@ -86,8 +88,11 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 ## What this does not show
 
 - The kind of error is compared only for `check_unmined_header` and `check_header`. For the other functions the proofs say that a bad header or block is refused, not which error comes back, or how much was read by then.
-- These functions have no proof, because no rule calls them: `BoundedVec::new`, `Coinbase::miner_tag`, reading a `SighashPreimage` or a `SpendDigests` from bytes, the builder `domain_merkle_proof`, `compute_root` with the older 64-bit prototype around it, and `block_wire_bytes` in `weight.rs`. `BoundedVec::new` matters most, because the wallet, the pool and the node build the lists of transactions and blocks with it. Only tests cover it. A list that is read from bytes comes from `BoundedVec::read`, which is proved. `Amount::get` and `BurnAmount::get` come with the proofs of the spending rules.
-- The hash functions are arguments here. That the node passes SHA3-256 and BLAKE3, and passes the same functions everywhere, is not shown.
+- These functions have no proof, because no rule calls them: `BoundedVec::new`, `Coinbase::miner_tag`, reading a `SighashPreimage` or a `SpendDigests` from bytes, the builder `domain_merkle_proof`, `compute_root` with the older 64-bit prototype around it, and `block_wire_bytes` in `weight.rs`. `BoundedVec::new` matters most, because the wallet, the pool and the node build the lists of transactions and blocks with it. Only tests cover it. A list that is read from bytes comes from `BoundedVec::read`, which is proved.
+- The hash functions and the signature check are arguments here. That the node passes SHA3-256, BLAKE3 and the verification of SLH-DSA, and passes the same functions everywhere, is not shown.
+- The set of unspent outputs is an argument too. That the node's database behaves as `IsCoins` says is not shown. `Refutations.lean` has a set that does, so the assumption can be met.
+- After a refused block the set may hold some of its changes, and nothing is proved about it. The caller must drop it.
+- `connect_block` checks no header, root or weight. That the node calls every check on the same block is not shown yet. It is part of the proof of `connect`.
 - `check_unmined_header` and `check_header` take the chain as the caller gives it. That they get the right parent, height, chain work and timestamps is not shown yet. It is part of the proof of `chain_work`.
 - `domain_merkle_root` is proved for any hash function and any leaf type whose calls always return, and give the same answer for the same input. A Rust closure that counts its calls does not have to. It answers `None` for no leaves, and for more leaves than half the address space, where the specification still has a root. A block has at most 4,096 transactions.
 - "No panic" leaves out running out of memory. A `Vec` in the translation can hold more than a real one, which `domain_merkle_root` would reach only above 2^57 leaves.
@@ -108,6 +113,8 @@ Step 5 added 41 more. The proofs failed for every one, and the tests missed one:
 
 The first part of step 6 added another 33. The proofs failed for every one, and so did the tests.
 
+Spending added 39. The proofs failed for every one, and the tests missed two: `apply_spend` accepted a coinbase, and an input created above the current height. The test `one_transaction` now covers both.
+
 | Part | Faults |
 | --- | --- |
 | `div_rem` | Skips the last bit, reads the wrong bit, `shl` loses the carry |
@@ -120,6 +127,9 @@ The first part of step 6 added another 33. The proofs failed for every one, and 
 | `check_unmined_header`, `check_header` | Height 0 accepted, a missing timestamp accepted, parent or timestamp unchecked, wrong timestamp taken as the parent's, height or time since genesis off, a smaller `n_bits` accepted, no expected `n_bits` accepted, the rules before mining skipped, two rules swapped, block identifier used as the proof of work, digest equal to the target refused, invalid target accepted, outer hash left out, work not added |
 | Genesis | Nonce, `prev_hash` or identifier unchecked, a second transaction accepted, height 1 accepted |
 | `body_weight_valid` | One scheme taken for the other, burns counted as spendable, witness left out of the length, largest weight refused, limit or output weight off by one, overflow accepted, wrong header length, 253 counted as one byte, surcharges swapped or counted once, framing left out |
+| `apply_spend` | Matures after 719 or 721 blocks, maturity asked of every input, age ignored or off by one, input from a later block accepted, missing input skipped, cap on the inputs ignored or off by one, outputs above inputs accepted, total and fee swapped, key or signature unchecked, key hashed with the other scheme, only the first signature checked, wrong input index or scheme in the message, minimum height ignored or off by one, coinbase accepted, output marked as coinbase, total returned as the fee |
+| New outputs | Two burns accepted, burns left out of the sum or not counted, output index skips the burn, an existing output overwritten, a disk error taken as an invalid block or ignored |
+| `connect_block` | An output spent twice, only the last fee counted, fees not paid out, height 0 accepted, wrong height in the coinbase accepted, subsidy of the next height, coinbase that takes exactly the limit refused, coinbase not marked, first spend skipped |
 | `verify_domain_merkle_proof` | Index one past the last leaf, short proof accepted, siblings on the wrong side, index not shifted |
 | `domain_merkle_root` | Wrong node tag, children in the wrong order, padding hashed as a leaf, one level too many, last leaf repeated instead of padding |
 | `timestamp_valid`, `template_timestamp` | Median of 10 blocks, equal to the median allowed, equal to the parent refused, last second refused, ceiling of `2^41`, template ignores the parent, template takes the oldest ancestor as the parent |
@@ -143,13 +153,13 @@ One limit remains, though nothing here met it: the translator does not support `
 
 ## What the rest will cost
 
-Step 2 covers about 300 lines of Rust with about 2,100 lines of Lean, so 7 lines of proof for each line of Rust. An AI agent wrote it in about an hour, including the set-up. Step 5 added about 2,300 lines of Lean for about 400 lines of Rust, and the first part of step 6 about 900 lines for about 200. The estimate below is a judgement from that, not a measurement.
+Step 2 covers about 300 lines of Rust with about 2,100 lines of Lean, so 7 lines of proof for each line of Rust. An AI agent wrote it in about an hour, including the set-up. Step 5 added about 2,300 lines of Lean for about 400 lines of Rust, and step 6 so far about 2,000 lines for about 500. The estimate below is a judgement from that, not a measurement.
 
 | Step in the roadmap | State now | Left | Pull requests |
 | --- | --- | --- | --- |
-| 6. Spending and the four `ChainRules` methods | The Rust is merged (#619, #639). The rules for headers, genesis and the block weight are proved | The proofs. The changes to the coin set are the largest unknown | 2 to 4 |
+| 6. The four `ChainRules` methods | The Rust is merged (#639). All the rules that it calls are proved | A proof that they call every rule on the same block | 1 to 2 |
 
-In all, 2 to 4 pull requests, 1,500 to 3,000 lines of Lean, and 4 to 10 hours of agent work before review. Steps 3 to 5 went faster than estimated, because the shift, comparison and byte proofs of step 2 could be used again. Review will probably take longer than the proofs. Step 6 could move this most. Two habits keep it cheap: write rule code without the constructs listed above, and prove each function in the pull request that adds it.
+In all, 1 to 2 pull requests, 300 to 1,000 lines of Lean, and 1 to 4 hours of agent work before review. Steps 3 to 5 went faster than estimated, because the shift, comparison and byte proofs of step 2 could be used again. Review will probably take longer than the proofs. Two habits keep it cheap: write rule code without the constructs listed above, and prove each function in the pull request that adds it.
 
 ## Credit
 

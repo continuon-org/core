@@ -9,6 +9,7 @@ import RulesAeneas.Asert
 import RulesAeneas.Signing
 import RulesAeneas.Header
 import RulesAeneas.Weight
+import RulesAeneas.Spend
 
 /-! The proofs of the statements in `RustSpec.lean`. -/
 
@@ -110,5 +111,20 @@ theorem genesis_body_matches : GenesisBodyMatchesStmt := fun _ _ hs => by
 theorem body_weight_matches : BodyWeightMatchesStmt := fun e _ _ hs => by
   obtain ⟨_, h, rfl⟩ := returns (body_weight_spec e hs)
   exact h
+
+theorem apply_spend_matches : ApplySpendMatchesStmt := fun _ _ _ _ _ _ _ henv hc h _ _ _ _ hu hv => by
+  obtain ⟨⟨r, c⟩, he, hr⟩ := returns (apply_spend_spec henv hc h hu hv)
+  refine ⟨r, c, he, ?_⟩
+  cases r with
+  | Ok fee => exact hr
+  | Err e => cases e <;> exact hr
+
+theorem connect_block_matches : ConnectBlockMatchesStmt :=
+  fun _ _ _ _ _ _ _ henv hc h _ _ _ _ hu hs hn => by
+  obtain ⟨⟨r, c⟩, he, hr⟩ := returns (connect_block_spec henv hc h hu hs hn)
+  refine ⟨r, c, he, ?_⟩
+  cases r with
+  | Ok _ => exact hr
+  | Err e => cases e <;> exact hr
 
 end RulesAeneas

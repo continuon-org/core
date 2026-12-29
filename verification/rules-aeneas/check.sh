@@ -135,6 +135,8 @@ translate() { # <target> <new folder>
     --start-from core_types::block::genesis_header_valid \
     --start-from core_types::block::genesis_body_valid \
     --start-from core_types::block::body_weight_valid \
+    --start-from core_types::spend::apply_spend \
+    --start-from core_types::spend::connect_block \
     --start-from core_types::merkle::verify_domain_merkle_proof \
     --start-from core_types::codec::block_id \
     --start-from core_types::codec::txid \

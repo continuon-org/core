@@ -4156,11 +4156,23 @@ def codec.BoundedVec.Insts.CoreCloneClone.clone
   let v ← alloc.vec.CloneVec.clone corecloneCloneInst self
   ok v
 
+/-- [core_types::codec::{core_types::codec::Amount}::get]:
+    Source: 'crates/core-types/src/codec.rs', lines 329:4-331:5
+    Visibility: public -/
+def codec.Amount.get (self : codec.Amount) : Result Std.U64 := do
+  ok self
+
 /-- [core_types::codec::{impl core::clone::Clone for core_types::codec::BurnAmount}::clone]:
     Source: 'crates/core-types/src/codec.rs', lines 335:16-335:21
     Visibility: public -/
 def codec.BurnAmount.Insts.CoreCloneClone.clone
   (self : codec.BurnAmount) : Result codec.BurnAmount := do
+  ok self
+
+/-- [core_types::codec::{core_types::codec::BurnAmount}::get]:
+    Source: 'crates/core-types/src/codec.rs', lines 347:4-349:5
+    Visibility: public -/
+def codec.BurnAmount.get (self : codec.BurnAmount) : Result Std.U64 := do
   ok self
 
 /-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::Amount}]
@@ -4202,6 +4214,27 @@ def codec.TxOut.Insts.CoreCloneClone.clone
   | codec.TxOut.BurnData __self_0 =>
     let b ← codec.Burn.Insts.CoreCloneClone.clone __self_0
     ok (codec.TxOut.BurnData b)
+
+/-- [core_types::codec::{impl core::cmp::PartialEq<core_types::codec::OutPoint> for core_types::codec::OutPoint}::eq]:
+    Source: 'crates/core-types/src/codec.rs', lines 472:29-472:38
+    Visibility: public -/
+def codec.OutPoint.Insts.CoreCmpPartialEqOutPoint.eq
+  (self : codec.OutPoint) (other : codec.OutPoint) : Result Bool := do
+  if self.vout = other.vout
+  then
+    core.array.equality.PartialEqArray.eq core.cmp.PartialEqU8 self.txid
+      other.txid
+  else ok false
+
+/-- Trait implementation: [core_types::codec::{impl core::cmp::PartialEq<core_types::codec::OutPoint> for core_types::codec::OutPoint}]
+    Source: 'crates/core-types/src/codec.rs', lines 472:29-472:38 -/
+@[reducible]
+impl_def codec.OutPoint.Insts.CoreCmpPartialEqOutPoint : core.cmp.PartialEq
+  codec.OutPoint codec.OutPoint := {
+  eq := codec.OutPoint.Insts.CoreCmpPartialEqOutPoint.eq
+  ne := core.cmp.PartialEq.ne.trait_default
+    codec.OutPoint.Insts.CoreCmpPartialEqOutPoint
+}
 
 /-- Trait implementation: [core_types::codec::{impl core_types::codec::Wire for core_types::codec::OutPoint}]
     Source: 'crates/core-types/src/codec.rs', lines 372:8-381:9; this code is generated from a macro invocation at: 'crates/core-types/src/codec.rs', lines 478:0-478:37 -/
@@ -5217,6 +5250,830 @@ def merkle.domain_merkle_root
   := do
   merkle.padded_root coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
     coreconvertAsRefLSliceU8Inst hash_domain leaves
+
+/-- [core_types::spend::COINBASE_MATURITY]
+    Source: 'crates/core-types/src/spend.rs', lines 26:0-26:39
+    Visibility: public -/
+@[global_simps, irreducible] def spend.COINBASE_MATURITY : Std.U64 := 720#u64
+
+/-- [core_types::spend::MAX_BURN_OUTPUTS]
+    Source: 'crates/core-types/src/spend.rs', lines 29:0-29:38
+    Visibility: public -/
+@[global_simps, irreducible] def spend.MAX_BURN_OUTPUTS : Std.Usize := 1#usize
+
+/-- [core_types::spend::UtxoEntry]
+    Source: 'crates/core-types/src/spend.rs', lines 33:0-37:1
+    Visibility: public -/
+structure spend.UtxoEntry where
+  output : codec.Spendable
+  create_height : Std.U64
+  is_coinbase : Bool
+
+/-- Trait declaration: [core_types::spend::Coins]
+    Source: 'crates/core-types/src/spend.rs', lines 42:0-50:1
+    Visibility: public -/
+structure spend.Coins (Self : Type _) (Self_Error : Type _) where
+  take : Self → codec.OutPoint → Result ((core.result.Result (Option
+    spend.UtxoEntry) Self_Error) × Self)
+  add : Self → codec.OutPoint → spend.UtxoEntry → Result
+    ((core.result.Result Bool Self_Error) × Self)
+
+/-- [core_types::spend::Env]
+    Source: 'crates/core-types/src/spend.rs', lines 53:0-59:1
+    Visibility: public -/
+structure spend.Env (H : Type _) (V : Type _) where
+  hash : H
+  verify : V
+  genesis_id : Array Std.U8 32#usize
+
+/-- [core_types::spend::SpendError]
+    Source: 'crates/core-types/src/spend.rs', lines 64:0-93:1
+    Visibility: public -/
+@[discriminant isize]
+inductive spend.SpendError where
+| MissingCoinbase : spend.SpendError
+| ExtraCoinbase : spend.SpendError
+| GenesisHeight : spend.SpendError
+| CoinbaseHeightMismatch : spend.SpendError
+| CoinbaseAboveLimit : spend.SpendError
+| DuplicateInput : spend.SpendError
+| MissingInput : spend.SpendError
+| WitnessCountMismatch : spend.SpendError
+| TooManyBurns : spend.SpendError
+| SupplyCapExceeded : spend.SpendError
+| OutputsExceedInputs : spend.SpendError
+| AbsoluteLock : spend.SpendError
+| RelativeLock : spend.SpendError
+| ImmatureCoinbase : spend.SpendError
+| KeyMismatch : spend.SpendError
+| InvalidSignature : spend.SpendError
+| OutPointExists : spend.SpendError
+
+/-- [core_types::spend::Failure]
+    Source: 'crates/core-types/src/spend.rs', lines 97:0-101:1
+    Visibility: public -/
+@[discriminant isize]
+inductive spend.Failure (E : Type _) where
+| Invalid : spend.SpendError → spend.Failure E
+| Local : E → spend.Failure E
+
+/-- [core_types::spend::total_out]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
+@[rust_loop_body]
+def spend.total_out_loop.body
+  (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × Std.U128)
+    Std.U128)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done total)
+  | some output =>
+    let i ←
+      match output with
+      | codec.TxOut.Spendable s =>
+        do
+        let i1 ← codec.Amount.get s.amount
+        ok (UScalar.cast .U128 i1)
+      | codec.TxOut.BurnData b =>
+        do
+        let i1 ← codec.BurnAmount.get b.amount
+        ok (UScalar.cast .U128 i1)
+    let total1 ← total + i
+    ok (cont (iter1, total1))
+
+/-- [core_types::spend::total_out]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
+@[rust_loop]
+def spend.total_out_loop
+  (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
+  Result Std.U128
+  := do
+  loop
+    (fun (iter1, total1) => spend.total_out_loop.body iter1 total1)
+    (iter, total)
+
+/-- [core_types::spend::total_out]:
+    Source: 'crates/core-types/src/spend.rs', lines 104:0-113:1 -/
+def spend.total_out (outputs : Slice codec.TxOut) : Result Std.U128 := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      outputs
+  spend.total_out_loop iter 0#u128
+
+/-- [core_types::spend::total_in]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
+@[rust_loop_body]
+def spend.total_in_loop.body
+  (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.Spendable) × Std.U128)
+    Std.U128)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done total)
+  | some output =>
+    let i ← codec.Amount.get output.amount
+    let i1 ← lift (UScalar.cast .U128 i)
+    let total1 ← total + i1
+    ok (cont (iter1, total1))
+
+/-- [core_types::spend::total_in]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
+@[rust_loop]
+def spend.total_in_loop
+  (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
+  Result Std.U128
+  := do
+  loop
+    (fun (iter1, total1) => spend.total_in_loop.body iter1 total1)
+    (iter, total)
+
+/-- [core_types::spend::total_in]:
+    Source: 'crates/core-types/src/spend.rs', lines 115:0-121:1 -/
+def spend.total_in (spent : Slice codec.Spendable) : Result Std.U128 := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      spent
+  spend.total_in_loop iter 0#u128
+
+/-- [core_types::spend::burn_count]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
+@[rust_loop_body]
+def spend.burn_count_loop.body
+  (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × Std.Usize)
+    Std.Usize)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done count)
+  | some output =>
+    match output with
+    | codec.TxOut.Spendable _ => ok (cont (iter1, count))
+    | codec.TxOut.BurnData _ =>
+      let count1 ← count + 1#usize
+      ok (cont (iter1, count1))
+
+/-- [core_types::spend::burn_count]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
+@[rust_loop]
+def spend.burn_count_loop
+  (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
+  Result Std.Usize
+  := do
+  loop
+    (fun (iter1, count1) => spend.burn_count_loop.body iter1 count1)
+    (iter, count)
+
+/-- [core_types::spend::burn_count]:
+    Source: 'crates/core-types/src/spend.rs', lines 123:0-131:1 -/
+def spend.burn_count (outputs : Slice codec.TxOut) : Result Std.Usize := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      outputs
+  spend.burn_count_loop iter 0#usize
+
+/-- [core_types::spend::create]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
+@[rust_loop_body]
+def spend.create_loop.body
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (txid : Array Std.U8 32#usize) (create_height : Std.U64)
+  (is_coinbase : Bool) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
+  (vout : Std.U32) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × C × Std.U32)
+    ((core.result.Result Unit (spend.Failure Clause0_Error)) × C))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (core.result.Result.Ok (), coins))
+  | some output =>
+    match output with
+    | codec.TxOut.Spendable output1 =>
+      let (r, coins1) ←
+        CoinsInst.add coins { txid, vout }
+          { output := output1, create_height, is_coinbase }
+      match r with
+      | core.result.Result.Ok b =>
+        if b
+        then let vout1 ← vout + 1#u32
+             ok (cont (iter1, coins1, vout1))
+        else
+          ok (done (core.result.Result.Err (spend.Failure.Invalid
+            spend.SpendError.OutPointExists), coins1))
+      | core.result.Result.Err e =>
+        ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
+    | codec.TxOut.BurnData _ =>
+      let vout1 ← vout + 1#u32
+      ok (cont (iter1, coins, vout1))
+
+/-- [core_types::spend::create]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
+@[rust_loop]
+def spend.create_loop
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
+  (txid : Array Std.U8 32#usize) (create_height : Std.U64) (is_coinbase : Bool)
+  (vout : Std.U32) :
+  Result ((core.result.Result Unit (spend.Failure Clause0_Error)) × C)
+  := do
+  loop
+    (fun (iter1, coins1, vout1) => spend.create_loop.body CoinsInst txid
+      create_height is_coinbase iter1 coins1 vout1)
+    (iter, coins, vout)
+
+/-- [core_types::spend::create]:
+    Source: 'crates/core-types/src/spend.rs', lines 134:0-158:1 -/
+def spend.create
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (coins : C) (txid : Array Std.U8 32#usize)
+  (outputs : Slice codec.TxOut) (create_height : Std.U64) (is_coinbase : Bool)
+  :
+  Result ((core.result.Result Unit (spend.Failure Clause0_Error)) × C)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      outputs
+  spend.create_loop CoinsInst iter coins txid create_height is_coinbase 0#u32
+
+/-- [core_types::spend::check_age]:
+    Source: 'crates/core-types/src/spend.rs', lines 161:0-173:1 -/
+def spend.check_age
+  (height : Std.U64) (input : codec.TxIn) (entry : spend.UtxoEntry) :
+  Result (core.result.Result Unit spend.SpendError)
+  := do
+  let o ← lift (U64.checked_sub height entry.create_height)
+  match o with
+  | none => ok (core.result.Result.Err spend.SpendError.RelativeLock)
+  | some age =>
+    let i ← lift (UScalar.cast .U64 input.min_input_age_blocks)
+    if age < i
+    then ok (core.result.Result.Err spend.SpendError.RelativeLock)
+    else
+      if entry.is_coinbase
+      then
+        if age < spend.COINBASE_MATURITY
+        then ok (core.result.Result.Err spend.SpendError.ImmatureCoinbase)
+        else ok (core.result.Result.Ok ())
+      else ok (core.result.Result.Ok ())
+
+/-- [core_types::spend::take_inputs]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
+@[rust_loop_body]
+def spend.take_inputs_loop.body
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (height : Std.U64) (iter : core.slice.iter.Iter codec.TxIn)
+  (coins : C) (spent : alloc.vec.Vec codec.Spendable) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxIn) × C × (alloc.vec.Vec
+    codec.Spendable)) ((core.result.Result (alloc.vec.Vec codec.Spendable)
+    (spend.Failure Clause0_Error)) × C))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (core.result.Result.Ok spent, coins))
+  | some input =>
+    let (r, coins1) ← CoinsInst.take coins input.prevout
+    match r with
+    | core.result.Result.Ok o1 =>
+      match o1 with
+      | none =>
+        ok (done (core.result.Result.Err (spend.Failure.Invalid
+          spend.SpendError.MissingInput), coins1))
+      | some entry =>
+        let r1 ← spend.check_age height input entry
+        match r1 with
+        | core.result.Result.Ok _ =>
+          let spent1 ← alloc.vec.Vec.push spent entry.output
+          ok (cont (iter1, coins1, spent1))
+        | core.result.Result.Err e =>
+          ok (done (core.result.Result.Err (spend.Failure.Invalid e), coins1))
+    | core.result.Result.Err e =>
+      ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
+
+/-- [core_types::spend::take_inputs]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
+@[rust_loop]
+def spend.take_inputs_loop
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (iter : core.slice.iter.Iter codec.TxIn) (coins : C)
+  (height : Std.U64) (spent : alloc.vec.Vec codec.Spendable) :
+  Result ((core.result.Result (alloc.vec.Vec codec.Spendable) (spend.Failure
+    Clause0_Error)) × C)
+  := do
+  loop
+    (fun (iter1, coins1, spent1) => spend.take_inputs_loop.body CoinsInst
+      height iter1 coins1 spent1)
+    (iter, coins, spent)
+
+/-- [core_types::spend::take_inputs]:
+    Source: 'crates/core-types/src/spend.rs', lines 177:0-195:1 -/
+def spend.take_inputs
+  {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
+  Clause0_Error) (coins : C) (height : Std.U64) (inputs : Slice codec.TxIn) :
+  Result ((core.result.Result (alloc.vec.Vec codec.Spendable) (spend.Failure
+    Clause0_Error)) × C)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      inputs
+  spend.take_inputs_loop CoinsInst iter coins height (alloc.vec.Vec.new
+    codec.Spendable)
+
+/-- [core_types::spend::amounts]:
+    Source: 'crates/core-types/src/spend.rs', lines 198:0-210:1 -/
+def spend.amounts
+  (spent : Slice codec.Spendable) (outputs : Slice codec.TxOut) :
+  Result (core.result.Result (Std.U64 × Std.U64) spend.SpendError)
+  := do
+  let total_in ← spend.total_in spent
+  let total_out ← spend.total_out outputs
+  let cap ← lift (UScalar.cast .U128 codec.MAX_SUPPLY_ATOMS)
+  if total_in > cap
+  then ok (core.result.Result.Err spend.SpendError.SupplyCapExceeded)
+  else
+    if total_out > cap
+    then ok (core.result.Result.Err spend.SpendError.SupplyCapExceeded)
+    else
+      let o ← lift (U128.checked_sub total_in total_out)
+      match o with
+      | none =>
+        ok (core.result.Result.Err spend.SpendError.OutputsExceedInputs)
+      | some fee =>
+        let i ← lift (UScalar.cast .U64 total_in)
+        let i1 ← lift (UScalar.cast .U64 fee)
+        ok (core.result.Result.Ok (i, i1))
+
+/-- [core_types::spend::check_witness]:
+    Source: 'crates/core-types/src/spend.rs', lines 213:0-236:1 -/
+def spend.check_witness
+  {H : Type _} {V : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (net : spend.Env H V)
+  (preimage : codec.SighashPreimage) (output : codec.Spendable)
+  (witness : codec.InputWitness) :
+  Result (core.result.Result Unit spend.SpendError)
+  := do
+  let a ←
+    codec.single_sig_locking_digest
+      coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst net.hash
+      witness.scheme witness.pubkey
+  let b ←
+    core.array.equality.PartialEqArray.ne core.cmp.PartialEqU8 a
+      output.locking_digest
+  if b
+  then ok (core.result.Result.Err spend.SpendError.KeyMismatch)
+  else
+    let a1 ←
+      codec.SighashPreimage.message
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst preimage 
+        net.hash
+    let b1 ←
+      coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst.call
+        net.verify (witness.scheme, witness.pubkey, a1, witness.signature)
+    if b1
+    then ok (core.result.Result.Ok ())
+    else ok (core.result.Result.Err spend.SpendError.InvalidSignature)
+
+/-- [core_types::spend::check_witnesses]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 259:4-274:1 -/
+@[rust_loop_body]
+def spend.check_witnesses_loop.body
+  {H : Type _} {V : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+  : core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (t : H) (t1 : V)
+  (a : Array Std.U8 32#usize) (body : codec.Spend)
+  (spent : Slice codec.Spendable) (witness : Slice codec.InputWitness)
+  (total_input_atoms : Std.U64) (fee_atoms : Std.U64)
+  (digests : codec.SpendDigests) (iter : core.ops.range.Range Std.Usize) :
+  Result (ControlFlow (core.ops.range.Range Std.Usize) (core.result.Result Unit
+    spend.SpendError))
+  := do
+  let (o, iter1) ←
+    core.iter.range.IteratorRange.next core.iter.range.StepUsize iter
+  match o with
+  | none => ok (done (core.result.Result.Ok ()))
+  | some i =>
+    let i1 ← lift (UScalar.cast .U32 i)
+    let iw ← Slice.index_usize witness i
+    let s ← Slice.index_usize spent i
+    let r ←
+      spend.check_witness coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+        coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+        { hash := t, verify := t1, genesis_id := a }
+        {
+          genesis_id := a,
+          min_spend_height := body.min_spend_height,
+          digests,
+          total_input_atoms,
+          fee_atoms,
+          input_index := i1,
+          scheme := iw.scheme
+        } s iw
+    match r with
+    | core.result.Result.Ok _ => ok (cont iter1)
+    | core.result.Result.Err _ => ok (done r)
+
+/-- [core_types::spend::check_witnesses]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 259:4-274:1 -/
+@[rust_loop]
+def spend.check_witnesses_loop
+  {H : Type _} {V : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+  : core.ops.function.Fn H (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool)
+  (iter : core.ops.range.Range Std.Usize) (t : H) (t1 : V)
+  (a : Array Std.U8 32#usize) (body : codec.Spend)
+  (spent : Slice codec.Spendable) (witness : Slice codec.InputWitness)
+  (total_input_atoms : Std.U64) (fee_atoms : Std.U64)
+  (digests : codec.SpendDigests) :
+  Result (core.result.Result Unit spend.SpendError)
+  := do
+  loop
+    (fun iter1 => spend.check_witnesses_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+      coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+      t t1 a body spent witness total_input_atoms fee_atoms digests iter1)
+    iter
+
+/-- [core_types::spend::check_witnesses]:
+    Source: 'crates/core-types/src/spend.rs', lines 239:0-274:1 -/
+def spend.check_witnesses
+  {H : Type _} {V : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (net : spend.Env H V)
+  (body : codec.Spend) (spent : Slice codec.Spendable)
+  (witness : Slice codec.InputWitness) (total_input_atoms : Std.U64)
+  (fee_atoms : Std.U64) :
+  Result (core.result.Result Unit spend.SpendError)
+  := do
+  let i := Slice.len witness
+  let i1 := Slice.len spent
+  if i != i1
+  then ok (core.result.Result.Err spend.SpendError.WitnessCountMismatch)
+  else
+    let r ←
+      codec.SpendDigests.compute
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst net.hash body spent
+    match r with
+    | core.result.Result.Ok digests =>
+      let i2 := Slice.len spent
+      spend.check_witnesses_loop
+        coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+        coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+        { start := 0#usize, «end» := i2 } net.hash net.verify net.genesis_id
+        body spent witness total_input_atoms fee_atoms digests
+    | core.result.Result.Err _ =>
+      ok (core.result.Result.Err spend.SpendError.MissingInput)
+
+/-- [core_types::spend::apply_spend]:
+    Source: 'crates/core-types/src/spend.rs', lines 278:0-316:1
+    Visibility: public -/
+def spend.apply_spend
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (net : spend.Env H V) (height : Std.U64) (coins : C)
+  (tx : codec.Transaction) :
+  Result ((core.result.Result Std.U64 (spend.Failure Clause2_Error)) × C)
+  := do
+  let bt ← codec.Transaction.impl.base tx
+  match bt with
+  | codec.BaseTx.Coinbase _ =>
+    ok (core.result.Result.Err (spend.Failure.Invalid
+      spend.SpendError.ExtraCoinbase), coins)
+  | codec.BaseTx.Spend body =>
+    let outputs ← codec.BoundedVec.as_slice body.outputs
+    if body.min_spend_height > height
+    then
+      ok (core.result.Result.Err (spend.Failure.Invalid
+        spend.SpendError.AbsoluteLock), coins)
+    else
+      let i ← spend.burn_count outputs
+      if i > spend.MAX_BURN_OUTPUTS
+      then
+        ok (core.result.Result.Err (spend.Failure.Invalid
+          spend.SpendError.TooManyBurns), coins)
+      else
+        let s ← codec.BoundedVec.as_slice body.inputs
+        let (r, coins1) ← spend.take_inputs CoinsInst coins height s
+        match r with
+        | core.result.Result.Ok spent =>
+          let s1 := alloc.vec.Vec.deref spent
+          let r1 ← spend.amounts s1 outputs
+          match r1 with
+          | core.result.Result.Ok amounts =>
+            let (total_input_atoms, fee_atoms) := amounts
+            let bv ← codec.Transaction.impl.witness tx
+            let witness ← codec.BoundedVec.as_slice bv
+            let s2 := alloc.vec.Vec.deref spent
+            let r2 ←
+              spend.check_witnesses
+                coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+                coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+                net body s2 witness total_input_atoms fee_atoms
+            match r2 with
+            | core.result.Result.Ok _ =>
+              let a ←
+                codec.txid coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+                  net.hash bt
+              let (r3, coins2) ←
+                spend.create CoinsInst coins1 a outputs height false
+              match r3 with
+              | core.result.Result.Ok _ =>
+                ok (core.result.Result.Ok fee_atoms, coins2)
+              | core.result.Result.Err e =>
+                ok (core.result.Result.Err e, coins2)
+            | core.result.Result.Err e =>
+              ok (core.result.Result.Err (spend.Failure.Invalid e), coins1)
+          | core.result.Result.Err e =>
+            ok (core.result.Result.Err (spend.Failure.Invalid e), coins1)
+        | core.result.Result.Err e => ok (core.result.Result.Err e, coins1)
+
+/-- [core_types::spend::is_named]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 319:4-325:1 -/
+@[rust_loop_body]
+def spend.is_named_loop.body
+  (outpoint : codec.OutPoint) (iter : core.slice.iter.Iter codec.OutPoint) :
+  Result (ControlFlow (core.slice.iter.Iter codec.OutPoint) Bool)
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done false)
+  | some other =>
+    let b ← codec.OutPoint.Insts.CoreCmpPartialEqOutPoint.eq other outpoint
+    if b
+    then ok (done true)
+    else ok (cont iter1)
+
+/-- [core_types::spend::is_named]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 319:4-325:1 -/
+@[rust_loop]
+def spend.is_named_loop
+  (iter : core.slice.iter.Iter codec.OutPoint) (outpoint : codec.OutPoint) :
+  Result Bool
+  := do
+  loop
+    (fun iter1 => spend.is_named_loop.body outpoint iter1)
+    iter
+
+/-- [core_types::spend::is_named]:
+    Source: 'crates/core-types/src/spend.rs', lines 318:0-325:1 -/
+def spend.is_named
+  (named : Slice codec.OutPoint) (outpoint : codec.OutPoint) :
+  Result Bool
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      named
+  spend.is_named_loop iter outpoint
+
+/-- [core_types::spend::name_inputs]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 329:4-336:1 -/
+@[rust_loop_body]
+def spend.name_inputs_loop.body
+  (iter : core.slice.iter.Iter codec.TxIn)
+  (named : alloc.vec.Vec codec.OutPoint) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxIn) × (alloc.vec.Vec
+    codec.OutPoint)) (Bool × (alloc.vec.Vec codec.OutPoint)))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (true, named))
+  | some input =>
+    let s := alloc.vec.Vec.deref named
+    let b ← spend.is_named s input.prevout
+    if b
+    then ok (done (false, named))
+    else
+      let named1 ← alloc.vec.Vec.push named input.prevout
+      ok (cont (iter1, named1))
+
+/-- [core_types::spend::name_inputs]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 329:4-336:1 -/
+@[rust_loop]
+def spend.name_inputs_loop
+  (iter : core.slice.iter.Iter codec.TxIn)
+  (named : alloc.vec.Vec codec.OutPoint) :
+  Result (Bool × (alloc.vec.Vec codec.OutPoint))
+  := do
+  loop
+    (fun (iter1, named1) => spend.name_inputs_loop.body iter1 named1)
+    (iter, named)
+
+/-- [core_types::spend::name_inputs]:
+    Source: 'crates/core-types/src/spend.rs', lines 328:0-336:1 -/
+def spend.name_inputs
+  (named : alloc.vec.Vec codec.OutPoint) (inputs : Slice codec.TxIn) :
+  Result (Bool × (alloc.vec.Vec codec.OutPoint))
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      inputs
+  spend.name_inputs_loop iter named
+
+/-- [core_types::spend::check_inputs_differ]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 343:4-354:1 -/
+@[rust_loop_body]
+def spend.check_inputs_differ_loop.body
+  (iter : core.slice.iter.Iter codec.Transaction)
+  (named : alloc.vec.Vec codec.OutPoint) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.Transaction) ×
+    (alloc.vec.Vec codec.OutPoint)) (core.result.Result Unit spend.SpendError))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (core.result.Result.Ok ()))
+  | some tx =>
+    let bt ← codec.Transaction.impl.base tx
+    match bt with
+    | codec.BaseTx.Coinbase _ =>
+      ok (done (core.result.Result.Err spend.SpendError.ExtraCoinbase))
+    | codec.BaseTx.Spend body =>
+      let s ← codec.BoundedVec.as_slice body.inputs
+      let (b, named1) ← spend.name_inputs named s
+      if b
+      then ok (cont (iter1, named1))
+      else ok (done (core.result.Result.Err spend.SpendError.DuplicateInput))
+
+/-- [core_types::spend::check_inputs_differ]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 343:4-354:1 -/
+@[rust_loop]
+def spend.check_inputs_differ_loop
+  (iter : core.slice.iter.Iter codec.Transaction)
+  (named : alloc.vec.Vec codec.OutPoint) :
+  Result (core.result.Result Unit spend.SpendError)
+  := do
+  loop
+    (fun (iter1, named1) => spend.check_inputs_differ_loop.body iter1 named1)
+    (iter, named)
+
+/-- [core_types::spend::check_inputs_differ]:
+    Source: 'crates/core-types/src/spend.rs', lines 341:0-354:1 -/
+def spend.check_inputs_differ
+  (rest : Slice codec.Transaction) :
+  Result (core.result.Result Unit spend.SpendError)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      rest
+  spend.check_inputs_differ_loop iter (alloc.vec.Vec.new codec.OutPoint)
+
+/-- [core_types::spend::apply_spends]: loop body 0:
+    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
+@[rust_loop_body]
+def spend.apply_spends_loop.body
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (net : spend.Env H V) (height : Std.U64)
+  (iter : core.slice.iter.Iter codec.Transaction) (coins : C) (fees : Std.U128)
+  :
+  Result (ControlFlow ((core.slice.iter.Iter codec.Transaction) × C ×
+    Std.U128) ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) ×
+    C))
+  := do
+  let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
+  match o with
+  | none => ok (done (core.result.Result.Ok fees, coins))
+  | some tx =>
+    let (r, coins1) ←
+      spend.apply_spend coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+        coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+        CoinsInst net height coins tx
+    match r with
+    | core.result.Result.Ok fee =>
+      let i ← lift (UScalar.cast .U128 fee)
+      let fees1 ← fees + i
+      ok (cont (iter1, coins1, fees1))
+    | core.result.Result.Err e => ok (done (core.result.Result.Err e, coins1))
+
+/-- [core_types::spend::apply_spends]: loop 0:
+    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
+@[rust_loop]
+def spend.apply_spends_loop
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (iter : core.slice.iter.Iter codec.Transaction)
+  (net : spend.Env H V) (height : Std.U64) (coins : C) (fees : Std.U128) :
+  Result ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) × C)
+  := do
+  loop
+    (fun (iter1, coins1, fees1) => spend.apply_spends_loop.body
+      coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
+      coreopsfunctionFnVTupleSchemeIdSharedArrayU832SharedArrayU832SharedArrayU87856BoolInst
+      CoinsInst net height iter1 coins1 fees1)
+    (iter, coins, fees)
+
+/-- [core_types::spend::apply_spends]:
+    Source: 'crates/core-types/src/spend.rs', lines 358:0-377:1 -/
+def spend.apply_spends
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (net : spend.Env H V) (height : Std.U64) (coins : C)
+  (rest : Slice codec.Transaction) :
+  Result ((core.result.Result Std.U128 (spend.Failure Clause2_Error)) × C)
+  := do
+  let iter ←
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+      rest
+  spend.apply_spends_loop coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+    coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+    CoinsInst iter net height coins 0#u128
+
+/-- [core_types::spend::connect_block]:
+    Source: 'crates/core-types/src/spend.rs', lines 381:0-422:1
+    Visibility: public -/
+def spend.connect_block
+  {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
+  (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
+  (Std.U8 × (Slice Std.U8)) (Array Std.U8 32#usize))
+  (coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+  : core.ops.function.Fn V (codec.SchemeId × (Array Std.U8 32#usize) × (Array
+  Std.U8 32#usize) × (Array Std.U8 7856#usize)) Bool) (CoinsInst : spend.Coins
+  C Clause2_Error) (net : spend.Env H V) (height : Std.U64) (coins : C)
+  (txs : Slice codec.Transaction) :
+  Result ((core.result.Result Unit (spend.Failure Clause2_Error)) × C)
+  := do
+  let b ← core.slice.Slice.is_empty txs
+  if b
+  then
+    ok (core.result.Result.Err (spend.Failure.Invalid
+      spend.SpendError.MissingCoinbase), coins)
+  else
+    let first ← Slice.index_usize txs 0#usize
+    let bt ← codec.Transaction.impl.base first
+    match bt with
+    | codec.BaseTx.Coinbase coinbase =>
+      if height = 0#u64
+      then
+        ok (core.result.Result.Err (spend.Failure.Invalid
+          spend.SpendError.GenesisHeight), coins)
+      else
+        let i ← codec.Coinbase.impl.block_height coinbase
+        if i != height
+        then
+          ok (core.result.Result.Err (spend.Failure.Invalid
+            spend.SpendError.CoinbaseHeightMismatch), coins)
+        else
+          let rest ←
+            core.slice.index.Slice.index
+              (core.slice.index.SliceIndexRangeFromUsizeSlice
+              codec.Transaction) txs { start := 1#usize }
+          let r ← spend.check_inputs_differ rest
+          match r with
+          | core.result.Result.Ok _ =>
+            let (r1, coins1) ←
+              spend.apply_spends
+                coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+                coreopsfunctionFnVTupleSchemeIdShared0ArrayU832Shared1ArrayU832Shared2ArrayU87856BoolInst
+                CoinsInst net height coins rest
+            match r1 with
+            | core.result.Result.Ok fees =>
+              let outputs ← codec.Coinbase.impl.outputs coinbase
+              let i1 ← spend.total_out outputs
+              let i2 ← emission.subsidy_at_height height
+              let i3 ← lift (UScalar.cast .U128 i2)
+              let i4 ← i3 + fees
+              if i1 > i4
+              then
+                ok (core.result.Result.Err (spend.Failure.Invalid
+                  spend.SpendError.CoinbaseAboveLimit), coins1)
+              else
+                let a ←
+                  codec.txid
+                    coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst
+                    net.hash bt
+                spend.create CoinsInst coins1 a outputs height true
+            | core.result.Result.Err e => ok (core.result.Result.Err e, coins1)
+          | core.result.Result.Err e =>
+            ok (core.result.Result.Err (spend.Failure.Invalid e), coins)
+    | codec.BaseTx.Spend _ =>
+      ok (core.result.Result.Err (spend.Failure.Invalid
+        spend.SpendError.MissingCoinbase), coins)
 
 /-- [core_types::timestamps::template_timestamp]:
     Source: 'crates/core-types/src/timestamps.rs', lines 53:0-67:1

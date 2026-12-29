@@ -3,8 +3,10 @@
 //!
 //! Status: admitted under `ARCHITECTURE.md` §8(a) (`lean/consensus-registry.yaml`). It mirrors
 //! `lean/consensus-rules/ConsensusRules/SpendSpec.lean` and replays
-//! `vectors/spend_vectors.json`. Agreement on those rows is not a proof about
-//! this code. That proof, for every input, is written but not merged yet (#80).
+//! `vectors/spend_vectors.json`. For every input, `verification/rules-aeneas` proves that the Lean
+//! translations of [`apply_spend`] and [`connect_block`] equal `applySpend` and `connectBlock` there,
+//! given [`Coins`] that work like a map and at most 4,096 transactions in a block. That proof trusts
+//! the translator. How [`crate::chain_rules`] uses these functions is still open (#80).
 //!
 //! Header rules, commitments and block weight are not checked here.
 //!
