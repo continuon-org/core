@@ -41,7 +41,7 @@ WORD = 1 << 128
 CAP, PERIOD = 2_100_000_000_000_000, 2_629_800
 # What `lake comparator` asks of bwrap (Lake/CLI/Check.lean). Some containers allow a sandbox, but not all of this.
 SANDBOX = ("--ro-bind", "/", "/", "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/run/user", "--tmpfs", "/tmp",
-           "--dir", "/tmp/home", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/var",
+           "--dir", "/tmp/home", "--dev", "/dev", "--proc", "/proc", "--clearenv", "--tmpfs", "/run", "--tmpfs", "/var",
            "--unshare-all", "--die-with-parent", "--new-session")
 REGS3 = {"add", "sub", "mul", "div", "lt"}
 

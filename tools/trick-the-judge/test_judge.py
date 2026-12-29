@@ -11,6 +11,7 @@ import shutil
 import socket
 import os
 import random
+import re
 import subprocess
 import tempfile
 import time
@@ -212,7 +213,7 @@ echo "Lean (version ${{ELAN_TOOLCHAIN:-{version}}}, x86_64-unknown-linux-gnu, co
         for name in ("git", "bwrap", "which", "env"):
             with self.subTest(name), self.assertRaisesRegex(judge.Setup, f"`{name}` is not in"):
                 setup(missing=name)
-        for option in ("--dev", "--proc", "--tmpfs", "--unshare-all"):
+        for option in ("--dev", "--proc", "--tmpfs", "--clearenv", "--unshare-all"):
             with self.subTest(option), self.assertRaisesRegex(judge.Setup, "does not start: not allowed"):
                 setup(option=option)
         # `lake comparator` ends with 2 if it could not begin, and with 1 if it did not accept the proof.
@@ -253,6 +254,16 @@ echo "Lean (version ${{ELAN_TOOLCHAIN:-{version}}}, x86_64-unknown-linux-gnu, co
             self.assertEqual(judge.right(int(row["h"])), int(row["subsidyAtHeight"]), row)
             self.assertEqual(judge.run(judge.parse((HERE / "example/program.txt").read_text()), int(row["h"])),
                              int(row["subsidyAtHeight"]), row)
+
+    @needs_lean
+    def test_the_whole_sandbox_is_tried(self):
+        """judge.SANDBOX against the source of the Lean that judges."""
+        source = Path(judge.lean_folder(), "../src/lean/lake/Lake/CLI/Check.lean").read_text()
+        body = source.partition("def buildSandboxArgs")[2].partition("def sandboxSpawnArgs")[0]
+        options = set(re.findall(r'"(--[a-z-]+)"', body))
+        self.assertIn("--unshare-all", options)
+        # These depend on the paths and the environment of one run, and every bwrap knows them.
+        self.assertEqual(options - {"--bind", "--setenv", "--chdir", "--share-net"}, {o for o in judge.SANDBOX if o.startswith("--")})
 
     @needs_lean
     def test_both_machines_and_formulas_agree(self):
