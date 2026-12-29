@@ -918,6 +918,10 @@ fn follows_every_branch_with_little_undo_data() {
         for (n, block) in tree[1..].iter().enumerate() {
             memory.set_keep_undo(keep);
             redb.set_keep_undo(keep);
+            if seed % 2 == 0 {
+                memory.set_coins_per_commit(5);
+                redb.set_coins_per_commit(5);
+            }
             let old = chain(model.best().0);
             model.blocks.push(block.clone());
             let added = memory.add_block(&block.encode()).unwrap();
@@ -965,6 +969,10 @@ fn a_switch_from_genesis_in_several_commits() {
         (0..len).map(move |i| large(first + i, if i == 0 { 0 } else { first + i - 1 }))
     };
     let mut blocks: Vec<_> = branch(100, 5).chain(branch(200, 6)).collect();
+    // The blocks of the new branch spend coins of its first one, which an earlier commit has made.
+    for (vout, block) in blocks[6..].iter_mut().enumerate() {
+        *block = block.clone().spending(&[out(200, vout as u32)]);
+    }
     // Invalid, but its block 205 is the best one.
     let bad = blocks.pop().unwrap().spending(&[out(999, 0)]);
     let good: Vec<_> = blocks[..5].to_vec();
@@ -978,12 +986,13 @@ fn a_switch_from_genesis_in_several_commits() {
         assert_eq!(store.tip(), name(104));
         store.index().commits_until_failure.set(Some(commits));
         let added = store.add_block(&bad.encode());
-        Ok::<_, StoreError>((store.index().inner.clone(), added, store.tip()))
+        let refused = store.first_invalid(&bad.id)?;
+        Ok::<_, StoreError>((store.index().inner.clone(), added, store.tip(), refused))
     };
     let mut partial = 0;
     for commits in 0.. {
         let disk = SimDisk::new(Fault::Never);
-        let (index, added, tip) = run(TestIndex::default(), &disk, commits).unwrap();
+        let (index, added, tip, refused) = run(TestIndex::default(), &disk, commits).unwrap();
         // The index as the last commit left it.
         partial += u32::from(index.state().unwrap().unwrap().tip != name(104));
         let store = open(&disk, index).unwrap();
@@ -992,6 +1001,8 @@ fn a_switch_from_genesis_in_several_commits() {
         assert!((contents.coins, contents.active) == (expected.coins, expected.active));
         if let Ok(added) = added {
             assert_eq!((added, tip), (Added::Invalid, name(104)));
+            // Not one of the good blocks before it.
+            assert_eq!(refused, Some(bad.id));
             break;
         }
     }
@@ -1077,6 +1088,9 @@ fn random_histories_with_many_crashes() {
             disk = disk.after_kill(Fault::PowerOff(next(&mut random, 150)));
             if let Ok(mut store) = open_redb(&disk) {
                 store.set_keep_undo(keep);
+                if seed % 8 < 4 {
+                    store.set_coins_per_commit(5);
+                }
                 while next_block < tree.len() {
                     let old = store.tip();
                     match store.add_block(&tree[next_block].encode()) {

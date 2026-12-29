@@ -258,6 +258,8 @@ pub struct ChainStore<F, I, R> {
     /// Blocks known to be invalid, with all their descendants. Kept in memory only: after a restart
     /// they are checked again, so that a verdict caused by a local fault cannot last.
     invalid: HashSet<u64>,
+    /// See [`ChainStore::set_coins_per_commit`].
+    coins_per_commit: usize,
     /// See [`ChainStore::set_keep_undo`].
     keep_undo: u64,
     needs_reopen: bool,
@@ -311,6 +313,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             candidates: Vec::new(),
             preferred: None,
             invalid: HashSet::new(),
+            coins_per_commit: COINS_PER_COMMIT,
             keep_undo: KEEP_UNDO,
             needs_reopen: false,
         };
@@ -459,6 +462,12 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     /// of [`KEEP_UNDO`]. What is gone stays gone.
     pub fn set_keep_undo(&mut self, blocks: u64) {
         self.keep_undo = blocks;
+    }
+
+    /// From how many changed coins on a long way to another tip is committed in parts. Tests use few,
+    /// so that short chains need several commits too.
+    pub fn set_coins_per_commit(&mut self, coins: usize) {
+        self.coins_per_commit = coins;
     }
 
     /// The earliest block known to be invalid among this archived one and its ancestors.
@@ -652,7 +661,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             connected.push(number);
 
             let is_better = old_work.is_none_or(|old| self.rules.outworks(&entry.work, &old));
-            if path.is_empty() || (is_better && pending.len() >= COINS_PER_COMMIT) {
+            if path.is_empty() || (is_better && pending.len() >= self.coins_per_commit) {
                 self.commit(&pending, &undo, shared, &connected)?;
                 shared = self.active_len;
                 connected.clear();

@@ -6,7 +6,7 @@
 //! ```
 //!
 //! The last number is how many blocks the index keeps undo data for. The default is that of a node,
-//! which is more than the blocks here.
+//! which is more than the blocks here. The rebuild at the end always uses the default.
 //!
 //! Each block has the shape of a full Testnet v0 payment block (`ARCHITECTURE.md` §4.3): 233
 //! transactions of 8,028 bytes, each spending one coin and making two of 41 bytes. The rules

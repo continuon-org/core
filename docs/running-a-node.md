@@ -43,6 +43,8 @@ If a node loses the only other node it knows, for example because that one resta
 
 Ctrl-C or SIGTERM stops the node after the block that it is checking. A second signal ends it at once. That is safe too, as is a crash or a power cut: at the next start the node goes back to the last block that is whole on disk and downloads the rest again.
 
+One case takes longer: if the network was split for more than 15 days, the node may have to [connect the better chain from its first block on](./node-storage.md#7-undo-data). That can take hours. The node prints nothing and answers nobody meanwhile, and the first signal counts only when it is done. A second signal is safe here too. The next start goes on where the node stopped, before it prints its first line.
+
 The node ends by itself, with an error and exit code 1, when it cannot go on, for example when a write to its database fails in a way that needs a new start. A service manager should then start it again.
 
 While the disk is full, the node keeps its last good state and refuses new blocks. If a block from another node cannot be put aside in `bodies/`, the node reports the failure and tries again. If a write to `blk*.dat`, `index.redb` or `headers.redb` fails, it ends as above. New headers are written once a minute, so a node whose disk stays full usually ends within a minute.

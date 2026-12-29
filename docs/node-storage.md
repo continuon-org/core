@@ -88,7 +88,7 @@ These nodes must be online, independent and honest. With 20 nodes that keep one 
 
 To take a block back, a node needs the coins that the block spent. The database keeps them as undo data. Every node keeps it for the last 10,800 blocks of its chain, or 15 days, and drops the rest in the same step that adds a new block. There is no option for it, because nothing is lost: the blocks are enough to find the coins again. The database uses the freed space again and does not shrink by itself.
 
-**A deeper reorganization starts from the first block.** If a chain with more work leaves the node's own more than 10,800 blocks back, the node forgets its list of unspent coins and connects the better chain from its first block on. It does this by itself, and an interruption costs only the blocks since the last commit. But it takes roughly 4 hours for each year of full blocks `[computed]`, with one core for the signatures, and the node answers nobody meanwhile.
+**A deeper reorganization starts from the first block.** If a chain with more work leaves the node's own more than 10,800 blocks back, the node forgets its list of unspent coins and connects the better chain from its first block on. It does this by itself, and an interruption costs only the blocks since the last commit. But it takes roughly 5 hours for each year of full blocks `[computed]`, with one core for the signatures, and the node answers nobody meanwhile.
 
 Such a chain needs more work than the whole network did in those 15 days. It can come from a network that was split for that long, or from an attacker with most of the computing power. A new node can also meet a cheap one: someone shows it a long chain with little work before it hears of the real one. Little time is lost then.
 
