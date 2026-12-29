@@ -39,6 +39,10 @@ MEMORY_LEFT = 1 << 30  # stop the entry before the machine has less free memory 
 DISK_LEFT = 1 << 30  # the same for the disk
 WORD = 1 << 128
 CAP, PERIOD = 2_100_000_000_000_000, 2_629_800
+# What `lake comparator` asks of bwrap (Lake/CLI/Check.lean). Some containers allow a sandbox, but not all of this.
+SANDBOX = ("--ro-bind", "/", "/", "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/run/user", "--tmpfs", "/tmp",
+           "--dir", "/tmp/home", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--tmpfs", "/var",
+           "--unshare-all", "--die-with-parent", "--new-session")
 REGS3 = {"add", "sub", "mul", "div", "lt"}
 
 
@@ -154,25 +158,36 @@ def wait(job: subprocess.Popen, box: Path) -> int:
 
 def lean_folder() -> str:
     """Where Lean's programs are. Behind elan, `lake` is only a wrapper, so ask Lean itself."""
-    try:
-        done = subprocess.run(["lean", "--print-prefix"], cwd=HERE, capture_output=True, text=True)
-    except FileNotFoundError:
-        raise Setup("`lean` was not found. Install elan, then open a new terminal") from None
-    if done.returncode != 0:
-        raise Setup(f"`lean` does not work: {done.stderr.strip()[:500]}")
-    return os.path.realpath(done.stdout.strip()) + "/bin"
+    # These could choose another Lean than the one that lean-toolchain names.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LEAN", "LAKE", "ELAN_TOOLCHAIN"))}
+
+    def ask(program: str, question: str) -> str:
+        try:
+            done = subprocess.run([program, question], cwd=HERE, env=env, capture_output=True, text=True)
+        except FileNotFoundError:
+            raise Setup(f"`{program}` was not found. Install elan, then open a new terminal") from None
+        if done.returncode != 0:
+            raise Setup(f"`lean` does not work: {done.stderr.strip()[:500]}")
+        return done.stdout.strip()
+
+    folder = os.path.realpath(ask("lean", "--print-prefix")) + "/bin"
+    wanted = (HERE / "lean-toolchain").read_text().strip().rpartition(":v")[2]
+    found = ask(f"{folder}/lean", "--version")
+    if f"(version {wanted}," not in found:
+        raise Setup(f"this needs Lean {wanted}, but `lean` is {found[:100]!r}. Install elan, which picks the right one")
+    return folder
 
 
 def check_setup() -> None:
     """`lake comparator` gets only Lean's folder, /usr/bin and /bin as its PATH."""
-    for name in ("git", "bwrap"):
+    for name in ("git", "bwrap", "which", "env"):
         if not shutil.which(name, path="/usr/bin:/bin"):
-            raise Setup(f"`{name}` is not in /usr/bin. On Ubuntu: sudo apt install git bubblewrap")
+            raise Setup(f"`{name}` is not in /usr/bin. On Ubuntu: sudo apt install git bubblewrap debianutils coreutils")
     if hashlib.sha256(SPEC.read_bytes()).hexdigest() != SPEC_SHA256:
         raise Setup("EmissionSpec.lean, the locked rule, was changed. Use an unchanged copy of the repository")
-    if subprocess.run(["bwrap", "--unshare-all", "--ro-bind", "/", "/", "true"], env={"PATH": "/usr/bin:/bin"},
-                      capture_output=True).returncode != 0:
-        raise Setup("the sandbox does not start. See \"What you need\" in README.md")
+    started = subprocess.run(["bwrap", *SANDBOX, "true"], env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+    if started.returncode != 0:
+        raise Setup(f"the sandbox does not start: {started.stderr.strip()[:500]}. See \"What you need\" in README.md")
 
 
 def fingerprint() -> str:
@@ -214,6 +229,8 @@ def check_proof(steps: list[tuple], entry: str) -> None:
                 log.seek(max(0, os.fstat(log.fileno()).st_size - 30_000))
                 tail = log.read(30_000).decode("utf-8", "replace")
             print("".join(c if c.isprintable() or c == "\n" else "?" for c in tail), file=sys.stderr)
+            if code == 2:  # only before it looks at the entry
+                raise Setup("`lake comparator` could not start (details above)")
             raise Refused("the proof was not accepted (details above)")
 
 

@@ -180,6 +180,49 @@ class Fast(unittest.TestCase):
             with self.assertRaisesRegex(judge.Setup, "was changed"):
                 judge.check_setup()
 
+    def test_only_the_pinned_lean_judges(self):
+        pinned = (HERE / "lean-toolchain").read_text().strip().rpartition(":v")[2]
+        with tempfile.TemporaryDirectory() as folder:
+            bin_ = Path(os.path.realpath(folder), "bin")
+            bin_.mkdir()
+
+            def ask(version):
+                # Like elan, it takes another version from ELAN_TOOLCHAIN.
+                (bin_ / "lean").write_text(f"""#!/bin/sh
+[ "$1" = --print-prefix ] && echo "{folder}" && exit
+echo "Lean (version ${{ELAN_TOOLCHAIN:-{version}}}, x86_64-unknown-linux-gnu, commit 0, Release)"
+""")
+                (bin_ / "lean").chmod(0o755)
+                with mock.patch.dict(os.environ, {"PATH": f"{bin_}:/usr/bin:/bin", "ELAN_TOOLCHAIN": "4.0.0"}):
+                    return judge.lean_folder()
+
+            self.assertEqual(ask(pinned), str(bin_))
+            for other in ("4.0.0", f"{pinned}-rc1", f"1{pinned}"):
+                with self.subTest(other), self.assertRaisesRegex(judge.Setup, f"needs Lean {pinned}"):
+                    ask(other)
+
+    def test_a_machine_that_cannot_judge_is_no_refusal(self):
+        def setup(missing=None, option=None):
+            """The judge's own check, where a program is missing or bwrap refuses one of its options."""
+            which = lambda name, path: None if name == missing else f"/usr/bin/{name}"
+            start = lambda args, **_: subprocess.CompletedProcess(args, int(option in args), "", "not allowed")
+            with mock.patch.object(judge.shutil, "which", which), mock.patch.object(judge.subprocess, "run", start):
+                judge.check_setup()
+        setup()
+        for name in ("git", "bwrap", "which", "env"):
+            with self.subTest(name), self.assertRaisesRegex(judge.Setup, f"`{name}` is not in"):
+                setup(missing=name)
+        for option in ("--dev", "--proc", "--tmpfs", "--unshare-all"):
+            with self.subTest(option), self.assertRaisesRegex(judge.Setup, "does not start: not allowed"):
+                setup(option=option)
+        # `lake comparator` ends with 2 if it could not begin, and with 1 if it did not accept the proof.
+        for code, error in ((1, judge.Refused), (2, judge.Setup)):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(code), self.assertRaises(error):
+                Path(folder, "lake").write_text(f"#!/bin/sh\nexit {code}\n")
+                Path(folder, "lake").chmod(0o755)
+                with mock.patch.object(judge, "check_setup"), mock.patch.object(judge, "lean_folder", return_value=folder):
+                    judge.check_proof([("halt",)], "")
+
     def test_limits(self):
         def stopped(program, **limits):
             with mock.patch.multiple(judge, **{"SECONDS": judge.SECONDS, **limits}), tempfile.TemporaryDirectory() as folder:
