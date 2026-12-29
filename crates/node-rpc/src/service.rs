@@ -177,6 +177,9 @@ struct Waiting {
     /// If it changes from one page to the next, the pages do not fit together.
     tip: Hex<Hash32>,
     transactions: Vec<Hex<Vec<u8>>>,
+    /// The fee of each one, in atoms. It is 0 for one that is kept aside, because a payment that
+    /// replaces it need not pay for it.
+    fees: Vec<u64>,
     /// What to pass as `after` for the rest.
     next: Option<u64>,
 }
@@ -406,9 +409,11 @@ impl<F: ArchiveFs, I: UtxoIndex, R: TemplateRules> State<'_, F, I, R> {
         let count = fits.count();
         let (page, rest) = arrivals.split_at(count);
         let transactions = page.iter().map(|(_, p)| Hex(p.bytes.to_vec()));
+        let fee = |id| mempool.pool().get(id).map_or(0, |payment| payment.fee);
         Ok(Waiting {
             tip: Hex(self.store.tip()),
             transactions: transactions.collect(),
+            fees: page.iter().map(|(_, p)| fee(&p.txid)).collect(),
             next: page.last().map(|(at, _)| *at).filter(|_| !rest.is_empty()),
         })
     }

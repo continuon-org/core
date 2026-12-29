@@ -1,7 +1,10 @@
 //! The commands against a node of the local test network, through its real server: a restore on a
 //! clean machine finds every coin (item T6 of the testnet work list), and a payment arrives.
 
-use core_types::codec::{txid, Block, Transaction, Wire};
+use core_types::codec::{
+    txid, Amount, BaseTx, Block, BoundedVec, InputWitness, OutPoint, SchemeId, SighashPreimage,
+    Spend, SpendDigests, Spendable, Transaction, TxIn, TxOut, Wire,
+};
 use core_types::u256::U256;
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
@@ -24,7 +27,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Arc;
-use wallet::file::to_hex;
+use wallet::file::{to_hex, Wallet};
+use wallet::keys::{Branch, Key, KeyPath, Network, Seed};
 use wallet::tagged_sha3;
 use wallet::text::{coins_text, Address};
 
@@ -79,7 +83,7 @@ impl Service for Restless {
     fn call(&self, method: &str, _: Params<'_>) -> Result<Box<RawValue>, RpcError> {
         assert_eq!(method, "getpending");
         let tip = to_hex(&[self.0.fetch_add(1, Ordering::Relaxed); 32]);
-        result(&json!({ "tip": tip, "transactions": [], "next": 5 }))
+        result(&json!({ "tip": tip, "transactions": [], "fees": [], "next": 5 }))
     }
 }
 
@@ -342,11 +346,15 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     let tip = to_hex(&GENESIS_ID);
     for (answer, reason) in [
         (
-            json!({ "tip": tip, "transactions": ["00"], "next": null }),
+            json!({ "tip": tip, "transactions": ["00"], "fees": [1], "next": null }),
             "a waiting transaction",
         ),
         (
-            json!({ "tip": tip, "transactions": [], "next": 5 }),
+            json!({ "tip": tip, "transactions": ["00"], "fees": [], "next": null }),
+            "the fee of each",
+        ),
+        (
+            json!({ "tip": tip, "transactions": [], "fees": [], "next": 5 }),
             "repeats",
         ),
     ] {
@@ -563,6 +571,137 @@ fn paying_anew_leaves_other_payments_alone() {
     pay(node, &bob, &third, &["--instead-of", &second]).unwrap();
     assert_eq!(waiting().len(), 1);
     assert!(waiting() != to_bob);
+}
+
+/// Spends the output of `parent` that pays `key`, and gives nothing but this fee to anybody else.
+fn spend_on(parent: &Transaction, key: &Key, fee: u64) -> Transaction {
+    let BaseTx::Spend(spend) = parent.base() else {
+        panic!()
+    };
+    let mut outputs = spend.outputs.as_slice().iter().zip(0..);
+    let paid = outputs.find_map(|(output, vout)| match output {
+        TxOut::Spendable(paid) if paid.locking_digest == key.locking_digest() => {
+            Some((*paid, vout))
+        }
+        _ => None,
+    });
+    let (paid, vout) = paid.unwrap();
+    let held = paid.amount.get();
+    let input = TxIn {
+        prevout: OutPoint {
+            txid: txid(&tagged_sha3, parent.base()),
+            vout,
+        },
+        min_input_age_blocks: 0,
+    };
+    let output = TxOut::Spendable(Spendable {
+        amount: Amount::new(held - fee).unwrap(),
+        locking_digest: STRANGER,
+    });
+    let spend = Spend {
+        min_spend_height: 0,
+        inputs: BoundedVec::new(vec![input]).unwrap(),
+        outputs: BoundedVec::new(vec![output]).unwrap(),
+    };
+    let preimage = SighashPreimage {
+        genesis_id: GENESIS_ID,
+        min_spend_height: 0,
+        digests: SpendDigests::compute(&tagged_sha3, &spend, &[paid]).unwrap(),
+        total_input_atoms: held,
+        fee_atoms: fee,
+        input_index: 0,
+        scheme: key.scheme(),
+    };
+    let witness = InputWitness {
+        scheme: key.scheme(),
+        pubkey: key.public(),
+        signature: key.sign(&preimage.message(&tagged_sha3)).unwrap(),
+    };
+    let witness = BoundedVec::new(vec![witness]).unwrap();
+    Transaction::new(BaseTx::Spend(spend), witness).unwrap()
+}
+
+/// Whoever gets a payment can spend it at once. A payment instead of it has to pay for that too, and
+/// says so. It does not pay any fee that a stranger likes.
+#[test]
+fn a_payee_who_spends_at_once_does_not_stop_a_replacement() {
+    let name = format!("pqr-payee-{}", std::process::id());
+    let dir = Dir(std::env::temp_dir().join(name));
+    std::fs::create_dir(&dir.0).unwrap();
+    let node = serve(Arc::new(new_node(&dir.0.join("node"))));
+    let me = dir.file("me");
+    let genesis = to_hex(&GENESIS_ID);
+    let offline = |args: &[&str]| run(wallet::cli::run, args, "").unwrap();
+    offline(&["new", &me, "--network", "regtest", "--genesis", &genesis]);
+    let mine_at: Address = offline(&["address", &me]).trim().parse().unwrap();
+    mine(node, mine_at.locking_digest);
+    for _ in 0..720 {
+        mine(node, STRANGER);
+    }
+    let (network, genesis_id) = (Network::Regtest, GENESIS_ID);
+    let seed = Seed::from_bytes(&[7; 32]);
+    let payee = Wallet {
+        network,
+        genesis_id,
+        seed,
+    };
+    let payee = payee.key(&KeyPath {
+        scheme: SchemeId::Shake128s,
+        branch: Branch::Receive,
+        index: 0,
+    });
+    let to = Address {
+        network,
+        locking_digest: payee.locking_digest(),
+    };
+    let to = to.to_string();
+    let port = node.port().to_string();
+    let pay = |out: &str, more: &[&str]| {
+        let args = [
+            "send", &me, &to, "3", "--out", out, "--yes", "--port", &port,
+        ];
+        run(wallet_online::run, &[&args[..], more].concat(), "")
+    };
+    let waiting = || {
+        let answer: Value = call(node, "getpending", json!({})).unwrap();
+        let txs: Vec<Hex<Vec<u8>>> =
+            serde_json::from_value(answer["transactions"].clone()).unwrap();
+        let txs = txs.iter().map(|tx| Transaction::decode(&tx.0).unwrap());
+        (txs.collect::<Vec<_>>(), answer["fees"].clone())
+    };
+    let attach = |fee: u64| {
+        let child = spend_on(&waiting().0[0], &payee, fee);
+        let child = json!({ "transaction": Hex(child.encode()) });
+        call::<Value>(node, "sendtransaction", child).unwrap();
+    };
+    let [first, second, third] = ["first", "second", "third"].map(|name| dir.file(name));
+
+    let answer = pay(&first, &[]).unwrap();
+    assert!(!answer.contains("cancels"), "{answer}");
+    attach(8_458);
+    assert_eq!(waiting().1, json!([8_970, 8_458]));
+    let answer = pay(&second, &["--instead-of", &first]).unwrap();
+    for part in [
+        "This also cancels 1 payment(s) of others",
+        "pay their fees too: 0.00008458 CTN\n",
+    ] {
+        assert!(answer.contains(part), "{answer}");
+    }
+    // 8,970 + 8,458 + 8,970.
+    assert_eq!(waiting().1, json!([26_398]));
+
+    attach(897_001);
+    let error = pay(&third, &["--instead-of", &second]).unwrap_err();
+    assert!(
+        error.contains("their fees of 0.00897001 CTN too"),
+        "{error}"
+    );
+    assert!(!Path::new(&third).exists());
+    assert_eq!(waiting().1, json!([26_398, 897_001]));
+    // 26,398 + 897,001 + 8,970.
+    let named = ["--instead-of", &second, "--fee", "0.00932369"];
+    pay(&third, &named).unwrap();
+    assert_eq!(waiting().1, json!([932_369]));
 }
 
 /// A replacement can spend more coins than the payment before it. If a block takes one of those, the

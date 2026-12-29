@@ -11,7 +11,7 @@ use core_types::Hash32;
 use support::{list, regtest_wallet, spendable};
 use wallet::file::Wallet;
 use wallet::keys::{Branch, KeyPath, Network};
-use wallet::pay::{pay, Fee, PayError, MIN_OUTPUT, MIN_RATE};
+use wallet::pay::{pay, Fee, Old, PayError, MIN_OUTPUT, MIN_RATE};
 use wallet::request::{ChangeClaim, Outcome, SigningRequest};
 use wallet::scan::{Coin, Found, Unused};
 use wallet::text::Address;
@@ -174,6 +174,7 @@ fn a_payment_instead_of_another_spends_all_of_its_coins() {
     let nobody = to([0; 32]);
     let pay = |found: &Found, atoms: u64, old: Option<&Spend>| {
         let fee = Fee::Atoms(0);
+        let old = old.map(Old::from);
         pay(&wallet, found, &nobody, atoms * K, fee, Sha2_128s, old)
     };
     // The coins 1 and 2 were the only ones, and others came later.
@@ -405,6 +406,7 @@ fn a_replacement_adds_the_old_fee() {
     let wallet = regtest_wallet(GENESIS);
     let found = found_atoms(None, &[200_000, 90_000]);
     let pay = |atoms, fee, old: Option<&Spend>| {
+        let old = old.map(Old::from);
         let request = pay(&wallet, &found, &to([0; 32]), atoms, fee, Shake128s, old);
         request.unwrap().spend
     };
@@ -438,7 +440,7 @@ fn a_replacement_adds_the_old_fee() {
     // The product of this fee and the weight is above 2^64. The new one needs the second coin.
     let found = found_atoms(None, &[1_100_000_000_000_000, 1_000_000_000_000_000]);
     let huge = |atoms, fee, old: Option<&Spend>| {
-        let to = to([0; 32]);
+        let (to, old) = (to([0; 32]), old.map(Old::from));
         let request = wallet::pay::pay(&wallet, &found, &to, atoms, fee, Shake128s, old);
         request.unwrap().spend
     };
@@ -457,6 +459,49 @@ fn a_replacement_adds_the_old_fee() {
     assert_eq!(fee(&new, 200_000), 1_000 + 8_970);
 }
 
+/// The new payment also pays for what depends on the old one, and not less for its weight than the best
+/// part of these. All numbers are worked out by hand: a payment weighs 8,970 with one input and two
+/// outputs, 16,900 with two inputs, 24,830 with three, and 8,458 with one input and one output.
+#[test]
+fn a_replacement_pays_for_what_goes_with_the_old_one() {
+    let wallet = regtest_wallet(GENESIS);
+    let found = found_atoms(None, &[2_000_000, 900_000, 880_000]);
+    let pay = |atoms, fee, old: Option<Old<'_>>| {
+        let request = pay(&wallet, &found, &to([0; 32]), atoms, fee, Shake128s, old);
+        request.unwrap()
+    };
+    let old = pay(100_000, Fee::Atoms(8_970), None).spend;
+    let mut child = old.clone();
+    child.outputs = list(old.outputs.as_slice()[..1].to_vec());
+    let cases = [
+        // The finding's case: 8,970 + 8,458 + 8,970.
+        (&[8_458][..], 100_000, 26_398),
+        (&[8_458], 1_999_000, 34_328),
+        (&[8_458, 8_458], 100_000, 34_856),
+        // It pays 100 for its weight. With the old one that is 854,770 for 17,428, and the 16,900 of
+        // the new one take 828,874 at that rate, which is less than 854,770 + 16,900.
+        (&[845_800], 100_000, 863_740),
+        (&[845_800], 1_999_000, 871_670),
+        // The 24,830 of three coins take more.
+        (&[845_800], 2_500_000, 1_217_807),
+        // A miner takes the cheap one last, so it does not count for the rate.
+        (&[8_458, 845_800], 1_999_000, 880_128),
+        (&[8_458, 845_800], 2_500_000, 1_217_807),
+    ];
+    for (fees, atoms, expected) in cases {
+        let after: Vec<_> = fees.iter().map(|fee| (&child, *fee)).collect();
+        let spend = &old;
+        let new = pay(atoms, LOWEST, Some(Old { spend, after }));
+        let held: u64 = new
+            .sources
+            .as_slice()
+            .iter()
+            .map(|s| s.spent.amount.get())
+            .sum();
+        assert_eq!(held - amounts(&new).iter().sum::<u64>(), expected);
+    }
+}
+
 /// An output that burns, with 5 bytes, weighs 15 units instead of 512. This payment pays 100 for each
 /// of its 8,473, so one with 8,970 has to pay that too.
 #[test]
@@ -464,6 +509,7 @@ fn a_burn_weighs_less_than_a_payment() {
     let wallet = regtest_wallet(GENESIS);
     let found = found_atoms(None, &[2_000_000]);
     let pay = |fee, old: Option<&Spend>| {
+        let old = old.map(Old::from);
         let request = pay(&wallet, &found, &to([0; 32]), 100_000, fee, Shake128s, old);
         request.unwrap()
     };
