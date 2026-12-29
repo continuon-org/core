@@ -146,9 +146,9 @@ def problems(files: dict[str, str]) -> list[str]:
     named: dict[str, list[str]] = {file: [] for file in CALLS}
 
     def unproved(row: list[str]) -> None:
-        """The third cell is a dash or names theorems, and the fourth names tests."""
-        if row[2] != NO_PROOF and (not names(row[2]) or set(names(row[2])) - set(theorem.values())):
-            out.append(f"'Proved by' should be {NO_PROOF} or a theorem of Axioms.lean: {row}")
+        """The third cell is a dash, because Axioms.lean has no statement for the node yet. The fourth names tests."""
+        if row[2] != NO_PROOF:
+            out.append(f"'Proved by' should be {NO_PROOF}: {row}")
         tests = re.findall(r"((?:`\w+`(?:, )?)+) in `(\w+\.rs)`", row[3])
         if not tests:
             out.append(f"no test: {row}")
@@ -164,17 +164,17 @@ def problems(files: dict[str, str]) -> list[str]:
             continue
         named[file] += names(row[1])
         unproved(row)
-    # What the store decides. A function that asks the rules something must have a row.
-    store = files[NODE + "chain.rs"].split("\nimpl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {\n", 1)[1]
-    store = re.sub(r"//.*", "", store.split("\n}\n", 1)[0])
-    bodies = dict(re.findall(r"^    (?:pub(?:\(crate\))? )?fn (\w+)(.*?)^    }$", store, re.M | re.S))
-    decided = set()
+    # What the store decides. Each function has a row or is one of the others.
+    section = doc.split("\n## The store's decisions\n", 1)[1].split("\n## ", 1)[0]
+    placed = set(names(re.findall(r"^The other functions .*$", section, re.M)[0]))
     for row in rows(table(doc, "The store's decisions"), 4):
-        decided |= set(names(row[1]))
+        placed |= set(names(row[1]))
         unproved(row)
-    out += [f"{name} is not a function of the store" for name in sorted(decided - set(bodies))]
-    out += [f"the store asks the rules in {name}, which has no row" for name, body in bodies.items()
-            if re.search(r"\brules\s*\.\w+\(", body) and name not in decided]
+    start, store = files[NODE + "chain.rs"].split("\n#[cfg(test)]\nmod tests {", 1)[0].split("\npub trait ChainRules {\n", 1)
+    store = start + store.split("\n}\n", 1)[1]
+    store = set(re.findall(r"^ *(?:pub(?:\(crate\))? )?(?:const )?fn (\w+)", store, re.M))
+    out += [f"{name} is not a function of the store" for name in sorted(placed - store)]
+    out += [f"{NODE}chain.rs has {name}, which the page does not name" for name in sorted(store - placed)]
     code = {file: files[NODE + file].split("\n#[cfg(test)]\nmod tests {", 1)[0] for file in named}
     for file, text in code.items():
         text = re.sub(r"//.*", "", text)
@@ -275,15 +275,16 @@ class RustRuleCoverageTests(unittest.TestCase):
             self.edited(AXIOMS, "def claims : List Claim := [\n", "def claims : List Claim := [\n  extra,\n")
 
     def test_the_code_around_the_methods_is_unproved(self):
-        for row, message in (("| `rules.rs` | `sha3`, `blake3` | — |", "or a theorem of Axioms.lean"),
-                             ("| `mark_invalid` | — |", "or a theorem of Axioms.lean")):
+        for row in ("| `rules.rs` | `sha3`, `blake3` | — |",
+                             "| `mark_invalid` | — |"):
             with self.subTest(row=row):
-                self.assertIn(message, self.edited(DOC, row, row.replace("—", "`a_theorem`")))
+                self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`expand_matches`")))
                 self.assertIn("empty or missing cell", self.edited(DOC, row, row.replace("—", "")))
-        self.assertIn("the store asks the rules in move_towards", self.edited(DOC, "`activate_best`, `move_towards`", "`activate_best`"))
+        self.assertIn("chain.rs has move_towards, which the page does not name", self.edited(DOC, "`activate_best`, `move_towards`", "`activate_best`"))
         self.assertIn("is not a function of the store", self.edited(DOC, "| `mark_invalid` |", "| `mark_valid` |"))
-        self.assertIn("the store asks the rules in tip",
-                      self.edited(NODE + "chain.rs", "    pub fn tip(&self) -> Hash32 {\n", "    pub fn tip(&self) -> Hash32 {\n        self.rules.outworks(a, b);\n"))
+        [row] = [r for r in self.files[DOC].splitlines(keepends=True) if "| `mark_invalid` |" in r]
+        self.assertIn("chain.rs has mark_invalid", self.edited(DOC, row, ""))
+        self.assertIn("chain.rs has skip", self.edited(NODE + "chain.rs", "\nimpl Coins<'_> {\n", "\nimpl X {\n    fn skip() {}\n}\n\nimpl Coins<'_> {\n"))
 
     def test_the_node_calls_the_four_methods(self):
         for file, old, new in (("rules.rs", "chain_rules::link(&sha3, block)", "core_types::block::link(&sha3, block)"),

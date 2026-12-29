@@ -49,7 +49,7 @@ Some results are narrower than they may sound. `header_read_matches` does not sa
 ## Assumptions
 
 - **A1. The translator.** Charon and Aeneas translate the Rust to Lean without changing its meaning.
-- **A2. The library models.** Aeneas's hand-written Lean versions of the parts of the Rust standard library that the code uses do the same as the real ones. The list is `models` in [`Axioms.lean`](../verification/rules-aeneas/Axioms.lean).
+- **A2. The library models.** Aeneas's hand-written Lean versions of the parts of the Rust standard library that the code uses do the same as the real ones. The list is `models` in [`Axioms.lean`](../verification/rules-aeneas/Axioms.lean). For the node code this will also cover the library's threads (Constitution §3.2).
 - **A3. The compilers.** The compiler of the released programs gives the code the meaning that Charon's compiler gave it, and makes correct machine code. CI compares how both understood the code, but not the machine code.
 - **A4. Lean.** Its kernel, the checkers that read the proofs again and its three standard axioms are sound.
 - **A5. Memory.** The node does not run out of memory.
@@ -142,7 +142,7 @@ Compares the work of two chains.
 
 ## Between the node and the rule code
 
-The proofs are about `crates/core-types`. These functions in `crates/node` pass the block, the real hash and signature functions, the earlier headers and the coins to it. No proof covers them, only the tests named here. They need a proof before the freeze, and no exception is possible (Constitution §3.2). Only the hash and signature functions themselves stay outside.
+The proofs are about `crates/core-types`. These functions in `crates/node` pass the block, the real hash and signature functions, the earlier headers and the coins to it. No proof covers them, only the tests named here. They need a proof before the freeze, and no exception is possible (Constitution §3.2). Only the hash and signature functions themselves and the standard library stay outside.
 
 | File | Functions | Proved by | Tests |
 | --- | --- | --- | --- |
@@ -171,16 +171,20 @@ The other functions in these files are for a miner, for waiting payments, for te
 
 | Decision | Functions | Proved by | Tests |
 | --- | --- | --- | --- |
+| Which coins the rules see, and what a block changes | `ask`, `get`, `set` | — | `both_backends_match_the_model_across_random_reorganizations` in `chain.rs`, `the_blocks_of_the_specification` in `spend_vectors.rs` |
+| Which earlier blocks, heights and work the rules see | `ancestors`, `tip_ancestors`, `height`, `parent_work`, `genesis`, `recent`, `chain_end`, `entry`, `number`, `next_number`, `is_active`, `active_block` | — | `rules_see_the_ancestors_on_every_branch_and_after_a_restart` in `chain.rs` |
 | Which questions a new block must pass, also when the index is rebuilt, and that a child of an invalid block is refused | `open`, `add_block`, `read_archive`, `insert` | — | `a_network_starts_only_with_its_own_valid_genesis_block`, `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `a_late_block_on_an_invalid_branch_is_invalid` in `chain.rs` |
 | Which chain is the best | `load_index`, `best`, `prefer_block`, `commit` | — | `both_backends_match_the_model_across_random_reorganizations`, `a_preferred_block_wins_a_tie` in `chain.rs` |
 | Moving to that chain, and stopping at an invalid block | `activate_best`, `move_towards` | — | `both_backends_match_the_model_across_random_reorganizations` in `chain.rs`, `a_reorganized_store_has_the_coins_of_its_branch_alone` in `reorganization.rs` |
 | Which blocks become invalid with another one | `mark_invalid` | — | `a_late_block_on_an_invalid_branch_is_invalid`, `the_first_invalid_block` in `chain.rs` |
 | Which blocks lose their signatures, and which are then read without them | `drop_signatures`, `link`, `read_block` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 
+The other functions in this file only answer questions about what is stored: `tip`, `active_height`, `index`, `parts`, `block`, `record`, `has_dropped_signatures`, `block_size`, `read_part`, `first_invalid`.
+
 ## What keeps this page true
 
 - [`rule_functions.py`](../verification/rule_functions.py) lets Charon follow every call from the four methods and compares the result with `rule-functions.txt`. The `Rule Code Proofs` job runs it when the rule code or a proof changes. It fails if a rule function has no proof and is not in the file, or if the file still calls a proved one unproved. It also fails if someone writes a method by hand that the compiler normally derives, such as `eq` or `clone`.
-- [`test_rust_rule_coverage.py`](../scripts/test_rust_rule_coverage.py) runs on every pull request. It fails if a row names a function, definition, statement, test or job that does not exist, if a statement of `Axioms.lean` has no row, if a row calls a function proved that is not, if a rule of `valid-block-coverage.md` is missing, or if the node calls other functions of `chain_rules` than the four.
+- [`test_rust_rule_coverage.py`](../scripts/test_rust_rule_coverage.py) runs on every pull request. It fails if a row names a function, definition, statement, test or job that does not exist, if a statement of `Axioms.lean` has no row, if a row calls a function proved that is not, if a rule of `valid-block-coverage.md` is missing, or if the node calls other functions of `chain_rules` than the four. For the node code it also fails if a function has no place on this page. It accepts only a dash in "Proved by" there, until `Axioms.lean` can have a statement for a function of the node.
 - The unproved functions may only get fewer. A pull request that adds one must give a reason after its name in `rule-functions.txt`, or the same test fails.
 
 None of these files is locked. The statements are, with the list of what the job must prove, so a change here cannot make the job accept less.
