@@ -12,6 +12,7 @@ use crate::tell::tell;
 use crate::unsent::Unsent;
 use core_types::codec::{block_id, pow_context, Block, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::Hash32;
+use node::p2p::budget::Payer;
 use node::rules::sha3;
 use node_rpc::client::{call, CallError};
 use node_rpc::hex::Hex;
@@ -29,8 +30,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 /// The name of the log in the pool's directory.
 pub const LOG_NAME: &str = "pool-log.jsonl";
 
-/// Miners that the pool remembers on one tip before their first share.
+/// Miners that the pool remembers on one tip before their first share: so many on this computer, and so
+/// many whose connections have ended.
 const MOST_ASKED: usize = 100_000;
+/// Of the latter, so many from one [`site`](crate::remote::site). Otherwise a stranger who connects
+/// again and again could fill the list.
+const MOST_LEFT_PER_SITE: usize = 100;
 
 /// A block this deep below the last job is taken to stay as it is until the pool starts again.
 const SETTLED_DEPTH: u64 = 100;
@@ -98,6 +103,24 @@ struct Live {
     work: Work,
 }
 
+/// Miners elsewhere whose connections have ended since the last tip.
+#[derive(Default)]
+struct Left {
+    payees: BTreeMap<[u8; 16], Hash32>,
+    /// How many of them each site has.
+    sites: BTreeMap<Payer, usize>,
+}
+
+impl Left {
+    fn add(&mut self, payee: &Hash32, site: Payer) {
+        let count = self.sites.entry(site).or_default();
+        if *count < MOST_LEFT_PER_SITE && self.payees.len() < MOST_ASKED {
+            let before = self.payees.insert(miner_id(payee), *payee);
+            *count += usize::from(before.is_none());
+        }
+    }
+}
+
 struct State {
     ledger: Ledger,
     journal: Journal,
@@ -114,11 +137,12 @@ struct State {
     own: Option<(Arc<[u8]>, Hash32, u64)>,
     /// The number of lines after the last job, and the template that it was made from.
     latest: Option<(usize, Vec<u8>)>,
-    /// Who asked for work on this tip, by the start of their nonces.
+    /// Who asked for work on this tip on this computer, by the start of their nonces.
     asked: BTreeMap<[u8; 16], Hash32>,
     /// The same for connections from other computers, which say it only once, and how many of them there
     /// are for each payee.
     near: BTreeMap<[u8; 16], (Hash32, usize)>,
+    left: Left,
     /// Shares that were found in the chain as blocks. Their miners can still send them.
     adopted: BTreeSet<(u32, Hash32)>,
     /// Paid while there are no shares: whom the operator has named, or who asked for work first on this
@@ -267,14 +291,15 @@ impl State {
             latest: None,
             asked: BTreeMap::new(),
             near: BTreeMap::new(),
+            left: Left::default(),
             adopted: BTreeSet::new(),
             first,
             broken: false,
         }
     }
 
-    /// Whose nonces these are, in case that a block comes before its share. Anybody can ask, so there is
-    /// a limit. Those beyond it are paid all the same, because the block pays what its job says.
+    /// Whose nonces these are, in case that a block comes before its share. Any program can ask, so there
+    /// is a limit. The block of a miner beyond it pays what its job says, but does not count as a share.
     fn remember(&mut self, payee: &Hash32) {
         if self.asked.len() < MOST_ASKED {
             self.asked.insert(miner_id(payee), *payee);
@@ -569,6 +594,7 @@ impl Pool {
         if state.parent != template.parent.0 {
             state.live.clear();
             state.asked.clear();
+            state.left = Left::default();
             state.parent = template.parent.0;
         }
         state.active = active;
@@ -618,11 +644,13 @@ impl Pool {
             if let Some(job) = state.ledger.job_of(&context).filter(|_| !known) {
                 let nonce = block.header.nonce;
                 let tail: Tail = std::array::from_fn(|i| nonce[16 + i]);
-                let near = state.near.get(&nonce[..16]).map(|(payee, _)| payee);
-                let payee = state.asked.get(&nonce[..16]).or(near).copied().or_else(|| {
+                let id = &nonce[..16];
+                let near = state.near.get(id).map(|(payee, _)| payee);
+                let elsewhere = near.or_else(|| state.left.payees.get(id));
+                let payee = state.asked.get(id).or(elsewhere).copied().or_else(|| {
                     // After a new start, nobody has asked yet.
                     let mut miners = state.ledger.miners().iter();
-                    miners.find(|payee| miner_id(payee) == nonce[..16]).copied()
+                    miners.find(|payee| miner_id(payee) == *id).copied()
                 });
                 let payee = payee.filter(|payee| state.ledger.judge(job, payee, &tail).is_ok());
                 if let Some(payee) = payee {
@@ -863,14 +891,15 @@ impl Pool {
         Ok(())
     }
 
-    /// The connection has ended. Its last block may still come, so the payee is known until the next tip.
-    pub(crate) fn leave(&self, payee: &Hash32) -> Result<(), PoolError> {
+    /// The connection from this site has ended. Its last block may still come, so the payee is known until
+    /// the next tip.
+    pub(crate) fn leave(&self, payee: &Hash32, site: Payer) -> Result<(), PoolError> {
         let mut state = self.state()?;
         if let Slot::Occupied(mut near) = state.near.entry(miner_id(payee)) {
             near.get_mut().1 -= 1;
             if near.get().1 == 0 {
                 near.remove();
-                state.remember(payee);
+                state.left.add(payee, site);
             }
         }
         Ok(())
@@ -1160,5 +1189,31 @@ mod tests {
         drop(state);
         drop(pool);
         std::fs::remove_dir_all(&place).unwrap();
+    }
+
+    /// Whoever connects again and again from one network cannot fill the list for the others.
+    #[test]
+    fn strangers_do_not_fill_the_list_of_those_who_left() {
+        let payee = |site: u8, n: u32| {
+            let mut payee = [site; 32];
+            payee[..4].copy_from_slice(&n.to_le_bytes());
+            payee
+        };
+        let site = |n: u8| Payer::V4([n, 0, 0, 0]);
+        let mut left = Left::default();
+        for n in 0..200_000 {
+            left.add(&payee(1, n), site(1));
+        }
+        assert_eq!(left.payees.len(), 100);
+        // The same one counts once.
+        for _ in 0..200 {
+            left.add(&payee(2, 0), site(2));
+        }
+        left.add(&payee(2, 1), site(2));
+        for (site, n, known) in [(1, 99, true), (1, 100, false), (2, 0, true), (2, 1, true)] {
+            let payee = payee(site, n);
+            let found = left.payees.get(&miner_id(&payee));
+            assert_eq!(found, known.then_some(&payee));
+        }
     }
 }
