@@ -144,19 +144,37 @@ def problems(files: dict[str, str]) -> list[str]:
     section = doc.split("\n## Between the node and the rule code\n", 1)[1].split("\n## ", 1)[0]
     others = names(re.findall(r"^The other functions .*$", section, re.M)[0])
     named: dict[str, list[str]] = {file: [] for file in CALLS}
-    for row in rows(table(doc, "Between the node and the rule code"), 3):
-        file = row[0].strip("`")
-        if file not in named:
-            out.append(f"unknown file {file}: {row}")
-            continue
-        named[file] += names(row[1])
-        tests = re.findall(r"((?:`\w+`(?:, )?)+) in `(\w+\.rs)`", row[2])
+
+    def unproved(row: list[str]) -> None:
+        """The third cell is a dash or names theorems, and the fourth names tests."""
+        if row[2] != NO_PROOF and (not names(row[2]) or set(names(row[2])) - set(theorem.values())):
+            out.append(f"'Proved by' should be {NO_PROOF} or a theorem of Axioms.lean: {row}")
+        tests = re.findall(r"((?:`\w+`(?:, )?)+) in `(\w+\.rs)`", row[3])
         if not tests:
             out.append(f"no test: {row}")
         for group, test_file in tests:
             for test in names(group):
                 if f"#[test]\nfn {test}()" not in files.get(f"crates/node/tests/{test_file}", ""):
                     out.append(f"{test} is not a test in {test_file}")
+
+    for row in rows(table(doc, "Between the node and the rule code"), 4):
+        file = row[0].strip("`")
+        if file not in named:
+            out.append(f"unknown file {file}: {row}")
+            continue
+        named[file] += names(row[1])
+        unproved(row)
+    # What the store decides. A function that asks the rules something must have a row.
+    store = files[NODE + "chain.rs"].split("\nimpl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {\n", 1)[1]
+    store = re.sub(r"//.*", "", store.split("\n}\n", 1)[0])
+    bodies = dict(re.findall(r"^    (?:pub(?:\(crate\))? )?fn (\w+)(.*?)^    }$", store, re.M | re.S))
+    decided = set()
+    for row in rows(table(doc, "The store's decisions"), 4):
+        decided |= set(names(row[1]))
+        unproved(row)
+    out += [f"{name} is not a function of the store" for name in sorted(decided - set(bodies))]
+    out += [f"the store asks the rules in {name}, which has no row" for name, body in bodies.items()
+            if re.search(r"\brules\s*\.\w+\(", body) and name not in decided]
     code = {file: files[NODE + file].split("\n#[cfg(test)]\nmod tests {", 1)[0] for file in named}
     for file, text in code.items():
         text = re.sub(r"//.*", "", text)
@@ -255,6 +273,17 @@ class RustRuleCoverageTests(unittest.TestCase):
         # A claim that the script cannot read is an error, not a missing row.
         with self.assertRaises(ValueError):
             self.edited(AXIOMS, "def claims : List Claim := [\n", "def claims : List Claim := [\n  extra,\n")
+
+    def test_the_code_around_the_methods_is_unproved(self):
+        for row, message in (("| `rules.rs` | `sha3`, `blake3` | — |", "or a theorem of Axioms.lean"),
+                             ("| `mark_invalid` | — |", "or a theorem of Axioms.lean")):
+            with self.subTest(row=row):
+                self.assertIn(message, self.edited(DOC, row, row.replace("—", "`a_theorem`")))
+                self.assertIn("empty or missing cell", self.edited(DOC, row, row.replace("—", "")))
+        self.assertIn("the store asks the rules in move_towards", self.edited(DOC, "`activate_best`, `move_towards`", "`activate_best`"))
+        self.assertIn("is not a function of the store", self.edited(DOC, "| `mark_invalid` |", "| `mark_valid` |"))
+        self.assertIn("the store asks the rules in tip",
+                      self.edited(NODE + "chain.rs", "    pub fn tip(&self) -> Hash32 {\n", "    pub fn tip(&self) -> Hash32 {\n        self.rules.outworks(a, b);\n"))
 
     def test_the_node_calls_the_four_methods(self):
         for file, old, new in (("rules.rs", "chain_rules::link(&sha3, block)", "core_types::block::link(&sha3, block)"),

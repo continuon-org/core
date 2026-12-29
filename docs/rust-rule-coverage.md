@@ -1,6 +1,6 @@
 # Which rule code is proved
 
-A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function. Three more methods of `ChainRules` take a block back that this node accepted before and whose signatures it has [dropped](./node-storage.md). [They are listed below](#between-the-node-and-the-rule-code).
+A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function. Three more methods of `ChainRules` take a block back that this node accepted before and whose signatures it has [dropped](./node-storage.md). [They are listed below](#between-the-node-and-the-rule-code), and so are [the store's decisions](#the-stores-decisions) about which blocks to ask about and which chain to follow.
 
 **No method is proved as a whole yet.** 10 of the 129 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
 
@@ -142,20 +142,20 @@ Compares the work of two chains.
 
 ## Between the node and the rule code
 
-The proofs are about `crates/core-types`. These functions in `crates/node` pass the block, the real hash and signature functions, the earlier headers and the coins to it. No proof covers them, only the tests named here. §8 lists storage and the hash and signature functions as outside the proof, but not this code. So it needs a proof before the freeze. No exception is possible (Constitution §3.2).
+The proofs are about `crates/core-types`. These functions in `crates/node` pass the block, the real hash and signature functions, the earlier headers and the coins to it. No proof covers them, only the tests named here. They need a proof before the freeze, and no exception is possible (Constitution §3.2). Only the hash and signature functions themselves stay outside.
 
-| File | Functions | Tests |
-| --- | --- | --- |
-| `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
-| `rules.rs` | `signatures`, `link_unsigned`, `connect_unsigned`, `signature_places` | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
-| `spending.rs` | `connect_unsigned` | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
-| `rules.rs` | `sha3`, `blake3` | `hashes_are_the_published_functions` in `rules.rs` |
-| `rules.rs` | `signature_valid`, `verify` | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
-| `spending.rs` | `connect`, `env` | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
-| `signatures.rs` | `on_cores`, `help`, `helpers`, `cores`, `is_valid` | `a_block_gets_the_same_answer_on_any_number_of_cores` in `spending.rs` |
-| `spending.rs` | `take`, `add`, `key` | `the_blocks_of_the_specification` in `spend_vectors.rs` |
-| `header_rules.rs` | `chain_work`, `outworks` | `headers_get_the_same_answers` in `rules.rs` |
-| `spending.rs` | `encode_coin`, `decode_coin` | `only_the_bytes_of_a_coin_are_read_as_one`, `a_damaged_coin_is_a_local_failure` in `spend_vectors.rs` |
+| File | Functions | Proved by | Tests |
+| --- | --- | --- | --- |
+| `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | — | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
+| `rules.rs` | `signatures`, `link_unsigned`, `connect_unsigned`, `signature_places` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
+| `spending.rs` | `connect_unsigned` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
+| `rules.rs` | `sha3`, `blake3` | — | `hashes_are_the_published_functions` in `rules.rs` |
+| `rules.rs` | `signature_valid`, `verify` | — | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
+| `spending.rs` | `connect`, `env` | — | `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
+| `signatures.rs` | `on_cores`, `help`, `helpers`, `cores`, `is_valid` | — | `a_block_gets_the_same_answer_on_any_number_of_cores` in `spending.rs` |
+| `spending.rs` | `take`, `add`, `key` | — | `the_blocks_of_the_specification` in `spend_vectors.rs` |
+| `header_rules.rs` | `chain_work`, `outworks` | — | `headers_get_the_same_answers` in `rules.rs` |
+| `spending.rs` | `encode_coin`, `decode_coin` | — | `only_the_bytes_of_a_coin_are_read_as_one`, `a_damaged_coin_is_a_local_failure` in `spend_vectors.rs` |
 
 `header_rules.rs` checks the headers that peers send, before the node asks for their blocks. It cannot make a bad block valid, but with wrong arguments the node would never ask for a good one.
 
@@ -164,6 +164,18 @@ The functions for blocks without signatures are a second way for a block into th
 `signatures.rs` checks the signatures of a block on several cores. For this it gives `connect` a check that answers "valid" before the signature has been checked, and refuses the block afterwards if one was invalid. The proofs assume a check that always gives the same answer to the same question. So they apply to the node only with the argument at the top of that file, which no proof covers. The tests at the end of the file try it with checks that end in different orders.
 
 The other functions in these files are for a miner, for waiting payments, for tests or for the choice of which headers to download: `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `with_cores`, `threshold`, `height_bound`, `less`.
+
+## The store's decisions
+
+`crates/node/src/chain.rs` decides which questions it asks about a block, what it does with the answers, and which chain the node follows. If it ignored a "not valid", the node would follow an invalid chain, even with all four methods proved. So these decisions need a proof before the freeze too. The Lean definition of the choice is `bestChain` in ValidBlockSpec. That the archive and the index give back what was stored stays an assumption ([`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet)). Today the decisions stand in the same functions as the disk access. A proof will probably need them apart.
+
+| Decision | Functions | Proved by | Tests |
+| --- | --- | --- | --- |
+| Which questions a new block must pass, also when the index is rebuilt, and that a child of an invalid block is refused | `open`, `add_block`, `read_archive`, `insert` | — | `a_network_starts_only_with_its_own_valid_genesis_block`, `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `a_late_block_on_an_invalid_branch_is_invalid` in `chain.rs` |
+| Which chain is the best | `load_index`, `best`, `prefer_block`, `commit` | — | `both_backends_match_the_model_across_random_reorganizations`, `a_preferred_block_wins_a_tie` in `chain.rs` |
+| Moving to that chain, and stopping at an invalid block | `activate_best`, `move_towards` | — | `both_backends_match_the_model_across_random_reorganizations` in `chain.rs`, `a_reorganized_store_has_the_coins_of_its_branch_alone` in `reorganization.rs` |
+| Which blocks become invalid with another one | `mark_invalid` | — | `a_late_block_on_an_invalid_branch_is_invalid`, `the_first_invalid_block` in `chain.rs` |
+| Which blocks lose their signatures, and which are then read without them | `drop_signatures`, `link`, `read_block` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 
 ## What keeps this page true
 

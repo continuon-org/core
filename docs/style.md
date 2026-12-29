@@ -11,7 +11,7 @@ A short word list for README, RFC and docs prose. Spec text and code keep their 
 - For the long-term goal: "handed over to AI step by step, as each job becomes safe to hand over". Say that it is a plan, and that it covers the software and never the rules. Do not write that AI runs the coin, and do not claim to be the first.
 
 **Define on first use**
-- **AI-safe** means "no admin keys or governance for AI-run Sybil swarms to capture, and mining designed to resist hardware dominance by AI hyperscalers". Without a definition it reads like AI-safety research.
+- **AI-safe** means "no admin keys or governance for AI-run Sybil swarms to capture, and mining designed to make control costly for a rich AI company". Without a definition it reads like AI-safety research.
 - **Store of value** means "built for long-term saving, not for fast payments".
 
 **Drop**

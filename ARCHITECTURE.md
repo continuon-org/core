@@ -199,6 +199,8 @@ Vectors and random comparison show that Rust and Lean agree on the inputs tried.
 
 **Scope.** The code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](./crates/node/src/chain.rs), and every function under (a) that it calls: `link` (reading a block), `chain_work` (header checks and work), `connect` (the block's transactions and coins) and `outworks` (comparing the work of two chains). If that interface changes, its replacement is in scope.
 
+The scope also covers the code in `crates/node` around these methods (Constitution §3.2): the code that gives them the block, the hash and signature functions, the earlier headers and the coins, and the store's own decisions. Those are which questions it asks about a block, what it does with the answers, and which chain it follows. The chain that it follows must be one that `bestChain` in the locked `ValidBlockSpec` allows. That stored data is read, written and undone correctly stays an assumption.
+
 **What must be proved.** For every input that meets the stated conditions, the function returns (no panic, overflow or out-of-bounds access) and its result equals the locked Lean definition. For `connect` the result includes every coin removed or added, with all its fields, not only whether the block is valid. Each caller is proved to meet the conditions of what it calls.
 
 **The whole block.** A block passes `link`, `chain_work` and `connect` exactly when the locked whole-block definition (`#528`) accepts it, and `connect` then gives the coin set of that definition. `outworks` equals the comparison in `ChainSpec`. A helper function needs no Lean definition or statement of its own: it is covered when the proof goes through the translation of its caller.
@@ -213,7 +215,7 @@ Vectors and random comparison show that Rust and Lean agree on the inputs tried.
 
 **Outside the proof:**
 - §8(b) primitives, which have known-answer and differential tests;
-- storage: that lookups return the right coins, heights, recent headers, genesis header and stored work, and that coin changes are saved, applied and undone correctly. This includes the store's own decisions: that it runs all three block checks, refuses the descendants of an invalid block and follows the best valid chain;
+- storage: that lookups return the right coins, heights, recent headers, genesis header and stored work, and that coin changes are saved, applied and undone correctly;
 - networking and the mempool;
 - memory use and running time;
 - the Rust compiler, the translator with its model of Rust, and Lean.
