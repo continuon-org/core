@@ -124,6 +124,10 @@ class RustTestTests(unittest.TestCase):
         done = self.run_step("g3-rust-tests", "Run cargo test --workspace (debug + release)",
                              {"a/src/lib.rs": "pub fn f(_: u8) -> u8 { std::process::exit(0) }"}, RUST_TEST_THREADS="1")
         self.assertIn("::error::5 test programs started and 4 reported a result", done.stdout)
+        # A compiler warning that quotes such a line starts no test.
+        quoting = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 {\n    let x = 1; //     Running tests/t.rs (a)\n    n + 1\n}"})
+        self.assertIn("     Running tests/t.rs (a)", quoting.stdout)
+        self.assertEqual(quoting.returncode, 0, quoting.stdout)
         failing = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 { n }"})
         self.assertNotEqual(failing.returncode, 0)
 
@@ -143,6 +147,10 @@ class RustTestTests(unittest.TestCase):
             ("optional", "a dependency called test",
              {"a/Cargo.toml": a + '[dependencies]\ntest = { path = "../b", package = "b", optional = true }\n'}),
             ("library", "a library called test", {"b/Cargo.toml": package.format("b") + '[lib]\nname = "test"\n'}),
+            ("build script", "a build script or procedural macro", {"a/build.rs": "fn main() {}"}),
+            ("build script of another name", "a build script or procedural macro",
+             {"a/Cargo.toml": a + 'build = "src/x.rs"\n', "a/src/x.rs": "fn main() {}"}),
+            ("macro", "a build script or procedural macro", {"b/Cargo.toml": package.format("b") + "[lib]\nproc-macro = true\n"}),
             ("package", "edition 2015", {"a/Cargo.toml": a.replace("2021", "2015")}),
             ("no edition", "edition 2015", {"a/Cargo.toml": a.replace('edition = "2021"\n', "")}),
             ("package with other targets", "edition 2015",
