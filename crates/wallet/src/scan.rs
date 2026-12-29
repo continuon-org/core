@@ -115,7 +115,7 @@ impl<E: fmt::Display> fmt::Display for ScanError<E> {
 impl<E: fmt::Debug + fmt::Display> std::error::Error for ScanError<E> {}
 
 /// Reads the active chain of `genesis_id` from `block`, which returns the bytes of the block at a
-/// height, or `None` above the tip. `gap` is [`GAP`] or more, and `digest` gives the locking digest
+/// height, or `None` above the tip. A `gap` below [`GAP`] counts as that, and `digest` gives the locking digest
 /// of each of the wallet's keys. `waiting` are the transactions that wait for the next block, read
 /// before the first call of `block`. They count as a block after the tip.
 pub fn scan<E>(
@@ -139,13 +139,11 @@ pub fn resume<E>(
     mut block: impl FnMut(u64) -> Result<Option<Vec<u8>>, E>,
     waiting: &[Transaction],
 ) -> Result<(Found, History), ScanError<E>> {
+    let gap = gap.max(GAP);
     let mut history = saved.unwrap_or_else(|| History::new(genesis_id));
     // This comes first, because making the keys takes seconds.
     if !rewind(&mut history, &mut block)? {
-        if first_id(&mut block)? != Some(*genesis_id) {
-            return Err(ScanError::OtherChain);
-        }
-        history.restart(genesis_id);
+        restart(&mut history, genesis_id, &mut block)?;
     }
     let mut new_keys = history.cover(gap, &digest);
     let mut changes = 0;
@@ -162,7 +160,7 @@ pub fn resume<E>(
                 return Err(ScanError::Unsteady);
             }
             if !rewind(&mut history, &mut block)? {
-                history.restart(genesis_id);
+                restart(&mut history, genesis_id, &mut block)?;
             }
         } else if !new_keys {
             match history.found(waiting, gap, &digest) {
@@ -224,6 +222,20 @@ pub enum Fate {
     Open,
 }
 
+/// Forgets every block, to read the chain again from the first one. An error if that is another one: the
+/// wallet would find nothing in it, which looks like an empty wallet.
+fn restart<E>(
+    history: &mut History,
+    genesis_id: &Hash32,
+    block: &mut impl FnMut(u64) -> Result<Option<Vec<u8>>, E>,
+) -> Result<(), ScanError<E>> {
+    if first_id(block)? != Some(*genesis_id) {
+        return Err(ScanError::OtherChain);
+    }
+    history.restart(genesis_id);
+    Ok(())
+}
+
 /// Looks for `payment` and its coins in the chain that `block` returns, as in [`scan`]. A signed
 /// payment does not say which chain it is for, so nothing checks the ID of the first block.
 pub fn fate<E>(
@@ -242,7 +254,8 @@ pub fn fate<E>(
                 };
                 if spend == payment {
                     fate = Fate::Paid { height };
-                } else if spend.inputs.as_slice().iter().any(has_coin) {
+                } else if fate == Fate::Open && spend.inputs.as_slice().iter().any(has_coin) {
+                    // The first one ended it. Later ones can only take its other coins.
                     let by = txid(&tagged_sha3, tx.base());
                     fate = Fate::Replaced { height, by };
                 }

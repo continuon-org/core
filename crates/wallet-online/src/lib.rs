@@ -48,7 +48,7 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       block, or another payment has taken its coins there, says in which one.
 
 Every command takes --port <n>, the node's port (19332 if absent). The first three take --gap <n>,
-the number of unused addresses to search after the last used one (20 if absent, and never fewer).
+the number of unused addresses to search after the last used one (20 if absent, at most 100000).
 The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
@@ -56,6 +56,8 @@ continuon-wallet.
 ";
 
 const DEFAULT_PORT: u16 = 19332;
+/// The largest `--gap`. Each step costs four keys, and a number without a limit all the memory.
+const MAX_GAP: u32 = 100_000;
 
 /// Blocks within which a payment should be mined.
 const BLOCKS: u32 = 3;
@@ -154,6 +156,9 @@ fn waiting(node: SocketAddr) -> Result<Vec<Waiting>> {
         for (tx, fee) in page.transactions.iter().zip(page.fees) {
             let tx = Transaction::decode(&tx.0);
             let tx = tx.map_err(|_| "a waiting transaction from the node is damaged")?;
+            if !matches!(tx.base(), BaseTx::Spend(_)) {
+                return Err("the node lists a miner's reward as a waiting transaction".into());
+            }
             found.push((tx, fee));
         }
         pages += 1;
@@ -277,8 +282,8 @@ fn find(
 
 fn gap(args: &mut Args) -> Result<u32> {
     let gap = args.number("--gap", GAP)?;
-    if gap < GAP {
-        return Err(format!("--gap needs a number from {GAP}"));
+    if !(GAP..=MAX_GAP).contains(&gap) {
+        return Err(format!("--gap needs a number from {GAP} to {MAX_GAP}"));
     }
     Ok(gap)
 }
@@ -616,6 +621,44 @@ mod tests {
         let service = Arc::new(Moves(AtomicU8::new(0), texts));
         std::thread::spawn(move || server.serve(service));
         assert_eq!(waiting(node).unwrap(), [(after, 8)]);
+    }
+
+    /// A list with this transaction.
+    struct One(String);
+
+    impl Service for One {
+        fn call(&self, _: &str, _: Params<'_>) -> std::result::Result<Box<RawValue>, RpcError> {
+            let tip = to_hex(&[1; 32]);
+            result(&json!({ "tip": tip, "transactions": [self.0], "fees": [0], "next": null }))
+        }
+    }
+
+    #[test]
+    fn a_reward_does_not_wait() {
+        let nothing = BoundedVec::new(vec![]).unwrap();
+        let tag = BoundedVec::new(vec![]).unwrap();
+        let reward =
+            core_types::codec::Coinbase::new(1, tag, BoundedVec::new(vec![]).unwrap()).unwrap();
+        let reward = Transaction::new(BaseTx::Coinbase(reward), nothing).unwrap();
+        let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+        let node = server.address().unwrap();
+        let service = Arc::new(One(to_hex(&reward.encode())));
+        std::thread::spawn(move || server.serve(service));
+        let error = waiting(node).unwrap_err();
+        assert_eq!(
+            error,
+            "the node lists a miner's reward as a waiting transaction"
+        );
+    }
+
+    #[test]
+    fn the_gap_has_limits() {
+        let of = |n: &str| gap(&mut Args::new(&["--gap", n].map(String::from)));
+        assert_eq!((of("20"), of("100000")), (Ok(20), Ok(100_000)));
+        for n in ["0", "19", "100001", "4294967295"] {
+            let error = "--gap needs a number from 20 to 100000";
+            assert_eq!(of(n), Err(error.to_string()));
+        }
     }
 
     /// A list with this many pages: each but the last names the next one.
