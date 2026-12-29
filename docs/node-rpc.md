@@ -138,9 +138,9 @@ Only `continuon-node` has this method. It says how the node stands with [other n
 | `listening` | The address that accepts connections, or `null` |
 | `connections` | How many connections there are |
 | `first_sync_done` | Whether the node has looked for the best chain and caught up with it |
-| `synced` | Whether it has caught up with the chains that others have shown it. It stays `true` until more than 16 blocks are missing |
+| `synced` | Whether it has caught up with the chains that others have shown it. It stays `true` until more than 16 blocks are missing. It is `false` without any connection, because then nobody can show it anything, and while the node refuses a chain that has more work than its own |
 | `best_header_height` | The height of the best chain by its headers. Its blocks may still be missing |
-| `last_failure` | The last failure of this computer, such as a full disk, or `null` |
+| `last_failure` | The last failure of this computer, such as a full disk, or `null`. While the node refuses a chain that has more work than its own, it names the refused block and says [what to do](./running-a-node.md#2-stopping-and-restarting) |
 
 ## 4. What a miner should know
 

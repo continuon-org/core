@@ -262,6 +262,8 @@ pub struct ChainStore<F, I, R> {
     coins_per_commit: usize,
     /// See [`ChainStore::set_keep_undo`].
     keep_undo: u64,
+    /// The number of the invalid block whose chain has the most work, and that work.
+    refused: Option<(u64, ChainWork)>,
     needs_reopen: bool,
 }
 
@@ -315,6 +317,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             invalid: HashSet::new(),
             coins_per_commit: COINS_PER_COMMIT,
             keep_undo: KEEP_UNDO,
+            refused: None,
             needs_reopen: false,
         };
         if let Some(state) = state {
@@ -472,8 +475,24 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
 
     /// The earliest block known to be invalid among this archived one and its ancestors.
     pub fn first_invalid(&self, id: &Hash32) -> Result<Option<Hash32>, StoreError> {
-        let mut first = None;
-        let mut next = self.number(id)?;
+        self.first_invalid_before(self.number(id)?)
+    }
+
+    /// The invalid block that keeps this node from following a chain with more work than the active
+    /// one, if it knows such a chain.
+    ///
+    /// Either somebody has spent that work on a bad block, or this node is wrong, because a bit was
+    /// wrong before the index computed its checksum. In the first case the active chain soon has more
+    /// work. In the second case it helps to delete the index and open the store again. That is left to
+    /// the operator, because it takes hours, and anyone who mines a bad block could cause it.
+    pub fn refused(&self) -> Result<Option<Hash32>, StoreError> {
+        let refused = self.refused;
+        let refused = refused.filter(|(_, work)| self.rules.outworks(work, &self.tip.work));
+        self.first_invalid_before(refused.map(|(number, _)| number))
+    }
+
+    fn first_invalid_before(&self, block: Option<u64>) -> Result<Option<Hash32>, StoreError> {
+        let (mut first, mut next) = (None, block);
         // Descendants of an invalid block are invalid too, so the first one ends the chain of them.
         while let Some(number) = next.filter(|number| self.invalid.contains(number)) {
             let entry = self.entry(number)?;
@@ -487,8 +506,20 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     ///
     /// The block is durable once this returns `Active` or `SideBranch`. After an error it may be
     /// stored or not, and may be offered again: errors are local failures and never a verdict on
-    /// the block. After [`StoreError::NeedsReopen`] that takes a reopened store.
+    /// the block. After [`StoreError::NeedsReopen`] or [`StoreError::IndexCorrupt`] that takes a
+    /// reopened store.
     pub fn add_block(&mut self, block: &[u8]) -> Result<Added, StoreError> {
+        let added = self.try_add(block);
+        self.note_damage(added)
+    }
+
+    /// A damaged index does not heal while it is open, and nobody knows what else in it is wrong.
+    fn note_damage<T>(&mut self, result: Result<T, StoreError>) -> Result<T, StoreError> {
+        self.needs_reopen |= matches!(result, Err(StoreError::IndexCorrupt(_)));
+        result
+    }
+
+    fn try_add(&mut self, block: &[u8]) -> Result<Added, StoreError> {
         if self.needs_reopen {
             return Err(StoreError::NeedsReopen);
         }
@@ -513,7 +544,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
                 self.insert(link, work, record, Some(&parent))
             }
         };
-        self.activate_best()?;
+        self.try_activate_best()?;
         Ok(if self.invalid.contains(&number) {
             Added::Invalid
         } else if self.is_active(number, self.entry(number)?.height)? {
@@ -553,8 +584,13 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     /// Moves the active chain to the best valid one and records all archived blocks in the index.
     ///
     /// `add_block` does this too. Call it to try again after a local failure other than
-    /// [`StoreError::NeedsReopen`].
+    /// [`StoreError::NeedsReopen`] and [`StoreError::IndexCorrupt`].
     pub fn activate_best(&mut self) -> Result<(), StoreError> {
+        let done = self.try_activate_best();
+        self.note_damage(done)
+    }
+
+    fn try_activate_best(&mut self) -> Result<(), StoreError> {
         if self.needs_reopen {
             return Err(StoreError::NeedsReopen);
         }
@@ -608,6 +644,12 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             }
             number = entry.parent_number;
         };
+        if path.is_empty() {
+            // Each block has more work than its parent, so this one cannot be better than the tip.
+            return Err(StoreError::IndexCorrupt(
+                "its best block is below the tip of its active chain",
+            ));
+        }
 
         let no_coins = MemoryIndex::default();
         let mut connected = Vec::new();
@@ -864,6 +906,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         });
         if parent.is_some_and(|parent| self.invalid.contains(&parent.number)) {
             self.invalid.insert(number);
+            self.note_refused(number, work);
         } else if self.active_len == 0 || !self.rules.outworks(&self.tip.work, &work) {
             self.candidates.push((number, work));
         }
@@ -906,10 +949,21 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
             }
             next += blocks.len() as u64;
         }
-        self.candidates
-            .retain(|(number, _)| !found.contains(number));
+        for (number, work) in std::mem::take(&mut self.candidates) {
+            match found.contains(&number) {
+                true => self.note_refused(number, work),
+                false => self.candidates.push((number, work)),
+            }
+        }
         self.invalid.extend(found);
         Ok(())
+    }
+
+    fn note_refused(&mut self, number: u64, work: ChainWork) {
+        let known = self.refused.as_ref();
+        if known.is_none_or(|(_, most)| self.rules.outworks(&work, most)) {
+            self.refused = Some((number, work));
+        }
     }
 
     fn next_number(&self) -> u64 {
@@ -1015,6 +1069,26 @@ mod tests {
         fn connect(&self, _: &[u8], _: u64, _: &mut Coins<'_>) -> Result<bool, StoreError> {
             Ok(true)
         }
+    }
+
+    /// The block that is best by its work is below the tip. Going there would change nothing, so
+    /// the search for the best chain would never end.
+    #[test]
+    fn a_best_block_below_the_tip_is_an_error() {
+        let dir = std::env::temp_dir().join(format!("node-below-{}", std::process::id()));
+        let id = |n: u8| [n; 32];
+        let genesis = [id(0), id(0)].concat();
+        let fs = DirFs::open(&dir).unwrap();
+        let index = MemoryIndex::default();
+        let mut store = ChainStore::open(fs, 1 << 20, index, Tiny, id(0), &genesis).unwrap();
+        for n in 1..=5 {
+            store.add_block(&[id(n), id(n - 1)].concat()).unwrap();
+        }
+        store.candidates.push((3, ChainWork([9; 6])));
+        let result = store.activate_best();
+        assert!(matches!(result, Err(StoreError::IndexCorrupt(_))));
+        assert_eq!(store.tip(), id(5));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// What is in memory must not grow with the chain, or with the branches that have lost.

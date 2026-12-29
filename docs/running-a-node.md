@@ -47,12 +47,16 @@ One case takes longer: if the network was split for more than 15 days, the node 
 
 The node ends by itself, with an error and exit code 1, when it cannot go on, for example when a write to its database fails in a way that needs a new start. A service manager should then start it again.
 
+A wrong bit in the memory or on the disk must not take the node off the chain without a word. The node therefore checks `index.redb` against its checksums at every start, and each row again when it reads it. If it finds damage while it runs, it ends as above. If it finds damage at the start, it makes the file again from the blocks. With a long chain, this takes hours.
+
+A bit can also have been wrong before the checksum was computed. The node may then refuse a good block. As long as it refuses a block whose chain has more work than its own, `continuon-node status` says so, and `synced` is `false`. Such a block can also really be bad, and then the honest chain soon has more work. If other nodes accept the block, stop the node, delete `index.redb` and start it again. The node does not do this by itself, because anyone who mines a bad block could then keep every node that restarts busy for hours.
+
 While the disk is full, the node keeps its last good state and refuses new blocks. If a block from another node cannot be put aside in `bodies/`, the node reports the failure and tries again. If a write to `blk*.dat`, `index.redb` or `headers.redb` fails, it ends as above. New headers are written once a minute, so a node whose disk stays full usually ends within a minute.
 
 | In the directory | Content | If it is lost |
 | --- | --- | --- |
 | `blk*.dat`, `thin*.dat` | Every block, in `thin*.dat` [without its signatures](./node-storage.md) | The node refuses to start ("the archive is missing"). Delete `index.redb` too, and it downloads all blocks again |
-| `index.redb` | The unspent coins, and what it takes to go [15 days back](./node-storage.md#7-undo-data) | Made again from the blocks |
+| `index.redb` | The unspent coins, and what it takes to go [15 days back](./node-storage.md#7-undo-data) | Made again from the blocks, also if it is damaged |
 | `headers.redb` | The headers of all known chains | Made again from the blocks and from other nodes |
 | `bodies/` | Blocks that wait for the one before them | Emptied at every start anyway |
 | `waiting` | Transactions that wait for a block | They are gone, unless another node or the wallet sends them again |
