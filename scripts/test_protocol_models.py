@@ -47,6 +47,30 @@ class Sections(unittest.TestCase):
 
 
 class Models(unittest.TestCase):
+    def test_separate_proofs_leave_searches_and_mistakes_alone(self) -> None:
+        model = MODEL.replace("#check_invariants", "#gen_spec")
+        proof = "assumption [clock] true\ninvariant [extra] true\n#gen_spec\n#check_invariants\n"
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(check, "HERE", Path(tmp)):
+            folder = Path(tmp) / "proofs"
+            folder.mkdir()
+            (folder / "Clock.lean").write_text(proof, encoding="utf-8")
+            normal, separate, *mistakes = check.jobs("M", model, {**ENTRY, "proofs": ["Clock"]})
+        self.assertEqual([normal, *mistakes], check.jobs("M", model, ENTRY))
+        self.assertEqual(separate, ("M proof Clock", check.with_axiom_list(
+            model.split("#gen_spec")[0] + proof + "\nend M\n"), None))
+        self.assertIsNone(check.problem(separate[1], None, 0, RESULT.replace("No violation (", "(")))
+        self.assertIsNotNone(check.problem(separate[1], None, 0, "  kept ... ✅"))
+
+    def test_a_proof_cannot_drop_part_of_the_model_or_skip_the_check(self) -> None:
+        model = MODEL.replace("#check_invariants", "#gen_spec")
+        proof = "#gen_spec\n#check_invariants\n"
+        for bad in (MODEL, model.replace("#gen_spec", "#gen_spec\nsafety [late] false")):
+            with self.assertRaises(ValueError):
+                check.with_proof(bad, proof)
+        for bad in ("#gen_spec\n", proof.replace("#check", "-- #check"), proof + proof, MODEL):
+            with self.assertRaises(ValueError):
+                check.with_proof(model, bad)
+
     def test_a_planted_mistake_replaces_the_proof(self) -> None:
         planted = check.with_mistake(MODEL, "bad")
         self.assertIn("{ bad := true, worse := false }", planted)
@@ -122,6 +146,11 @@ class Repository(unittest.TestCase):
         self.assertEqual(files, set(self.config["models"]))
         for name, entry in self.config["models"].items():
             check.jobs(name, (check.HERE / name).read_text(encoding="utf-8"), entry)
+
+    def test_every_separate_proof_is_run_once(self) -> None:
+        files = [path.stem for path in (check.HERE / "proofs").glob("*.lean")]
+        listed = [stem for entry in self.config["models"].values() for stem in entry.get("proofs", [])]
+        self.assertCountEqual(files, listed)
 
     def test_the_workflow_starts_for_every_described_document(self) -> None:
         workflow = (ROOT / ".github/workflows/protocol-models.yml").read_text(encoding="utf-8")

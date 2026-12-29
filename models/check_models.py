@@ -87,6 +87,19 @@ def with_mistake(source: str, flag: str) -> str:
     return source
 
 
+def with_proof(source: str, proof: str) -> str:
+    """Keep the searched model through its safety claims. Only the proof gets the extra assumptions."""
+    body, marker, searches = source.partition("\n#gen_spec\n")
+    searches, end, module = searches.rpartition("\nend ")
+    if (not marker or not end or RUN not in searches or RUN in body or PROOF in source or
+            any(line.strip() and not line.startswith((RUN, "--")) for line in searches.splitlines())):
+        raise ValueError("a separate proof needs a search model ending with #gen_spec, searches and end")
+    if (proof.splitlines().count("#gen_spec") != 1 or not proof.endswith("\n" + PROOF) or
+            proof.count(PROOF.strip()) != 1 or RUN in proof):
+        raise ValueError("each separate proof needs #gen_spec, a final #check_invariants and no searches")
+    return with_axiom_list(body + "\n" + proof + end + module)
+
+
 def jobs(name: str, source: str, entry: dict) -> list[tuple[str, str, str | None]]:
     """(label, file to run, clause that must fail)"""
     proofs, runs = len(re.findall(rf"(?m)^{PROOF}", source)), len(re.findall(rf"(?m)^{re.escape(RUN)}", source))
@@ -100,7 +113,13 @@ def jobs(name: str, source: str, entry: dict) -> list[tuple[str, str, str | None
     flags = set(re.findall(r"(?m)^immutable individual (\w+) : Bool", source))
     if flags != set(mistakes) or not set(mistakes.values()) <= set(claims):
         raise ValueError(f"{name}: models.json must name each mistake in the file {sorted(flags)} and the claim it breaks")
-    return [(name, with_axiom_list(source) if PROOF in source else source, None),
+    extra = []
+    for stem in entry.get("proofs", []):
+        if not stem.isidentifier():
+            raise ValueError(f"{name}: invalid proof name {stem!r}")
+        proof = (HERE / "proofs" / f"{stem}.lean").read_text("utf-8")
+        extra.append((f"{name} proof {stem}", with_proof(source, proof), None))
+    return [(name, with_axiom_list(source) if PROOF in source else source, None), *extra,
             *((f"{name} with {flag}", with_mistake(source, flag), clause) for flag, clause in mistakes.items())]
 
 

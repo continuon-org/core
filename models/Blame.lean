@@ -27,7 +27,9 @@ ASSUMPTIONS
 - An honest pool answers at once, and the own node needs one tick to check its block after each new tip, at most
   once in a question. That tick counts against the pool, because the pool chose the block. So a node that hangs just
   then can make the miner leave an honest pool, as the document says.
-- `patience` is at least one tick for each new tip.
+- For the proof an honest pool needs `tips + 1 ≤ 2 * patience`. One check is possible before the first
+  new tip and one more at each new tip. The proof uses `slow = 1` and `longest = 2` in both cases.
+  The bounds on ticks, tips, pauses and failed calls may be any natural numbers subject to these conditions.
 - `slow` is at least one tick. The break before a question takes one, and in the program it is much shorter.
 
 Left out: the lower limit for rare blocks (`Miner::rare_blocks`). It only blames a pool earlier, so the claim about a
@@ -178,7 +180,10 @@ action good_job {
   require open_ ∧ at_ = own_node ∧ ¬ moved
   let earlier := idle + (if since then sinceFor - call_ else 0)
   let time := if work then 0 else idleFor - own
-  let now_ := if ¬ paused ∧ time > slow ∧ ¬ noWaits then max earlier (before + time) else earlier
+  -- Spell out Nat.max here and Nat.min in idle_is_noticed so the arithmetic reaches the solver.
+  let now_ := if ¬ paused ∧ time > slow ∧ ¬ noWaits then
+      (if earlier ≤ before + time then before + time else earlier)
+    else earlier
   idle := now_
   since := false
   sinceFor := 0
@@ -310,7 +315,9 @@ action resume {
 
 safety [honest_not_blamed] honest → ¬ fault
 safety [honest_shares_not_blamed] honest → ¬ lateFault
-safety [idle_is_noticed] open_ → 2 * bad ≤ 2 * patience + run_ + 2 * slow * (losses + 1) + 2 * longest * (pausesDone + 2 * failed) + 2 * (if at_ = rest then 0 else min answer longest)
+safety [idle_is_noticed] open_ →
+  2 * bad ≤ 2 * patience + run_ + 2 * slow * (losses + 1) + 2 * longest * (pausesDone + 2 * failed)
+    + 2 * (if at_ = rest then 0 else (if answer ≤ longest then answer else longest))
 
 #gen_spec
 -- An honest pool, then a dishonest one.
