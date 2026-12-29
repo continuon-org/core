@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{created, owner, quick_rules, spend, Coin, TestNode, Twist, FEE, NOW};
+use common::{created, day_coin, owner, quick_rules, spend, Coin, TestNode, Twist, FEE, NOW};
 use core_types::asert::expand;
 use core_types::chainwork::{block_work, ChainWork};
 use core_types::codec::{wtxid, Block, BlockHeader, Transaction, Wire};
@@ -189,7 +189,7 @@ impl Peer {
 }
 
 fn coins(blocks: &[Vec<u8>]) -> Vec<Coin> {
-    let first = |block| created(&Block::decode(block).unwrap().txs.as_slice()[0])[0];
+    let first = |block| day_coin(&Block::decode(block).unwrap().txs.as_slice()[0]);
     blocks.iter().map(|block| first(block)).collect()
 }
 

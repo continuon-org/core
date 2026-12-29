@@ -274,7 +274,7 @@ class TestNodeStorageAndSyncFormulas(unittest.TestCase):
         # and fields changed and update node_costs.py and the README before this test.
         src = THIS_DIR.parents[1] / "crates" / "node" / "src"
         for name, wanted in (
-            ("redb_index.rs", {"FORMAT_VERSION": 5, "OUTPOINT_BYTES": 36, "STATE_BYTES": 92, "BLOCK_BYTES": 152}),
+            ("redb_index.rs", {"FORMAT_VERSION": 6, "OUTPOINT_BYTES": 36, "STATE_BYTES": 92, "BLOCK_BYTES": 152}),
             ("chain.rs", {"KEEP_UNDO": 10_800}),
             ("archive.rs", {"FORMAT_VERSION": 2, "SEGMENT_HEADER": 60, "RECORD_HEADER": 16, "CHECKSUM": 4}),
         ):

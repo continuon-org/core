@@ -47,7 +47,7 @@ target/release/continuon-node run ./data --network rehearsal.json --private --li
 
 The tool and the node each work out the first block with their own code. The node stops if its ID is not the one in the file. It also stops if the first difficulty does not follow from the speed and the safety factor in the file. That finds a damaged file, not a false one: compare the genesis ID with other people. The node prints it at every start.
 
-**The block rules have a number,** `rules`, in the file and in the program. It goes up with every change to a rule that decides which blocks are valid. A node stops if the file has another number than itself, so no program can join a round with other rules by mistake. Round 1 has the number 1. The genesis ID does not contain the number, so a new file for a round with other rules also needs a new name.
+**The block rules have a number,** `rules`, in the file and in the program. It goes up with every change to a rule that decides which blocks are valid. A node stops if the file has another number than itself, so no program can join a round with other rules by mistake. Round 1 has the number 1. The lock on new coins ([Wave 2 §4.3](../rfcs/specs/wave2-tier1-consensus.md#43-value-conservation-and-height-locks-candidate-height-h_spend--1)) comes with the number 2, for a later round. The genesis ID does not contain the number, so a new file for a round with other rules also needs a new name.
 
 In a rehearsal, mine with [`continuon-mine`](../crates/mine/SKILL.md#other-test-networks), or for a short test with the pool and its miner (`continuon-pool`). For programs, `continuon-node network rehearsal.json --json` prints the same as JSON. `continuon-devnet mine` refuses `tctn1...` addresses.
 
@@ -67,7 +67,7 @@ Nobody knows who will mine. So we count only the computers that will surely be t
 
 After that the difficulty follows the real speed. A delay of two days makes it half as hard, and a lead of two days twice as hard. Computed for a constant speed, with every block taking its average time:
 
-| Real speed against `--hashrate` | First block | 100 blocks | 720 blocks: the first coin can be spent | About two minutes a block (within 10%) |
+| Real speed against `--hashrate` | First block | 100 blocks | 720 blocks: the first coins can be spent | About two minutes a block (within 10%) |
 | --- | --- | --- | --- | --- |
 | Only our machines (1×) | 20 min | 28 h | 4.7 days | after 13 days |
 | 2.5× | 8 min | 12.5 h | 2.8 days | after 10 days |

@@ -1070,7 +1070,9 @@ fn the_node_leaves_room_for_the_coinbase() {
     let good = with(1024, 0);
     assert!(valid(&good));
     assert!(!valid(&with(1024, 1)), "one atom too much");
-    assert_eq!(coinbase_weight(1024), 524_377);
+    // 204 miners get five outputs each, and one more would be over 1,024 outputs.
+    assert_eq!(coinbase_weight(204), 522_329);
+    assert_eq!((5 * 204, 5 * 205), (1_020, 1_025));
     // The check stores nothing, and another tip makes the block useless.
     let params = json!({ "block": Hex(mine_alone(node).encode()) });
     let _: Value = call(node, "submitblock", params).unwrap();

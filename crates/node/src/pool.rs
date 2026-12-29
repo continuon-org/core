@@ -37,8 +37,9 @@ pub const FLOOR_HALF_LIFE: u64 = 4 * 3_600;
 /// Memory for a pool, in bytes (`docs/p2p-wire.md` G19).
 pub const MEMORY: usize = 256 << 20;
 
-/// Weight that a block keeps for its header, its transaction count and a coinbase with one output.
-pub const RESERVED_WEIGHT: u64 = 1_000;
+/// Weight that a block keeps for its header, its transaction count and a coinbase with the five
+/// outputs of a miner who mines alone.
+pub const RESERVED_WEIGHT: u64 = 2_800;
 
 /// Any cluster fits into a block, even one child of the heaviest possible parents. A chunk that fits
 /// into no block would hold back its cluster for ever.

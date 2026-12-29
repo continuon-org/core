@@ -177,6 +177,8 @@ import ConsensusRules
 #print axioms ConsensusRules.Spend.one_burn
 #print axioms ConsensusRules.Spend.burn_bytes
 #print axioms ConsensusRules.Spend.maturity
+#print axioms ConsensusRules.Spend.wait_exact
+#print axioms ConsensusRules.Spend.reward_lock
 -- SpendSpec non-vacuity (L-261216-qzii)
 #print axioms ConsensusRules.Spend.vectors_expected
 #print axioms ConsensusRules.Spend.maturity_reached
@@ -203,6 +205,8 @@ import ConsensusRules
 #print axioms ConsensusRules.Spend.one_burn_nonvacuous
 #print axioms ConsensusRules.Spend.burn_bytes_nonvacuous
 #print axioms ConsensusRules.Spend.maturity_nonvacuous
+#print axioms ConsensusRules.Spend.wait_exact_nonvacuous
+#print axioms ConsensusRules.Spend.reward_lock_nonvacuous
 -- ValidBlockSpec
 #print axioms ConsensusRules.ValidBlock.block_exact
 #print axioms ConsensusRules.ValidBlock.genesis_exact

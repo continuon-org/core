@@ -9,7 +9,7 @@ mod support;
 
 use core_types::chain_rules;
 use core_types::codec::*;
-use core_types::spend::{self, Coins, Env, Failure, SpendError, UtxoEntry};
+use core_types::spend::{self, Coins, Env, Failure, SpendError, UtxoEntry, Wait};
 use core_types::weight::ExtraSigWeight;
 use core_types::Hash32;
 use std::collections::HashMap;
@@ -117,7 +117,7 @@ fn utxo(j: &Json) -> Utxo {
                 locking_digest: e.get("locking_digest").hash(),
             },
             create_height: int(e.get("create_height")),
-            is_coinbase: e.get("coinbase").bool(),
+            wait: support::wait(e.get("wait")),
         };
         (prevout, entry)
     });
@@ -191,6 +191,10 @@ fn reason(name: &str) -> SpendError {
         | "first of two spends with an unmet relative lock"
         | "second spend with an unmet relative lock" => RelativeLock,
         "coinbase output at 719 blocks"
+        | "3-month wait one block short"
+        | "6-month wait one block short"
+        | "9-month wait one block short"
+        | "12-month wait one block short"
         | "immature coinbase output at u64 max"
         | "immature coinbase output at input 0"
         | "immature coinbase output at input 1"
@@ -230,7 +234,7 @@ fn spend_blocks_match_lean() {
     let parent = utxo(vectors.get("spend_utxo"));
 
     let rows = vectors.get("spend_blocks").arr();
-    assert_eq!(rows.len(), 91);
+    assert_eq!(rows.len(), 112);
     for row in rows {
         let name = row.get("name").str();
         let txs: Vec<_> = row.get("txs").arr().iter().map(transaction).collect();
@@ -283,7 +287,7 @@ fn coin_coinbase_spend() -> (Utxo, Transaction, Transaction) {
     let entry = UtxoEntry {
         output: output(5_000),
         create_height: 900,
-        is_coinbase: false,
+        wait: Wait::NoWait,
     };
     let parent = Utxo::from([(prevout, entry)]);
 
@@ -372,9 +376,9 @@ fn the_transactions_of_a_whole_block() {
     // The burned coin is gone, and the coinbase has one of 1,000 atoms.
     let entries: Vec<_> = after
         .values()
-        .map(|e| (e.output.amount.get(), e.is_coinbase))
+        .map(|e| (e.output.amount.get(), e.wait))
         .collect();
-    assert_eq!(entries, [(1_000, true)]);
+    assert_eq!(entries, [(1_000, Wait::TwelveMonths)]);
     assert_eq!(run(0, 1001, 9, &block).0, Ok(false));
     // The limit is 2^21 = 2,097,152, and the block weighs its bytes plus 471 for the output that
     // can be spent.

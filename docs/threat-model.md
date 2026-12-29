@@ -125,7 +125,7 @@ Everything in a fork's pull request is hostile: code, text, branch name, depende
 
 **What limits it.** Mainly open chip, FPGA and GPU designs before launch (#95). They help a second supplier, but not in a foundry's queue. `BLAKE3` keeps out chips for plain SHA3-256 coins, not chips for ours.
 
-**What remains.** Consensus cannot prevent or reliably detect this, because an operator can use many addresses. The coins exposed depend on the lead and on #126.
+**What remains.** Consensus cannot prevent or reliably detect this, because an operator can use many addresses. The coins exposed depend on the lead and on #126. Three quarters of the new coins are locked for 3 to 12 months ([§4.3](../rfcs/specs/wave2-tier1-consensus.md#43-value-conservation-and-height-locks-candidate-height-h_spend--1)), but we do not count that as protection: an operator can pay locked outputs to a buyer in advance, and the lock does not change who gets the coins.
 
 ---
 

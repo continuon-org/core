@@ -1800,11 +1800,12 @@ fn an_archive_that_is_not_a_tree_is_refused() {
 }
 
 /// Version 1 had a shorter state row, version 2 a shorter block row and version 3 other block keys,
-/// which `redb` reports as another table type.
+/// and version 4 rows without a checksum, which `redb` reports as another table type. Version 5 has the
+/// same tables as today, but says of a coin only whether it was mined, so its number must refuse it.
 #[test]
 fn an_index_file_of_the_old_format_is_refused() {
     let path = std::env::temp_dir().join(format!("node-old-index-{}", std::process::id()));
-    for version in [1, 2, 3] {
+    for version in [1, 2, 3, 4, 5] {
         let _ = std::fs::remove_file(&path);
         let db = redb::Database::create(&path).unwrap();
         let txn = db.begin_write().unwrap();
@@ -1816,16 +1817,32 @@ fn an_index_file_of_the_old_format_is_refused() {
                 "blocks",
             ))
             .unwrap();
-        } else {
+        } else if version == 3 {
             txn.open_table(redb::TableDefinition::<(u32, u64), &[u8; 124]>::new(
                 "blocks",
             ))
             .unwrap();
+        } else if version == 4 {
+            txn.open_table(redb::TableDefinition::<(), &[u8; 92]>::new("state"))
+                .unwrap();
+        } else {
+            let mut row = vec![0; 92];
+            row[0] = 5;
+            row.extend(node::crc32c::crc32c(&[&row]).to_le_bytes());
+            let mut state = txn
+                .open_table(redb::TableDefinition::<(), &[u8]>::new("state"))
+                .unwrap();
+            state.insert((), &row[..]).unwrap();
         }
         txn.commit().unwrap();
         drop(db);
-        let opened = RedbIndex::open(&path, CACHE_BYTES);
-        assert!(matches!(opened, Err(StoreError::IndexCorrupt(_))));
+        let opened = RedbIndex::open(&path, CACHE_BYTES).and_then(|index| index.state());
+        match opened {
+            Err(StoreError::IndexCorrupt(why)) if version == 5 => {
+                assert_eq!(why, "it has another format version")
+            }
+            other => assert!(matches!(other, Err(StoreError::IndexCorrupt(_)))),
+        }
     }
     std::fs::remove_file(&path).unwrap();
 }

@@ -2118,6 +2118,18 @@ packages:
         scope: spend
         vector_samples: [spend_blocks]
         status: verified
+      - id: spend_wait_exact
+        symbol: ConsensusRules.Spend.wait_exact
+        statement_def: ConsensusRules.Spend.WaitStmt
+        scope: spend
+        vector_samples: [spend_blocks]
+        status: verified
+      - id: spend_reward_lock
+        symbol: ConsensusRules.Spend.reward_lock
+        statement_def: ConsensusRules.Spend.RewardLockStmt
+        scope: spend
+        vector_samples: [spend_blocks]
+        status: verified
       - id: spend_vectors_expected
         symbol: ConsensusRules.Spend.vectors_expected
         source: lean/consensus-rules/ConsensusRules/SpendNonvacuity.lean
@@ -2197,6 +2209,20 @@ packages:
         status: verified
       - id: spend_maturity_nonvacuous
         symbol: ConsensusRules.Spend.maturity_nonvacuous
+        source: lean/consensus-rules/ConsensusRules/SpendNonvacuity.lean
+        spec_locked: false
+        scope: spend_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: spend_wait_exact_nonvacuous
+        symbol: ConsensusRules.Spend.wait_exact_nonvacuous
+        source: lean/consensus-rules/ConsensusRules/SpendNonvacuity.lean
+        spec_locked: false
+        scope: spend_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: spend_reward_lock_nonvacuous
+        symbol: ConsensusRules.Spend.reward_lock_nonvacuous
         source: lean/consensus-rules/ConsensusRules/SpendNonvacuity.lean
         spec_locked: false
         scope: spend_nonvacuity

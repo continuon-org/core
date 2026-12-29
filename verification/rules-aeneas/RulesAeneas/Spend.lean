@@ -1,5 +1,4 @@
 import RulesAeneas.Coins
-import RulesAeneas.Emission
 import RulesAeneas.Header
 
 /-! Signatures, one transaction and a whole block (`spend.rs`). -/
@@ -9,7 +8,7 @@ open core_types
 
 namespace RulesAeneas
 
-open ConsensusRules.Spend (UtxoEntry Utxo lookup createdFrom removeSpent resolve ageOk toU32 toU64
+open ConsensusRules.Spend (UtxoEntry Utxo lookup createdFrom coinbaseWait removeSpent resolve ageOk toU32 toU64
   totalOut totalIn burnCount allFresh authorized inputMessage)
 
 section
@@ -168,7 +167,7 @@ theorem apply_none {h : Nat} {u : Utxo} {s : WireCodec.Spend} {wits : List WireC
     (hn : ∀ prev, resolve u s.inputs.1 = some prev →
       ConsensusRules.Spend.spendOk x h s wits prev = true →
       allFresh (removeSpent u (s.inputs.1.map (·.prevout)))
-        (createdFrom (WireCodec.txid x.hash (.spend s)) h false 0 s.outputs.1) = true → False) :
+        (createdFrom (WireCodec.txid x.hash (.spend s)) h (fun _ => 0) 0 0 s.outputs.1) = true → False) :
     ConsensusRules.Spend.applySpend x h u s wits = none := by
   unfold ConsensusRules.Spend.applySpend
   split
@@ -185,10 +184,10 @@ theorem apply_some {h : Nat} {u : Utxo} {s : WireCodec.Spend} {wits : List WireC
     {prev : List UtxoEntry} (hp : resolve u s.inputs.1 = some prev)
     (hk : ConsensusRules.Spend.spendOk x h s wits prev = true)
     (hf : allFresh (removeSpent u (s.inputs.1.map (·.prevout)))
-        (createdFrom (WireCodec.txid x.hash (.spend s)) h false 0 s.outputs.1) = true) :
+        (createdFrom (WireCodec.txid x.hash (.spend s)) h (fun _ => 0) 0 0 s.outputs.1) = true) :
     ConsensusRules.Spend.applySpend x h u s wits =
       some (removeSpent u (s.inputs.1.map (·.prevout)) ++
-        createdFrom (WireCodec.txid x.hash (.spend s)) h false 0 s.outputs.1,
+        createdFrom (WireCodec.txid x.hash (.spend s)) h (fun _ => 0) 0 0 s.outputs.1,
         totalIn prev - totalOut s.outputs.1) := by
   unfold ConsensusRules.Spend.applySpend
   rw [hp]
@@ -289,7 +288,7 @@ theorem apply_spend_spec (henv : SameEnv hash verify x env) (hc : IsCoins coins 
       (ConsensusRules.Spend.zip_all_iff ..).mp hp.ages, hl, hr.2⟩
   step with txid_spec henv.hash hbase ((base_tx_length_le _).trans (le_max (by decide)))
     as ⟨d, hd⟩
-  refine WP.spec_bind (create_spec hc hv1 hd hos s.outputs.2.2 h false) ?_
+  refine WP.spec_bind (create_spec (w := fun _ => 0) hc hv1 hd hos s.outputs.2.2 h false fun _ => (WP.spec_ok _).mpr rfl) ?_
   rintro ⟨r, c2⟩ hr
   cases r with
   | Err e =>
@@ -582,7 +581,7 @@ theorem connect_none {h : Nat} {u : Utxo} {t : WireCodec.Transaction}
     {rest : List WireCodec.Transaction} {cb : WireCodec.Coinbase} (ht : t.base = .coinbase cb)
     (hn : ∀ mid fees, runSpends x h u rest = some (mid, fees) → 1 ≤ h → cb.blockHeight.1 = h →
       (blockSpent rest).Nodup → totalOut cb.outputs.1 ≤ MonetaryInvariants.subsidyAtHeight h + fees →
-      allFresh mid (createdFrom (WireCodec.txid x.hash (.coinbase cb)) h true 0 cb.outputs.1) = true →
+      allFresh mid (createdFrom (WireCodec.txid x.hash (.coinbase cb)) h (coinbaseWait h) 0 0 cb.outputs.1) = true →
       False) : ConsensusRules.Spend.connectBlock x h u (t :: rest) = none := by
   unfold ConsensusRules.Spend.connectBlock
   simp only [ht]
@@ -600,9 +599,9 @@ theorem connect_some {h : Nat} {u mid : Utxo} {fees : Nat} {t : WireCodec.Transa
     (hr : runSpends x h u rest = some (mid, fees)) (h1 : 1 ≤ h) (h2 : cb.blockHeight.1 = h)
     (h3 : (blockSpent rest).Nodup)
     (h4 : totalOut cb.outputs.1 ≤ MonetaryInvariants.subsidyAtHeight h + fees)
-    (h5 : allFresh mid (createdFrom (WireCodec.txid x.hash (.coinbase cb)) h true 0 cb.outputs.1) =
+    (h5 : allFresh mid (createdFrom (WireCodec.txid x.hash (.coinbase cb)) h (coinbaseWait h) 0 0 cb.outputs.1) =
       true) : ConsensusRules.Spend.connectBlock x h u (t :: rest) =
-        some (mid ++ createdFrom (WireCodec.txid x.hash (.coinbase cb)) h true 0 cb.outputs.1) := by
+        some (mid ++ createdFrom (WireCodec.txid x.hash (.coinbase cb)) h (coinbaseWait h) 0 0 cb.outputs.1) := by
   unfold ConsensusRules.Spend.connectBlock
   simp only [ht]
   rw [hr]
@@ -727,7 +726,7 @@ theorem connect_block_spec {C E : Type} {coins : spend.Coins C E} {view : C → 
   have hbase : SameBaseTx (.coinbase cb) (.Coinbase v) := hb
   step with txid_spec henv.hash hbase ((base_tx_length_le _).trans (le_max (by decide)))
     as ⟨d, hd⟩
-  refine WP.spec_mono (create_spec hc hmid hd hos cb.outputs.2.2 h true) ?_
+  refine WP.spec_mono (create_spec hc hmid hd hos cb.outputs.2.2 h true (coinbase_wait_spec h)) ?_
   rintro ⟨r, c2⟩ hr2
   cases r with
   | Err e =>

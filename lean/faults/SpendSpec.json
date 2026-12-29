@@ -165,8 +165,53 @@
    "name": "createdFrom burn not counted",
    "edits": [
     [
-     "| n, .burnData _ :: rest => createdFrom txid height cb (n + 1) rest",
-     "| n, .burnData _ :: rest => createdFrom txid height cb n rest"
+     "    createdFrom txid height wait (n + 1) (before + b.amount.1.1) rest",
+     "    createdFrom txid height wait n (before + b.amount.1.1) rest"
+    ]
+   ]
+  },
+  {
+   "name": "createdFrom burn atoms not before",
+   "edits": [
+    [
+     "    createdFrom txid height wait (n + 1) (before + b.amount.1.1) rest",
+     "    createdFrom txid height wait (n + 1) before rest"
+    ]
+   ]
+  },
+  {
+   "name": "createdFrom atoms not before",
+   "edits": [
+    [
+     "      createdFrom txid height wait (n + 1) (before + o.amount.1.1) rest",
+     "      createdFrom txid height wait (n + 1) before rest"
+    ]
+   ]
+  },
+  {
+   "name": "createdFrom atoms before replaced",
+   "edits": [
+    [
+     "      createdFrom txid height wait (n + 1) (before + o.amount.1.1) rest",
+     "      createdFrom txid height wait (n + 1) o.amount.1.1 rest"
+    ]
+   ]
+  },
+  {
+   "name": "createdFrom before off by one",
+   "edits": [
+    [
+     "      createdFrom txid height wait (n + 1) (before + o.amount.1.1) rest",
+     "      createdFrom txid height wait (n + 1) (before + o.amount.1.1 + 1) rest"
+    ]
+   ]
+  },
+  {
+   "name": "createdFrom wait after the output",
+   "edits": [
+    [
+     "⟨o, height, wait before⟩",
+     "⟨o, height, wait (before + o.amount.1.1)⟩"
     ]
    ]
   },
@@ -174,8 +219,251 @@
    "name": "createdFrom height",
    "edits": [
     [
-     "⟨o, height, cb⟩",
-     "⟨o, height + 1, cb⟩"
+     "⟨o, height, wait before⟩",
+     "⟨o, height + 1, wait before⟩"
+    ]
+   ]
+  },
+  {
+   "name": "created start index",
+   "edits": [
+    [
+     "(outputWait h b) 0 0 (outputsOf b)",
+     "(outputWait h b) 1 0 (outputsOf b)"
+    ]
+   ]
+  },
+  {
+   "name": "created start atoms",
+   "edits": [
+    [
+     "(outputWait h b) 0 0 (outputsOf b)",
+     "(outputWait h b) 0 1 (outputsOf b)"
+    ]
+   ]
+  },
+  {
+   "name": "created no wait",
+   "edits": [
+    [
+     "h (outputWait h b) 0 0 (outputsOf b)",
+     "h (fun _ => 0) 0 0 (outputsOf b)"
+    ]
+   ]
+  },
+  {
+   "name": "created all wait",
+   "edits": [
+    [
+     "h (outputWait h b) 0 0 (outputsOf b)",
+     "h (coinbaseWait h) 0 0 (outputsOf b)"
+    ]
+   ]
+  },
+  {
+   "name": "created wait of the next height",
+   "edits": [
+    [
+     "h (outputWait h b) 0 0 (outputsOf b)",
+     "h (outputWait (h + 1) b) 0 0 (outputsOf b)"
+    ]
+   ]
+  },
+  {
+   "name": "spend output waits",
+   "edits": [
+    [
+     "  | .spend _, _ => 0\n\n/-- Entries",
+     "  | .spend _, _ => COINBASE_MATURITY\n\n/-- Entries"
+    ]
+   ]
+  },
+  {
+   "name": "REWARD_LOCK_STEP-1",
+   "edits": [
+    [
+     "REWARD_LOCK_STEP : Nat := 65745",
+     "REWARD_LOCK_STEP : Nat := 65744"
+    ]
+   ]
+  },
+  {
+   "name": "REWARD_LOCK_STEP+1",
+   "edits": [
+    [
+     "REWARD_LOCK_STEP : Nat := 65745",
+     "REWARD_LOCK_STEP : Nat := 65746"
+    ]
+   ]
+  },
+  {
+   "name": "lockedAtoms half",
+   "edits": [
+    [
+     "3 * MonetaryInvariants.subsidyAtHeight h * j / 16",
+     "2 * MonetaryInvariants.subsidyAtHeight h * j / 16"
+    ]
+   ]
+  },
+  {
+   "name": "lockedAtoms rounded up",
+   "edits": [
+    [
+     "3 * MonetaryInvariants.subsidyAtHeight h * j / 16",
+     "(3 * MonetaryInvariants.subsidyAtHeight h * j + 15) / 16"
+    ]
+   ]
+  },
+  {
+   "name": "lockedAtoms rounded per part",
+   "edits": [
+    [
+     "3 * MonetaryInvariants.subsidyAtHeight h * j / 16",
+     "3 * MonetaryInvariants.subsidyAtHeight h / 16 * j"
+    ]
+   ]
+  },
+  {
+   "name": "lockedAtoms next height",
+   "edits": [
+    [
+     "3 * MonetaryInvariants.subsidyAtHeight h * j / 16",
+     "3 * MonetaryInvariants.subsidyAtHeight (h + 1) * j / 16"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 1 <=",
+   "edits": [
+    [
+     "if before < lockedAtoms h 1 then",
+     "if before ≤ lockedAtoms h 1 then"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 2 <=",
+   "edits": [
+    [
+     "if before < lockedAtoms h 2 then",
+     "if before ≤ lockedAtoms h 2 then"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 3 <=",
+   "edits": [
+    [
+     "if before < lockedAtoms h 3 then",
+     "if before ≤ lockedAtoms h 3 then"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 4 <=",
+   "edits": [
+    [
+     "if before < lockedAtoms h 4 then",
+     "if before ≤ lockedAtoms h 4 then"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 1 other wait",
+   "edits": [
+    [
+     "lockedAtoms h 1 then 4 * REWARD_LOCK_STEP\n",
+     "lockedAtoms h 1 then 3 * REWARD_LOCK_STEP\n"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 2 other wait",
+   "edits": [
+    [
+     "lockedAtoms h 2 then 3 * REWARD_LOCK_STEP\n",
+     "lockedAtoms h 2 then 4 * REWARD_LOCK_STEP\n"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 3 other wait",
+   "edits": [
+    [
+     "lockedAtoms h 3 then 2 * REWARD_LOCK_STEP\n",
+     "lockedAtoms h 3 then REWARD_LOCK_STEP\n"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait part 4 other wait",
+   "edits": [
+    [
+     "lockedAtoms h 4 then REWARD_LOCK_STEP\n",
+     "lockedAtoms h 4 then COINBASE_MATURITY\n"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait rest is free at once",
+   "edits": [
+    [
+     "  else COINBASE_MATURITY\n",
+     "  else 0\n"
+    ]
+   ]
+  },
+  {
+   "name": "coinbaseWait rest waits longest",
+   "edits": [
+    [
+     "  else COINBASE_MATURITY\n",
+     "  else 4 * REWARD_LOCK_STEP\n"
+    ]
+   ]
+  },
+  {
+   "name": "ageOk no wait",
+   "edits": [
+    [
+     " && decide (e.createHeight + e.wait ≤ h)",
+     ""
+    ]
+   ]
+  },
+  {
+   "name": "ageOk wait <",
+   "edits": [
+    [
+     "decide (e.createHeight + e.wait ≤ h)",
+     "decide (e.createHeight + e.wait < h)"
+    ]
+   ]
+  },
+  {
+   "name": "ageOk one wait for all",
+   "edits": [
+    [
+     "decide (e.createHeight + e.wait ≤ h)",
+     "(e.wait == 0 || decide (e.createHeight + COINBASE_MATURITY ≤ h))"
+    ]
+   ]
+  },
+  {
+   "name": "sp-maturity-all",
+   "edits": [
+    [
+     "decide (e.createHeight + e.wait ≤ h)",
+     "decide (e.createHeight + COINBASE_MATURITY ≤ h)"
+    ]
+   ]
+  },
+  {
+   "name": "withoutWaits",
+   "edits": [
+    [
+     "{ kv.2 with wait := 0 }",
+     "kv.2"
     ]
    ]
   },
@@ -212,15 +500,6 @@
     [
      "  | .spend _ => false\n",
      "  | .spend _ => true\n"
-    ]
-   ]
-  },
-  {
-   "name": "created start index",
-   "edits": [
-    [
-     "(isCoinbaseTx b) 0 (outputsOf b)",
-     "(isCoinbaseTx b) 1 (outputsOf b)"
     ]
    ]
   },
@@ -320,15 +599,6 @@
     [
      "decide (e.createHeight + i.minAge.1 ≤ h)",
      "decide (e.createHeight + i.minAge.1 ≤ h + 1)"
-    ]
-   ]
-  },
-  {
-   "name": "ageOk coinbase",
-   "edits": [
-    [
-     "(!e.isCoinbase ||",
-     "(e.isCoinbase ||"
     ]
    ]
   },
@@ -649,15 +919,6 @@
    ]
   },
   {
-   "name": "unmarked",
-   "edits": [
-    [
-     "{ kv.2 with isCoinbase := false }",
-     "kv.2"
-    ]
-   ]
-  },
-  {
    "name": "TxidCollision def only",
    "edits": [
     [
@@ -694,15 +955,6 @@
    ]
   },
   {
-   "name": "created cb flag",
-   "edits": [
-    [
-     "(isCoinbaseTx b) 0 (outputsOf b)",
-     "false 0 (outputsOf b)"
-    ]
-   ]
-  },
-  {
    "name": "created height",
    "edits": [
     [
@@ -717,15 +969,6 @@
     [
      "createdFrom (txid env.hash b)",
      "createdFrom (env.hash [])"
-    ]
-   ]
-  },
-  {
-   "name": "ageOk coinbase <",
-   "edits": [
-    [
-     "decide (e.createHeight + COINBASE_MATURITY ≤ h)",
-     "decide (e.createHeight + COINBASE_MATURITY < h)"
     ]
    ]
   },
@@ -834,15 +1077,6 @@
     [
      "decide (e.createHeight + i.minAge.1 ≤ h) &&",
      "decide (e.createHeight ≤ h) &&"
-    ]
-   ]
-  },
-  {
-   "name": "sp-maturity-all",
-   "edits": [
-    [
-     "(!e.isCoinbase || decide (e.createHeight + COINBASE_MATURITY ≤ h))",
-     "(decide (e.createHeight + COINBASE_MATURITY ≤ h))"
     ]
    ]
   },

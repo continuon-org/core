@@ -23,7 +23,7 @@ use wallet::cli::{address_of, print, read_file, read_wallet, sign_reviewed, Args
 use wallet::file::{from_hex, to_hex, Wallet};
 use wallet::keys::{Branch, KeyPath};
 use wallet::pay::{pay, Fee, MIN_RATE};
-use wallet::scan::{fate, resume, Coin, Fate, Found, COINBASE_MATURITY, GAP};
+use wallet::scan::{fate, resume, Coin, Fate, Found, GAP};
 use wallet::tagged_sha3;
 use wallet::text::{atoms_from_text, coins_text, Address};
 
@@ -266,6 +266,15 @@ fn gap(args: &mut Args) -> Result<u32> {
     Ok(gap)
 }
 
+/// The waits of mined coins, in blocks and in words. A year has 262,980 blocks of two minutes.
+const FREE_WITHIN: [(u64, &str); 5] = [
+    (720, "a day"),
+    (65_745, "3 months"),
+    (131_490, "6 months"),
+    (197_235, "9 months"),
+    (262_980, "12 months"),
+];
+
 fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
     let gap = gap(args)?;
     let [path] = args.files(["the wallet file"])?;
@@ -277,12 +286,24 @@ fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<
         let atoms = coins_text(amounts.iter().copied().fold(0, u64::saturating_add));
         format!("{atoms} in {} coin(s)", amounts.len())
     };
-    let text = format!(
-        "Height   {}\nReady    {}\nMined    {}, less than {COINBASE_MATURITY} blocks ago\n\
-         Coming   {}, in payments that wait for a block\n",
+    let waits = |coin: &Coin| coin.wait > 0 && !coin.spendable_at(next);
+    let mut text = format!(
+        "Height   {}\nReady    {}\nMined    {}, not free yet\n",
         found.height,
         total(&|coin| coin.spendable_at(next)),
-        total(&|coin| coin.is_coinbase && !coin.spendable_at(next)),
+        total(&waits),
+    );
+    let mut from = 0;
+    for (blocks, time) in FREE_WITHIN {
+        let within = from..blocks;
+        let part = |coin: &Coin| waits(coin) && within.contains(&(coin.free_from() - next - 1));
+        if found.coins.iter().any(part) {
+            text += &format!("  {}, free within {time}\n", total(&part));
+        }
+        from = blocks;
+    }
+    text += &format!(
+        "Coming   {}, in payments that wait for a block\n",
         total(&|coin| coin.height == next),
     );
     print(output, &text)

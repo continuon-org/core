@@ -4272,7 +4272,7 @@ def chain_rules.outworks
     chainwork.ChainWork.Insts.CoreCmpPartialOrdChainWork a b
 
 /-- [core_types::spend::SpendError]
-    Source: 'crates/core-types/src/spend.rs', lines 64:0-93:1
+    Source: 'crates/core-types/src/spend.rs', lines 92:0-122:1
     Visibility: public -/
 @[discriminant isize]
 inductive spend.SpendError where
@@ -4295,7 +4295,7 @@ inductive spend.SpendError where
 | OutPointExists : spend.SpendError
 
 /-- [core_types::spend::Env]
-    Source: 'crates/core-types/src/spend.rs', lines 53:0-59:1
+    Source: 'crates/core-types/src/spend.rs', lines 81:0-87:1
     Visibility: public -/
 structure spend.Env (H : Type _) (V : Type _) where
   hash : H
@@ -4609,7 +4609,7 @@ def codec.single_sig_locking_digest
     (codec.tag.LOCKING_DIGEST, s2)
 
 /-- [core_types::spend::check_witness]:
-    Source: 'crates/core-types/src/spend.rs', lines 213:0-236:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 278:0-301:1 -/
 def spend.check_witness
   {H : Type _} {V : Type _}
   (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
@@ -5334,7 +5334,7 @@ def codec.SpendDigests.compute
       })
 
 /-- [core_types::spend::check_witnesses]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 259:4-274:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 324:4-339:1 -/
 @[rust_loop_body]
 def spend.check_witnesses_loop.body
   {H : Type _} {V : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
@@ -5375,7 +5375,7 @@ def spend.check_witnesses_loop.body
     | core.result.Result.Err _ => ok (done r)
 
 /-- [core_types::spend::check_witnesses]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 259:4-274:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 324:4-339:1 -/
 @[rust_loop]
 def spend.check_witnesses_loop
   {H : Type _} {V : Type _} (coreopsfunctionFnHPairU8SharedSliceU8ArrayU832Inst
@@ -5398,7 +5398,7 @@ def spend.check_witnesses_loop
     iter
 
 /-- [core_types::spend::check_witnesses]:
-    Source: 'crates/core-types/src/spend.rs', lines 239:0-274:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 304:0-339:1 -/
 def spend.check_witnesses
   {H : Type _} {V : Type _}
   (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
@@ -5437,7 +5437,7 @@ def codec.Amount.get (self : codec.Amount) : Result Std.U64 := do
   ok self
 
 /-- [core_types::spend::total_in]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
+    Source: 'crates/core-types/src/spend.rs', lines 151:4-153:5 -/
 @[rust_loop_body]
 def spend.total_in_loop.body
   (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
@@ -5454,7 +5454,7 @@ def spend.total_in_loop.body
     ok (cont (iter1, total1))
 
 /-- [core_types::spend::total_in]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 117:4-119:5 -/
+    Source: 'crates/core-types/src/spend.rs', lines 151:4-153:5 -/
 @[rust_loop]
 def spend.total_in_loop
   (iter : core.slice.iter.Iter codec.Spendable) (total : Std.U128) :
@@ -5465,7 +5465,7 @@ def spend.total_in_loop
     (iter, total)
 
 /-- [core_types::spend::total_in]:
-    Source: 'crates/core-types/src/spend.rs', lines 115:0-121:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 149:0-155:1 -/
 def spend.total_in (spent : Slice codec.Spendable) : Result Std.U128 := do
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
@@ -5478,8 +5478,19 @@ def spend.total_in (spent : Slice codec.Spendable) : Result Std.U128 := do
 def codec.BurnAmount.get (self : codec.BurnAmount) : Result Std.U64 := do
   ok self
 
+/-- [core_types::spend::out_atoms]:
+    Source: 'crates/core-types/src/spend.rs', lines 133:0-138:1 -/
+def spend.out_atoms (output : codec.TxOut) : Result Std.U128 := do
+  match output with
+  | codec.TxOut.Spendable s =>
+    let i ← codec.Amount.get s.amount
+    ok (UScalar.cast .U128 i)
+  | codec.TxOut.BurnData b =>
+    let i ← codec.BurnAmount.get b.amount
+    ok (UScalar.cast .U128 i)
+
 /-- [core_types::spend::total_out]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
+    Source: 'crates/core-types/src/spend.rs', lines 143:4-145:5 -/
 @[rust_loop_body]
 def spend.total_out_loop.body
   (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
@@ -5490,21 +5501,12 @@ def spend.total_out_loop.body
   match o with
   | none => ok (done total)
   | some output =>
-    let i ←
-      match output with
-      | codec.TxOut.Spendable s =>
-        do
-        let i1 ← codec.Amount.get s.amount
-        ok (UScalar.cast .U128 i1)
-      | codec.TxOut.BurnData b =>
-        do
-        let i1 ← codec.BurnAmount.get b.amount
-        ok (UScalar.cast .U128 i1)
+    let i ← spend.out_atoms output
     let total1 ← total + i
     ok (cont (iter1, total1))
 
 /-- [core_types::spend::total_out]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 106:4-111:5 -/
+    Source: 'crates/core-types/src/spend.rs', lines 143:4-145:5 -/
 @[rust_loop]
 def spend.total_out_loop
   (iter : core.slice.iter.Iter codec.TxOut) (total : Std.U128) :
@@ -5515,7 +5517,7 @@ def spend.total_out_loop
     (iter, total)
 
 /-- [core_types::spend::total_out]:
-    Source: 'crates/core-types/src/spend.rs', lines 104:0-113:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 141:0-147:1 -/
 def spend.total_out (outputs : Slice codec.TxOut) : Result Std.U128 := do
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
@@ -5523,7 +5525,7 @@ def spend.total_out (outputs : Slice codec.TxOut) : Result Std.U128 := do
   spend.total_out_loop iter 0#u128
 
 /-- [core_types::spend::amounts]:
-    Source: 'crates/core-types/src/spend.rs', lines 198:0-210:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 263:0-275:1 -/
 def spend.amounts
   (spent : Slice codec.Spendable) (outputs : Slice codec.TxOut) :
   Result (core.result.Result (Std.U64 × Std.U64) spend.SpendError)
@@ -5546,21 +5548,50 @@ def spend.amounts
         let i1 ← lift (UScalar.cast .U64 fee)
         ok (core.result.Result.Ok (i, i1))
 
+/-- [core_types::spend::Wait]
+    Source: 'crates/core-types/src/spend.rs', lines 37:0-44:1
+    Visibility: public -/
+@[discriminant isize]
+inductive spend.Wait where
+| NoWait : spend.Wait
+| OneDay : spend.Wait
+| ThreeMonths : spend.Wait
+| SixMonths : spend.Wait
+| NineMonths : spend.Wait
+| TwelveMonths : spend.Wait
+
 /-- [core_types::spend::UtxoEntry]
-    Source: 'crates/core-types/src/spend.rs', lines 33:0-37:1
+    Source: 'crates/core-types/src/spend.rs', lines 61:0-65:1
     Visibility: public -/
 structure spend.UtxoEntry where
   output : codec.Spendable
   create_height : Std.U64
-  is_coinbase : Bool
+  wait : spend.Wait
+
+/-- [core_types::spend::REWARD_LOCK_STEP]
+    Source: 'crates/core-types/src/spend.rs', lines 29:0-29:41
+    Visibility: public -/
+@[global_simps, irreducible] def spend.REWARD_LOCK_STEP : Std.U64 := 65745#u64
 
 /-- [core_types::spend::COINBASE_MATURITY]
     Source: 'crates/core-types/src/spend.rs', lines 26:0-26:39
     Visibility: public -/
 @[global_simps, irreducible] def spend.COINBASE_MATURITY : Std.U64 := 720#u64
 
+/-- [core_types::spend::{core_types::spend::Wait}::blocks]:
+    Source: 'crates/core-types/src/spend.rs', lines 47:4-56:5
+    Visibility: public -/
+def spend.Wait.blocks (self : spend.Wait) : Result Std.U64 := do
+  match self with
+  | spend.Wait.NoWait => ok 0#u64
+  | spend.Wait.OneDay => ok spend.COINBASE_MATURITY
+  | spend.Wait.ThreeMonths => ok spend.REWARD_LOCK_STEP
+  | spend.Wait.SixMonths => 2#u64 * spend.REWARD_LOCK_STEP
+  | spend.Wait.NineMonths => 3#u64 * spend.REWARD_LOCK_STEP
+  | spend.Wait.TwelveMonths => 4#u64 * spend.REWARD_LOCK_STEP
+
 /-- [core_types::spend::check_age]:
-    Source: 'crates/core-types/src/spend.rs', lines 161:0-173:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 226:0-238:1 -/
 def spend.check_age
   (height : Std.U64) (input : codec.TxIn) (entry : spend.UtxoEntry) :
   Result (core.result.Result Unit spend.SpendError)
@@ -5573,15 +5604,13 @@ def spend.check_age
     if age < i
     then ok (core.result.Result.Err spend.SpendError.RelativeLock)
     else
-      if entry.is_coinbase
-      then
-        if age < spend.COINBASE_MATURITY
-        then ok (core.result.Result.Err spend.SpendError.ImmatureCoinbase)
-        else ok (core.result.Result.Ok ())
+      let i1 ← spend.Wait.blocks entry.wait
+      if age < i1
+      then ok (core.result.Result.Err spend.SpendError.ImmatureCoinbase)
       else ok (core.result.Result.Ok ())
 
 /-- [core_types::spend::Failure]
-    Source: 'crates/core-types/src/spend.rs', lines 97:0-101:1
+    Source: 'crates/core-types/src/spend.rs', lines 126:0-130:1
     Visibility: public -/
 @[discriminant isize]
 inductive spend.Failure (E : Type _) where
@@ -5589,7 +5618,7 @@ inductive spend.Failure (E : Type _) where
 | Local : E → spend.Failure E
 
 /-- Trait declaration: [core_types::spend::Coins]
-    Source: 'crates/core-types/src/spend.rs', lines 42:0-50:1
+    Source: 'crates/core-types/src/spend.rs', lines 70:0-78:1
     Visibility: public -/
 structure spend.Coins (Self : Type _) (Self_Error : Type _) where
   take : Self → codec.OutPoint → Result ((core.result.Result (Option
@@ -5598,7 +5627,7 @@ structure spend.Coins (Self : Type _) (Self_Error : Type _) where
     ((core.result.Result Bool Self_Error) × Self)
 
 /-- [core_types::spend::take_inputs]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 248:4-260:1 -/
 @[rust_loop_body]
 def spend.take_inputs_loop.body
   {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
@@ -5631,7 +5660,7 @@ def spend.take_inputs_loop.body
       ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
 
 /-- [core_types::spend::take_inputs]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 183:4-195:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 248:4-260:1 -/
 @[rust_loop]
 def spend.take_inputs_loop
   {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
@@ -5646,7 +5675,7 @@ def spend.take_inputs_loop
     (iter, coins, spent)
 
 /-- [core_types::spend::take_inputs]:
-    Source: 'crates/core-types/src/spend.rs', lines 177:0-195:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 242:0-260:1 -/
 def spend.take_inputs
   {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
   Clause0_Error) (coins : C) (height : Std.U64) (inputs : Slice codec.TxIn) :
@@ -5659,31 +5688,107 @@ def spend.take_inputs
   spend.take_inputs_loop CoinsInst iter coins height (alloc.vec.Vec.new
     codec.Spendable)
 
+/-- [core_types::spend::locked_atoms]:
+    Source: 'crates/core-types/src/spend.rs', lines 169:0-171:1 -/
+def spend.locked_atoms
+  (subsidy : Std.U64) (parts : Std.U64) : Result Std.U128 := do
+  let i ← lift (UScalar.cast .U128 subsidy)
+  let i1 ← 3#u128 * i
+  let i2 ← lift (UScalar.cast .U128 parts)
+  let i3 ← i1 * i2
+  i3 / 16#u128
+
+/-- [core_types::emission::FRONTIER_PERIOD_BLOCKS]
+    Source: 'crates/core-types/src/emission.rs', lines 15:0-15:50
+    Visibility: public -/
+@[global_simps, irreducible]
+def emission.FRONTIER_PERIOD_BLOCKS : Std.U64 := 2629800#u64
+
+/-- [core_types::emission::MAX_SUPPLY_CAP]
+    Source: 'crates/core-types/src/emission.rs', lines 12:0-12:57
+    Visibility: public -/
+@[global_simps, irreducible]
+def emission.MAX_SUPPLY_CAP : Std.U64 := 2100000000000000#u64
+
+/-- [core_types::emission::scheduled_supply_after]:
+    Source: 'crates/core-types/src/emission.rs', lines 21:0-24:1
+    Visibility: public -/
+def emission.scheduled_supply_after (height : Std.U64) : Result Std.U64 := do
+  let h ← lift (UScalar.cast .U128 height)
+  let i ← lift (UScalar.cast .U128 emission.MAX_SUPPLY_CAP)
+  let i1 ← i * h
+  let i2 ← lift (UScalar.cast .U128 emission.FRONTIER_PERIOD_BLOCKS)
+  let i3 ← h + i2
+  let i4 ← i1 / i3
+  ok (UScalar.cast .U64 i4)
+
+/-- [core_types::emission::subsidy_at_height]:
+    Source: 'crates/core-types/src/emission.rs', lines 30:0-35:1
+    Visibility: public -/
+def emission.subsidy_at_height (height : Std.U64) : Result Std.U64 := do
+  let o ← lift (U64.checked_sub height 1#u64)
+  match o with
+  | none => ok 0#u64
+  | some parent =>
+    let i ← emission.scheduled_supply_after height
+    let i1 ← emission.scheduled_supply_after parent
+    i - i1
+
+/-- [core_types::spend::coinbase_wait]:
+    Source: 'crates/core-types/src/spend.rs', lines 175:0-188:1
+    Visibility: public -/
+def spend.coinbase_wait
+  (height : Std.U64) (before : Std.U128) : Result spend.Wait := do
+  let subsidy ← emission.subsidy_at_height height
+  let i ← spend.locked_atoms subsidy 1#u64
+  if before < i
+  then ok spend.Wait.TwelveMonths
+  else
+    let i1 ← spend.locked_atoms subsidy 2#u64
+    if before < i1
+    then ok spend.Wait.NineMonths
+    else
+      let i2 ← spend.locked_atoms subsidy 3#u64
+      if before < i2
+      then ok spend.Wait.SixMonths
+      else
+        let i3 ← spend.locked_atoms subsidy 4#u64
+        if before < i3
+        then ok spend.Wait.ThreeMonths
+        else ok spend.Wait.OneDay
+
 /-- [core_types::spend::create]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 201:4-223:1 -/
 @[rust_loop_body]
 def spend.create_loop.body
   {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
   Clause0_Error) (txid : Array Std.U8 32#usize) (create_height : Std.U64)
   (is_coinbase : Bool) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
-  (vout : Std.U32) :
-  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × C × Std.U32)
-    ((core.result.Result Unit (spend.Failure Clause0_Error)) × C))
+  (vout : Std.U32) (before : Std.U128) :
+  Result (ControlFlow ((core.slice.iter.Iter codec.TxOut) × C × Std.U32 ×
+    Std.U128) ((core.result.Result Unit (spend.Failure Clause0_Error)) × C))
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
   | none => ok (done (core.result.Result.Ok (), coins))
   | some output =>
     match output with
-    | codec.TxOut.Spendable output1 =>
+    | codec.TxOut.Spendable spendable =>
+      let wait ←
+        if is_coinbase
+        then spend.coinbase_wait create_height before
+        else ok spend.Wait.NoWait
       let (r, coins1) ←
         CoinsInst.add coins { txid, vout }
-          { output := output1, create_height, is_coinbase }
+          { output := spendable, create_height, wait }
       match r with
       | core.result.Result.Ok b =>
         if b
-        then let vout1 ← vout + 1#u32
-             ok (cont (iter1, coins1, vout1))
+        then
+          let vout1 ← vout + 1#u32
+          let i ← spend.out_atoms output
+          let before1 ← before + i
+          ok (cont (iter1, coins1, vout1, before1))
         else
           ok (done (core.result.Result.Err (spend.Failure.Invalid
             spend.SpendError.OutPointExists), coins1))
@@ -5691,25 +5796,27 @@ def spend.create_loop.body
         ok (done (core.result.Result.Err (spend.Failure.Local e), coins1))
     | codec.TxOut.BurnData _ =>
       let vout1 ← vout + 1#u32
-      ok (cont (iter1, coins, vout1))
+      let i ← spend.out_atoms output
+      let before1 ← before + i
+      ok (cont (iter1, coins, vout1, before1))
 
 /-- [core_types::spend::create]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 142:4-158:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 201:4-223:1 -/
 @[rust_loop]
 def spend.create_loop
   {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
   Clause0_Error) (iter : core.slice.iter.Iter codec.TxOut) (coins : C)
   (txid : Array Std.U8 32#usize) (create_height : Std.U64) (is_coinbase : Bool)
-  (vout : Std.U32) :
+  (vout : Std.U32) (before : Std.U128) :
   Result ((core.result.Result Unit (spend.Failure Clause0_Error)) × C)
   := do
   loop
-    (fun (iter1, coins1, vout1) => spend.create_loop.body CoinsInst txid
-      create_height is_coinbase iter1 coins1 vout1)
-    (iter, coins, vout)
+    (fun (iter1, coins1, vout1, before1) => spend.create_loop.body CoinsInst
+      txid create_height is_coinbase iter1 coins1 vout1 before1)
+    (iter, coins, vout, before)
 
 /-- [core_types::spend::create]:
-    Source: 'crates/core-types/src/spend.rs', lines 134:0-158:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 192:0-223:1 -/
 def spend.create
   {C : Type _} {Clause0_Error : Type _} (CoinsInst : spend.Coins C
   Clause0_Error) (coins : C) (txid : Array Std.U8 32#usize)
@@ -5721,9 +5828,10 @@ def spend.create
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
       outputs
   spend.create_loop CoinsInst iter coins txid create_height is_coinbase 0#u32
+    0#u128
 
 /-- [core_types::spend::burn_count]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
+    Source: 'crates/core-types/src/spend.rs', lines 159:4-163:5 -/
 @[rust_loop_body]
 def spend.burn_count_loop.body
   (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
@@ -5741,7 +5849,7 @@ def spend.burn_count_loop.body
       ok (cont (iter1, count1))
 
 /-- [core_types::spend::burn_count]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 125:4-129:5 -/
+    Source: 'crates/core-types/src/spend.rs', lines 159:4-163:5 -/
 @[rust_loop]
 def spend.burn_count_loop
   (iter : core.slice.iter.Iter codec.TxOut) (count : Std.Usize) :
@@ -5752,7 +5860,7 @@ def spend.burn_count_loop
     (iter, count)
 
 /-- [core_types::spend::burn_count]:
-    Source: 'crates/core-types/src/spend.rs', lines 123:0-131:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 157:0-165:1 -/
 def spend.burn_count (outputs : Slice codec.TxOut) : Result Std.Usize := do
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
@@ -5760,12 +5868,12 @@ def spend.burn_count (outputs : Slice codec.TxOut) : Result Std.Usize := do
   spend.burn_count_loop iter 0#usize
 
 /-- [core_types::spend::MAX_BURN_OUTPUTS]
-    Source: 'crates/core-types/src/spend.rs', lines 29:0-29:38
+    Source: 'crates/core-types/src/spend.rs', lines 32:0-32:38
     Visibility: public -/
 @[global_simps, irreducible] def spend.MAX_BURN_OUTPUTS : Std.Usize := 1#usize
 
 /-- [core_types::spend::apply_spend]:
-    Source: 'crates/core-types/src/spend.rs', lines 278:0-316:1
+    Source: 'crates/core-types/src/spend.rs', lines 343:0-381:1
     Visibility: public -/
 def spend.apply_spend
   {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
@@ -5832,7 +5940,7 @@ def spend.apply_spend
         | core.result.Result.Err e => ok (core.result.Result.Err e, coins1)
 
 /-- [core_types::spend::apply_spends]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 435:4-442:1 -/
 @[rust_loop_body]
 def spend.apply_spends_loop.body
   {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
@@ -5864,7 +5972,7 @@ def spend.apply_spends_loop.body
     | core.result.Result.Err e => ok (done (core.result.Result.Err e, coins1))
 
 /-- [core_types::spend::apply_spends]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 370:4-377:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 435:4-442:1 -/
 @[rust_loop]
 def spend.apply_spends_loop
   {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
@@ -5885,7 +5993,7 @@ def spend.apply_spends_loop
     (iter, coins, fees)
 
 /-- [core_types::spend::apply_spends]:
-    Source: 'crates/core-types/src/spend.rs', lines 358:0-377:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 423:0-442:1 -/
 def spend.apply_spends
   {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}
   (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst : core.ops.function.Fn H
@@ -5926,7 +6034,7 @@ impl_def codec.OutPoint.Insts.CoreCmpPartialEqOutPoint : core.cmp.PartialEq
 }
 
 /-- [core_types::spend::is_named]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 319:4-325:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 384:4-390:1 -/
 @[rust_loop_body]
 def spend.is_named_loop.body
   (outpoint : codec.OutPoint) (iter : core.slice.iter.Iter codec.OutPoint) :
@@ -5942,7 +6050,7 @@ def spend.is_named_loop.body
     else ok (cont iter1)
 
 /-- [core_types::spend::is_named]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 319:4-325:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 384:4-390:1 -/
 @[rust_loop]
 def spend.is_named_loop
   (iter : core.slice.iter.Iter codec.OutPoint) (outpoint : codec.OutPoint) :
@@ -5953,7 +6061,7 @@ def spend.is_named_loop
     iter
 
 /-- [core_types::spend::is_named]:
-    Source: 'crates/core-types/src/spend.rs', lines 318:0-325:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 383:0-390:1 -/
 def spend.is_named
   (named : Slice codec.OutPoint) (outpoint : codec.OutPoint) :
   Result Bool
@@ -5964,7 +6072,7 @@ def spend.is_named
   spend.is_named_loop iter outpoint
 
 /-- [core_types::spend::name_inputs]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 329:4-336:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 394:4-401:1 -/
 @[rust_loop_body]
 def spend.name_inputs_loop.body
   (iter : core.slice.iter.Iter codec.TxIn)
@@ -5985,7 +6093,7 @@ def spend.name_inputs_loop.body
       ok (cont (iter1, named1))
 
 /-- [core_types::spend::name_inputs]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 329:4-336:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 394:4-401:1 -/
 @[rust_loop]
 def spend.name_inputs_loop
   (iter : core.slice.iter.Iter codec.TxIn)
@@ -5997,7 +6105,7 @@ def spend.name_inputs_loop
     (iter, named)
 
 /-- [core_types::spend::name_inputs]:
-    Source: 'crates/core-types/src/spend.rs', lines 328:0-336:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 393:0-401:1 -/
 def spend.name_inputs
   (named : alloc.vec.Vec codec.OutPoint) (inputs : Slice codec.TxIn) :
   Result (Bool × (alloc.vec.Vec codec.OutPoint))
@@ -6008,7 +6116,7 @@ def spend.name_inputs
   spend.name_inputs_loop iter named
 
 /-- [core_types::spend::check_inputs_differ]: loop body 0:
-    Source: 'crates/core-types/src/spend.rs', lines 343:4-354:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 408:4-419:1 -/
 @[rust_loop_body]
 def spend.check_inputs_differ_loop.body
   (iter : core.slice.iter.Iter codec.Transaction)
@@ -6032,7 +6140,7 @@ def spend.check_inputs_differ_loop.body
       else ok (done (core.result.Result.Err spend.SpendError.DuplicateInput))
 
 /-- [core_types::spend::check_inputs_differ]: loop 0:
-    Source: 'crates/core-types/src/spend.rs', lines 343:4-354:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 408:4-419:1 -/
 @[rust_loop]
 def spend.check_inputs_differ_loop
   (iter : core.slice.iter.Iter codec.Transaction)
@@ -6044,7 +6152,7 @@ def spend.check_inputs_differ_loop
     (iter, named)
 
 /-- [core_types::spend::check_inputs_differ]:
-    Source: 'crates/core-types/src/spend.rs', lines 341:0-354:1 -/
+    Source: 'crates/core-types/src/spend.rs', lines 406:0-419:1 -/
 def spend.check_inputs_differ
   (rest : Slice codec.Transaction) :
   Result (core.result.Result Unit spend.SpendError)
@@ -6054,44 +6162,8 @@ def spend.check_inputs_differ
       rest
   spend.check_inputs_differ_loop iter (alloc.vec.Vec.new codec.OutPoint)
 
-/-- [core_types::emission::FRONTIER_PERIOD_BLOCKS]
-    Source: 'crates/core-types/src/emission.rs', lines 15:0-15:50
-    Visibility: public -/
-@[global_simps, irreducible]
-def emission.FRONTIER_PERIOD_BLOCKS : Std.U64 := 2629800#u64
-
-/-- [core_types::emission::MAX_SUPPLY_CAP]
-    Source: 'crates/core-types/src/emission.rs', lines 12:0-12:57
-    Visibility: public -/
-@[global_simps, irreducible]
-def emission.MAX_SUPPLY_CAP : Std.U64 := 2100000000000000#u64
-
-/-- [core_types::emission::scheduled_supply_after]:
-    Source: 'crates/core-types/src/emission.rs', lines 21:0-24:1
-    Visibility: public -/
-def emission.scheduled_supply_after (height : Std.U64) : Result Std.U64 := do
-  let h ← lift (UScalar.cast .U128 height)
-  let i ← lift (UScalar.cast .U128 emission.MAX_SUPPLY_CAP)
-  let i1 ← i * h
-  let i2 ← lift (UScalar.cast .U128 emission.FRONTIER_PERIOD_BLOCKS)
-  let i3 ← h + i2
-  let i4 ← i1 / i3
-  ok (UScalar.cast .U64 i4)
-
-/-- [core_types::emission::subsidy_at_height]:
-    Source: 'crates/core-types/src/emission.rs', lines 30:0-35:1
-    Visibility: public -/
-def emission.subsidy_at_height (height : Std.U64) : Result Std.U64 := do
-  let o ← lift (U64.checked_sub height 1#u64)
-  match o with
-  | none => ok 0#u64
-  | some parent =>
-    let i ← emission.scheduled_supply_after height
-    let i1 ← emission.scheduled_supply_after parent
-    i - i1
-
 /-- [core_types::spend::connect_block]:
-    Source: 'crates/core-types/src/spend.rs', lines 381:0-422:1
+    Source: 'crates/core-types/src/spend.rs', lines 446:0-487:1
     Visibility: public -/
 def spend.connect_block
   {H : Type _} {V : Type _} {C : Type _} {Clause2_Error : Type _}

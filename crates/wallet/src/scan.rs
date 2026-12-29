@@ -17,9 +17,6 @@ use std::fmt;
 /// §5).
 pub const GAP: u32 = 20;
 
-/// Blocks before a coinbase output can be spent (`rfcs/specs/wave2-tier1-consensus.md` §4.3).
-pub const COINBASE_MATURITY: u64 = 720;
-
 /// Times that the chain may change during a scan before it gives up.
 const MAX_CHANGES: u32 = 10;
 
@@ -31,19 +28,20 @@ pub struct Coin {
     pub path: KeyPath,
     /// The block that created it, or that will if its transaction still waits.
     pub height: u64,
-    pub is_coinbase: bool,
+    /// Blocks that a mined coin waits (`rfcs/specs/wave2-tier1-consensus.md` §4.3), or 0 for a payment.
+    pub wait: u64,
 }
 
 impl Coin {
     /// Whether it can be spent in the block at `height`. The rules also allow it in its own block,
     /// but this wallet waits until the coin is in the chain.
     pub fn spendable_at(&self, height: u64) -> bool {
-        let wait = if self.is_coinbase {
-            COINBASE_MATURITY
-        } else {
-            1
-        };
-        height >= self.height.saturating_add(wait)
+        height >= self.free_from()
+    }
+
+    /// The first block that can spend it.
+    pub fn free_from(&self) -> u64 {
+        self.height.saturating_add(self.wait.max(1))
     }
 }
 

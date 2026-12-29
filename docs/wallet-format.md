@@ -106,7 +106,7 @@ The search is in [`scan.rs`](../crates/wallet/src/scan.rs). It can go on from an
 
 A wallet that knows its coins builds a signing request like this ([`pay.rs`](../crates/wallet/src/pay.rs)):
 
-- **Coins.** The largest first, because each input needs a signature of 7,856 bytes, and at most 33. A larger payment would not fit into the 262,144 bytes that nodes pass on to each other ([OPEN-6](./p2p-wire.md)). A mined coin waits for 720 blocks. The rest goes to the first unused change key.
+- **Coins.** The largest first, because each input needs a signature of 7,856 bytes, and at most 33. A larger payment would not fit into the 262,144 bytes that nodes pass on to each other ([OPEN-6](./p2p-wire.md)). A mined coin waits for 720 blocks, or for about 3, 6, 9 or 12 months ([Wave 2 §4.3](../rfcs/specs/wave2-tier1-consensus.md#43-value-conservation-and-height-locks-candidate-height-h_spend--1)). The wallet works out the wait from the block that made the coin, and does not choose the coin before. The rest goes to the first unused change key.
 - **Fee.** By default the [rate](./node-rpc.md#getfeerate-blocks) that gets a payment into one of the next 3 blocks if nothing better comes. Without a queue that is the least that nodes pass on, 1 atom for each unit of weight ([mempool](./mempool.md#2-what-a-node-keeps)): 0.0000897 CTN for one input and two outputs. A payment instead of an older one pays at least the older one's fee and the lowest rate, because it has to pay for both, and no less for its weight than the older one. Change below 7,930 atoms (0.0000793 CTN) goes to the fee, because nodes do not pass on such an output, and spending it would cost more than it holds. The wallet refuses to pay less than that for the same reason.
 - **Order of outputs.** Sorted by locking digest, so that the order does not show which one is the change.
 - **`min_spend_height`** is the height of the next block. If a payment could also go into an earlier block, a miner could gain by replacing the tip to take its fee.
@@ -117,7 +117,7 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 
 | Command | What it does |
 | --- | --- |
-| `balance` | Says how much can be spent in the next block, how much was mined less than 720 blocks ago, and how much comes from payments that wait for a block |
+| `balance` | Says how much can be spent in the next block, how much was mined but is not free yet, with one line for what comes free within a day, 3, 6, 9 and 12 months, and how much comes from payments that wait for a block |
 | `receive` | Prints the first receive address that was never used. This keeps the rule of section 5 |
 | `send` | Shows the payment as `continuon-wallet sign` does, asks, signs, writes the transaction to a file and gives it to the node |
 | `send … --instead-of <file>` | The same, but the new payment spends all coins of the one in the file, so that they cannot both go through |
@@ -139,11 +139,11 @@ A lying node cannot change who gets paid, or how much, because every payment is 
 
 The commands with a wallet file keep what they have read of the chain in `<wallet>.scan`, so that the next one needs only the new blocks. A command never says anything else because of this file, only sooner. It can be deleted at any time, and a backup does not need it. On our test machine with four cores, the first command on a chain of 3,000 nearly empty blocks took 4.6 seconds, mostly for making keys, and the next one 0.01 seconds.
 
-**Contents.** After the line `continuon-wallet-scan 1` come, in binary:
+**Contents.** After the line `continuon-wallet-scan 2` come, in binary:
 
 - the height of the last block that was read and the IDs of the last 100 blocks,
 - the locking digests of the keys that were looked for on each branch,
-- every output that pays one of these keys, with its height and the height of the block that spends it,
+- every output that pays one of these keys, with its height, its wait and the height of the block that spends it,
 - 32 bytes of SHAKE256 over `CTN-WALLET-SCAN-V1`, the seed, the network byte, the genesis ID and everything before them.
 
 The file holds no secret key, and the last 32 bytes do not reveal the seed. But it shows all addresses and coins of the wallet, so only its owner can read it. Payments that wait for a block are never in it.

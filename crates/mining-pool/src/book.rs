@@ -7,6 +7,7 @@
 use crate::share::BLOCK_UNITS;
 use core_types::codec::MIN_SPENDABLE_ATOMS;
 use core_types::Hash32;
+use node_rpc::template::REWARD_PARTS;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
@@ -20,9 +21,10 @@ pub type Miner = u32;
 pub struct Rules {
     /// A block pays for the latest work, up to this many blocks' worth.
     pub window_blocks: u64,
-    /// Outputs of a block, as long as they are enough.
+    /// Miners that a block pays, as long as they are enough.
     pub usual_payees: usize,
-    /// Outputs of a block if fewer would mean too large advances.
+    /// Miners that a block pays if fewer would mean too large advances. Each takes [`REWARD_PARTS`]
+    /// outputs.
     pub most_payees: usize,
     /// A smaller claim waits.
     pub least_payout_atoms: u64,
@@ -33,8 +35,8 @@ pub struct Rules {
 impl Rules {
     pub const DEFAULT: Rules = Rules {
         window_blocks: 8,
-        usual_payees: 100,
-        most_payees: 1_000,
+        usual_payees: 20,
+        most_payees: 200,
         least_payout_atoms: 100_000,
         max_level: 10,
     };
@@ -43,7 +45,7 @@ impl Rules {
     pub fn sound(&self) -> bool {
         (1..=64).contains(&self.window_blocks)
             && (1..=self.most_payees).contains(&self.usual_payees)
-            && self.most_payees <= core_types::codec::MAX_TX_OUTPUTS
+            && self.most_payees <= core_types::codec::MAX_TX_OUTPUTS / REWARD_PARTS
             && self.max_level <= 20
     }
 }
@@ -308,11 +310,11 @@ fn in_order(rules: &Rules, claims: &[Claim]) -> (Vec<Claim>, usize) {
     (order, due)
 }
 
-/// The outputs of a block that pays `reward`, which is what the claims add up to.
+/// The payments of a block that pays `reward`, which is what the claims add up to.
 ///
-/// The outputs always add up to `reward`, and none is below [`MIN_SPENDABLE_ATOMS`]. A block with a
-/// smaller reward pays nobody.
-pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> {
+/// They always add up to `reward`, and none is below `least` unless it is the only one. A block with a
+/// smaller reward than [`MIN_SPENDABLE_ATOMS`] pays nobody.
+pub fn split(rules: &Rules, claims: &[Claim], reward: u64, least: u64) -> Vec<(Miner, u64)> {
     let (order, due) = in_order(rules, claims);
     if reward < MIN_SPENDABLE_ATOMS || order.is_empty() {
         return Vec::new();
@@ -338,7 +340,7 @@ pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> 
         // Without the smallest one, which waits, the others get more. The last one gets it all.
         let smallest = (0..paid.len()).rev().min_by_key(|&at| payments[at].1);
         match smallest {
-            Some(at) if payments[at].1 < MIN_SPENDABLE_ATOMS => paid.remove(at),
+            Some(at) if paid.len() > 1 && payments[at].1 < least => paid.remove(at),
             _ => return payments,
         };
     }

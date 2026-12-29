@@ -1,7 +1,7 @@
 //! The commands against a node of the local test network, through its real server: a restore on a
 //! clean machine finds every coin (item T6 of the testnet work list), and a payment arrives.
 
-use core_types::codec::{txid, Block, Transaction, Wire};
+use core_types::codec::{txid, BaseTx, Block, Transaction, TxOut, Wire};
 use core_types::u256::U256;
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
@@ -128,15 +128,27 @@ struct Template {
 }
 
 /// Mines one block and returns its reward.
-fn mine(node: SocketAddr, payee: Hash32) -> u64 {
+/// Returns the coins of the block, from the one that is free first to the one that is free last.
+fn mine(node: SocketAddr, payee: Hash32) -> [u64; 5] {
     let payee = json!({ "locking_digest": Hex(payee) });
     let mut template: Template = call(node, "getblocktemplate", payee).unwrap();
     let target = U256::from_be_bytes(&template.target.0);
     assert!(solve(&mut template.block.0, &target, 10_000));
-    let block = json!({ "block": template.block });
+    let block = json!({ "block": &template.block });
     let submitted: Value = call(node, "submitblock", block).unwrap();
     assert_eq!(submitted["status"], "active");
-    template.reward_atoms
+    let block = Block::decode(&template.block.0).unwrap();
+    let BaseTx::Coinbase(coinbase) = block.txs.as_slice()[0].base() else {
+        panic!("no coinbase")
+    };
+    let atoms = coinbase.outputs().iter().map(|output| match output {
+        TxOut::Spendable(output) => output.amount.get(),
+        TxOut::BurnData(_) => panic!("a burn"),
+    });
+    let mut coins: [u64; 5] = atoms.collect::<Vec<_>>().try_into().unwrap();
+    assert_eq!(coins.iter().sum::<u64>(), template.reward_atoms);
+    coins.reverse();
+    coins
 }
 
 type Run = fn(&[String], &mut dyn std::io::BufRead, &mut dyn std::io::Write) -> Result<(), String>;
@@ -176,7 +188,7 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
 
     // Coins on every branch of every scheme, at the ends of what is searched. Index 38 comes
     // before 19, without which it is out of reach.
-    let mut coins = Vec::new();
+    let mut mined = Vec::new();
     for options in [
         &["--index", "38", "--scheme", "sha2"][..],
         &["--index", "19", "--scheme", "sha2"],
@@ -186,7 +198,7 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         &["--index", "1", "--change"],
     ] {
         let to: Address = address(&lost, options).parse().unwrap();
-        coins.push(mine(node, to.locking_digest));
+        mined.push(mine(node, to.locking_digest));
     }
     // Further than the usual search goes.
     let far = address(&other, &["--index", "20", "--scheme", "sha2"]);
@@ -200,22 +212,37 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     let text = offline(&["backup", &lost], "");
     std::fs::remove_file(&lost).unwrap();
     offline(&["restore", &restored, "--genesis", &genesis], &text);
-    let balance = |height: u32, [ready, mined, coming]: [&[u64]; 3]| {
+    let balance = |height: u32, ready: &[u64], mined: &[[u64; 5]], coming: &[u64]| {
         let total = |coins: &[u64]| {
             let atoms = coins_text(coins.iter().sum());
             format!("{atoms} in {} coin(s)", coins.len())
         };
+        let times = ["a day", "3 months", "6 months", "9 months", "12 months"];
+        let mut parts = String::new();
+        for (part, time) in times.iter().enumerate() {
+            let coins: Vec<_> = mined.iter().map(|coins| coins[part]).collect();
+            let coins: Vec<_> = coins.into_iter().filter(|atoms| *atoms > 0).collect();
+            if !coins.is_empty() {
+                parts += &format!("  {}, free within {time}\n", total(&coins));
+            }
+        }
+        let mined = mined.concat();
+        let mined: Vec<_> = mined.into_iter().filter(|atoms| *atoms > 0).collect();
         format!(
-            "Height   {height}\nReady    {}\nMined    {}, less than 720 blocks ago\n\
+            "Height   {height}\nReady    {}\nMined    {}, not free yet\n{parts}\
              Coming   {}, in payments that wait for a block\n",
             total(ready),
-            total(mined),
+            total(&mined),
             total(coming)
         )
     };
+    // Only the first four coins of a day are free. The larger parts are all still locked.
+    let mut locked = mined.clone();
+    locked[..4].iter_mut().for_each(|coins| coins[0] = 0);
+    let coins: Vec<u64> = mined.iter().map(|coins| coins[0]).collect();
     assert_eq!(
         online(&["balance", &restored]),
-        balance(723, [&coins[..4], &coins[4..], &[]])
+        balance(723, &coins[..4], &locked, &[])
     );
 
     let to = address(&other, &[]);
@@ -230,7 +257,7 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         let faults = vec![("getfeerate", Ok(json!({ "rate": rate }))), REFUSES];
         let node = serve(Arc::new(Faulty(service.clone(), faults)));
         let file = dir.file(&format!("rate-{rate}"));
-        let args = ["send", &restored, &to, "10", "--out", &file, "--yes"];
+        let args = ["send", &restored, &to, "2.5", "--out", &file, "--yes"];
         let mut output = Vec::new();
         let port = node.port().to_string();
         let args = [&args[..], &["--port", &port]].concat();
@@ -251,7 +278,7 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     for (options, fee) in [(&[][..], "0.00050700"), (&["--within", "7"], "0.00118300")] {
         let file = dir.file(fee);
         let args = [
-            "send", &restored, &to, "10", "--out", &file, "--yes", "--port", &port,
+            "send", &restored, &to, "2.5", "--out", &file, "--yes", "--port", &port,
         ];
         let args = [&args[..], options].concat();
         let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
@@ -269,10 +296,10 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     // The first try waits when the next one takes its place, and pays the default fee: 16,900 for
     // two inputs and two outputs. The next one pays for both.
     let early = dir.file("early");
-    let payment = ["send", &restored, &to, "10", "--out", &early, "--yes"];
+    let payment = ["send", &restored, &to, "2.5", "--out", &early, "--yes"];
     let sent = online(&payment);
     assert!(sent.contains("Fee      0.00016900 CTN"), "{sent}");
-    let payment = ["send", &restored, &to, "10.5", "--out", &first];
+    let payment = ["send", &restored, &to, "2.6", "--out", &first];
     let sent = at(
         node,
         &[&payment[..], &["--instead-of", &early]].concat(),
@@ -282,14 +309,14 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     let info: Value = call(node, "getchaininfo", json!({})).unwrap();
     assert_eq!(info["pending_transactions"], 1);
     // It spends the two largest coins, which are the oldest ones.
-    let change = coins[0] + coins[1] - 1_050_033_800;
+    let change = coins[0] + coins[1] - 260_033_800;
     for line in [
-        format!("Pays     10.50000000 CTN to {to}"),
+        format!("Pays     2.60000000 CTN to {to}"),
         format!(
             "Change   {} back to this wallet, shake change key 2",
             coins_text(change)
         ),
-        "Leaves   10.50033800 CTN in total, with 1 payment(s)".into(),
+        "Leaves   2.60033800 CTN in total, with 1 payment(s)".into(),
         "Type yes to sign: Signed.".into(),
     ] {
         assert!(sent.lines().any(|l| l == line), "{line}\n{sent}");
@@ -304,7 +331,7 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     assert_eq!(online(&["submit", &first]).trim(), waiting);
 
     // This one never gets to the node. The wallet says how to pay anew without paying twice.
-    let error = send(refusing, "9", &["--out", &never]).unwrap_err();
+    let error = send(refusing, "2.3", &["--out", &never]).unwrap_err();
     for part in [
         "refuses the payment, which is in no block: not today",
         &format!("still in {never} and can go through at any time"),
@@ -361,19 +388,19 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     assert!(error.contains("the chain kept changing"), "{error}");
 
     let replace = ["--out", &second, "--instead-of", &never];
-    let sent = send(node, "11", &replace).unwrap();
+    let sent = send(node, "2.7", &replace).unwrap();
     let waiting = sent.lines().last().unwrap();
     let second_id = waiting.strip_prefix("Waiting for a block: ").unwrap();
-    let changes = [change, coins[2] + coins[3] - 1_100_020_000];
+    let changes = [change, coins[2] + coins[3] - 270_020_000];
     assert_eq!(
         online(&["balance", &restored]),
-        balance(723, [&[], &coins[4..], &changes])
+        balance(723, &[], &locked, &changes)
     );
 
     mine(node, STRANGER);
     assert_eq!(
         online(&["balance", &other, "--gap", "21"]),
-        balance(724, [&[1_050_000_000, 1_100_000_000], &[far], &[]])
+        balance(724, &[260_000_000, 270_000_000], &[far], &[])
     );
     // The node refuses a payment that is in a block. For the wallet it is paid.
     for _ in 0..2 {
@@ -383,7 +410,7 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     }
     // So it cannot be replaced any more.
     let replace = ["--out", &last, "--instead-of", &first];
-    let error = send(node, "9", &replace).unwrap_err();
+    let error = send(node, "2.3", &replace).unwrap_err();
     assert!(error.contains("a new one could pay twice"), "{error}");
     // This one lost its coins to its replacement, so the payee has been paid.
     let error = at(node, &["submit", &never], "").unwrap_err();
@@ -408,7 +435,7 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
 
     // All coins but one CTN, also the far one, with the default fee and without a question. The fee
     // is for three inputs and two outputs.
-    let all = coins_text(1_050_000_000 + 1_100_000_000 + far - 100_000_000);
+    let all = coins_text(260_000_000 + 270_000_000 + far[0] - 100_000_000);
     let all = all.trim_end_matches(" CTN");
     let to = address(&restored, &["--index", "2"]);
     let options = ["--out", &last, "--gap", "21", "--scheme", "sha2", "--yes"];
@@ -522,7 +549,9 @@ fn paying_anew_leaves_other_payments_alone() {
     }
     let pay = |node: SocketAddr, to: &str, out: &str, more: &[&str]| {
         let port = node.port().to_string();
-        let args = ["send", &me, to, "3", "--out", out, "--yes", "--port", &port];
+        let args = [
+            "send", &me, to, "1.5", "--out", out, "--yes", "--port", &port,
+        ];
         run(wallet_online::run, &[&args[..], more].concat(), "")
     };
     let [first, second, third] = ["first", "second", "third"].map(|name| dir.file(name));
@@ -699,8 +728,8 @@ fn a_saved_scan_changes_only_the_speed() {
         let _ = std::fs::remove_file(&scan_copy);
         at(node, "balance", &copy).0
     });
-    assert!(truth[0].starts_with("Height   6\n") && truth[0].contains("in 2 coin(s)"));
-    assert!(truth[1].starts_with("Height   7\n") && truth[1].contains("in 2 coin(s)"));
+    assert!(truth[0].starts_with("Height   6\n") && truth[0].contains("in 10 coin(s)"));
+    assert!(truth[1].starts_with("Height   7\n") && truth[1].contains("in 10 coin(s)"));
 
     // Blocks 0 to 6 and the question for the next one, and then only the last two of these.
     assert_eq!(at(one, "balance", &me), (truth[0].clone(), 8));

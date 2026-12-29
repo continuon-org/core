@@ -29,7 +29,7 @@
 mod common;
 mod many;
 
-use common::{created, owner, spend, Coin, Twist, FEE};
+use common::{created, day_coin, owner, spend, Coin, Twist, FEE};
 use core_types::codec::{txid, Block, Transaction, Wire};
 use core_types::Hash32;
 use many::host::{chain, coins, open_store, Host, START};
@@ -248,7 +248,7 @@ impl Sim {
         let blocks = history(&dir.join("history"));
         let first = |block: &Vec<u8>| {
             let block = Block::decode(block).unwrap();
-            created(&block.txs.as_slice()[0])[0]
+            day_coin(&block.txs.as_slice()[0])
         };
         let purse = blocks.iter().take(HISTORY - 720).map(first).collect();
 

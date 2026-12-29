@@ -245,18 +245,18 @@ fn spent_coins_are_gone_but_their_keys_stay_used() {
     chain.add(&[(7_000, STRANGER)], &[first, second]);
 
     let found = scan(chain.genesis_id(), GAP, owner, chain.source(), &[]).unwrap();
-    let coin = |txid, height, output, path, is_coinbase| Coin {
+    let coin = |txid, height, output, path, wait| Coin {
         at: OutPoint { txid, vout: 1 },
         output,
         path,
         height,
-        is_coinbase,
+        wait,
     };
     assert_eq!(
         found.coins,
         [
-            coin(mined, 1, spendable(20_000, to[0]), paths[0], true),
-            coin(second_id, 2, spendable(10_000, to[2]), paths[2], false),
+            coin(mined, 1, spendable(20_000, to[0]), paths[0], 262_980),
+            coin(second_id, 2, spendable(10_000, to[2]), paths[2], 0),
         ]
     );
     assert_eq!(found.unused.shake_receive, 3);
@@ -514,9 +514,46 @@ fn a_payment_is_looked_for_in_one_sound_chain() {
     assert_eq!(look(&mut |_| Err("no")), Err(ScanError::Source("no")));
 }
 
+/// The outputs before a coin decide how long it waits, also those that pay somebody else. By hand
+/// (wave 2 §4.3): the subsidies of blocks 1 and 2 are 798,539,509 and 798,538,902 atoms. The first
+/// part ends after 149,726,157 atoms in block 1, and the four parts of block 2 after 149,726,044,
+/// 299,452,088, 449,178,132 and 598,904,176.
+#[test]
+fn a_mined_coin_waits_as_long_as_its_part() {
+    let ours = owner(&path(Shake128s, Receive, 0));
+    let mut chain = Chain::new();
+    chain.add(&[(149_726_156, STRANGER), (1_000, ours)], &[]);
+    let part = 149_726_044;
+    chain.add(
+        &[
+            (part, STRANGER),
+            (part, ours),
+            (part, ours),
+            (part, ours),
+            (part, ours),
+        ],
+        &[],
+    );
+    let (found, saved, _) = go_on(&chain, GAP, None, &[]);
+    let again = go_on(&chain, GAP, Some(saved), &[]).0;
+    for coins in [found.coins, again.coins] {
+        let waits: Vec<_> = coins.iter().map(|coin| (coin.height, coin.wait)).collect();
+        assert_eq!(
+            waits,
+            [
+                (1, 262_980),
+                (2, 197_235),
+                (2, 131_490),
+                (2, 65_745),
+                (2, 720)
+            ]
+        );
+    }
+}
+
 #[test]
 fn coins_wait_for_their_blocks() {
-    let coin = |is_coinbase| Coin {
+    let coin = |wait| Coin {
         at: OutPoint {
             txid: [1; 32],
             vout: 0,
@@ -524,12 +561,14 @@ fn coins_wait_for_their_blocks() {
         output: spendable(1_000, STRANGER),
         path: path(Shake128s, Receive, 0),
         height: 5,
-        is_coinbase,
+        wait,
     };
-    assert!(!coin(true).spendable_at(724));
-    assert!(coin(true).spendable_at(725));
-    assert!(!coin(false).spendable_at(5));
-    assert!(coin(false).spendable_at(6));
+    assert!(!coin(720).spendable_at(724));
+    assert!(coin(720).spendable_at(725));
+    assert!(!coin(262_980).spendable_at(262_984));
+    assert!(coin(262_980).spendable_at(262_985));
+    assert!(!coin(0).spendable_at(5));
+    assert!(coin(0).spendable_at(6));
 }
 
 /// Goes on from `saved` and also returns the heights that were asked for.
@@ -565,6 +604,18 @@ static OWNERS: LazyLock<HashMap<Hash32, (KeyPath, u32)>> = LazyLock::new(|| {
     owners
 });
 
+/// The wait of an output of the coinbase at `height` that has `before` atoms before it. A part is
+/// locked if it is in the first three quarters of what the schedule gives the block (wave 2 §4.3, §5).
+fn mined_wait(height: u64, before: u64) -> u64 {
+    let supply = |height: u128| 2_100_000_000_000_000 * height / (height + 2_629_800);
+    let subsidy = supply(height.into()) - supply(height.saturating_sub(1).into());
+    let waits = [(3, 262_980), (6, 197_235), (9, 131_490), (12, 65_745)];
+    let wait = waits
+        .iter()
+        .find(|(parts, _)| u128::from(before) < subsidy * parts / 16);
+    wait.map_or(720, |(_, wait)| *wait)
+}
+
 /// What the document says about a search, worked out in the plainest way.
 fn model(chain: &Chain, gap: u32, waiting: &[Transaction]) -> Found {
     // All outputs to the wallet's keys, with the place of their branch in the results.
@@ -586,7 +637,13 @@ fn model(chain: &Chain, gap: u32, waiting: &[Transaction]) -> Found {
                 (spend.outputs.as_slice(), false)
             }
         };
+        let mut before = 0;
         for (vout, output) in (0..).zip(pays) {
+            let start = before;
+            before += match output {
+                TxOut::Spendable(output) => output.amount.get(),
+                TxOut::BurnData(burn) => burn.amount.get(),
+            };
             let txid = txid(&tagged_sha3, tx.base());
             let at = OutPoint { txid, vout };
             let TxOut::Spendable(output) = output else {
@@ -601,7 +658,11 @@ fn model(chain: &Chain, gap: u32, waiting: &[Transaction]) -> Found {
                     output: *output,
                     path,
                     height: *height,
-                    is_coinbase,
+                    wait: if is_coinbase {
+                        mined_wait(*height, start)
+                    } else {
+                        0
+                    },
                 };
                 outputs.push((coin, branch));
             }
@@ -943,7 +1004,7 @@ fn a_damaged_or_foreign_file_is_not_used() {
     assert!(History::from_bytes(&wallet, &good) == Some(history));
 
     // The first line and the last 32 bytes, as docs/wallet-format.md describes them.
-    assert!(good.starts_with(b"continuon-wallet-scan 1\n"));
+    assert!(good.starts_with(b"continuon-wallet-scan 2\n"));
     let (content, end) = good.split_at(good.len() - 32);
     let mut hasher = Shake256::default();
     hasher.update(b"CTN-WALLET-SCAN-V1");

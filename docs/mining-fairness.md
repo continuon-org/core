@@ -14,7 +14,7 @@ A maintainer is anyone who can merge changes into this repository.
 4. **Disclose hardware dealings.** Maintainers will disclose any agreement, payment, investment or reserved hardware they have with a company that designs or makes dedicated CTN mining chips within 14 days, and before launch in any case. They will not accept terms that hide the relationship. Buying a product on general sale at its public price does not need disclosure. A reservation or pre-order still does.
 5. **Ship a public miner.** Before Mainnet, the project will publish an open GPU miner with measured speeds on named cards, and an open FPGA design with its speed and power measured on a named card ([#95](https://github.com/continuon-org/core/issues/95)). It will list any known speed-up that the GPU miner does not yet use.
 
-Maintainers may mine after launch, with public software and on the same terms as everyone else.
+Maintainers may mine after launch, with public software and on the same terms as everyone else. That includes the lock on new coins: three quarters of every block's new coins can be spent only after about 3 to 12 months ([specification, §4.3](../rfcs/specs/wave2-tier1-consensus.md#43-value-conservation-and-height-locks-candidate-height-h_spend--1)). The network enforces it for everybody.
 
 ## Where things stand
 

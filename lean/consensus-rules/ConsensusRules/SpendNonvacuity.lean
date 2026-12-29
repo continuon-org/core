@@ -13,10 +13,11 @@ open WireCodec Vectors
 
 /-! ## The test blocks -/
 
-/-- Every test block is accepted or rejected as written by hand. Each rule has
+/-- Every test block is accepted or rejected as written by hand, and the coinbase
+outputs get the waits written by hand. Each rule has
 a pair of rows that differ only in it. -/
 theorem vectors_expected :
-    ∀ r ∈ rows, (connectBlock toyEnv r.height utxo0 r.txs).isSome = r.valid := by
+    ∀ r ∈ rows, r.asExpected = true := by
   decide +kernel
 
 /-! ## Wrong shared definitions
@@ -30,9 +31,13 @@ theorem measures_exact_nonvacuous : ¬ MeasuresFor { measures with isCoinbaseTx 
 /-- Nothing could be spent. -/
 theorem set_ops_nonvacuous : ¬ SetOpsFor { setOps with lookup := fun _ _ => none } := by
   intro h
-  have := (h.lookup_iff [(coin 0x01 0, ⟨coinA, 900, false⟩)] (coin 0x01 0) ⟨coinA, 900, false⟩
+  have := (h.lookup_iff [(coin 0x01 0, ⟨coinA, 900, 0⟩)] (coin 0x01 0) ⟨coinA, 900, 0⟩
     (by simp)).mpr (by simp)
   exact absurd (show (none : Option UtxoEntry) = some _ from this) (by simp)
+
+/-- One day for every coinbase output. -/
+theorem wait_exact_nonvacuous : ¬ WaitFor fun _ _ => 720 := fun h =>
+  absurd (h.twelve_months 1 0 (by decide +kernel)) (by decide)
 
 /-- The signature would not cover the fee. -/
 theorem message_exact_nonvacuous : ¬ MessageFor fun env s spent i scheme =>
@@ -144,25 +149,39 @@ theorem burn_bytes_nonvacuous : ¬ BurnBytesFor lax := by
   intro h
   exact absurd (h toyEnv H0 utxo0 [cbEmpty, txTwoPayloads] _ rfl) (by decide +kernel)
 
-/-- The rules with a coinbase maturity of `n` blocks. -/
-def maturityOf (n : Nat) : Rules where
+/-- The rules with every wait `w` replaced by `f w`. -/
+def waitsBy (f : Nat → Nat) : Rules where
   spend env h u s wits :=
     if s.inputs.1.all (fun i => match lookup u i.prevout with
-      | some e => !e.isCoinbase || decide (e.createHeight + n ≤ h)
-      | none => true) then applySpend env h (unmarked u) s wits else none
+      | some e => decide (e.createHeight + f e.wait ≤ h)
+      | none => true) then applySpend env h (withoutWaits u) s wits else none
   block := connectBlock
 
-/-- A maturity one block shorter or longer fails, on outputs 719 and 720 blocks old. -/
-theorem maturity_nonvacuous : ¬ MaturityFor (maturityOf 719) ∧ ¬ MaturityFor (maturityOf 721) := by
+/-- Waits one block shorter or longer fail, on outputs 719 and 720 blocks old. -/
+theorem maturity_nonvacuous : ¬ MaturityFor (waitsBy (· - 1)) ∧ ¬ MaturityFor (waitsBy (· + 1)) := by
   constructor
   · intro h
     have h1 := ((h toyEnv H0 utxo0 (sAged (coin 0x03 0) 0) (txAged (coin 0x03 0) 0).witness.1).mp
-      (by decide +kernel)).2 _ (List.mem_singleton.mpr rfl) ⟨coinB, 281, true⟩ (by decide +kernel) rfl
+      (by decide +kernel)).2 _ (List.mem_singleton.mpr rfl) ⟨coinB, 281, 720⟩ (by decide +kernel)
     exact absurd h1 (by decide)
   · intro h
     have h1 := (h toyEnv H0 utxo0 (sAged (coin 0x02 3) 0) (txAged (coin 0x02 3) 0).witness.1).mpr
       ⟨by decide +kernel, by decide +kernel⟩
     exact absurd h1 (by decide +kernel)
+
+/-- The locked part, then one atom more than the free part. -/
+def cbFreeOver : Transaction :=
+  coinbaseTx H0 ⟨[pay keyA (amt 598449871), pay keyA (amt 199483292)], by decide⟩ rfl
+
+theorem reward_lock_nonvacuous : ¬ RewardLockFor lax := by
+  intro h
+  obtain ⟨t, rest, c, mid, fees, h1, h2, h3, h4⟩ := h toyEnv H0 utxo0 [cbFreeOver] _ rfl
+  obtain ⟨rfl, rfl⟩ := List.cons.inj h1
+  cases h2
+  simp only [runSpends, Option.some.injEq, Prod.mk.injEq] at h3
+  have h5 := h4 12 720 (by simp)
+  rw [← h3.2] at h5
+  exact absurd h5 (by decide +kernel)
 
 /-- Height 1 pays at most 798,539,509 atoms. -/
 theorem chain_supply_nonvacuous : ¬ ChainSupplyFor lax := by
@@ -200,7 +219,7 @@ def wrongKeyWits : List InputWitness := [sign sA [coinA] 0 ⟨.sha2_128s, fill32
 /-- The witness of `txA` under the same key bytes and the other scheme. -/
 def crossSchemeWits : List InputWitness := [sign sA [coinA] 0 keyAShake]
 
-def prevA : List UtxoEntry := [⟨coinA, 900, false⟩]
+def prevA : List UtxoEntry := [⟨coinA, 900, 0⟩]
 
 theorem prevA_resolved : resolve utxo0 sA.inputs.1 = some prevA := by decide +kernel
 
@@ -209,7 +228,7 @@ theorem key_binding_nonvacuous : ¬ KeyBindingFor lax := by
   obtain ⟨prev, h1, hl, h2⟩ := h toyEnv H0 utxo0 sA wrongKeyWits _ _ rfl
   rw [prevA_resolved] at h1
   cases h1
-  obtain ⟨w, hw, h3⟩ := h2 0 ⟨coinA, 900, false⟩ keyA.scheme keyA.pubkey rfl rfl
+  obtain ⟨w, hw, h3⟩ := h2 0 ⟨coinA, 900, 0⟩ keyA.scheme keyA.pubkey rfl rfl
   simp only [wrongKeyWits, List.getElem?_cons_zero, Option.some.injEq] at hw
   subst hw
   rcases h3 with ⟨_, h3, _⟩ | ⟨_, h3⟩
@@ -220,31 +239,33 @@ theorem key_binding_nonvacuous : ¬ KeyBindingFor lax := by
 valid signature, and the rightful key is accepted (`txA_accepted`). -/
 theorem wrong_key_rejects_nonvacuous : ¬ WrongKeyRejectsFor lax := by
   intro h
-  have := h toyEnv H0 utxo0 sA wrongKeyWits prevA 0 ⟨coinA, 900, false⟩ _ keyA.pubkey
+  have := h toyEnv H0 utxo0 sA wrongKeyWits prevA 0 ⟨coinA, 900, 0⟩ _ keyA.pubkey
     prevA_resolved rfl rfl rfl rfl (by decide +kernel) (by decide +kernel) (by decide +kernel)
   simp [lax] at this
 
 theorem cross_scheme_rejects_nonvacuous : ¬ CrossSchemeRejectsFor lax := by
   intro h
-  have := h toyEnv H0 utxo0 sA crossSchemeWits prevA 0 ⟨coinA, 900, false⟩ _
+  have := h toyEnv H0 utxo0 sA crossSchemeWits prevA 0 ⟨coinA, 900, 0⟩ _
     prevA_resolved rfl rfl rfl rfl rfl (by decide +kernel) (by decide +kernel)
   simp [lax] at this
 
 /-! ## A valid chain that spends a mature coinbase -/
 
-/-- The coinbase of height 1 pays 5,000 to `keyA`. -/
-def cbFirst : Transaction := coinbaseTx 1 ⟨[pay keyA (amt 5000)], by simp [MAX_TX_OUTPUTS]⟩ rfl
+/-- The coinbase of height 1 pays the locked part, 598,904,631 atoms, and then
+5,000 of the free part. -/
+def cbFirst : Transaction :=
+  coinbaseTx 1 ⟨[pay keyB (amt 598904631), pay keyA (amt 5000)], by simp [MAX_TX_OUTPUTS]⟩ rfl
 
-/-- Spends it, paying 4,000 with a fee of 1,000. -/
+/-- Spends the free output, paying 4,000 with a fee of 1,000. -/
 def txMature : Transaction :=
-  spendTx (sOne ⟨txid toyHash cbFirst.base, toU32 0⟩ (pay keyB (amt 4000))) [coinA] [keyA]
+  spendTx (sOne ⟨txid toyHash cbFirst.base, toU32 1⟩ (pay keyB (amt 4000))) [coinA] [keyA]
 
 /-- Heights 1 to `n`: `cbFirst`, then empty coinbases. The last block also
 holds `txMature`. -/
 def matureChain (n : Nat) : List BlockTxs :=
   [cbFirst] :: (List.range (n - 2)).map (fun i => [cbEmpty (i + 2)]) ++ [[cbEmpty n, txMature]]
 
-/-- The first height that can spend the coinbase of height 1 is 721. -/
+/-- The first height that can spend the free part of the coinbase of height 1 is 721. -/
 theorem maturity_reached :
     (connectChain rules toyEnv (matureChain 721)).isSome = true ∧
       (connectChain rules toyEnv (matureChain 720)).isSome = false := by
@@ -305,7 +326,7 @@ theorem input_provenance_nonvacuous :
 def flatEnv : Env := ⟨fun _ => fill32 0, fun _ _ _ _ => true, fill32 0⟩
 
 /-- One output, at the only `OutPoint` that a one-output transaction creates here. -/
-def flatUtxo : Utxo := [(⟨fill32 0, toU32 0⟩, ⟨⟨amt 5000, fill32 0⟩, 900, false⟩)]
+def flatUtxo : Utxo := [(⟨fill32 0, toU32 0⟩, ⟨⟨amt 5000, fill32 0⟩, 900, 0⟩)]
 
 def flatSpend : Transaction := spendTx (sOne ⟨fill32 0, toU32 0⟩ (burn 5000)) [⟨amt 5000, fill32 0⟩] [keyA]
 

@@ -56,7 +56,7 @@ fn found_atoms(wallet: Option<&Wallet>, amounts: &[u64]) -> Found {
             output: spendable(atoms, owner),
             path,
             height: number.into(),
-            is_coinbase: false,
+            wait: 0,
         }
     };
     Found {
@@ -161,7 +161,7 @@ fn the_fewest_and_oldest_coins_are_spent() {
 
     // The newest coin was mined, so it waits until block 1,001 or 1,002.
     let coin = &mut found.coins[3];
-    (coin.is_coinbase, coin.height) = (true, 281);
+    (coin.wait, coin.height) = (720, 281);
     assert_eq!(spent(&pay(&found, 50, 0).unwrap()), [4]);
     found.coins[3].height = 282;
     assert_eq!(spent(&pay(&found, 50, 0).unwrap()), [2, 3]);

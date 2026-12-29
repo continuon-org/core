@@ -69,10 +69,10 @@ A block cannot pay everybody. The rules of the chain limit it:
 
 | Rule | Effect |
 | --- | --- |
-| At most 1,024 outputs in a transaction | At most 1,024 miners in a block |
-| An output weighs 512, a block at most 2,097,152 | 100 payees take 2.4% of a block, 1,000 take 24%. The space is lost for fees |
-| An output costs a signature to spend, 7,930 atoms at the lowest rate ([waiting transactions](./mempool.md#2-what-a-node-keeps)) | Very small payments are worth nothing |
-| A coinbase can be spent after 720 blocks, a day | Payments come at once but wait a day |
+| At most 1,024 outputs in a transaction, and a reward has five parts with different waits ([Wave 2 §4.3](../rfcs/specs/wave2-tier1-consensus.md#43-value-conservation-and-height-locks-candidate-height-h_spend--1)) | Five outputs for each miner, so at most 204 miners in a block |
+| An output weighs 512, a block at most 2,097,152 | 20 payees take 2.4% of a block, 200 take 24%. The space is lost for fees |
+| Every output costs a signature to spend, 7,930 atoms at the lowest rate ([waiting transactions](./mempool.md#2-what-a-node-keeps)) | Very small payments are worth nothing |
+| A quarter of the new coins and all fees can be spent after 720 blocks, a day. The rest waits 3, 6, 9 and 12 months in equal parts | Payments come at once but wait. Each miner gets the same share of every part, so nobody waits longer than another |
 | No output can be shared by several owners under conditions | One output cannot pay a group that splits it later |
 
 So some miners must wait. Since the pool may not keep their part, the block pays it to other miners, in advance:
@@ -84,7 +84,7 @@ Later blocks pay credits with a larger output, and pay less to those with an adv
 
 **The weakness is an advance to a miner who then leaves.** It keeps the coins, and somebody else's credit is never paid. So an advance is at most a quarter of what the miner's work that is still in the window can be expected to earn. That work already exists. If the miner leaves, later blocks deduct the advance from what this work earns, as long as the pool keeps finding blocks at the usual rate.
 
-That limits what a pool can carry. If the advances do not take up what the waiting miners earned, the block pays more miners, up to the limit of 1,000 instead of the usual 100. Only when 1,000 are not enough do advances exceed their limit. With miners of equal size, 3,000 fitted (up to 919 were paid by one block) and 3,500 did not `[simulated, one run each]`. A block paid 322 of 1,000 miners on average. More miners fit if some are much larger than others. **A larger group should be several pools,** which is also better for the chain.
+That limits what a pool can carry. If the advances do not take up what the waiting miners earned, the block pays more miners, up to the limit of 200 instead of the usual 20. Only when 200 are not enough do advances exceed their limit. With miners of equal size, 500 fitted and 600 did not `[simulated, one run of 300 blocks each]`. A block paid 34 of 100 miners on average, and 166 of 500. More miners fit if some are much larger than others. **A larger group should be several pools,** which is also better for the chain.
 
 ## 5. Who is paid
 
@@ -92,11 +92,11 @@ That limits what a pool can carry. If the advances do not take up what the waiti
 2. Claims of at least 100,000 atoms (0.001 CTN) get outputs. Three of four places go to the largest claims, and every fourth to the one that has waited longest. A miner who has left with a small credit is therefore paid too.
 3. If the chosen claims are less than the reward, the rest is given as advances, in proportion to what each may get. If they are more, each is paid a little less and keeps the difference as credit.
 4. Smaller claims are paid only if too few others are there.
-5. Nobody is paid less than 1,000 atoms (0.00001 CTN), the smallest coin that the chain allows. If somebody would get less, the smallest payment is left out and waits as credit, and the others share the reward. This is repeated until no payment is too small.
+5. Nobody is paid less than 1,000 atoms (0.00001 CTN), the smallest coin that the chain allows, and enough that each of the five parts gives a coin: about 5,400 atoms today. If somebody would get less, the smallest payment is left out and waits as credit, and the others share the reward. This is repeated until no payment is too small.
 
 Everything is computed in whole atoms and in a fixed order, so everybody who has the log gets the same outputs. With 300 miners and 20 usual places, total credit was about two fifths of one block's reward after 500 blocks `[simulated, one run: crates/mining-pool/tests/book.rs]`.
 
-These numbers are choices, not measurements from a live pool: a window of 8, 100 and 1,000 payees, 100,000 atoms, level 10, and a quarter for advances. The testnet should test them.
+These numbers are choices, not measurements from a live pool: a window of 8, 20 and 200 payees, 100,000 atoms, level 10, and a quarter for advances. The testnet should test them.
 
 ## 6. The log
 
@@ -301,7 +301,7 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 - **Work for its own transactions.** Miners cannot choose the transactions. A remedy is a job that a miner proposes and the pool only checks for its coinbase, as in Stratum V2's job declaration.
 - **Cheap work on old blocks.** A share counts as a part of a block at the difficulty of its own job, so an operator can start a log with easy work on old blocks. The audit warns of it, and no more (section 7). Counting each share by its hashes, compared with the block that pays, would end it, but would break a promise of section 3. The pay for a share would depend on how the difficulty changes afterwards. Miners could gain by coming to a small pool only while the difficulty is high, at the cost of those who stay: up to a third more than their work in a pool with 0.3% of the network, if the hash rate of the network triples and falls again every eight days `[computed in the review of that version]`. A better rule would need a proof of when a share was made. A block of the pool in the chain is one, for all shares before it.
 - **Slow answers.** `mine` and `audit` stop at a log of 1 GiB or after ten minutes. One answer that comes byte by byte ends after two minutes, so a pool can keep a program waiting for about twelve minutes at most while it copies the log.
-- **A log that only grows.** The programs stop at 1 GiB. With a new job every 15 seconds, and a share of each miner every 30, the log grows by about 28 MB a day with 100 miners, so that is reached after five weeks `[estimate]`. With 1,000 miners it takes less than a week. Then the operator has to begin a new log, and the miners lose the work in the window (section 3). A summary that the log commits to would end this: a program that has checked the log up to there could go on from it.
+- **A log that only grows.** The programs stop at 1 GiB. With a new job every 15 seconds, and a share of each miner every 30, the log grows by about 28 MB a day with 100 miners, so that is reached after five weeks `[estimate]`. With 1,000 miners, more than one pool can carry (section 4), it takes less than a week. Then the operator has to begin a new log, and the miners lose the work in the window (section 3). A summary that the log commits to would end this: a program that has checked the log up to there could go on from it.
 - **Time and memory of the audit.** It repeats every hash and computes the payments of every job. With 100 miners, one job takes 0.4 ms, also after 5,000 blocks `[measured, one run]`, because blocks more than 100 deep are added up only once. An audit of 56,502 shares, 15,133 jobs and 7,022 blocks of one miner took 2.4 seconds and 31 MB `[measured, two runs]`. For a month with 100 miners we expect some minutes and between 1 and 2 GB `[estimate]`.
 - **Shown to an outside person,** who sets it up from the documentation. This is part of the launch condition.
 
@@ -309,7 +309,7 @@ What a pool can do is count. Work worth *U* blocks finds no block with a probabi
 
 - If a miner's program sends a block and the pool crashes before it has the share, the pool finds the block at its next start. It counts as the miner's share only if there is no newer job and the log already names the miner.
 - A reorganization of more than 100 blocks needs a restart of the pool. If the pool's node loses more than 100 blocks, the pool makes no job until the node is back at that height, because the audit would call it a fault for good. If the chain itself has become that much shorter, only a new log helps.
-- A coinbase with more than about 434 payees leaves no room for the heaviest cluster of waiting transactions (1,875,000), which then waits for a block of somebody else `[computed]`.
+- A coinbase with more than about 86 payees leaves no room for the heaviest cluster of waiting transactions (1,875,000), which then waits for a block of somebody else `[computed]`.
 - The first eight blocks' worth of work is shared by fewer people and is therefore paid better.
 
 ## 10. Trying it

@@ -3,7 +3,7 @@
 
 use crate::audit::DEEPEST_STEP;
 use crate::book::{split, Rules};
-use crate::job::{coinbase_weight, with_payments, Work};
+use crate::job::{coinbase_weight, least_payment, with_payments, Work};
 use crate::journal::Journal;
 use crate::ledger::{Entry, Fault, Ledger, LIVE_JOBS};
 use crate::share::{miner_id, Tail};
@@ -344,7 +344,7 @@ impl State {
             _ => {
                 let (book, rules) = (self.ledger.book(), &self.ledger.rules);
                 let claims = book.claims(rules, shares, reward, counts);
-                split(rules, &claims, reward)
+                split(rules, &claims, reward, least_payment(height, reward))
             }
         };
         let mut payments = Vec::new();

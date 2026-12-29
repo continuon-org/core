@@ -1222,7 +1222,7 @@ fn a_pair_comes_back_into_a_full_pool() {
 /// What a wallet pays to be mined soon: more than the first one that would leave it no room.
 #[test]
 fn the_rate_to_be_mined_within_some_blocks() {
-    // A block has room for 2,096,152, and the payment takes 8,970 of the last one.
+    // A block has room for 2,094,352, and the payment takes 8,970 of the last one.
     let filled = |last| {
         let mut pool = pool();
         for n in 2..=21 {
@@ -1232,9 +1232,9 @@ fn the_rate_to_be_mined_within_some_blocks() {
         pool
     };
     let within = |pool: &Pool| [0, 1, 2].map(|blocks| pool.rate_within(blocks, 0));
-    assert_eq!(within(&filled(87_182)), [42_001, 1_000, 1_000]);
-    assert_eq!(within(&filled(87_183)), [42_001, 3_001, 1_000]);
-    let mut pool = filled(87_183);
+    assert_eq!(within(&filled(85_382)), [42_001, 1_000, 1_000]);
+    assert_eq!(within(&filled(85_383)), [42_001, 3_001, 1_000]);
+    let mut pool = filled(85_383);
     // One more that pays 100 pushes the one that pays 4 into the way.
     put(&mut pool, light(30, &[coin(30)], 100_000, 10_000_000));
     assert_eq!(within(&pool), [100_001, 4_001, 1_000]);

@@ -1,4 +1,5 @@
 import RulesAeneas.Weight
+import RulesAeneas.Emission
 import ConsensusRules.SpendProofs
 
 /-! Sums over outputs, and what a transaction takes from the set of coins and adds to it (`spend.rs`). -/
@@ -8,8 +9,8 @@ open core_types
 
 namespace RulesAeneas
 
-open ConsensusRules.Spend (UtxoEntry Utxo lookup createdFrom removeSpent resolve ageOk toU32 toU64
-  totalOut totalIn burnCount allFresh)
+open ConsensusRules.Spend (UtxoEntry Utxo lookup createdFrom coinbaseWait removeSpent resolve ageOk toU32 toU64
+  totalOut totalIn outAtoms burnCount allFresh)
 
 /-! ## Sums -/
 
@@ -26,6 +27,20 @@ theorem amount_le (a : WireCodec.Amount) : a.1.1 ≤ WireCodec.MAX_SUPPLY_ATOMS 
 
 theorem burn_le (a : WireCodec.BurnAmount) : a.1.1 ≤ WireCodec.MAX_SUPPLY_ATOMS :=
   of_decide_eq_true a.2
+
+theorem out_atoms_spec {o : WireCodec.TxOut} {v : codec.TxOut} (ht : SameTxOut o v) :
+    spend.out_atoms v ⦃ x => x.val = outAtoms o ∧ x.val ≤ 2 ^ 63 ⦄ := by
+  have hc : WireCodec.MAX_SUPPLY_ATOMS ≤ 2 ^ 63 := by decide
+  unfold spend.out_atoms
+  cases o <;> cases v <;>
+    first
+    | exact ht.elim
+    | (have ha := ht.amount
+       simp only [codec.Amount.get, codec.BurnAmount.get, bind_ok]
+       refine (WP.spec_ok _).mpr ?_
+       rw [cast_u128, ha]
+       refine ⟨rfl, Nat.le_trans ?_ hc⟩
+       first | exact amount_le _ | exact burn_le _)
 
 theorem total_out_spec {os : List WireCodec.TxOut} {s : Slice codec.TxOut}
     (hs : List.Forall₂ SameTxOut os s.val) :
@@ -49,18 +64,7 @@ theorem total_out_spec {os : List WireCodec.TxOut} {s : Slice codec.TxOut}
     step with slice_next_spec as ⟨o, it, ho, hit⟩
     rw [ho, List.getElem?_eq_getElem hi, hit hi]
     simp only
-    refine WP.spec_bind (Pₘ := fun x : Std.U128 =>
-      x.val = ConsensusRules.Spend.outAtoms os[i] ∧ x.val ≤ 2 ^ 63) ?_ ?_
-    · have hc : WireCodec.MAX_SUPPLY_ATOMS ≤ 2 ^ 63 := by decide
-      cases h1 : os[i] <;> cases h2 : s.val[i] <;> rw [h1, h2] at ht <;>
-        first
-        | exact ht.elim
-        | (have ha := ht.amount
-           simp only [codec.Amount.get, codec.BurnAmount.get, bind_ok]
-           refine (WP.spec_ok _).mpr ?_
-           rw [cast_u128, ha]
-           refine ⟨rfl, Nat.le_trans ?_ hc⟩
-           first | exact amount_le _ | exact burn_le _)
+    refine WP.spec_bind (out_atoms_spec ht) ?_
     rintro x ⟨hx, hxle⟩
     have hb : 2 ^ 63 * i ≤ 2 ^ 63 * 2 ^ 64 := Nat.mul_le_mul_left _ (by omega)
     step as ⟨y, hy⟩
@@ -180,19 +184,83 @@ theorem amounts_spec {ps : List WireCodec.Spendable} {p : Slice codec.Spendable}
 
 /-! ## Adding the outputs of a transaction -/
 
-theorem created_append (id : WireCodec.Hash32) (h : Nat) (cb : Bool) (a b : List WireCodec.TxOut) :
-    ∀ n, createdFrom id h cb n (a ++ b) =
-      createdFrom id h cb n a ++ createdFrom id h cb (n + a.length) b := by
+theorem locked_atoms_spec (h : Nat) {s p : Std.U64} (hs : s.val = MonetaryInvariants.subsidyAtHeight h)
+    (hp : p.val ≤ 4) :
+    spend.locked_atoms s p ⦃ x => x.val = ConsensusRules.Spend.lockedAtoms h p.val ⦄ := by
+  have h1 := cast_u128 s
+  have h2 := cast_u128 p
+  have hb := s.hBounds
+  simp only [UScalarTy.U64_numBits_eq] at hb
+  unfold spend.locked_atoms
+  simp only [lift, bind_ok]
+  step as ⟨a, ha⟩
+  rw [h1] at ha
+  have hle : a.val * p.val ≤ a.val * 4 := Nat.mul_le_mul_left _ hp
+  step as ⟨b, hb'⟩
+  step as ⟨c, hc⟩
+  rw [hc, hb', ha, h2, hs, ConsensusRules.Spend.lockedAtoms]
+
+theorem coinbase_wait_spec (h : Std.U64) (before : Std.U128) :
+    spend.coinbase_wait h before ⦃ w => waitBlocks w = coinbaseWait h.val before.val ⦄ := by
+  unfold spend.coinbase_wait coinbaseWait
+  refine WP.spec_bind (subsidy_at_height_spec h) ?_
+  intro s hs
+  refine WP.spec_bind (locked_atoms_spec h.val (p := 1#u64) hs (by decide)) ?_
+  intro a ha
+  rw [← show a.val = ConsensusRules.Spend.lockedAtoms h.val 1 from ha]
+  by_cases h1 : before.val < a.val
+  · rw [ite_eq_left (by scalar_tac), ite_eq_left h1]
+    exact (WP.spec_ok _).mpr rfl
+  rw [ite_eq_right (by scalar_tac), ite_eq_right h1]
+  refine WP.spec_bind (locked_atoms_spec h.val (p := 2#u64) hs (by decide)) ?_
+  intro b hb
+  rw [← show b.val = ConsensusRules.Spend.lockedAtoms h.val 2 from hb]
+  by_cases h2 : before.val < b.val
+  · rw [ite_eq_left (by scalar_tac), ite_eq_left h2]
+    exact (WP.spec_ok _).mpr rfl
+  rw [ite_eq_right (by scalar_tac), ite_eq_right h2]
+  refine WP.spec_bind (locked_atoms_spec h.val (p := 3#u64) hs (by decide)) ?_
+  intro c hc
+  rw [← show c.val = ConsensusRules.Spend.lockedAtoms h.val 3 from hc]
+  by_cases h3 : before.val < c.val
+  · rw [ite_eq_left (by scalar_tac), ite_eq_left h3]
+    exact (WP.spec_ok _).mpr rfl
+  rw [ite_eq_right (by scalar_tac), ite_eq_right h3]
+  refine WP.spec_bind (locked_atoms_spec h.val (p := 4#u64) hs (by decide)) ?_
+  intro d hd
+  rw [← show d.val = ConsensusRules.Spend.lockedAtoms h.val 4 from hd]
+  by_cases h4 : before.val < d.val
+  · rw [ite_eq_left (by scalar_tac), ite_eq_left h4]
+    exact (WP.spec_ok _).mpr rfl
+  · rw [ite_eq_right (by scalar_tac), ite_eq_right h4]
+    exact (WP.spec_ok _).mpr rfl
+
+theorem wait_blocks_spec (w : spend.Wait) : spend.Wait.blocks w ⦃ x => x.val = waitBlocks w ⦄ := by
+  have hm : spend.COINBASE_MATURITY.val = 720 := by unfold spend.COINBASE_MATURITY; rfl
+  have hs : spend.REWARD_LOCK_STEP.val = 65745 := by unfold spend.REWARD_LOCK_STEP; rfl
+  unfold spend.Wait.blocks waitBlocks
+  cases w <;> simp only
+  · exact (WP.spec_ok _).mpr rfl
+  · exact (WP.spec_ok _).mpr hm
+  · exact (WP.spec_ok _).mpr hs
+  all_goals
+    step as ⟨x, hx⟩
+    rw [hx, hs]
+
+theorem created_append (id : WireCodec.Hash32) (h : Nat) (w : Nat → Nat) (a b : List WireCodec.TxOut) :
+    ∀ n m, createdFrom id h w n m (a ++ b) =
+      createdFrom id h w n m a ++ createdFrom id h w (n + a.length) (m + totalOut a) b := by
   induction a with
-  | nil => intro n; rfl
+  | nil => intro n m; rfl
   | cons o a ih =>
-    intro n
+    intro n m
     cases o <;> simp only [List.cons_append, createdFrom, List.length_cons, ih, Nat.add_assoc,
-      Nat.add_comm 1]
+      Nat.add_comm 1, ConsensusRules.Spend.totalOut_cons, outAtoms]
 
 /-- The next index is new. -/
-theorem created_lookup {id : WireCodec.Hash32} {h : Nat} {cb : Bool} {os : List WireCodec.TxOut}
-    (hn : os.length < 2 ^ 32) : lookup (createdFrom id h cb 0 os) ⟨id, toU32 os.length⟩ = none := by
+theorem created_lookup {id : WireCodec.Hash32} {h : Nat} {w : Nat → Nat} {os : List WireCodec.TxOut}
+    (hn : os.length < 2 ^ 32) :
+    lookup (createdFrom id h w 0 0 os) ⟨id, toU32 os.length⟩ = none := by
   rw [ConsensusRules.Spend.lookup_none_iff]
   intro hm
   obtain ⟨kv, hkv, he⟩ := List.mem_map.mp hm
@@ -228,33 +296,40 @@ variable {C E : Type} {coins : spend.Coins C E} {view : C → View} {Fails : E �
 theorem create_spec (hc : IsCoins coins view Fails) {c : C} {u : Utxo} (hu : view c = lookup u)
     {id : WireCodec.Hash32} {d : Digest32} (hd : bytes d.val = id.1) {os : List WireCodec.TxOut}
     {s : Slice codec.TxOut} (hs : List.Forall₂ SameTxOut os s.val) (hn : os.length ≤ 1024)
-    (h : Std.U64) (cb : Bool) :
+    (h : Std.U64) (cb : Bool) {w : Nat → Nat}
+    (hw : ∀ before : Std.U128, (if cb then spend.coinbase_wait h before else ok spend.Wait.NoWait)
+      ⦃ r => waitBlocks r = w before.val ⦄) :
     spend.create coins c d s h cb ⦃ r =>
-      let new := createdFrom id h.val cb 0 os
+      let new := createdFrom id h.val w 0 0 os
       Outcome view Fails (fun _ u' => allFresh u new = true ∧ u' = u ++ new)
         (allFresh u new = false) r ⦄ := by
   have hl := hs.length_eq
   unfold spend.create spend.create_loop
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
   simp only [bind_ok]
-  refine slice_try_loop (σ := C × Std.U32) (fun i st => st.2.val = i ∧
-    allFresh u (createdFrom id h.val cb 0 (os.take i)) = true ∧
-    view st.1 = lookup (u ++ createdFrom id h.val cb 0 (os.take i))) _
-    ⟨rfl, rfl, by simp [createdFrom, hu]⟩ ?_ ?_
-  · rintro ⟨c, n⟩ ⟨-, hf, hv⟩
+  refine slice_try_loop (σ := C × Std.U32 × Std.U128) (fun i st => st.2.1.val = i ∧
+    (st.2.2.val = totalOut (os.take i) ∧ st.2.2.val ≤ 2 ^ 63 * i) ∧
+    allFresh u (createdFrom id h.val w 0 0 (os.take i)) = true ∧
+    view st.1 = lookup (u ++ createdFrom id h.val w 0 0 (os.take i))) _
+    ⟨rfl, ⟨rfl, Nat.zero_le _⟩, rfl, by simp [createdFrom, hu]⟩ ?_ ?_
+  · rintro ⟨c, n, m⟩ ⟨-, -, hf, hv⟩
     simp only
     unfold spend.create_loop.body
     step with slice_next_spec as ⟨o, it, ho, _⟩
     rw [ho, List.getElem?_eq_none (Nat.le_refl _)]
     rw [List.take_of_length_le (by omega)] at hf hv
     exact (WP.spec_ok _).mpr ⟨_, rfl, _, ⟨hf, rfl⟩, hv⟩
-  · rintro i ⟨c, n⟩ hi ⟨hni, hf, hv⟩
-    simp only at hni hv
+  · rintro i ⟨c, n, m⟩ hi ⟨hni, ⟨hm, hml⟩, hf, hv⟩
+    simp only at hni hv hm hml
     have ht : SameTxOut os[i] s.val[i] := hs.get (by omega) hi
     have hlen : (os.take i).length = i := by simp; omega
-    have happ : createdFrom id h.val cb 0 (os.take (i + 1)) =
-        createdFrom id h.val cb 0 (os.take i) ++ createdFrom id h.val cb i [os[i]] := by
-      rw [List.take_succ_eq_append_getElem (by omega), created_append, hlen, Nat.zero_add]
+    have happ : createdFrom id h.val w 0 0 (os.take (i + 1)) =
+        createdFrom id h.val w 0 0 (os.take i) ++ createdFrom id h.val w i (totalOut (os.take i)) [os[i]] := by
+      rw [List.take_succ_eq_append_getElem (by omega), created_append, hlen, Nat.zero_add,
+        Nat.zero_add]
+    have hsum : totalOut (os.take (i + 1)) = totalOut (os.take i) + outAtoms os[i] := by
+      rw [totalOut, totalOut, sum_take_succ _ (by omega)]
+    have hroom : 2 ^ 63 * i ≤ 2 ^ 63 * 1024 := Nat.mul_le_mul_left _ (by omega)
     simp only
     unfold spend.create_loop.body
     step with slice_next_spec as ⟨o, it, ho, hit⟩
@@ -264,12 +339,15 @@ theorem create_spec (hc : IsCoins coins view Fails) {c : C} {u : Utxo} (hu : vie
     · rename_i o v
       have hop : SameOutPoint ⟨id, toU32 i⟩ ⟨d, n⟩ :=
         ⟨hd, by rw [ConsensusRules.Spend.toU32_val (by omega)]; exact hni⟩
-      have hnone := created_lookup (id := id) (h := h.val) (cb := cb) (os := os.take i) (by omega)
+      have hnone := created_lookup (id := id) (h := h.val) (w := w) (os := os.take i) (by omega)
       rw [hlen] at hnone
-      rw [h1, show createdFrom id h.val cb i [.spendable o] =
-        [(⟨id, toU32 i⟩, ⟨o, h.val, cb⟩)] from rfl] at happ
-      obtain ⟨r, c', hadd, hr⟩ := hc.add c _ _ ⟨o, h.val, cb⟩ ⟨v, h, cb⟩ hop ⟨ht, rfl, rfl⟩
+      rw [h1, show createdFrom id h.val w i (totalOut (os.take i)) [.spendable o] =
+        [(⟨id, toU32 i⟩, ⟨o, h.val, w (totalOut (os.take i))⟩)] from rfl] at happ
       simp only
+      refine WP.spec_bind (hw m) ?_
+      intro wt hwt
+      rw [hm] at hwt
+      obtain ⟨r, c', hadd, hr⟩ := hc.add c _ _ ⟨o, h.val, w (totalOut (os.take i))⟩ ⟨v, h, wt⟩ hop ⟨ht, rfl, hwt⟩
       rw [hadd]
       simp only [bind_ok]
       rw [hv, ConsensusRules.Spend.lookup_append, hnone, Option.or_none] at hr
@@ -283,26 +361,41 @@ theorem create_spec (hc : IsCoins coins view Fails) {c : C} {u : Utxo} (hu : vie
           show allFresh u _ = false
           rw [← List.take_append_drop (i + 1) os, created_append, happ, allFresh_append,
             allFresh_append]
-          have : allFresh u [(⟨id, toU32 i⟩, ⟨o, h.val, cb⟩)] = false := by
+          have : allFresh u [(⟨id, toU32 i⟩, ⟨o, h.val, w (totalOut (os.take i))⟩)] = false := by
             simp [allFresh, ← hnew]
           rw [this]; simp
         | true =>
-          change (do let v ← n + 1#u32; ok (cont ((⟨s, i + 1⟩ : core.slice.iter.Iter _), c', v))) ⦃ _ ⦄
+          change (do
+            let v' ← n + 1#u32
+            let a ← spend.out_atoms (.Spendable v)
+            let m' ← m + a
+            ok (cont ((⟨s, i + 1⟩ : core.slice.iter.Iter _), c', v', m'))) ⦃ _ ⦄
           step as ⟨n', hn'⟩
-          refine .inl ⟨(c', n'), rfl, by simp only; omega, ?_, ?_⟩
+          refine WP.spec_bind (out_atoms_spec (o := .spendable o) (v := .Spendable v) ht) ?_
+          rintro a ⟨ha, hale⟩
+          step as ⟨m', hm'⟩
+          refine .inl ⟨(c', n', m'), rfl, by simp only; omega,
+            by simp only; rw [hsum, h1]; omega, by simp only; omega, ?_, ?_⟩
           · rw [happ, allFresh_append, hf]
             simp [allFresh, ← hnew]
           · rw [happ, ← List.append_assoc]
             simp only
             rw [hset rfl]
-            have hw : lookup (u ++ createdFrom id h.val cb 0 (os.take i)) ⟨id, toU32 i⟩ = none := by
+            have hw : lookup (u ++ createdFrom id h.val w 0 0 (os.take i)) ⟨id, toU32 i⟩ = none := by
               rw [ConsensusRules.Spend.lookup_append, hnone, Option.or_none]
               simpa using hnew.symm
             exact (lookup_add hw).symm
-    · rw [h1, show createdFrom id h.val cb i [.burnData _] = [] from rfl, List.append_nil] at happ
+    · rw [h1, show createdFrom id h.val w i (totalOut (os.take i)) [.burnData _] = [] from rfl,
+        List.append_nil] at happ
+      rename_i o v
       simp only
       step as ⟨n', hn'⟩
-      exact .inl ⟨(c, n'), rfl, by simp only; omega, by rw [happ]; exact hf, by rw [happ]; exact hv⟩
+      refine WP.spec_bind (out_atoms_spec (o := .burnData o) (v := .BurnData v) ht) ?_
+      rintro a ⟨ha, hale⟩
+      step as ⟨m', hm'⟩
+      exact .inl ⟨(c, n', m'), rfl, by simp only; omega,
+        by simp only; rw [hsum, h1]; omega, by simp only; omega,
+        by rw [happ]; exact hf, by rw [happ]; exact hv⟩
 
 /-! ## Removing what a transaction spends -/
 
@@ -311,12 +404,11 @@ theorem check_age_spec (h : Std.U64) {i : WireCodec.TxIn} {v : codec.TxIn} (hi :
     spend.check_age h v w ⦃ r => match r with
       | .Ok _ => ageOk h.val i e = true
       | .Err _ => ageOk h.val i e = false ⦄ := by
-  have hm : spend.COINBASE_MATURITY.val = 720 := by unfold spend.COINBASE_MATURITY; rfl
   have ha : (UScalar.cast .U64 v.min_input_age_blocks : Std.U64).val = i.minAge.1 := by
     rw [← hi.minAge]; scalar_tac
   have key : ageOk h.val i e = (decide (w.create_height.val + i.minAge.1 ≤ h.val) &&
-      (!w.is_coinbase || decide (w.create_height.val + 720 ≤ h.val))) := by
-    rw [he.createHeight, he.isCoinbase]; rfl
+      decide (w.create_height.val + waitBlocks w.wait ≤ h.val)) := by
+    rw [he.createHeight, he.wait]; rfl
   rw [key]
   unfold spend.check_age
   simp only [lift, bind_ok]
@@ -330,19 +422,16 @@ theorem check_age_spec (h : Std.U64) {i : WireCodec.TxIn} {v : codec.TxIn} (hi :
       refine (WP.spec_ok _).mpr ?_
       simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]; left; omega
     rw [ite_eq_right (by scalar_tac)]
-    cases hc : w.is_coinbase
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      refine (WP.spec_ok _).mpr ?_
-      simp only [Bool.not_false, Bool.true_or, Bool.and_true, decide_eq_true_eq]; omega
-    simp only [↓reduceIte]
-    by_cases h2 : z.val < 720
+    refine WP.spec_bind (wait_blocks_spec w.wait) ?_
+    intro b hb
+    by_cases h2 : z.val < b.val
     · rw [ite_eq_left (by scalar_tac)]
       refine (WP.spec_ok _).mpr ?_
-      simp only [Bool.not_true, Bool.false_or, Bool.and_eq_false_iff, decide_eq_false_iff_not]
+      simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
       right; omega
     · rw [ite_eq_right (by scalar_tac)]
       refine (WP.spec_ok _).mpr ?_
-      simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq]; omega
+      simp only [Bool.and_eq_true, decide_eq_true_eq]; omega
   · rename_i hz
     rw [hz]
     refine (WP.spec_ok _).mpr ?_

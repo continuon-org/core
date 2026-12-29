@@ -1,4 +1,4 @@
-//! `getchainspec` against values copied by hand from `rfcs/specs/wave2-tier1-consensus.md` v5.10
+//! `getchainspec` against values copied by hand from `rfcs/specs/wave2-tier1-consensus.md` v5.11
 //! (item T10 of the testnet work list). Changing a constant in the answer fails this test. It can't
 //! notice a new constant that the answer lacks.
 

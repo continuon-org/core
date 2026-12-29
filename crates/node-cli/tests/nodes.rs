@@ -473,19 +473,19 @@ fn payments_reach_the_other_node_and_survive_a_restart() {
         seed: Seed::from_bytes(&[7; 32]),
     };
     let owner = wallet.key(&path).locking_digest();
-    // Pays the first output of the block's coinbase back to the owner.
+    // Pays the output of the block's coinbase that is free after 720 blocks back to the owner.
     let pay = |block: &[u8]| {
         let block = Block::decode(block).unwrap();
         let base = block.txs.as_slice()[0].base();
         let BaseTx::Coinbase(coinbase) = base else {
             panic!("no coinbase");
         };
-        let TxOut::Spendable(spent) = coinbase.outputs()[0] else {
+        let TxOut::Spendable(spent) = coinbase.outputs()[4] else {
             panic!("a burn");
         };
         let prevout = OutPoint {
             txid: txid(&sha3, base),
-            vout: 0,
+            vout: 4,
         };
         let output = Spendable {
             amount: Amount::new(spent.amount.get() - 10_000).unwrap(),

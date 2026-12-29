@@ -1,4 +1,4 @@
-//! Spending rules for one block: value conservation, locks, coinbase maturity and `SingleSig`
+//! Spending rules for one block: value conservation, locks, the waits of coinbase outputs and `SingleSig`
 //! authorization (`#114`, wave 2 specification §4.2 to §4.4).
 //!
 //! Status: admitted under `ARCHITECTURE.md` §8(a) (`lean/consensus-registry.yaml`). It mirrors
@@ -22,18 +22,46 @@ use crate::codec::{
 use crate::emission::subsidy_at_height;
 use crate::{BlockHeight, Hash32};
 
-/// Blocks before a coinbase output can be spent (§4.3).
+/// The shortest wait of a coinbase output, in blocks: about a day (§4.3).
 pub const COINBASE_MATURITY: u64 = 720;
+
+/// Blocks between two release dates of the locked new coins: about three months (§4.3).
+pub const REWARD_LOCK_STEP: u64 = 65_745;
 
 /// `BurnData` outputs that one transaction may carry (§4.2).
 pub const MAX_BURN_OUTPUTS: usize = 1;
+
+/// How many blocks after its creation an output can first be spent (§4.3). Only a coinbase output
+/// has to wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    NoWait,
+    OneDay,
+    ThreeMonths,
+    SixMonths,
+    NineMonths,
+    TwelveMonths,
+}
+
+impl Wait {
+    pub const fn blocks(self) -> u64 {
+        match self {
+            Wait::NoWait => 0,
+            Wait::OneDay => COINBASE_MATURITY,
+            Wait::ThreeMonths => REWARD_LOCK_STEP,
+            Wait::SixMonths => 2 * REWARD_LOCK_STEP,
+            Wait::NineMonths => 3 * REWARD_LOCK_STEP,
+            Wait::TwelveMonths => 4 * REWARD_LOCK_STEP,
+        }
+    }
+}
 
 /// An unspent output, with the height of the block that created it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UtxoEntry {
     pub output: Spendable,
     pub create_height: BlockHeight,
-    pub is_coinbase: bool,
+    pub wait: Wait,
 }
 
 /// The unspent outputs. An `Err` is a local failure, such as a disk error, and never a verdict.
@@ -84,6 +112,7 @@ pub enum SpendError {
     AbsoluteLock,
     /// `min_input_age_blocks` has not passed.
     RelativeLock,
+    /// The [`Wait`] of a coinbase output is not over.
     ImmatureCoinbase,
     /// The scheme and public key do not hash to the locking digest.
     KeyMismatch,
@@ -100,14 +129,19 @@ pub enum Failure<E> {
     Local(E),
 }
 
+/// Atoms that an output holds or burns.
+fn out_atoms(output: &TxOut) -> u128 {
+    match output {
+        TxOut::Spendable(s) => s.amount.get() as u128,
+        TxOut::BurnData(b) => b.amount.get() as u128,
+    }
+}
+
 /// Atoms of the outputs, burns included. No sum of `u64` values in memory can overflow `u128`.
 fn total_out(outputs: &[TxOut]) -> u128 {
     let mut total = 0;
     for output in outputs {
-        total += match output {
-            TxOut::Spendable(s) => s.amount.get() as u128,
-            TxOut::BurnData(b) => b.amount.get() as u128,
-        };
+        total += out_atoms(output);
     }
     total
 }
@@ -130,7 +164,31 @@ fn burn_count(outputs: &[TxOut]) -> usize {
     count
 }
 
-/// Adds the spendable outputs. The index counts every output, burns included.
+/// The first `parts` of four equal parts of the locked new coins, which are three quarters of the
+/// subsidy.
+fn locked_atoms(subsidy: u64, parts: u64) -> u128 {
+    3 * subsidy as u128 * parts as u128 / 16
+}
+
+/// The wait of an output of the coinbase at `height`, when the outputs before it hold `before`
+/// atoms. The longest wait comes first. It does not depend on the fees (§4.3).
+pub fn coinbase_wait(height: BlockHeight, before: u128) -> Wait {
+    let subsidy = subsidy_at_height(height);
+    if before < locked_atoms(subsidy, 1) {
+        Wait::TwelveMonths
+    } else if before < locked_atoms(subsidy, 2) {
+        Wait::NineMonths
+    } else if before < locked_atoms(subsidy, 3) {
+        Wait::SixMonths
+    } else if before < locked_atoms(subsidy, 4) {
+        Wait::ThreeMonths
+    } else {
+        Wait::OneDay
+    }
+}
+
+/// Adds the spendable outputs. The index and the atoms before an output count every output, burns
+/// included.
 fn create<C: Coins>(
     coins: &mut C,
     txid: Hash32,
@@ -139,12 +197,18 @@ fn create<C: Coins>(
     is_coinbase: bool,
 ) -> Result<(), Failure<C::Error>> {
     let mut vout = 0;
+    let mut before = 0;
     for output in outputs {
-        if let TxOut::Spendable(output) = output {
+        if let TxOut::Spendable(spendable) = output {
+            let wait = if is_coinbase {
+                coinbase_wait(create_height, before)
+            } else {
+                Wait::NoWait
+            };
             let entry = UtxoEntry {
-                output: *output,
+                output: *spendable,
                 create_height,
-                is_coinbase,
+                wait,
             };
             match coins.add(OutPoint { txid, vout }, entry) {
                 Ok(true) => {}
@@ -153,6 +217,7 @@ fn create<C: Coins>(
             }
         }
         vout += 1;
+        before += out_atoms(output);
     }
     Ok(())
 }
@@ -166,7 +231,7 @@ fn check_age(height: BlockHeight, input: &TxIn, entry: &UtxoEntry) -> Result<(),
     if age < input.min_input_age_blocks as u64 {
         return Err(SpendError::RelativeLock);
     }
-    if entry.is_coinbase && age < COINBASE_MATURITY {
+    if age < entry.wait.blocks() {
         return Err(SpendError::ImmatureCoinbase);
     }
     Ok(())
@@ -412,8 +477,8 @@ where
         Ok(fees) => fees,
         Err(e) => return Err(e),
     };
-    // The coinbase outputs enter last. No spend of this block could use them before
-    // `COINBASE_MATURITY` anyway.
+    // The coinbase outputs enter last. No spend of this block could use them,
+    // because each has a wait.
     let outputs = coinbase.outputs();
     if total_out(outputs) > subsidy_at_height(height) as u128 + fees {
         return Err(Failure::Invalid(SpendError::CoinbaseAboveLimit));

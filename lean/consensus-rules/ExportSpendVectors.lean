@@ -38,7 +38,7 @@ def boolJson (b : Bool) : String := if b then "true" else "false"
 def entryJson (kv : OutPoint × UtxoEntry) : String :=
   object [field "txid" (hex kv.1.txid.1), field "vout" (num kv.1.vout.1),
     field "amount" (num kv.2.atoms), field "locking_digest" (hex kv.2.output.lockingDigest.1),
-    field "create_height" (num kv.2.createHeight), field "coinbase" (boolJson kv.2.isCoinbase)]
+    field "create_height" (num kv.2.createHeight), field "wait" (num kv.2.wait)]
 
 /-- The signature is its first 32 bytes followed by 7,824 zero bytes. -/
 def witnessJson (w : InputWitness) : String :=
@@ -60,13 +60,13 @@ def rowsJson (name : String) (rows : List String) : String :=
   "  \"" ++ name ++ "\": [\n    " ++ joinWith ",\n    " rows ++ "\n  ]"
 
 def main : IO UInt32 := do
-  -- Refuse to emit a verdict that differs from the hand-written one.
+  -- Refuse to emit a result that differs from the hand-written one.
   for r in rows do
-    if (connectBlock toyEnv r.height utxo0 r.txs).isSome != r.valid then
-      IO.eprintln s!"spend vector '{r.name}' does not have its hand-written verdict"
+    if !r.asExpected then
+      IO.eprintln s!"spend vector '{r.name}' does not have its hand-written result"
       return 1
-  IO.println (lbrace ++ "\n  \"schema\": \"spend_vectors/v1\",\n  \"spec\": " ++
-    "\"rfcs/specs/wave2-tier1-consensus.md v5.6 section 4.2, 4.3, 4.4\",\n" ++
+  IO.println (lbrace ++ "\n  \"schema\": \"spend_vectors/v2\",\n  \"spec\": " ++
+    "\"rfcs/specs/wave2-tier1-consensus.md v5.11 section 4.2, 4.3, 4.4\",\n" ++
     "  \"primitives\": \"toy hash and signature, see lean/consensus-rules/ConsensusRules/SpendVectors.lean\",\n" ++
     "  \"genesis_id\": " ++ hex toyEnv.genesisId.1 ++ ",\n" ++
     "  \"subsidy_at_1000\": " ++ num SUBSIDY ++ ",\n" ++

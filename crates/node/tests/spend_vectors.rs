@@ -12,7 +12,7 @@ mod support;
 
 use common::{Fault, SimDisk};
 use core_types::codec::*;
-use core_types::spend::{connect_block, Env, Failure, UtxoEntry};
+use core_types::spend::{connect_block, Env, Failure, UtxoEntry, Wait};
 use core_types::Hash32;
 use crypto_diff::slh_dsa::{sha2_128s, shake_128s};
 use node::chain::{ChainStore, Coins};
@@ -67,7 +67,15 @@ fn coins(j: &Json) -> CoinChanges {
             &amount.to_le_bytes()[..],
             &e.get("locking_digest").hash(),
             &height.to_le_bytes(),
-            &[u8::from(e.get("coinbase").bool())],
+            &[match int::<u64>(e.get("wait")) {
+                0 => 0,
+                720 => 1,
+                65_745 => 2,
+                131_490 => 3,
+                197_235 => 4,
+                262_980 => 5,
+                wait => panic!("no rule makes a coin wait {wait} blocks"),
+            }],
         ];
         (at, Some(bytes.concat()))
     });
@@ -224,32 +232,40 @@ fn a_damaged_coin_is_a_local_failure() {
         .flatten()
         .for_each(|coin| coin[40..48].fill(0));
     assert_eq!(ask(Spending::REAL, &parent, &tx).unwrap(), None);
-    parent.values_mut().flatten().for_each(|coin| coin[48] = 2);
+    parent.values_mut().flatten().for_each(|coin| coin[48] = 6);
     let answer = ask(Spending::REAL, &parent, &tx);
     assert!(matches!(answer, Err(StoreError::IndexCorrupt(_))));
 }
 
 #[test]
 fn only_the_bytes_of_a_coin_are_read_as_one() {
-    let entry = |is_coinbase| UtxoEntry {
+    let entry = |wait| UtxoEntry {
         output: Spendable {
             amount: Amount::new(0x0001_0203_0405_0607).unwrap(),
             locking_digest: std::array::from_fn(|i| 0x10 + i as u8),
         },
         create_height: 0x3132_3334_3536_3738,
-        is_coinbase,
+        wait,
     };
     let mut bytes = vec![7, 6, 5, 4, 3, 2, 1, 0];
     bytes.extend(0x10..0x30);
     bytes.extend([0x38, 0x37, 0x36, 0x35, 0x34, 0x33, 0x32, 0x31, 0]);
-    for is_coinbase in [false, true] {
-        bytes[48] = u8::from(is_coinbase);
-        assert_eq!(encode_coin(&entry(is_coinbase)), bytes);
-        assert_eq!(decode_coin(&bytes).unwrap(), entry(is_coinbase));
+    let waits = [
+        (0, Wait::NoWait),
+        (1, Wait::OneDay),
+        (2, Wait::ThreeMonths),
+        (3, Wait::SixMonths),
+        (4, Wait::NineMonths),
+        (5, Wait::TwelveMonths),
+    ];
+    for (byte, wait) in waits {
+        bytes[48] = byte;
+        assert_eq!(encode_coin(&entry(wait)), bytes);
+        assert_eq!(decode_coin(&bytes).unwrap(), entry(wait));
     }
     let mut refused: Vec<_> = (0..49).map(|len| bytes[..len].to_vec()).collect();
     refused.push([&bytes[..], &[0]].concat());
-    refused.push([&bytes[..48], &[2]].concat());
+    refused.extend([6, 0xff].map(|wait| [&bytes[..48], &[wait]].concat()));
     // No output holds 0 atoms.
     refused.push([&[0; 8], &bytes[8..]].concat());
     for bytes in refused {

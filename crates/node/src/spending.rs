@@ -16,7 +16,7 @@ use crate::rules::{sha3, signature_valid, SpendRules};
 use crate::signatures;
 use core_types::chain_rules;
 use core_types::codec::{self, Reader, SchemeId, Spendable, Transaction, Wire, SIGNATURE_BYTES};
-use core_types::spend::{self, apply_spend, Env, Failure, UtxoEntry};
+use core_types::spend::{self, apply_spend, Env, Failure, UtxoEntry, Wait};
 use core_types::weight::ExtraSigWeight;
 use core_types::Hash32;
 use std::num::NonZeroUsize;
@@ -159,14 +159,21 @@ pub(crate) fn key(outpoint: &codec::OutPoint) -> OutPoint {
 }
 
 /// The bytes that the index stores for a coin: the amount (8 bytes), the locking digest (32), the
-/// height of the block that made it (8) and 1 for a coinbase output or else 0 (1). Numbers are
-/// little-endian.
+/// height of the block that made it (8) and its wait (1): 0 for none, and 1 to 5 for the waits of a
+/// coinbase output from the shortest to the longest. Numbers are little-endian.
 pub fn encode_coin(entry: &UtxoEntry) -> Vec<u8> {
     let mut out = Vec::new();
     entry.output.amount.write(&mut out);
     entry.output.locking_digest.write(&mut out);
     entry.create_height.write(&mut out);
-    out.push(u8::from(entry.is_coinbase));
+    out.push(match entry.wait {
+        Wait::NoWait => 0,
+        Wait::OneDay => 1,
+        Wait::ThreeMonths => 2,
+        Wait::SixMonths => 3,
+        Wait::NineMonths => 4,
+        Wait::TwelveMonths => 5,
+    });
     out
 }
 
@@ -180,19 +187,19 @@ pub fn decode_coin(bytes: &[u8]) -> Result<UtxoEntry, StoreError> {
         locking_digest: Wire::read(&mut r).map_err(damaged)?,
     };
     let create_height = Wire::read(&mut r).map_err(damaged)?;
-    let is_coinbase = match u8::read(&mut r).map_err(damaged)? {
-        0 => false,
-        1 => true,
-        _ => {
-            return Err(StoreError::IndexCorrupt(
-                "a coin has an unknown origin byte",
-            ))
-        }
+    let wait = match u8::read(&mut r).map_err(damaged)? {
+        0 => Wait::NoWait,
+        1 => Wait::OneDay,
+        2 => Wait::ThreeMonths,
+        3 => Wait::SixMonths,
+        4 => Wait::NineMonths,
+        5 => Wait::TwelveMonths,
+        _ => return Err(StoreError::IndexCorrupt("a coin has an unknown wait byte")),
     };
     r.finish().map_err(damaged)?;
     Ok(UtxoEntry {
         output,
         create_height,
-        is_coinbase,
+        wait,
     })
 }

@@ -192,7 +192,7 @@ fn utxo(j: &Json) -> Utxo {
                 locking_digest: e.get("locking_digest").hash(),
             },
             create_height: int(e.get("create_height")),
-            is_coinbase: e.get("coinbase").bool(),
+            wait: support::wait(e.get("wait")),
         };
         (prevout, entry)
     });
