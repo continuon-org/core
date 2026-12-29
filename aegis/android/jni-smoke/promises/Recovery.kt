@@ -160,6 +160,18 @@ private fun restarted() {
     check(n > 1) { "it never died" }
 }
 
+/** Scheduled again, it stays where it is, and the next one comes a full hour after it. */
+private fun steady() {
+    Hold()
+    val first = alarm(COUNT).single().value.first
+    Clock.real = Clock.booted + first / 1000 - 1
+    Reminders.scheduleAll(Phone.context)
+    wants(alarm(COUNT).single().value.first == first) { "scheduling again moves the hourly alarm" }
+    Clock.real += 1
+    ring(alarm(COUNT).single().key, false)
+    wants(alarm(COUNT).single().value.first == first + HOUR * 1000) { "the next hourly alarm is not an hour later" }
+}
+
 /** It ends as soon as nothing waits and nothing counts. */
 private fun ends() {
     Machine(emptySet())
@@ -195,11 +207,61 @@ private fun cancel() = everyFault { cold, kind, n ->
         wants(reminder in left) { "the reminder is gone $here, and the payment is still on hold" }
         val said = left.singleOrNull { it.title == "Payment was not cancelled" }
         wants(said?.button() != null && said.tap != null) { "nothing says what to do $here" }
+        // Nothing is frozen, so there is no file to restore.
+        wants("restore" !in said!!.text.lowercase()) { "it tells the owner to restore a file $here: ${said.text}" }
     }
     // Pressed again, wherever a button is left.
     left.firstNotNullOfOrNull { it.button() }?.let { receive(it.intent, cold) }
     wants(!held() && Reminders.findApproval(id) == null) { "the payment is still on hold $here and a second press" }
     wants(notes().isEmpty()) { "a notification is left for a cancelled payment: ${notes().map { it.title }}" }
+}
+
+/** The button in the app, whose process has already opened the state. */
+private fun cancelInApp() = everyFault { cold, kind, n ->
+    val here = "after a cancel in the app failed at step $n ($kind, cold $cold)"
+    val reminder = notes().single()
+    if (cold) { Phone.stop(); check(Phone.start()) }
+    Disk.arm(kind, n)
+    val r = Reminders.cancelInApp(Phone.context, id)
+    val left = notes().toList()
+    Disk.calm()
+    if (held()) {
+        wants(left == listOf(reminder)) { "the reminder is gone $here, and the payment is still on hold" }
+        wants("restore" !in r.getString("error").lowercase()) { "it tells the owner to restore a file $here: $r" }
+    } else if (kind == Fault.ONCE) wants(left.isEmpty()) { "a notification is left for a cancelled payment $here" }
+}
+
+/** The records are gone while the Keystore does not answer. That looks like a new phone, and says nothing about the payment. */
+private fun gone() {
+    val hold = Hold()
+    val ways = mapOf<String, (Intent) -> Unit>(
+        "the notification" to { i -> receive(i, true, Fault.LASTING) },
+        "the app" to { Phone.stop(); Disk.arm(Fault.LASTING, 0); Aegis.init(Phone.context); Reminders.cancelInApp(Phone.context, hold.id) },
+    )
+    for ((from, cancel) in ways) {
+        hold.again()
+        val button = notes().single().button()!!
+        File(Phone.dir, "aegis.sealed").delete()
+        cancel(button.intent)
+        Disk.calm()
+        wants(notes().any { it.button() != null }) { "a cancel from $from takes the reminder away although nobody knows about the payment" }
+    }
+}
+
+/** A frozen phone says that its file must be restored, until the owner's recovery. */
+private fun frozen() {
+    val hold = Hold()
+    fun says() = listOf(Aegis.view(), Reminders.cancelInApp(Phone.context, hold.id)).all { "restore" in it.getString("error").lowercase() }
+    for (cold in listOf(false, true)) {
+        hold.again()
+        val file = File(Phone.dir, "aegis.sealed")
+        val kept = file.readBytes()
+        file.delete()
+        if (cold) { Phone.stop(); Phone.start() }
+        wants(says()) { "a phone without its records does not say what to do (cold $cold)" }
+        file.writeBytes(kept)
+        wants(says()) { "a frozen phone does not say what to do (cold $cold)" }
+    }
 }
 
 /** A button that is still there although the payment is not on hold any more. */
@@ -319,7 +381,7 @@ private fun camera() {
 
 fun recovery(): Boolean {
     var ok = true
-    val all = listOf("hourly alarm" to ::hourly, "after a restart of the phone" to ::restarted, "the hourly alarm ends" to ::ends, "reminder" to ::reminder, "cancel from the notification" to ::cancel, "a late cancel" to ::late, "camera" to ::camera)
+    val all = listOf("hourly alarm" to ::hourly, "after a restart of the phone" to ::restarted, "the hourly alarm comes each hour" to ::steady, "the hourly alarm ends" to ::ends, "reminder" to ::reminder, "cancel from the notification" to ::cancel, "cancel in the app" to ::cancelInApp, "a cancel without records" to ::gone, "a frozen phone" to ::frozen, "a late cancel" to ::late, "camera" to ::camera)
     for ((name, test) in all) {
         val began = System.nanoTime()
         val e = try { test(); null } catch (e: Throwable) { e }
