@@ -239,7 +239,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// read from there, which is everything if their database is new.
 ///
 /// Side branches in the store are left out. If the node needs one of their blocks, it requests it
-/// again.
+/// again. If its own miner goes on with one, [`missing_headers`] finds the rest of it.
 pub fn load_headers<H, F, I, R>(
     headers: &mut HeaderSync<H>,
     store: &ChainStore<F, I, R>,
@@ -263,10 +263,7 @@ where
         for height in (next..=store.height()).take(MAX_HEADERS) {
             let id =
                 id_at(height)?.ok_or(StoreError::IndexCorrupt("an active block is missing"))?;
-            let mut header = [0; HEADER_BYTES];
-            store.read_part(&id, 0, &mut header)?;
-            let header = BlockHeader::decode(&header);
-            part.push(header.map_err(|_| StoreError::IndexCorrupt("a block does not parse"))?);
+            part.push(read_header(|bytes| store.read_part(&id, 0, bytes))?);
         }
         next += part.len() as u64;
         // The ID of the last header commits to all before it.
@@ -284,6 +281,32 @@ where
             "the headers do not fit the blocks",
         ))
     }
+}
+
+/// The header of a stored block and those before it that are not known, oldest first.
+pub(super) fn missing_headers(
+    blocks: &dyn Blocks,
+    header: BlockHeader,
+    is_known: impl Fn(&Hash32) -> bool,
+) -> Result<Vec<BlockHeader>, StoreError> {
+    let mut parent = header.prev_hash;
+    let mut headers = vec![header];
+    while !is_known(&parent) {
+        let header = read_header(|bytes| blocks.read_part(&parent, 0, bytes))?;
+        parent = header.prev_hash;
+        headers.push(header);
+    }
+    headers.reverse();
+    Ok(headers)
+}
+
+/// `read` gets the first bytes of a stored block.
+fn read_header(
+    read: impl FnOnce(&mut [u8]) -> Result<(), StoreError>,
+) -> Result<BlockHeader, StoreError> {
+    let mut bytes = [0; HEADER_BYTES];
+    read(&mut bytes)?;
+    BlockHeader::decode(&bytes).map_err(|_| StoreError::IndexCorrupt("a block does not parse"))
 }
 
 /// The payload of a `block`.

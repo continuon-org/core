@@ -10,6 +10,7 @@
 
 use crate::chain::{BlockLink, RECENT_ANCESTORS};
 use crate::error::StoreError;
+use core_types::chain_rules::outworks;
 use core_types::chainwork::ChainWork;
 use core_types::codec::{block_id, BlockHeader};
 use core_types::Hash32;
@@ -430,11 +431,17 @@ impl HeaderTree {
 
     /// This node has fully validated the chain up to this stored header. Returns the new height, or
     /// `None` if the header is not stored.
+    ///
+    /// It wins a tie with the best chain. That one may only have been the first whose headers came,
+    /// and as long as the two differ, the node counts as one that has not caught up.
     pub fn activate(&mut self, id: Hash32) -> Option<u64> {
         let tip = self.find(&id)?;
         let moved = self.change(|t, state| {
             let moved = follow(t, Which::Active, state.active, tip)?;
             state.set(t, Which::Active, tip)?;
+            if tip.number != state.best.number && !outworks(&state.best.work, &tip.work) {
+                state.set(t, Which::Settled, tip)?;
+            }
             Ok(moved)
         })?;
         for number in &moved.joined {
@@ -586,15 +593,17 @@ impl HeaderTree {
             if was_best {
                 // Each header has more work than its parent, so only the ends of branches count.
                 let mut best = state.best;
-                let ends = ends(t)?.into_iter().map(|n| t.node(n));
-                for end in ends.chain([Ok(state.active)]) {
-                    let end = end?;
+                for end in ends(t)? {
+                    let end = t.node(end)?;
                     // The first of two equal ones, as when they arrived.
                     if rules.outworks(&end.work, &best.work)
                         || !rules.outworks(&best.work, &end.work) && end.number < best.number
                     {
                         best = end;
                     }
+                }
+                if !rules.outworks(&best.work, &state.active.work) {
+                    best = state.active;
                 }
                 state.best = best;
                 settle(t, state)?;

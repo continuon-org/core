@@ -2126,6 +2126,7 @@ fn which_blocks_are_missing() {
         let mut plain = Plain::default();
         plain.known.insert(start, ([0; 32], 0, true));
         let mut order = vec![start];
+        let mut best = start;
         for step in 0..60u8 {
             let recent = |next: &mut dyn FnMut(usize) -> usize, order: &[Hash32]| {
                 order[order.len() - 1 - next(order.len().min(6))]
@@ -2140,6 +2141,9 @@ fn which_blocks_are_missing() {
                     assert!(tree.insert((new_id, work(height * EASY_WORK), new), &rules));
                     plain.known.insert(new_id, (id, height, false));
                     order.push(new_id);
+                    if height > plain.known[&best].1 {
+                        best = new_id;
+                    }
                 }
                 // A block is stored only after its parent.
                 5 if plain.known[&plain.path(&id)[plain.path(&id).len().max(2) - 2]].2 => {
@@ -2168,6 +2172,9 @@ fn which_blocks_are_missing() {
                     }
                     let last = path.len().saturating_sub(3);
                     assert_eq!(tree.last_active(3), &path[last..]);
+                    if plain.known[&id].1 >= plain.known[&best].1 {
+                        best = id;
+                    }
                 }
                 7 if !tree.is_active(&id) => {
                     let ends_in = |other: &Hash32| plain.path(other).contains(&id);
@@ -2178,14 +2185,17 @@ fn which_blocks_are_missing() {
                     plain.known.retain(|id, _| !gone.contains(id));
                     order.retain(|id| !gone.contains(id));
                     removed += gone.len();
-                    // The first of those with the most work.
-                    let most = order.iter().map(|id| plain.known[id].1).max().unwrap();
-                    let best = order.iter().find(|id| plain.known[*id].1 == most);
-                    assert_eq!(Some(&tree.best()), best);
+                    if gone.contains(&best) {
+                        // The validated one of those with the most work, or else the first.
+                        let most = order.iter().map(|id| plain.known[id].1).max().unwrap();
+                        let active = tree.active();
+                        let of_most = |id: &&Hash32| plain.known[*id].1 == most;
+                        best = *[active].iter().chain(&order).find(of_most).unwrap();
+                    }
                 }
                 _ => {}
             }
-            assert_eq!(tree.count(), order.len());
+            assert_eq!((tree.count(), tree.best()), (order.len(), best));
             let (tip, other) = (recent(&mut next, &order), recent(&mut next, &order));
             let path = plain.path(&tip);
             let ids: Vec<_> = path.iter().filter(|id| !plain.known[*id].2).collect();

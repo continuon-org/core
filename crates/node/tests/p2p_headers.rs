@@ -120,6 +120,34 @@ fn a_restart_keeps_everything() {
     assert!(!tree.is_older(&later.tip(), tree.inserted() - 5));
 }
 
+/// The validated chain is the best one if none has more work, whichever headers came first.
+#[test]
+fn the_validated_chain_wins_a_tie() {
+    let file = File::new("tie");
+    let open = || HeaderTree::open(HeaderStore::open(&file.0, CACHE)?, genesis(), quick);
+    let first = Chain::new(quick).grow(30, HARD, 1);
+    let second = first.clone().cut(20).grow(10, HARD, 2);
+    let mut tree = open().unwrap();
+    tree.store(new(&first, 1), &[], false, &RULES);
+    tree.store(new(&second, 21), &[], false, &RULES);
+    tree.activate(second.ids[29]).unwrap();
+    assert_eq!(tree.best(), first.tip());
+    tree.activate(second.tip()).unwrap();
+    let is_second = |tree: &HeaderTree| {
+        let facts = facts(tree, &[&first, &second]).unwrap();
+        assert_eq!((facts.count, &facts.best), (41, &second.ids));
+        assert_eq!(facts.active, second.ids);
+    };
+    is_second(&tree);
+    drop(tree);
+    let mut tree = open().unwrap();
+    is_second(&tree);
+    // It goes on from there, and the other one can still win.
+    let longer = first.clone().grow(1, HARD, 3);
+    tree.store(new(&longer, 31), &[], false, &RULES);
+    assert_eq!((tree.best(), tree.active()), (longer.tip(), second.tip()));
+}
+
 /// The headers of another network, or in another format, are refused. They stay as they are.
 #[test]
 fn a_database_that_does_not_fit() {
