@@ -30,6 +30,7 @@ The block rules are the same on both, except in one later round that [tries larg
 **It can start anew.** A reset is a new round, `testnet-2`, with a new first block and a new release. The name is part of the first block, so each round has its own genesis ID. All coins of the old round are gone. We reset rather than build in a checkpoint or a way to refuse a certain block. That includes any change to a rule that decides which blocks are valid.
 
 **Repairs for an open round.** While `main` has the rules of the open round, a repair is merged there and released from there. Just before `main` takes the rules of a later round, a branch with the name of the open round, such as `testnet-1`, is cut from it. From then on, releases for that round come from the branch.
+
 **Keep separate keys.** Make a new wallet for each round. Never use a test wallet's words for anything of value.
 
 ## 3. The network file
@@ -46,7 +47,7 @@ target/release/continuon-node run ./data --network rehearsal.json --private --li
 
 The tool and the node each work out the first block with their own code. The node stops if its ID is not the one in the file. It also stops if the first difficulty does not follow from the speed and the safety factor in the file. That finds a damaged file, not a false one: compare the genesis ID with other people. The node prints it at every start.
 
-**The block rules have a number,** `rules`, in the file and in the program. It goes up with every change to a rule that decides which blocks are valid. A node stops if the file has another number than itself, so no program can join a round with other rules by mistake. Round 1 has the number 1.
+**The block rules have a number,** `rules`, in the file and in the program. It goes up with every change to a rule that decides which blocks are valid. A node stops if the file has another number than itself, so no program can join a round with other rules by mistake. Round 1 has the number 1. The genesis ID does not contain the number, so a new file for a round with other rules also needs a new name.
 
 In a rehearsal, mine with [`continuon-mine`](../crates/mine/SKILL.md#other-test-networks), or for a short test with the pool and its miner (`continuon-pool`). For programs, `continuon-node network rehearsal.json --json` prints the same as JSON. `continuon-devnet mine` refuses `tctn1...` addresses.
 

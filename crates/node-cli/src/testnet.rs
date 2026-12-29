@@ -18,7 +18,8 @@ use std::net::SocketAddr;
 pub const PUBLIC: Option<&str> = None;
 
 /// The block rules of this program. It goes up by one with every change of them, here and in
-/// `testnet.py`, so that no program runs a round with other rules.
+/// `testnet.py`, so that no program runs a round with other rules. A test below holds the version
+/// of the specification that it belongs to.
 pub const RULES: u32 = 1;
 
 /// The fewest first nodes, operators, address groups and network operators of a public network
@@ -39,7 +40,9 @@ const TOO_EASY: u32 = 0x1d00_ffff;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    rules: u32,
+    /// [`Testnet::read`] has compared it already.
+    #[serde(rename = "rules")]
+    _rules: u32,
     name: String,
     genesis_time: u64,
     /// Measured hashes a second that will surely mine, and how many times too hard it starts for them.
@@ -299,6 +302,16 @@ mod tests {
         assert_eq!(full.seeds()[0].operator.as_deref(), Some("ann"));
         // A name without a number, an easy target, no safety, no date and no first nodes (three times).
         assert_eq!(Testnet::read(EASY).unwrap().missing().len(), 7);
+    }
+
+    /// If this fails, the specification has a new version. If a block rule changed, raise `RULES`
+    /// here and in `testnet.py` too. If not, only the version below changes.
+    #[test]
+    fn the_number_belongs_to_the_specification() {
+        let spec = include_str!("../../../rfcs/specs/wave2-tier1-consensus.md");
+        let version = spec.split("- **Version:** `").nth(1).unwrap();
+        let version = version.split('`').next().unwrap();
+        assert_eq!((RULES, version), (1, "v5.10"));
     }
 
     /// The expected values are those of `date -u`.
