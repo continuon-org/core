@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import re
@@ -108,21 +109,22 @@ class RustTestTests(unittest.TestCase):
             return subprocess.run(["bash", "-c", script], cwd=repo, env=env, capture_output=True, text=True)
 
     def test_each_test_program_must_report_a_result(self) -> None:
-        def tests(**files: str) -> subprocess.CompletedProcess[str]:
-            return self.run_step("g3-rust-tests", "Run cargo test --workspace (debug + release)", files)
+        def tests(profile: str = "debug", **files: str) -> subprocess.CompletedProcess[str]:
+            return self.run_step("g3-workspace", "Run cargo test --workspace (one profile)", files, PROFILE=profile)
 
-        good = tests()
-        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        for profile in ("debug", "release"):
+            good = tests(profile)
+            self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
         for code, lib in (("stops early", "pub fn f(n: u8) -> u8 { if n == 2 { std::process::exit(0) } n + 1 }"),
                           ("stops early in release", "pub fn f(n: u8) -> u8 { if n == 2 && !cfg!(debug_assertions) "
                                                      "{ std::process::exit(0) } n + 1 }")):
             with self.subTest(code):
-                done = tests(**{"a/src/lib.rs": lib})
+                done = tests("release" if code == "stops early in release" else "debug", **{"a/src/lib.rs": lib})
                 self.assertEqual(done.returncode, 1, done.stdout)
                 self.assertIn("::error::5 test programs started and 4 reported a result", done.stdout)
         # With one thread the name of a test comes first, without a line end, and Cargo's next line follows it.
-        done = self.run_step("g3-rust-tests", "Run cargo test --workspace (debug + release)",
-                             {"a/src/lib.rs": "pub fn f(_: u8) -> u8 { std::process::exit(0) }"}, RUST_TEST_THREADS="1")
+        done = self.run_step("g3-workspace", "Run cargo test --workspace (one profile)",
+                             {"a/src/lib.rs": "pub fn f(_: u8) -> u8 { std::process::exit(0) }"}, RUST_TEST_THREADS="1", PROFILE="debug")
         self.assertIn("::error::5 test programs started and 4 reported a result", done.stdout)
         # A compiler warning that quotes such a line starts no test.
         quoting = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 {\n    let x = 1; //     Running tests/t.rs (a)\n    n + 1\n}"})
@@ -132,8 +134,9 @@ class RustTestTests(unittest.TestCase):
         quoting = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 {\n    let x = 1; // test result: ok. 1 passed; 0 failed\n"
                                            "    if n == 2 { std::process::exit(0) }\n    n + 1\n}"})
         self.assertIn("::error::5 test programs started and 4 reported a result", quoting.stdout)
-        failing = tests(**{"a/src/lib.rs": "pub fn f(n: u8) -> u8 { n }"})
-        self.assertNotEqual(failing.returncode, 0)
+        for profile in ("debug", "release"):
+            failing = tests(profile, **{"a/src/lib.rs": "pub fn f(n: u8) -> u8 { n }"})
+            self.assertNotEqual(failing.returncode, 0)
 
     def test_crates_whose_tests_would_not_run_are_refused(self) -> None:
         def refused(**files: str) -> str:
@@ -167,12 +170,43 @@ class RustTestTests(unittest.TestCase):
 
 class WorkflowTests(unittest.TestCase):
     def test_the_rust_tests_name_their_toolchain(self) -> None:
-        self.assertRegex(job("g3-rust-tests"), r"(?m)^    env:\n      RUSTUP_TOOLCHAIN: \S")
+        for name in ("g3-permanent-tests", "g3-workspace"):
+            self.assertRegex(job(name), r"(?m)^    env:\n      RUSTUP_TOOLCHAIN: \S")
 
     def test_no_required_job_skips_its_work(self) -> None:
-        for name in ("docs-and-manifests", "g0-license-audit", "g3-rust-tests", "g1-spec-lock"):
+        for name in ("docs-and-manifests", "g0-license-audit", "g3-permanent-tests", "g3-workspace", "g1-spec-lock"):
             with self.subTest(name):
                 self.assertNotRegex(job(name), r"(?m)^ +(- )?(if|continue-on-error):")
+
+    def test_g3_requires_both_profiles_and_permanent_tests(self) -> None:
+        workspace = job("g3-workspace")
+        self.assertIn("    needs: g3-permanent-tests\n", workspace)
+        self.assertIn("      fail-fast: false\n", workspace)
+        self.assertIn("        profile: [debug, release]\n", workspace)
+        gate = job("g3-rust-tests")
+        self.assertIn('    name: "G3: Rust Workspace Tests"\n', gate)
+        self.assertIn("    needs: [g3-permanent-tests, g3-workspace]\n", gate)
+        self.assertIn("    if: ${{ !cancelled() }}\n", gate)
+        self.assertNotIn("continue-on-error", gate)
+
+    @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+    def test_g3_aggregate_requires_success(self) -> None:
+        script = textwrap.dedent(job("g3-rust-tests").split("        run: |\n", 1)[1])
+
+        def run(results: dict[str, str]) -> int:
+            needs = {name: {"result": result} for name, result in results.items()}
+            return subprocess.run(["bash", "-c", script], env={**os.environ, "NEEDS": json.dumps(needs)},
+                                  capture_output=True, check=False).returncode
+
+        good = {"g3-permanent-tests": "success", "g3-workspace": "success"}
+        self.assertEqual(run(good), 0)
+        for name in good:
+            for bad in ("failure", "cancelled", "skipped", ""):
+                with self.subTest(name=name, result=bad):
+                    self.assertNotEqual(run({**good, name: bad}), 0)
+        self.assertNotEqual(run({}), 0)
+        for name in good:
+            self.assertNotEqual(run({name: "success"}), 0)
 
     def test_the_licence_check_reads_optional_and_test_dependencies(self) -> None:
         self.assertIn("          arguments: --all-features\n", job("g0-license-audit"))

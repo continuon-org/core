@@ -105,8 +105,11 @@ class RunBreaks(unittest.TestCase):
 
     def test_gate_g3_runs_it(self) -> None:
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci-gates.yml").read_text(encoding="utf-8")
-        g3 = workflow.split("\n  g3-rust-tests:", 1)[1].split("\n  g3d-public-api:", 1)[0]
-        self.assertLess(g3.index("\n        run: python3 -I scripts/run_breaks.py #"), g3.index("cargo test --workspace"))
+        permanent = workflow.split("\n  g3-permanent-tests:", 1)[1].split("\n  g3-workspace:", 1)[0]
+        workspace = workflow.split("\n  g3-workspace:", 1)[1].split("\n  g3-rust-tests:", 1)[0]
+        self.assertIn("\n        run: python3 -I scripts/run_breaks.py #", permanent)
+        self.assertNotIn("cargo test --workspace", permanent)
+        self.assertIn("\n    needs: g3-permanent-tests\n", workspace)
 
 
 if __name__ == "__main__":
