@@ -180,8 +180,9 @@ pub trait Waiting: Send + Sync + 'static {
     /// is in seconds since 1970.
     fn add(&self, tx: &Transaction, now: u64) -> Result<Result<(), Refused>, StoreError>;
 
-    /// Catches up with the active chain. Returns the `wtxid` of what the last blocks contain.
-    fn follow(&self, now: u64) -> Result<Vec<Hash32>, StoreError>;
+    /// Catches up with the active chain. Returns the `wtxid` of what the last blocks contain, or `None`
+    /// if other blocks have left.
+    fn follow(&self, now: u64) -> Result<Option<Vec<Hash32>>, StoreError>;
 
     /// Shows what waits. The caller must not call anything else here meanwhile.
     fn read(&self, look: &mut dyn FnMut(&crate::pool::Pool));
@@ -207,11 +208,11 @@ where
         Ok(added.map(drop))
     }
 
-    fn follow(&self, now: u64) -> Result<Vec<Hash32>, StoreError> {
+    fn follow(&self, now: u64) -> Result<Option<Vec<Hash32>>, StoreError> {
         let store = lock(&self.store);
         let mut mempool = lock(&self.mempool);
         mempool.follow(&store, now)?;
-        Ok(mempool.mined().to_vec())
+        Ok(mempool.mined().map(<[_]>::to_vec))
     }
 
     fn read(&self, look: &mut dyn FnMut(&crate::pool::Pool)) {

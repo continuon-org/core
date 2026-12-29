@@ -1,11 +1,12 @@
 //! The file of waiting transactions by itself. What a node does with it is in
 //! `crates/devnet/tests/mempool.rs`.
 
-use node::saved::{Saved, MAGIC, SPARE};
+use node::saved::{Saved, MAGIC, SPARE, START};
 use std::path::PathBuf;
 
 /// The bytes of a record besides its transaction.
 const HEAD: u64 = 16;
+const GENESIS: [u8; 32] = [3; 32];
 
 struct Dir(PathBuf);
 
@@ -32,13 +33,13 @@ impl Drop for Dir {
 #[test]
 fn when_the_file_is_wasteful() {
     let dir = Dir::new("wasteful");
-    let (mut saved, txs) = Saved::open(dir.file()).unwrap();
+    let (mut saved, txs) = Saved::open(dir.file(), &GENESIS).unwrap();
     assert!(txs.is_empty());
     // These are no transactions. Only their length matters here.
     let part = vec![7; 1 << 20];
     let limit = 16 << 20;
     assert_eq!(SPARE, limit);
-    let start = MAGIC.len() as u64;
+    let start = START as u64;
     for _ in 0..15 {
         saved.add(&part, 0).unwrap();
     }
@@ -71,18 +72,19 @@ fn when_the_file_is_wasteful() {
 fn a_directory_is_no_file() {
     let dir = Dir::new("directory");
     std::fs::create_dir(dir.file()).unwrap();
-    assert!(Saved::open(dir.file()).is_err());
+    assert!(Saved::open(dir.file(), &GENESIS).is_err());
 }
 
 /// A wrong length must not make the node take that much memory.
 #[test]
 fn a_length_over_the_limit_ends_the_file() {
     let dir = Dir::new("length");
-    let mut bytes = MAGIC.to_vec();
+    let start = [&MAGIC[..], &GENESIS].concat();
+    let mut bytes = start.clone();
     bytes.extend(u32::MAX.to_le_bytes());
     bytes.extend([0; 100]);
     std::fs::write(dir.file(), bytes).unwrap();
-    let (_, txs) = Saved::open(dir.file()).unwrap();
+    let (_, txs) = Saved::open(dir.file(), &GENESIS).unwrap();
     assert!(txs.is_empty());
-    assert_eq!(std::fs::read(dir.file()).unwrap(), MAGIC);
+    assert_eq!(std::fs::read(dir.file()).unwrap(), start);
 }

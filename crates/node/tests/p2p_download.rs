@@ -1749,6 +1749,10 @@ fn who_pushes_blocks() {
     give(&mut node, 2, 25);
     assert_eq!(node.selected(), [2, 5, 4]);
     assert_eq!(node.relay(), [(1, false), (2, true)]);
+    // Peer 1 has not got it, for example because its queue was full. It would be a fourth one.
+    node.blocks.relay_unsent(PeerId(1), false);
+    node.go_on();
+    assert_eq!(node.relay(), [(1, false)]);
     give(&mut node, 5, 26);
     assert_eq!(node.selected(), [5, 2, 4]);
     assert_eq!(node.relay(), []);
@@ -1759,6 +1763,10 @@ fn who_pushes_blocks() {
     node.close(PeerId(1));
     assert_eq!(node.selected(), []);
     assert_eq!(node.relay(), [(4, false), (5, false)]);
+    // Nothing goes to a peer that has left.
+    node.blocks.relay_unsent(PeerId(1), false);
+    node.go_on();
+    assert_eq!(node.relay(), []);
 }
 
 /// While the node is behind, pushes are of no use.

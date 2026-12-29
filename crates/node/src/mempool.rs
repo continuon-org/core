@@ -94,8 +94,8 @@ pub struct Mempool {
     aside: Vec<Aside>,
     /// Whether `aside` has to be tried again.
     retry: bool,
-    /// The `wtxid` of what the blocks contain that joined last.
-    mined: Vec<Hash32>,
+    /// The `wtxid` of what the blocks contain that joined last. `None` after a reorganization.
+    mined: Option<Vec<Hash32>>,
     /// The file for a restart, if there is one.
     saved: Option<Saved>,
     /// Whether the file lacks something: transactions are back from lost blocks, or a write failed.
@@ -118,7 +118,7 @@ impl Mempool {
             tip,
             aside: Vec::new(),
             retry: false,
-            mined: Vec::new(),
+            mined: Some(Vec::new()),
             saved: None,
             has_unsaved: false,
             save_failure: None,
@@ -136,9 +136,11 @@ impl Mempool {
     /// replacement must not decide this again: the older one may have left for another reason, for
     /// example its age, before the newer one came.
     ///
+    /// `genesis_id` is of the chain that this mempool follows. A file of another chain counts as empty.
+    ///
     /// Call this right after [`Mempool::new`], or what waits already is not in the file.
-    pub fn keep_in(&mut self, path: impl Into<PathBuf>) -> io::Result<()> {
-        let (saved, txs) = Saved::open(path)?;
+    pub fn keep_in(&mut self, path: impl Into<PathBuf>, genesis_id: &Hash32) -> io::Result<()> {
+        let (saved, txs) = Saved::open(path, genesis_id)?;
         let mut spent = HashSet::new();
         let payments = txs.iter().rev().filter_map(|(tx, since)| {
             let payment = Payment::new(sha3, tx, 0)?;
@@ -199,9 +201,9 @@ impl Mempool {
     }
 
     /// The `wtxid` of each transaction in the blocks that joined the active chain when it changed
-    /// last. None after a reorganization.
-    pub fn mined(&self) -> &[Hash32] {
-        &self.mined
+    /// last. `None` if others have left it, or if very many have joined.
+    pub fn mined(&self) -> Option<&[Hash32]> {
+        self.mined.as_deref()
     }
 
     /// How many transactions wait, with those kept aside until their parent is mined again.
@@ -287,22 +289,23 @@ impl Mempool {
             let joined = store.active_height(&self.tip)?;
             // Many blocks are faster to check against than to read.
             let joined = joined.filter(|height| store.height() - height <= MAX_LOST_BLOCKS as u64);
-            self.mined.clear();
             match joined {
                 Some(height) => {
-                    let mut blocks = Vec::new();
+                    let (mut blocks, mut mined) = (Vec::new(), Vec::new());
                     for height in height + 1..=store.height() {
                         if let Some(entry) = store.active_block(height)? {
                             blocks.extend(read(store, &entry.id)?);
                         }
                     }
                     for (_, block) in blocks {
-                        self.mined.extend(block.iter().map(|p| p.wtxid));
+                        mined.extend(block.iter().map(|p| p.wtxid));
                         let block = block.iter().map(|p| (p.txid, &p.spends[..]));
                         self.pool.confirm(block);
                     }
+                    self.mined = Some(mined);
                 }
                 None => {
+                    self.mined = None;
                     self.start_again(lost(store, self.tip)?);
                     self.has_unsaved = true;
                 }

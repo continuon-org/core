@@ -612,7 +612,7 @@ impl<R: HeaderRules> Joined<R> {
         };
         match waiting.follow(self.now().unix) {
             Ok(mined) => {
-                self.with_relay(|relay, _, now| relay.new_tip(&mined, now));
+                self.with_relay(|relay, _, now| relay.new_tip(mined.as_deref(), now));
                 self.send_check();
             }
             // It catches up at the next call.
@@ -658,7 +658,7 @@ impl<R: HeaderRules> Joined<R> {
                         Message::GetBlock(GetBlock::Compact(id)) => {
                             blocks.compact_unsent(peer, id, now);
                         }
-                        Message::SetRelay(true) => blocks.relay_unsent(peer),
+                        Message::SetRelay(on) => blocks.relay_unsent(peer, on),
                         _ => {}
                     }
                 }

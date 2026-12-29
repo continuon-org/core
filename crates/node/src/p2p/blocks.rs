@@ -804,10 +804,15 @@ impl BlockSync {
         }
     }
 
-    /// A `setrelay` with mode `1` could not be sent. The next useful block selects the peer again.
-    pub fn relay_unsent(&mut self, id: PeerId) {
-        self.told.remove(&id);
-        self.selected.retain(|other| *other != id);
+    /// A `setrelay` could not be sent. After mode `1` the next useful block selects the peer again.
+    /// After mode `0` the peer still pushes, and the next [`BlockSync::go_on`] tells it again.
+    pub fn relay_unsent(&mut self, id: PeerId, on: bool) {
+        if on {
+            self.told.remove(&id);
+            self.selected.retain(|other| *other != id);
+        } else if self.peers.contains_key(&id) {
+            self.told.insert(id);
+        }
     }
 
     /// Who shall push compact blocks.

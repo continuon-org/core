@@ -957,12 +957,13 @@ impl Relay {
         }
     }
 
-    /// The best block has changed. `mined` are the transactions of the blocks that joined, or nothing
+    /// The best block has changed. `mined` are the transactions of the blocks that joined, or `None`
     /// if others have left. Then what was refused can be good.
-    pub fn new_tip(&mut self, mined: &[Hash32], now: Now) {
-        if mined.is_empty() {
+    pub fn new_tip(&mut self, mined: Option<&[Hash32]>, now: Now) {
+        if mined.is_none() {
             self.refused.clear();
         }
+        let mined = mined.unwrap_or_default();
         for wtxid in mined {
             // Others may still announce it.
             self.refused.insert(*wtxid, now.mono);

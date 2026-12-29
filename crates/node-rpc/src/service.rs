@@ -256,7 +256,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: TemplateRules> Node<F, I, R> {
         let mempool = self.chain.mempool.lock();
         mempool
             .unwrap_or_else(PoisonError::into_inner)
-            .keep_in(path)?;
+            .keep_in(path, &self.genesis_id)?;
         Ok(self)
     }
 

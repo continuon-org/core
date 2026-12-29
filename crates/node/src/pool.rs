@@ -514,6 +514,8 @@ impl Pool {
     pub fn restart(self) -> (Pool, Vec<(Payment, u64)>) {
         let mut pool = Pool::new(self.limit);
         pool.raised = self.raised;
+        // No number comes twice, so whoever goes through them notices.
+        pool.next_arrival = self.next_arrival;
         let mut entries: Vec<_> = self.entries.into_values().collect();
         entries.sort_by_key(|entry| entry.arrival);
         let entries = entries.into_iter().map(|e| (e.payment, e.since));

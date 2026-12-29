@@ -13,6 +13,7 @@ use node::index::MemoryIndex;
 use node::mempool::Mempool;
 use node::pool::{Payment, FLOOR_HALF_LIFE};
 use node::rules::{sha3, Rules, SpendRules};
+use node::saved::START;
 use node::spending::Spending;
 use node::template::TemplateRules;
 use node_rpc::hex::encode;
@@ -925,7 +926,7 @@ fn a_full_disk_does_not_end_the_file() {
     assert_eq!(node.submit(&next[0]), "active");
     let more = spend(&[coin[2]], FEE, 1, SOUND);
     assert_eq!(pending(&node), 2);
-    assert_eq!(size(&node), 8 + small + large);
+    assert_eq!(size(&node), START as u64 + small + large);
     assert!(node.send(&more));
     let expected = texts(&[other, paying(fee + 1), more]);
     assert_eq!(listed(&node), expected);
@@ -944,24 +945,29 @@ fn a_damaged_file_costs_only_waiting_payments() {
     let record = 16 + txs[0].encode().len();
     let mut whole = Vec::new();
     node = node.restart(quick_rules(), |file| whole = std::fs::read(file).unwrap());
-    assert_eq!(whole.len(), 8 + 3 * record);
+    // The magic number, and the genesis block's ID.
+    assert_eq!(whole[8..40], GENESIS_ID);
+    assert_eq!(whole.len(), 40 + 3 * record);
     let flipped = |at: usize| {
         let mut bytes = whole.clone();
         bytes[at] ^= 1;
         bytes
     };
-    let second = 8 + record;
+    let second = 40 + record;
     let cases = [
         (flipped(0), 0),
+        // The file of another chain.
+        (flipped(8), 0),
+        (flipped(39), 0),
         (flipped(second), 1),
         (flipped(second + 3), 1),
         (flipped(second + 4), 1),
         (flipped(second + 12), 1),
         (flipped(second + 16), 1),
-        (flipped(8 + 2 * record - 1), 1),
+        (flipped(40 + 2 * record - 1), 1),
         (whole[..second].to_vec(), 1),
         (whole[..second + 15].to_vec(), 1),
-        (whole[..8 + 2 * record - 1].to_vec(), 1),
+        (whole[..40 + 2 * record - 1].to_vec(), 1),
         (whole[..5].to_vec(), 0),
         (Vec::new(), 0),
         (whole.clone(), 3),
@@ -1002,7 +1008,7 @@ fn the_file_is_written_anew() {
     let left = after.as_array().unwrap().len() as u64;
     assert!(left < before.as_array().unwrap().len() as u64);
     let record = 16 + stays.encode().len() as u64;
-    assert_eq!(size(&node), 8 + left * record);
+    assert_eq!(size(&node), START as u64 + left * record);
     // What comes now goes into the new file.
     assert!(node.send(&spend(&[coin[240]], FEE, 1, SOUND)));
     let after = listed(&node);

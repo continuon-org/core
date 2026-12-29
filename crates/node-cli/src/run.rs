@@ -214,7 +214,9 @@ impl Parts {
 
         let mut mempool = Mempool::new(store.tip());
         let path = dir.join("waiting");
-        mempool.keep_in(&path).map_err(at(path.display()))?;
+        mempool
+            .keep_in(&path, &network.config.expected_genesis_id)
+            .map_err(at(path.display()))?;
         // Otherwise they would wait for the next block or call before peers can hear of them.
         mempool
             .follow(&store, now.unix)
