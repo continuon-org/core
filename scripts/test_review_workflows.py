@@ -48,8 +48,8 @@ class ReviewWorkflowTests(unittest.TestCase):
             self.assertIn(f"      - {path}", paths)
 
     def test_review_title_uses_number_available_on_both_events(self):
-        # pull_request_review only exposes the number on the nested PR.
-        self.assertIn('run-name: "Review PR #${{ github.event.pull_request.number }} previous=', RELAY)
+        # pull_request_review exposes the number and source head on the nested PR.
+        self.assertIn('run-name: "Review PR #${{ github.event.pull_request.number }} source=${{ github.event.pull_request.head.sha }} previous=', RELAY)
 
     def test_relay_resolution(self):
         self.assertIn("github.event.workflow_run.head_sha", WRITER)
@@ -57,27 +57,45 @@ class ReviewWorkflowTests(unittest.TestCase):
         self.assertIn("github.event.action == 'closed'", RELAY)
         self.assertIn("  push:\n    branches: [main]", WRITER)
         self.assertIn("  workflow_dispatch:", WRITER)
+        self.assertIn("toJSON(github.event.workflow_run.pull_requests)", WRITER)
         self.assertIn("github.event.workflow_run.display_title", WRITER)
         self.assertIn('group: review-passes-${{ matrix.head }}', WRITER)
         self.assertIn('--head-sha "$HEAD_SHA" --post-status', WRITER)
+        self.assertEqual(WRITER.count("statuses: write"), 2)
 
-    def resolve(self, event, head="", title="", pr="", *, error=False):
+    def resolve(self, event, head="", title="", pr="", *, run_event="", run_pulls=None, error=False):
         # Run the actual resolver with two pages of live PR data from a fake gh.
         step = textwrap.dedent(WRITER.split("        run: |\n", 1)[1].split("\n  count-passes:", 1)[0])
-        stub = """
+        stub = r"""
         gh() {
+          if [[ "$1" == api && "$2" == --method && "$3" == POST && "$4" == repos/org/repo/statuses/* ]]; then
+            state=''
+            for arg in "$@"; do
+              if [[ "$arg" == state=* ]]; then state="${arg#state=}"; fi
+            done
+            printf '%s %s\n' "${4##*/}" "$state" >> "$STATUSES"
+            return 0
+          fi
           [[ "$*" == 'api --paginate repos/org/repo/pulls?state=open&base=main&per_page=100' ]] || return 1
-          printf '%s\\n' "$PAGES"
+          printf '%s\n' "$PAGES"
         }
         """
         pages = [[{"number": 7, "head": {"sha": OLD}}],
                  [{"number": 9, "head": {"sha": NEW}}, {"number": 10, "head": {"sha": NEW}}]]
+        if run_pulls is None:
+            run_pulls = []
+        if event == "workflow_run" and not run_event:
+            run_event = "pull_request"
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "output"
-            env = dict(os.environ, GITHUB_EVENT_NAME=event, HEAD_SHA=head, RUN_TITLE=title,
+            statuses = Path(directory) / "statuses"
+            env = dict(os.environ, GITHUB_EVENT_NAME=event, HEAD_SHA=head, RUN_EVENT=run_event,
+                       RUN_PULL_REQUESTS=json.dumps(run_pulls), RUN_TITLE=title,
+                       RUN_URL="https://example.invalid/run",
                        PR_NUMBER=pr, REPO="org/repo", GITHUB_OUTPUT=str(output),
-                       PAGES="\n".join(map(json.dumps, pages)))
+                       PAGES="\n".join(map(json.dumps, pages)), STATUSES=str(statuses))
             result = subprocess.run(["bash", "-c", stub + step], env=env, text=True, capture_output=True)
+            self.statuses = [line.split() for line in statuses.read_text().splitlines()] if statuses.exists() else []
             if error:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertFalse(output.exists())
@@ -91,6 +109,31 @@ class ReviewWorkflowTests(unittest.TestCase):
         self.assertEqual(self.resolve("workflow_run", "3" * 40, f"Review PR #8 previous={OLD}"), [OLD])
         self.assertEqual(self.resolve("workflow_run", NEW, f"Review PR #9 previous={OLD}"), [OLD, NEW])
         self.assertEqual(self.resolve("workflow_run", NEW, f"previous={OLD}\nheads=x"), [NEW])
+
+    def test_review_event_uses_payload_pr_instead_of_synthetic_sha(self):
+        title = f"Review PR #7 source={OLD} previous=none"
+        pulls = [{"number": 7, "head": {"sha": OLD}}]
+        self.assertEqual(self.resolve("workflow_run", "3" * 40, title,
+                                      run_event="pull_request_review", run_pulls=pulls), [OLD])
+        self.assertEqual(self.statuses, [[OLD, "pending"]])
+
+        # A concurrent push follows the reviewed PR to its live head and recounts
+        # the old head when another open PR still uses it.
+        moved = f"Review PR #9 source={OLD} previous=none"
+        moved_pull = [{"number": 9, "head": {"sha": NEW}}]
+        self.assertEqual(self.resolve("workflow_run", "3" * 40, moved,
+                                      run_event="pull_request_review", run_pulls=moved_pull), [OLD, NEW])
+        self.assertEqual(self.statuses, [[OLD, "pending"], [NEW, "pending"]])
+
+    def test_review_event_fork_fallback_and_lookup_miss(self):
+        title = f"Review PR #7 source={OLD} previous=none"
+        self.assertEqual(self.resolve("workflow_run", "3" * 40, title,
+                                      run_event="pull_request_review"), [OLD])
+        self.assertEqual(self.statuses, [[OLD, "pending"]])
+
+        missing = f"Review PR #8 source={OLD} previous=none"
+        self.resolve("workflow_run", "3" * 40, missing, run_event="pull_request_review", error=True)
+        self.assertEqual(self.statuses, [[OLD, "pending"], [OLD, "failure"]])
 
     def test_trusted_reconciliation_without_a_relay(self):
         # A scheduled run has no PR, previous head, or relay metadata.

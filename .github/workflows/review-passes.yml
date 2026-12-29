@@ -41,6 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
+      statuses: write
     outputs:
       heads: ${{ steps.resolve.outputs.heads }}
     steps:
@@ -50,24 +51,117 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.issue.number || inputs.pr }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_PULL_REQUESTS: ${{ toJSON(github.event.workflow_run.pull_requests) }}
           RUN_TITLE: ${{ github.event.workflow_run.display_title }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
-          # A workflow_run from a fork can have an empty pull_requests array.
-          # Match live heads, never a PR number or status from the relay.
-          previous=''
-          if [[ "$RUN_TITLE" =~ ' previous='([0-9a-f]{40})$ ]]; then
-            previous="${BASH_REMATCH[1]}"
+
+          post_review_status() {
+            gh api --method POST "repos/$REPO/statuses/$1" \
+              -f state="$2" -f context='AGENTS 1.7: Review Passes' \
+              -f description="$3" -f target_url="$RUN_URL" --silent
+          }
+          fail_review() {
+            local description="$1"
+            if [[ -n "${status_sha:-}" ]]; then
+              post_review_status "$status_sha" failure "$description"
+            fi
+            echo "::error::$description"
+            exit 1
+          }
+
+          title_pr='' source='' previous=''
+          current_title='^Review PR #([1-9][0-9]*) source=([0-9a-f]{40}) previous=([0-9a-f]{40}|none)$'
+          legacy_title='^Review PR #([1-9][0-9]*) previous=([0-9a-f]{40}|none)$'
+          if [[ "$RUN_TITLE" =~ $current_title ]]; then
+            title_pr="${BASH_REMATCH[1]}"
+            source="${BASH_REMATCH[2]}"
+            previous="${BASH_REMATCH[3]}"
+          elif [[ "$RUN_TITLE" =~ $legacy_title ]]; then
+            title_pr="${BASH_REMATCH[1]}"
+            previous="${BASH_REMATCH[2]}"
           fi
-          heads=$(gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" |
-            jq -cs --arg event "$GITHUB_EVENT_NAME" --arg pr "$PR_NUMBER" \
-              --arg head "$HEAD_SHA" --arg previous "$previous" '
-              [ .[][] |
+          if [[ "$previous" == none ]]; then
+            previous=''
+          fi
+
+          # GitHub supplies the originating PR here. Fork runs may omit it, so
+          # the relay's GitHub-generated title is the validated fallback.
+          run_pulls='[]'
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            if ! run_pulls=$(jq -ce '
+              if type == "array" and all(.[];
+                   ((.number | type) == "number") and .number > 0 and
+                   ((.head.sha | type) == "string") and (.head.sha | test("^[0-9a-f]{40}$")))
+              then [.[] | {number, sha: .head.sha}] | unique_by([.number, .sha])
+              else error("malformed workflow_run.pull_requests") end
+            ' <<< "$RUN_PULL_REQUESTS"); then
+              status_sha="$source"
+              fail_review "Malformed workflow_run.pull_requests"
+            fi
+          fi
+          event_prs=$(jq -c '[.[].number] | unique' <<< "$run_pulls")
+          if [[ "$(jq length <<< "$event_prs")" == 0 && -n "$title_pr" ]]; then
+            event_prs="[$title_pr]"
+          elif [[ -n "$title_pr" ]] && ! jq -e --argjson pr "$title_pr" 'index($pr) != null' \
+              <<< "$event_prs" >/dev/null; then
+            status_sha="$source"
+            fail_review "Workflow metadata disagrees about the pull request"
+          elif [[ "$RUN_EVENT" == pull_request_review && -n "$title_pr" ]]; then
+            # The relay title identifies the exact reviewed PR when GitHub
+            # associates the same workflow run with more than one PR.
+            event_prs="[$title_pr]"
+          fi
+
+          status_sha=''
+          if [[ "$RUN_EVENT" == pull_request_review ]]; then
+            if [[ "$(jq length <<< "$event_prs")" != 1 ]]; then
+              status_sha="$source"
+              fail_review "Review event did not identify exactly one pull request"
+            fi
+            payload_source=$(jq -r 'if length == 1 then .[0].sha else "" end' <<< "$run_pulls")
+            status_sha="${source:-$payload_source}"
+            if [[ -n "$status_sha" ]]; then
+              post_review_status "$status_sha" pending "Review changed; recounting trusted policy"
+            fi
+          fi
+
+          open=$(gh api --paginate "repos/$REPO/pulls?state=open&base=main&per_page=100" | jq -cs '[.[][]]')
+          if [[ "$RUN_EVENT" == pull_request_review ]]; then
+            matches=$(jq -c --argjson prs "$event_prs" '
+              [.[] | .number as $number | select(($prs | index($number)) != null)]
+            ' <<< "$open")
+            if [[ "$(jq length <<< "$matches")" != 1 ]]; then
+              fail_review "Review event could not be mapped to one open pull request"
+            fi
+            if ! live_sha=$(jq -er '.[0].head.sha | select(test("^[0-9a-f]{40}$"))' <<< "$matches"); then
+              fail_review "Review event resolved to an invalid source commit"
+            fi
+            event_sha="$status_sha"
+            if [[ "$live_sha" != "$status_sha" ]]; then
+              status_sha="$live_sha"
+              post_review_status "$status_sha" pending "Review changed; recounting trusted policy"
+            fi
+            # If the reviewed PR moved meanwhile, another open PR may still use
+            # its old head. Recount that head instead of leaving it pending.
+            heads=$(jq -c --arg live "$live_sha" --arg event "$event_sha" '
+              [$live] + [.[] | select(.head.sha == $event) | .head.sha] | unique
+            ' <<< "$open")
+          else
+            heads=$(jq -c --arg event "$GITHUB_EVENT_NAME" --arg pr "$PR_NUMBER" \
+              --arg head "$HEAD_SHA" --arg source "$source" --arg previous "$previous" \
+              --argjson event_prs "$event_prs" '
+              [ .[] |
                 select($event == "push" or $event == "schedule" or
-                  ($event == "workflow_run" and (.head.sha == $head or .head.sha == $previous)) or
+                  ($event == "workflow_run" and
+                    ((.number as $number | ($event_prs | index($number)) != null) or
+                     .head.sha == $head or .head.sha == $source or .head.sha == $previous)) or
                   (($event == "issue_comment" or $event == "workflow_dispatch") and (.number | tostring) == $pr)) |
-                .head.sha ] | unique')
+                .head.sha ] | unique' <<< "$open")
+          fi
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$heads" == '[]' ]]; then
             echo "::error::Select an open PR targeting main"
             exit 1
