@@ -653,7 +653,7 @@ class TestPlanSubcommand(_CliTestMixin, unittest.TestCase):
                 ("harder start", {**manifest, "genesis_n_bits": harder}, old, "genesis_n_bits"),
                 ("damaged old manifest", manifest, damaged, "outage_deadline"),
                 ("another launch", {**manifest, "aborted_genesis_time": aborted - 3}, old, "aborted_genesis_time"),
-                ("no such round", {**manifest, "aborted_genesis_time": aborted - 1}, old, "aborted_genesis_time"),
+                ("no such round", {**manifest, "aborted_genesis_time": aborted - 1}, old, "field(s): aborted_genesis_time ("),
                 ("null", {**manifest, "aborted_genesis_time": None}, old, "aborted_genesis_time"),
                 ("old manifest missing", manifest, [], "--aborted-manifest"),
                 ("not a restart", week, old, "--aborted-manifest"),
@@ -1411,12 +1411,12 @@ class TestSingleFaultsAgainstReadyFixture(_CliTestMixin, unittest.TestCase):
     """One fault at a time in a `check` that is otherwise `ready`, with the reason asserted."""
 
     def _check(
-        self, fx: dict[str, str], now: str = "1713579700", **changed: str
+        self, fx: dict[str, str], now: str = "1713579700", more: tuple[str, ...] = (), **changed: str
     ) -> tuple[int, str, str]:
         fx = {**fx, **changed}
         return self._run_cli(
             ["check", "--manifest", fx["manifest"], "--node", fx["node_a"], "--node", fx["node_b"]]
-            + ["--node", fx["node_c"], "--drand", fx["drand"], "--now", now]
+            + ["--node", fx["node_c"], "--drand", fx["drand"], "--now", now, *more]
         )
 
     def _assert_refused(self, result: tuple[int, str, str], reason: str) -> None:
@@ -1441,6 +1441,45 @@ class TestSingleFaultsAgainstReadyFixture(_CliTestMixin, unittest.TestCase):
                 with self.subTest(field=field):
                     bad = self._write_json(folder, "bad_m.json", {**good, field: wrong})
                     self._assert_refused(self._check(fx, manifest=bad), f"field(s): {field} (")
+
+    def test_check_compares_a_restart_with_the_aborted_launch(self) -> None:
+        # The fixture's G = 1713579654 as a restart, the earliest one after a launch at
+        # A = G - 176400 = 1713403254: freeze_time = A + 3600 = 1713406854 = G - 172800.
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            fx = self._write_valid_fixture(folder)
+            manifest = {
+                **json.loads(Path(fx["manifest"]).read_text()),
+                "genesis_n_bits": 537395200,  # 0x20080000
+                "freeze_time": 1713406854,
+                "aborted_genesis_time": 1713403254,
+            }
+            old = {
+                "genesis_time": 1713403254,
+                "genesis_n_bits": 537395200,
+                "freeze_time": 1712798454,  # A - 604800
+                "btc_threshold": 1713381654,  # A - 21600
+                "k_btc": 6,
+                "r_launch": 6866630,  # 6925430 - 176400 / 3
+                "outage_deadline": 1713406854,
+                "chain_hash": manifest["chain_hash"],
+            }
+            old_path = self._write_json(folder, "old.json", old)
+            easier = {**manifest, "genesis_n_bits": 537919488}  # 0x20100000
+
+            def check(content: dict[str, object], *more: str) -> tuple[int, str, str]:
+                changed = {**fx, "manifest": self._write_json(folder, "restart.json", content)}
+                return self._check(changed, more=more)
+
+            code, stdout, stderr = check(manifest, "--aborted-manifest", old_path)
+            self.assertEqual(code, 0, msg=stderr)
+            self.assertEqual(json.loads(stdout)["status"], "ready")
+            self._assert_refused(check(manifest), "--aborted-manifest")
+            self._assert_refused(check(easier), "--aborted-manifest")
+            self._assert_refused(check(easier, "--aborted-manifest", old_path), "genesis_n_bits")
+            self._assert_refused(
+                self._check(fx, more=("--aborted-manifest", old_path)), "--aborted-manifest"
+            )
 
     def test_real_signature_of_another_round_is_refused_by_the_pairing(self) -> None:
         # A valid quicknet signature with its own correct randomness, relabelled as r_launch.
