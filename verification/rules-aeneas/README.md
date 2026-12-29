@@ -82,7 +82,7 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 ## What this does not show
 
 - The kind of error is not compared. The proofs say that a bad header or block is refused, not which error comes back, or how much was read by then.
-- Four functions of `codec.rs` and `merkle.rs` have no proof, because no rule calls them: reading a `SighashPreimage` or a `SpendDigests` from bytes, the builder `domain_merkle_proof`, and `compute_root` with the older 64-bit prototype around it.
+- These functions of `codec.rs` and `merkle.rs` have no proof, because no rule calls them: `BoundedVec::new`, `Coinbase::miner_tag`, reading a `SighashPreimage` or a `SpendDigests` from bytes, the builder `domain_merkle_proof`, and `compute_root` with the older 64-bit prototype around it. `BoundedVec::new` matters most, because the wallet, the pool and the node build the lists of transactions and blocks with it. Only tests cover it. A list that is read from bytes comes from `BoundedVec::read`, which is proved. The functions that return one field to a rule, such as `Amount::get`, come with the proofs of step 6.
 - The hash functions are arguments here. That the node passes SHA3-256 and BLAKE3, and passes the same functions everywhere, is not shown.
 - `domain_merkle_root` is proved for any hash function and any leaf type whose calls always return, and give the same answer for the same input. A Rust closure that counts its calls does not have to. It answers `None` for no leaves, and for more leaves than half the address space, where the specification still has a root. A block has at most 4,096 transactions.
 - "No panic" leaves out running out of memory. A `Vec` in the translation can hold more than a real one, which `domain_merkle_root` would reach only above 2^57 leaves.
@@ -91,7 +91,7 @@ A new `RUST_VERSION` for the released programs can make the comparison of the tw
 - The proofs are about `core-types` alone. Nothing here checks that the node uses this crate, and unsafe code in another crate of the node could still replace or overwrite parts of it.
 - It does not admit this code to consensus use (`ARCHITECTURE.md` §8(a)).
 
-Kani checks most of the same functions without Charon, Aeneas or Lean: `div_step_is_exact`, `header_read_takes_each_field_from_its_bytes`, `checked_add_is_exact`, `order_is_numeric`, `timestamp_valid_is_the_three_rules` for at most 64 ancestors, and `domain_root_is_the_padded_tree` for one to four leaves. Its harnesses for `asert_next_target` cover the range of the result, a parent on schedule, whole half-lives and ten times in between.
+For the code of steps 1 to 4, Kani checks most of the same functions without Charon, Aeneas or Lean: `div_step_is_exact`, `header_read_takes_each_field_from_its_bytes`, `checked_add_is_exact`, `order_is_numeric`, `timestamp_valid_is_the_three_rules` for at most 64 ancestors, and `domain_root_is_the_padded_tree` for one to four leaves. Its harnesses for `asert_next_target` cover the range of the result, a parent on schedule, whole half-lives and ten times in between. For step 5 it checks only that `verify_domain_merkle_proof` refuses some wrong proofs. There the second check is the tests: the vectors, and the random blocks that Rust and Lean both judge.
 
 ## Do the proofs notice a wrong rule?
 

@@ -503,8 +503,8 @@ impl Coinbase {
         outputs: BoundedVec<TxOut, 0, MAX_TX_OUTPUTS>,
     ) -> Result<Self, CodecError> {
         for output in outputs.as_slice() {
-            // Not one burn, and at height 0 no output at all.
-            if block_height == 0 || matches!(output, TxOut::BurnData(_)) {
+            // Only spendable outputs, and at height 0 no output at all.
+            if block_height == 0 || !matches!(output, TxOut::Spendable(_)) {
                 return Err(CodecError::InvalidCoinbaseOutputs);
             }
         }

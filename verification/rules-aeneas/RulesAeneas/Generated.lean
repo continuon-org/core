@@ -2161,13 +2161,13 @@ def codec.Coinbase.new_loop.body
     else
       let b ←
         match output with
-        | codec.TxOut.Spendable _ => ok false
-        | codec.TxOut.BurnData _ => ok true
+        | codec.TxOut.Spendable _ => ok true
+        | codec.TxOut.BurnData _ => ok false
       if b
-      then
+      then ok (cont iter1)
+      else
         ok (done (core.result.Result.Err
           codec.CodecError.InvalidCoinbaseOutputs))
-      else ok (cont iter1)
 
 /-- [core_types::codec::{core_types::codec::Coinbase}::new]: loop 0:
     Source: 'crates/core-types/src/codec.rs', lines 505:8-516:5

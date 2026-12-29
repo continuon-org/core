@@ -87,7 +87,7 @@ Reads the bytes of a block. `read_block` does all of that, and its proof covers 
 | 2.2 | `block_id` | `codec::block_id` | `block_id_matches` |
 | 2.3 | The tag and contents of every hashed byte string | `block::read_block`, `codec::block_id` | `read_block_matches`, `block_id_matches` |
 | 2.4 | The scheme byte is `0x01` or `0x02` | `block::read_block` | `read_block_matches` |
-| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one, both roots match | `block::read_block` | `read_block_matches` |
+| 3.1 | Both roots of genesis match its body | `block::read_block` | `read_block_matches` |
 | 3.1 | A height-0 coinbase has no outputs and no witness | `block::read_block` | `read_block_matches` |
 | 3.2 | At most `2^40` | `block::read_block` | `read_block_matches` |
 | 3.3 | `n_bits` is canonical and its target at most `2^252` | `block::read_block` | `read_block_matches` |
@@ -108,7 +108,7 @@ Checks the header against the chain that it extends, and adds up the work.
 | 2.1 | Header fields, order and widths, `version == 1` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
 | 2.2 | `pow_hash`, from both hash functions | `block::pow_hash` | `pow_hash_matches` |
 | 2.3 | The tag and contents of every hashed byte string | `codec::block_id`, `block::pow_hash` | `block_id_matches`, `pow_hash_matches` |
-| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one, both roots match | `block::genesis_header_valid` | — |
+| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one | `block::genesis_header_valid` | — |
 | 3.1 | Genesis needs no proof of work | `chain_rules::chain_work` | — |
 | 3.1 | Every chain starts at the pinned genesis | `chain_rules::chain_work`, `block::genesis_header_valid` | —, — |
 | 3.1 | Each header names its parent | `chain_rules::parent_and_times`, `block::check_unmined_header` | —, — |
