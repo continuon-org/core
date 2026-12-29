@@ -392,10 +392,13 @@ fn signed_messages() {
         };
         assert_eq!(preimage.encode(), row.get("preimage").bytes());
         assert_eq!(preimage.message(&hash), row.get("message").hash());
-        assert_eq!(
-            SpendDigests::compute(&hash, &spend, &spent[1..]),
-            Err(CodecError::SpentCountMismatch)
-        );
+        let one_more = [&spent[..], &spent[..1]].concat();
+        for wrong in [&spent[1..], &one_more] {
+            assert_eq!(
+                SpendDigests::compute(&hash, &spend, wrong),
+                Err(CodecError::SpentCountMismatch)
+            );
+        }
     }
 }
 
@@ -477,6 +480,37 @@ fn rejection_reasons() {
         ("block", "4097 transactions", CountOutOfRange),
     ] {
         assert_eq!(reason(kind, name), want, "{kind}: {name}");
+    }
+}
+
+/// Height 1 is the first block that pays anybody (§3.1).
+#[test]
+fn only_genesis_refuses_every_coinbase_output() {
+    let payment = TxOut::Spendable(Spendable {
+        amount: Amount::new(1_000).unwrap(),
+        locking_digest: [7; 32],
+    });
+    let burn = TxOut::BurnData(Burn {
+        amount: BurnAmount::new(1_000).unwrap(),
+        payload: BoundedVec::new(vec![]).unwrap(),
+    });
+    let coinbase = |height, outputs: &[&TxOut]| {
+        let outputs = outputs.iter().map(|o| (*o).clone()).collect();
+        Coinbase::new(
+            height,
+            BoundedVec::new(vec![]).unwrap(),
+            BoundedVec::new(outputs).unwrap(),
+        )
+    };
+    let refused = Err(CodecError::InvalidCoinbaseOutputs);
+    assert!(coinbase(0, &[]).is_ok());
+    assert_eq!(coinbase(0, &[&payment]), refused);
+    for height in [1, 2, u64::MAX] {
+        assert!(coinbase(height, &[]).is_ok());
+        let paid = BaseTx::Coinbase(coinbase(height, &[&payment]).unwrap());
+        assert_eq!(BaseTx::decode(&paid.encode()), Ok(paid));
+        assert_eq!(coinbase(height, &[&burn]), refused);
+        assert_eq!(coinbase(height, &[&payment, &burn]), refused);
     }
 }
 

@@ -1,9 +1,10 @@
 //! Testnet v0 wire codec: headers, outputs, transactions, witnesses, blocks and the sighash
 //! preimage (`#87`, wave 2 specification §2 and §4).
 //!
-//! Status: admitted under `ARCHITECTURE.md` §8(a) (`lean/consensus-registry.yaml`). It mirrors
-//! `lean/wire-codec/WireCodec/CodecSpec.lean` and replays `vectors/codec_vectors.json` (samples, not
-//! a proof about this code).
+//! Status: admitted under `ARCHITECTURE.md` §8(a) (`lean/consensus-registry.yaml`). For every input,
+//! `verification/rules-aeneas` proves that the Lean translation of this module reads and writes the
+//! blocks of `lean/wire-codec/WireCodec/CodecSpec.lean`, and computes its identifiers and signed
+//! messages. That proof trusts the translator. CI also replays `vectors/codec_vectors.json`.
 //!
 //! Every object has exactly one encoding. A decoder rejects every other byte string, including
 //! one with trailing bytes, and it never reserves memory for a count it has not read data for.
@@ -13,7 +14,7 @@
 //! UTXO set (coinbase position, value conservation, maturity, signatures) are not checked here.
 
 use crate::asert::expand;
-use crate::merkle::domain_merkle_root;
+use crate::merkle::padded_root;
 use crate::Hash32;
 
 /// Largest header timestamp (§3.2).
@@ -144,11 +145,17 @@ pub trait Wire: Sized {
     }
 
     /// Decodes an object that takes up the whole input.
+    // No `?` here or in `BoundedVec::read`: its Lean translation needs a concrete type.
     fn decode(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut r = Reader::new(bytes);
-        let value = Self::read(&mut r)?;
-        r.finish()?;
-        Ok(value)
+        let value = match Self::read(&mut r) {
+            Ok(value) => value,
+            Err(e) => return Err(e),
+        };
+        match r.finish() {
+            Ok(()) => Ok(value),
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -199,20 +206,17 @@ pub struct CompactSize(pub u64);
 impl Wire for CompactSize {
     fn write(&self, out: &mut Vec<u8>) {
         let le = self.0.to_le_bytes();
-        match self.0 {
-            0..=0xfc => out.push(le[0]),
-            0xfd..=0xffff => {
-                out.push(0xfd);
-                out.extend_from_slice(&le[..2]);
-            }
-            0x1_0000..=0xffff_ffff => {
-                out.push(0xfe);
-                out.extend_from_slice(&le[..4]);
-            }
-            _ => {
-                out.push(0xff);
-                out.extend_from_slice(&le);
-            }
+        if self.0 < 0xfd {
+            out.push(le[0]);
+        } else if self.0 <= 0xffff {
+            out.push(0xfd);
+            out.extend_from_slice(&le[..2]);
+        } else if self.0 <= 0xffff_ffff {
+            out.push(0xfe);
+            out.extend_from_slice(&le[..4]);
+        } else {
+            out.push(0xff);
+            out.extend_from_slice(&le);
         }
     }
 
@@ -236,11 +240,10 @@ pub struct BoundedVec<T, const LO: usize, const HI: usize>(Vec<T>);
 
 impl<T, const LO: usize, const HI: usize> BoundedVec<T, LO, HI> {
     pub fn new(items: Vec<T>) -> Result<Self, CodecError> {
-        if (LO..=HI).contains(&items.len()) {
-            Ok(BoundedVec(items))
-        } else {
-            Err(CodecError::CountOutOfRange)
+        if items.len() < LO || items.len() > HI {
+            return Err(CodecError::CountOutOfRange);
         }
+        Ok(BoundedVec(items))
     }
 
     pub fn as_slice(&self) -> &[T] {
@@ -251,21 +254,26 @@ impl<T, const LO: usize, const HI: usize> BoundedVec<T, LO, HI> {
 impl<T: Wire, const LO: usize, const HI: usize> Wire for BoundedVec<T, LO, HI> {
     fn write(&self, out: &mut Vec<u8>) {
         CompactSize(self.0.len() as u64).write(out);
-        for item in &self.0 {
+        for item in self.as_slice() {
             item.write(out);
         }
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, CodecError> {
-        let CompactSize(count) = CompactSize::read(r)?;
-        let count = usize::try_from(count).map_err(|_| CodecError::CountOutOfRange)?;
-        if !(LO..=HI).contains(&count) {
+        let count = match CompactSize::read(r) {
+            Ok(CompactSize(count)) => count,
+            Err(e) => return Err(e),
+        };
+        if count < LO as u64 || count > HI as u64 {
             return Err(CodecError::CountOutOfRange);
         }
         // The vector grows only as elements are read, so a false count costs no memory.
         let mut items = Vec::new();
         for _ in 0..count {
-            items.push(T::read(r)?);
+            match T::read(r) {
+                Ok(item) => items.push(item),
+                Err(e) => return Err(e),
+            }
         }
         Ok(BoundedVec(items))
     }
@@ -312,11 +320,10 @@ pub struct Amount(u64);
 
 impl Amount {
     pub fn new(atoms: u64) -> Result<Self, CodecError> {
-        if (MIN_SPENDABLE_ATOMS..=MAX_SUPPLY_ATOMS).contains(&atoms) {
-            Ok(Amount(atoms))
-        } else {
-            Err(CodecError::AmountOutOfRange)
+        if atoms < MIN_SPENDABLE_ATOMS || atoms > MAX_SUPPLY_ATOMS {
+            return Err(CodecError::AmountOutOfRange);
         }
+        Ok(Amount(atoms))
     }
 
     pub fn get(self) -> u64 {
@@ -495,10 +502,11 @@ impl Coinbase {
         miner_tag: BoundedVec<u8, 0, MAX_MINER_TAG>,
         outputs: BoundedVec<TxOut, 0, MAX_TX_OUTPUTS>,
     ) -> Result<Self, CodecError> {
-        let outs = outputs.as_slice();
-        let spendable = outs.iter().all(|o| matches!(o, TxOut::Spendable(_)));
-        if !spendable || (block_height == 0 && !outs.is_empty()) {
-            return Err(CodecError::InvalidCoinbaseOutputs);
+        for output in outputs.as_slice() {
+            // Only spendable outputs, and at height 0 no output at all.
+            if block_height == 0 || !matches!(output, TxOut::Spendable(_)) {
+                return Err(CodecError::InvalidCoinbaseOutputs);
+            }
         }
         Ok(Coinbase {
             block_height,
@@ -799,7 +807,7 @@ pub fn single_sig_locking_digest<H: Fn(u8, &[u8]) -> Hash32>(
     scheme: SchemeId,
     pubkey: &[u8; 32],
 ) -> Hash32 {
-    let mut data = vec![0x00, scheme.byte()];
+    let mut data = [0x00, scheme.byte()].to_vec();
     data.extend_from_slice(pubkey);
     hash(tag::LOCKING_DIGEST, &data)
 }
@@ -812,7 +820,7 @@ fn counted_root<H: Fn(u8, &[u8]) -> Hash32>(
     if ids.len() > MAX_BLOCK_TXS {
         return Err(CodecError::CountOutOfRange);
     }
-    let root = domain_merkle_root(hash, ids).ok_or(CodecError::CountOutOfRange)?;
+    let root = padded_root(hash, ids).ok_or(CodecError::CountOutOfRange)?;
     let mut data = (ids.len() as u64).encode();
     data.extend_from_slice(&root);
     Ok(hash(root_tag, &data))
@@ -836,12 +844,12 @@ pub fn witness_commitment_root<H: Fn(u8, &[u8]) -> Hash32>(
     counted_root(hash, tag::WITNESS_ROOT, wtxids)
 }
 
-/// `u32le(count)`, then the elements (§4.4.1).
-fn counted<T: Wire>(items: impl ExactSizeIterator<Item = T>) -> Vec<u8> {
+/// `u32le(count)`, then one field of each element (§4.4.1).
+fn counted<E, T: Wire, F: Fn(&E) -> T>(items: &[E], field: F) -> Vec<u8> {
     // Every caller passes at most 1,024 elements.
     let mut out = (items.len() as u32).encode();
     for item in items {
-        item.write(&mut out);
+        field(item).write(&mut out);
     }
     out
 }
@@ -859,17 +867,11 @@ impl SpendDigests {
         }
         let outputs = spend.outputs.as_slice();
         Ok(SpendDigests {
-            prevouts: hash(tag::PREVOUTS, &counted(inputs.iter().map(|i| i.prevout))),
-            amounts: hash(tag::AMOUNTS, &counted(spent.iter().map(|o| o.amount))),
-            locking_digests: hash(
-                tag::LOCKING_DIGESTS,
-                &counted(spent.iter().map(|o| o.locking_digest)),
-            ),
-            input_ages: hash(
-                tag::INPUT_AGES,
-                &counted(inputs.iter().map(|i| i.min_input_age_blocks)),
-            ),
-            outputs: hash(tag::OUTPUTS, &counted(outputs.iter().cloned())),
+            prevouts: hash(tag::PREVOUTS, &counted(inputs, |i| i.prevout)),
+            amounts: hash(tag::AMOUNTS, &counted(spent, |o| o.amount)),
+            locking_digests: hash(tag::LOCKING_DIGESTS, &counted(spent, |o| o.locking_digest)),
+            input_ages: hash(tag::INPUT_AGES, &counted(inputs, |i| i.min_input_age_blocks)),
+            outputs: hash(tag::OUTPUTS, &counted(outputs, |o| o.clone())),
         })
     }
 }

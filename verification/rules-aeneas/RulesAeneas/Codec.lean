@@ -211,7 +211,7 @@ theorem nbits_new_spec (n : Std.U32) :
     | none => simp at ho
     | some v => exact (WP.spec_ok _).mpr rfl
   · next hc =>
-    simp only [hc, ↓reduceIte]
+    simp only [hc]
     cases o with
     | none => exact (WP.spec_ok _).mpr ⟨_, rfl⟩
     | some v => simp at ho

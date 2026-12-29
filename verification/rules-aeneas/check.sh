@@ -128,6 +128,18 @@ translate() { # <target> <new folder>
     --start-from '{impl core::cmp::Ord for core_types::chainwork::ChainWork}::cmp' \
     --start-from '{impl core::cmp::PartialOrd for core_types::chainwork::ChainWork}::partial_cmp' \
     --start-from core_types::merkle::domain_merkle_root \
+    --start-from core_types::block::read_block \
+    --start-from '{impl core_types::codec::Wire for core_types::codec::Block}::write' \
+    --start-from core_types::merkle::verify_domain_merkle_proof \
+    --start-from core_types::codec::block_id \
+    --start-from core_types::codec::txid \
+    --start-from core_types::codec::wtxid \
+    --start-from core_types::codec::tx_merkle_root \
+    --start-from core_types::codec::witness_commitment_root \
+    --start-from core_types::block::pow_hash \
+    --start-from core_types::codec::single_sig_locking_digest \
+    --start-from core_types::codec::SpendDigests::compute \
+    --start-from core_types::codec::SighashPreimage::message \
     --start-from '{impl core_types::codec::Wire for core_types::codec::BlockHeader}::read' \
     --start-from core_types::u256::U256::div_rem \
     --start-from core_types::u256::U256::mul_wide \

@@ -1,5 +1,6 @@
 import RulesAeneas.Generated
 import ConsensusRules.ChainSpec
+import ConsensusRules.WeightSpec
 import MonetaryInvariants.EmissionSpec
 import WireCodec.CodecSpec
 import DomainMerkle.DomainMerkleSpec
@@ -211,5 +212,218 @@ def MerkleRootMatchesFor (root : ∀ {H L : Type}, HashFn H → core.convert.AsR
         else ∃ r, o = some r ∧ bytes r.val = DomainMerkle.root M (leaves.val.map f)
 
 def MerkleRootMatchesStmt : Prop := MerkleRootMatchesFor @core_types.merkle.domain_merkle_root
+
+/-- `f` is the locked `verify`, for every hash function that always returns. -/
+def VerifyProofMatchesFor (f : ∀ {H : Type}, HashFn H → H → Slice Std.U8 → Std.U64 → Std.U64 →
+    Slice Digest32 → Digest32 → Result Bool) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : UInt8 → List UInt8 → List UInt8), Hashes inst h M →
+    ∀ leaf index count proof root, f inst h leaf index count proof root =
+      ok (DomainMerkle.verify M (bytes leaf.val) index.val count.val
+        (proof.val.map fun d => bytes d.val) (bytes root.val))
+
+def VerifyProofMatchesStmt : Prop := VerifyProofMatchesFor @core_types.merkle.verify_domain_merkle_proof
+
+/-! ## A whole block (`codec.rs`, `block.rs`)
+
+What it means that a Rust value holds the same object as a value of the specification. A `u8` list
+is compared as bytes, and every other list element by element. -/
+
+structure SameSpendable (o : WireCodec.Spendable) (v : core_types.codec.Spendable) : Prop where
+  amount : v.amount.val = o.amount.1.1
+  lockingDigest : bytes v.locking_digest.val = o.lockingDigest.1
+
+structure SameBurn (b : WireCodec.Burn) (v : core_types.codec.Burn) : Prop where
+  amount : v.amount.val = b.amount.1.1
+  payload : bytes v.payload.val = b.payload.1
+
+def SameTxOut : WireCodec.TxOut → core_types.codec.TxOut → Prop
+  | .spendable o, .Spendable v => SameSpendable o v
+  | .burnData b, .BurnData v => SameBurn b v
+  | _, _ => False
+
+structure SameOutPoint (o : WireCodec.OutPoint) (v : core_types.codec.OutPoint) : Prop where
+  txid : bytes v.txid.val = o.txid.1
+  vout : v.vout.val = o.vout.1
+
+structure SameTxIn (i : WireCodec.TxIn) (v : core_types.codec.TxIn) : Prop where
+  prevout : SameOutPoint i.prevout v.prevout
+  minAge : v.min_input_age_blocks.val = i.minAge.1
+
+structure SameCoinbase (c : WireCodec.Coinbase) (v : core_types.codec.Coinbase) : Prop where
+  blockHeight : v.block_height.val = c.blockHeight.1
+  minerTag : bytes v.miner_tag.val = c.minerTag.1
+  outputs : List.Forall₂ SameTxOut c.outputs.1 v.outputs.val
+
+structure SameSpend (s : WireCodec.Spend) (v : core_types.codec.Spend) : Prop where
+  minSpendHeight : v.min_spend_height.val = s.minSpendHeight.1
+  inputs : List.Forall₂ SameTxIn s.inputs.1 v.inputs.val
+  outputs : List.Forall₂ SameTxOut s.outputs.1 v.outputs.val
+
+def SameBaseTx : WireCodec.BaseTx → core_types.codec.BaseTx → Prop
+  | .coinbase c, .Coinbase v => SameCoinbase c v
+  | .spend s, .Spend v => SameSpend s v
+  | _, _ => False
+
+def SameScheme : WireCodec.SchemeId → core_types.codec.SchemeId → Prop
+  | .sha2_128s, .Sha2_128s => True
+  | .shake_128s, .Shake128s => True
+  | _, _ => False
+
+structure SameWitness (w : WireCodec.InputWitness) (v : core_types.codec.InputWitness) : Prop where
+  scheme : SameScheme w.scheme v.scheme
+  pubkey : bytes v.pubkey.val = w.pubkey.1
+  signature : bytes v.signature.val = w.signature.1
+
+structure SameTransaction (t : WireCodec.Transaction) (v : core_types.codec.Transaction) : Prop where
+  base : SameBaseTx t.base v.base
+  witness : List.Forall₂ SameWitness t.witness.1 v.witness.val
+
+structure SameBlock (b : WireCodec.Block) (v : core_types.codec.Block) : Prop where
+  header : SameHeader b.header v.header
+  txs : List.Forall₂ SameTransaction b.txs.1 v.txs.val
+
+/-- `f` appends the locked encoding of the block, as long as the result fits in memory. -/
+def WriteBlockMatchesFor
+    (f : core_types.codec.Block → alloc.vec.Vec Std.U8 → Result (alloc.vec.Vec Std.U8)) : Prop :=
+  ∀ b v out, SameBlock b v →
+    out.val.length + (WireCodec.blockCodec.encode b).length ≤ Std.Usize.max →
+    ∃ o, f v out = ok o ∧ bytes o.val = bytes out.val ++ WireCodec.blockCodec.encode b
+
+def WriteBlockMatchesStmt : Prop :=
+  WriteBlockMatchesFor core_types.codec.Block.Insts.Core_typesCodecWire.write
+
+/-- The hash argument of a `codec.rs` function always returns, and its result is `M` of the tag byte
+followed by the data. `M` stands for `SHA3-256`. -/
+abbrev TaggedHash {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32) :
+    Prop :=
+  Hashes inst h fun t s => (M (t :: s)).1
+
+/-- `f` accepts exactly the bytes, at most `W_MAX` of them, that are one locked encoding of a block
+whose header commits to its transactions and witnesses, and it returns that block. -/
+def ReadBlockMatchesFor (f : ∀ {H : Type}, HashFn H → H → Slice Std.U8 →
+    Result (core.result.Result core_types.codec.Block core_types.block.BodyError)) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ s : Slice Std.U8, ∃ o, f inst h s = ok o ∧
+      match WireCodec.blockCodec.decodeAll (bytes s.val) with
+      | some b =>
+        if s.val.length ≤ ConsensusRules.Weight.W_MAX ∧ b.rootsMatch M = true then
+          ∃ v, o = .Ok v ∧ SameBlock b v
+        else ∃ e, o = .Err e
+      | none => ∃ e, o = .Err e
+
+def ReadBlockMatchesStmt : Prop := ReadBlockMatchesFor @core_types.block.read_block
+
+/-! ## Identifiers, commitments and what a signature covers (`codec.rs`) -/
+
+/-- `r` returns the 32 bytes of `x`. -/
+def Returns (r : Result Digest32) (x : WireCodec.Hash32) : Prop := ∃ d, r = ok d ∧ bytes d.val = x.1
+
+def BlockIdMatchesFor
+    (f : ∀ {H : Type}, HashFn H → H → core_types.codec.BlockHeader → Result Digest32) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ x v, SameHeader x v → Returns (f inst h v) (WireCodec.blockId M x)
+
+def BlockIdMatchesStmt : Prop := BlockIdMatchesFor @core_types.codec.block_id
+
+/-- The hash argument always returns, and its result is `B` of the data. `B` stands for `BLAKE3`. -/
+def PlainHash {F : Type} (inst : core.ops.function.Fn F (Slice Std.U8) Digest32) (h : F)
+    (B : WireCodec.Bytes → WireCodec.Hash32) : Prop :=
+  ∀ s, ∃ d, inst.call h s = ok d ∧ bytes d.val = (B (bytes s.val)).1
+
+def PowHashMatchesFor (f : ∀ {H F : Type}, HashFn H → core.ops.function.Fn F (Slice Std.U8) Digest32 →
+    H → F → core_types.codec.BlockHeader → Result Digest32) : Prop :=
+  ∀ {H F : Type} (inst : HashFn H) (inst' : core.ops.function.Fn F (Slice Std.U8) Digest32)
+    (h : H) (b : F) (M B : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → PlainHash inst' b B → ∀ x v, SameHeader x v →
+      Returns (f inst inst' h b v) (WireCodec.powHash M B x)
+
+def PowHashMatchesStmt : Prop := PowHashMatchesFor @core_types.block.pow_hash
+
+def TxidMatchesFor (f : ∀ {H : Type}, HashFn H → H → core_types.codec.BaseTx → Result Digest32) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ b v, SameBaseTx b v → Returns (f inst h v) (WireCodec.txid M b)
+
+def TxidMatchesStmt : Prop := TxidMatchesFor @core_types.codec.txid
+
+def WtxidMatchesFor
+    (f : ∀ {H : Type}, HashFn H → H → core_types.codec.Transaction → Result Digest32) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ t v, SameTransaction t v → Returns (f inst h v) (WireCodec.wtxid M t)
+
+def WtxidMatchesStmt : Prop := WtxidMatchesFor @core_types.codec.wtxid
+
+/-- `f` is the locked commitment `c` for 1 to `MAX_BLOCK_TXS` identifiers, and an error for any other
+number. -/
+def CommitmentMatches
+    (f : ∀ {H : Type}, HashFn H → H → Slice Digest32 → Result (core.result.Result Digest32
+      core_types.codec.CodecError))
+    (c : (WireCodec.Bytes → WireCodec.Hash32) →
+      WireCodec.Vec WireCodec.Hash32 1 WireCodec.MAX_BLOCK_TXS → WireCodec.Hash32) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ (ids : List WireCodec.Hash32) (v : Slice Digest32),
+      v.val.map (fun d => bytes d.val) = ids.map (·.1) → ∃ o, f inst h v = ok o ∧
+        if hl : 1 ≤ ids.length ∧ ids.length ≤ WireCodec.MAX_BLOCK_TXS then
+          ∃ d, o = .Ok d ∧ bytes d.val = (c M ⟨ids, hl⟩).1
+        else ∃ e, o = .Err e
+
+def TxRootMatchesFor (f : ∀ {H : Type}, HashFn H → H → Slice Digest32 →
+    Result (core.result.Result Digest32 core_types.codec.CodecError)) : Prop :=
+  CommitmentMatches @f WireCodec.txMerkleRoot
+
+def TxRootMatchesStmt : Prop := TxRootMatchesFor @core_types.codec.tx_merkle_root
+
+def WitnessRootMatchesFor (f : ∀ {H : Type}, HashFn H → H → Slice Digest32 →
+    Result (core.result.Result Digest32 core_types.codec.CodecError)) : Prop :=
+  CommitmentMatches @f WireCodec.witnessCommitmentRoot
+
+def WitnessRootMatchesStmt : Prop := WitnessRootMatchesFor @core_types.codec.witness_commitment_root
+
+def LockingDigestMatchesFor
+    (f : ∀ {H : Type}, HashFn H → H → core_types.codec.SchemeId → Digest32 → Result Digest32) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ s v (k : WireCodec.FixedBytes 32) (key : Digest32), SameScheme s v →
+      bytes key.val = k.1 → Returns (f inst h v key) (WireCodec.singleSigLockingDigest M s k)
+
+def LockingDigestMatchesStmt : Prop := LockingDigestMatchesFor @core_types.codec.single_sig_locking_digest
+
+structure SameDigests (x : WireCodec.SpendDigests) (v : core_types.codec.SpendDigests) : Prop where
+  prevouts : bytes v.prevouts.val = x.prevouts.1
+  amounts : bytes v.amounts.val = x.amounts.1
+  lockingDigests : bytes v.locking_digests.val = x.lockingDigests.1
+  inputAges : bytes v.input_ages.val = x.inputAges.1
+  outputs : bytes v.outputs.val = x.outputs.1
+
+/-- `f` gives the five locked digests of a `Spend` and the outputs that it spends, and an error if
+their number is not the number of inputs. -/
+def SpendDigestsMatchesFor (f : ∀ {H : Type}, HashFn H → H → core_types.codec.Spend →
+    Slice core_types.codec.Spendable →
+    Result (core.result.Result core_types.codec.SpendDigests core_types.codec.CodecError)) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ (s : WireCodec.Spend) (v : core_types.codec.Spend)
+      (spent : List WireCodec.Spendable) (w : Slice core_types.codec.Spendable), SameSpend s v →
+      List.Forall₂ SameSpendable spent w.val → ∃ o, f inst h v w = ok o ∧
+        if hl : spent.length = s.inputs.1.length then
+          ∃ d, o = .Ok d ∧ SameDigests (WireCodec.spendDigests M s ⟨spent, hl⟩) d
+        else ∃ e, o = .Err e
+
+def SpendDigestsMatchesStmt : Prop := SpendDigestsMatchesFor @core_types.codec.SpendDigests.compute
+
+structure SamePreimage (x : WireCodec.SighashPreimage) (v : core_types.codec.SighashPreimage) : Prop where
+  genesisId : bytes v.genesis_id.val = x.genesisId.1
+  minSpendHeight : v.min_spend_height.val = x.minSpendHeight.1
+  digests : SameDigests x.digests v.digests
+  totalInputAtoms : v.total_input_atoms.val = x.totalInputAtoms.1
+  feeAtoms : v.fee_atoms.val = x.feeAtoms.1
+  inputIndex : v.input_index.val = x.inputIndex.1
+  scheme : SameScheme x.scheme v.scheme
+
+/-- `f` is the message that a signature signs, the hash of the locked preimage. -/
+def SighashMatchesFor
+    (f : ∀ {H : Type}, HashFn H → core_types.codec.SighashPreimage → H → Result Digest32) : Prop :=
+  ∀ {H : Type} (inst : HashFn H) (h : H) (M : WireCodec.Bytes → WireCodec.Hash32),
+    TaggedHash inst h M → ∀ x v, SamePreimage x v →
+      Returns (f inst v h) (WireCodec.hashInput M (.sighash x))
+
+def SighashMatchesStmt : Prop := SighashMatchesFor @core_types.codec.SighashPreimage.message
 
 end RulesAeneas

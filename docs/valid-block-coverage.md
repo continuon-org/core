@@ -19,7 +19,8 @@ A new or changed rule in wave 2 needs a row here. [`test_valid_block_coverage.py
 | 2.2 | `pow_hash`, from both hash functions | `powHash`, `powOuterOf`, `powContextOf` | CodecSpec |
 | 2.3 | The tag and contents of every hashed byte string | `HashInput.bytes` | CodecSpec |
 | 2.4 | The scheme byte is `0x01` or `0x02` | `schemeCodec` | CodecSpec |
-| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one, both roots match | `validGenesis` | ValidBlockSpec |
+| 3.1 | Genesis nonce and `prev_hash` are zero, its ID is the pinned one | `validGenesis` | ValidBlockSpec |
+| 3.1 | Both roots of genesis match its body | `validGenesis`, `Block.rootsMatch` | ValidBlockSpec, CodecSpec |
 | 3.1 | Genesis needs no proof of work | `validGenesis` | ValidBlockSpec |
 | 3.1 | Genesis holds one coinbase, of height 0 | `genesisBody` | ValidBlockSpec |
 | 3.1 | A height-0 coinbase has no outputs and no witness | `coinbaseOutputsOk`, `witnessCountOk` | CodecSpec |
