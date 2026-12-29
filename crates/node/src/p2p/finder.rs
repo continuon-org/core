@@ -10,6 +10,7 @@
 //! Nothing here opens a socket or reads a clock. The code that owns the connections reports what
 //! happens to them, and calls [`Finder::dial`] about once a second.
 
+use super::budget::Bucket;
 use super::message::{AddrEntry, Hello, MAX_ADDRESSES, WANTS_TRANSACTIONS};
 use super::peers::{
     most_served, Check, Group, InboundPeer, Newcomer, Outbound, PeerId, MAX_BLOCK_ONLY, MAX_FULL,
@@ -75,6 +76,10 @@ pub const PASS_ON_AGAIN: Duration = Duration::from_secs(20 * 3_600);
 /// one count for [`MAX_FROM_PEER`].
 pub const MAX_PASSED_ON: usize = 10;
 pub const PASS_ON_TO: usize = 2;
+/// Addresses passed on to one peer: this many at once, and then this many in 10 seconds (C25). The
+/// second is all that C8 of the peer takes.
+pub const PASS_ON_BURST: u64 = 100;
+pub const PASS_ON_RATE: u64 = 1;
 /// Addresses remembered as passed on, in all and in one address group (G27).
 pub const MAX_REMEMBERED: usize = 100_000;
 pub const MAX_REMEMBERED_PER_GROUP: usize = 1_000;
@@ -138,6 +143,8 @@ struct Conn {
     /// Addresses it sent, from the oldest, if this node chose it (G30).
     sent: VecDeque<SocketAddr>,
     announced: Option<Duration>,
+    /// What this node may still pass on to it (C25).
+    may_get: Bucket,
 }
 
 struct Tried {
@@ -846,16 +853,17 @@ impl Finder {
         }
         let mut peers: Vec<_> = self
             .conns
-            .iter()
+            .iter_mut()
             .filter(|(id, c)| **id != from && c.ready && c.gossip)
-            .map(|(id, _)| *id)
+            .filter_map(|(id, c)| c.may_get.is_open(now.mono).then_some((*id, c)))
             .collect();
         if peers.is_empty() {
             return;
         }
         self.passed_on.insert(addr, now.mono);
         for _ in 0..PASS_ON_TO.min(peers.len()) {
-            let peer = peers.swap_remove(self.rng.below(peers.len()));
+            let (peer, conn) = peers.swap_remove(self.rng.below(peers.len()));
+            conn.may_get.charge(1, now.mono);
             out.push((peer, entry));
         }
     }
@@ -936,6 +944,7 @@ impl Conn {
             gossip: false,
             sent: VecDeque::new(),
             announced: None,
+            may_get: Bucket::new(PASS_ON_BURST, PASS_ON_RATE, now.mono),
         }
     }
 

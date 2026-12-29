@@ -29,7 +29,7 @@ It is stricter than the standard, so that a mistake shows up at once. Every call
 | `-32001` | The result does not fit into the response any more |
 | `-32002` | The transaction is refused. The message says why |
 
-**Who can call.** The server listens only on this computer's own addresses (`127.0.0.1` or `::1`), and the code refuses any other. There is no password, so every program and every user of this computer can call it. That is enough for a test network: no method reveals or spends anything, because keys stay in the [wallet](./wallet-format.md). A web page open on the same computer cannot call it: requests need `Content-Type: application/json` and a `Host` that names this computer, and those with an `Origin` are refused.
+**Who can call.** The server listens only on this computer's own addresses (`127.0.0.1` or `::1`), and the code refuses any other. There is no password, so every program and every user of this computer can call it. That is enough for a test network: no method reveals or spends anything, because keys stay in the [wallet](./wallet-format.md). A web page open on the same computer cannot call it: requests need `Content-Type: application/json` and a `Host` that names this computer, and those with an `Origin` are refused. It can still open connections and leave them open, because a browser connects before it decides what the page may do. They take no place from the programs that call the node (section 2).
 
 ## 2. Limits
 
@@ -41,7 +41,8 @@ Each limit on size or number is tested at its value and one past it (item T9). T
 | First line and headers | 8,192 bytes | HTTP 431 |
 | Calls in a batch | 16 | One error `-32600`, and none of them runs |
 | Response body | 8,396,800 bytes: two full blocks | Error `-32001` in place of each result that does not fit |
-| Requests at the same time | 8 | HTTP 503, if none of them ends within 2 seconds. The next ones do not wait until a place is free again |
+| Requests at the same time | 8. One counts from the moment its headers have come and are accepted | The next one waits, and the oldest gets the first free place. HTTP 503, if none of them ends within 2 seconds. Further ones do not wait then until a place is free again |
+| Connections besides those: silent ones, refused ones, and requests that wait | 64 | The oldest one that has sent no accepted headers is closed. If there is none, HTTP 503 for the new one |
 | Characters in an `id` | 64 | Error `-32600` |
 | Time to receive a request, and again to send the response | 30 seconds each | HTTP 408, or the connection is closed |
 
