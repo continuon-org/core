@@ -145,6 +145,14 @@ struct Checked {
     more: bool,
 }
 
+impl Checked {
+    /// The work of the whole chain. Somebody has done that of the later headers too, whatever their time,
+    /// so it counts for the threshold.
+    fn work(&self) -> &ChainWork {
+        &self.future.last().map_or(&self.end, |(_, end)| end).work
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     /// The first header sync since the start.
@@ -785,7 +793,7 @@ impl<R: HeaderRules> HeaderSync<R> {
             return Some(Verdict::Keep);
         };
         let checked = self.check(base, headers, now)?;
-        if self.is_enough(&checked.end.work) {
+        if self.is_enough(checked.work()) {
             self.store(checked.ok, false);
             self.defer(id, checked.future);
         }
@@ -815,7 +823,7 @@ impl<R: HeaderRules> HeaderSync<R> {
             return Some(Verdict::Keep);
         }
         let end = checked.end.clone();
-        let enough = self.is_enough(&end.work);
+        let enough = self.is_enough(checked.work());
         if !enough && !checked.more {
             self.note_failure(id, now);
             return Some(Verdict::Charge);
@@ -828,10 +836,10 @@ impl<R: HeaderRules> HeaderSync<R> {
         // Without enough work and without a place, nothing is stored and no sync starts, so nothing
         // else would count it.
         let is_lost = !enough && !self.has_place(id) && !self.tree.contains(&last);
-        let useless = is_lost || self.tree.is_older(&last, asked_at);
+        let mut useless = is_lost || self.tree.is_older(&last, asked_at);
         if enough {
             self.store(checked.ok, more && self.has_place(id));
-            self.defer(id, checked.future);
+            useless &= !self.defer(id, checked.future);
             // Its last header may be from the future, and then only the ones before it count.
             self.shown(id, last);
         }
@@ -913,13 +921,15 @@ impl<R: HeaderRules> HeaderSync<R> {
             sync.most = checked.end.work;
         }
         let last = checked.end.tip().id;
-        let enough = self.is_enough(&checked.end.work);
+        let enough = self.is_enough(checked.work());
         match &mut sync.pass {
             Pass::First if enough && !sync.kept.is_empty() => {
                 if !checked.ok.is_empty() {
                     sync.kept.push(last);
                 }
-                sync.pass = Pass::Second(0, !checked.more);
+                // Headers from the future come again at the end, and wait from then on.
+                let at_end = !checked.more && checked.future.is_empty();
+                sync.pass = Pass::Second(0, at_end);
                 sync.end = sync.start.clone();
                 return Some(Step::Ask);
             }
@@ -1023,7 +1033,9 @@ impl<R: HeaderRules> HeaderSync<R> {
 
     // ------------------------------------------------------------ headers from the future
 
-    fn defer(&mut self, from: PeerId, headers: Vec<(BlockHeader, ChainEnd)>) {
+    /// Returns whether one of them stays that is new, or that this peer had not sent before.
+    fn defer(&mut self, from: PeerId, headers: Vec<(BlockHeader, ChainEnd)>) -> bool {
+        let mut new = HashSet::new();
         if let Some((first, _)) = headers.first() {
             self.validated(from, first.prev_hash);
         }
@@ -1040,6 +1052,7 @@ impl<R: HeaderRules> HeaderSync<R> {
                     self.deferred.insert(key, Deferred { from, header, end });
                 }
             }
+            new.insert(id);
             let of_peer = |(_, d): &(&_, &mut Deferred)| d.from.contains(&from);
             let mut of_peer = self.deferred.iter_mut().filter(of_peer);
             if let Some((key, last)) = of_peer.nth(MAX_DEFERRED_PER_PEER) {
@@ -1051,6 +1064,9 @@ impl<R: HeaderRules> HeaderSync<R> {
                 self.deferred.pop_last();
             }
         }
+        // One that is too late for the list goes at once, and could come as new every time.
+        let mut kept = self.deferred.values();
+        kept.any(|d| d.from.contains(&from) && new.contains(&d.end.tip().id))
     }
 
     fn release_deferred(&mut self, now: Now) {
@@ -1060,7 +1076,7 @@ impl<R: HeaderRules> HeaderSync<R> {
             }
             let Deferred { from, header, end } = first.remove();
             let id = end.tip().id;
-            if !self.is_enough(&end.work) {
+            if !self.is_enough(&end.work) && !self.is_enough(&self.work_after(id, end.work)) {
                 continue;
             }
             self.store(vec![(id, end.work, header)], false);
@@ -1077,6 +1093,21 @@ impl<R: HeaderRules> HeaderSync<R> {
                 }
             }
         }
+    }
+
+    /// The most work of a deferred chain that goes on from this header, which has `work`.
+    fn work_after(&self, id: Hash32, work: ChainWork) -> ChainWork {
+        let (mut chain, mut most) = (HashSet::from([id]), work);
+        // Children are never earlier than their parents.
+        for Deferred { header, end, .. } in self.deferred.values() {
+            if chain.contains(&header.prev_hash) {
+                chain.insert(end.tip().id);
+                if self.rules.outworks(&end.work, &most) {
+                    most = end.work;
+                }
+            }
+        }
+        most
     }
 
     // ------------------------------------------------------------ choosing peers

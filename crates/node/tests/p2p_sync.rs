@@ -55,7 +55,11 @@ impl Node {
 
     /// A node that has this chain and has finished its first sync.
     fn with(chain: &Chain) -> Self {
-        let mut node = Node::new(0);
+        Node::with_threshold(chain, 0)
+    }
+
+    fn with_threshold(chain: &Chain, min_work: u64) -> Self {
+        let mut node = Node::new(min_work);
         node.own(chain);
         node.sync.first_sync_done();
         // A first peer that has nothing new ends the first header sync.
@@ -1264,6 +1268,86 @@ fn who_has_the_block_of_a_deferred_header() {
     node.answer(2, &[]);
     node.answer(3, new);
     assert_eq!(have_it(&node), [2, 3]);
+}
+
+/// The work of headers from the future counts for the threshold, and they are not lost when a sync asks
+/// for the chain a second time. One hard header has as much work as 1,092 easy ones.
+#[test]
+fn headers_from_the_future_count_for_the_threshold() {
+    let main = chain().grow(4, HARD, 1);
+    let min_work = 5 * HARD_WORK;
+    let early = |mut chain: Chain| {
+        for n in 0..5 {
+            chain.add(START + YEAR + 1_000 + n, HARD, 2);
+        }
+        chain
+    };
+    // With and without enough work before them. The first chain does not fit into one answer.
+    let long = chain().grow(2_000, EASY, 2);
+    let chains = [
+        early(long.clone().grow(4, HARD, 2)),
+        early(long.grow(4, EASY, 2)),
+        early(chain().grow(4, EASY, 2)),
+    ];
+    assert!(2_000 * EASY_WORK + 4 * HARD_WORK >= min_work && 2_004 * EASY_WORK < min_work);
+    for chain in chains {
+        let mut node = Node::with_threshold(&main, min_work);
+        node.connect(1, true, ip(1));
+        node.serve_all(1, &chain);
+        let last = chain.height() - 5;
+        assert!(node.sync.tree().contains(&chain.ids[last]));
+        assert_eq!(node.sync.deferred(), 5);
+        node.until(104);
+        assert_eq!(node.best(), chain.tip());
+        let suppliers = node.sync.suppliers();
+        assert_eq!((suppliers.len(), suppliers[0].has), (1, chain.tip()));
+    }
+    // The same in an announcement.
+    let mut node = Node::with_threshold(&main, min_work);
+    let short = early(chain());
+    node.connect(1, false, ip(1));
+    assert!(is_keep(node.receive(1, 0, &short.headers[1..5])));
+    assert_eq!(node.sync.deferred(), 0);
+    assert!(is_keep(node.receive(1, 0, &short.headers[1..])));
+    assert_eq!(node.sync.deferred(), 5);
+}
+
+/// A peer whose only news is from the future has done nothing wrong. The second time it says nothing new.
+#[test]
+fn an_answer_from_the_future_costs_nothing() {
+    let main = chain().grow(10, EASY, 1);
+    let mut next = main.clone();
+    next.add(START + YEAR + 1_000, EASY, 1);
+    let unknown = main.clone().cut(5).grow(2, EASY, 3);
+    let mut node = Node::with(&main);
+    for id in [1, 2] {
+        node.connect(id, true, ip(id));
+        assert!(is_keep(node.answer(id, &next.headers[11..])));
+        assert_eq!(node.sync.deferred(), 1);
+    }
+    // It announces a header with an unknown parent, so the node asks it again.
+    assert!(is_keep(node.receive(1, 0, &unknown.headers[7..])));
+    assert!(is_charge(node.answer(1, &next.headers[11..])));
+
+    // The node keeps 32 from each peer, the earliest ones. Another later one is news that it drops, so
+    // sending it costs something too, and not only the second time.
+    let after = |time: u64| [header(main.tip(), START + YEAR + time, EASY, 4)];
+    let mut node = Node::with(&main);
+    node.connect(1, true, ip(1));
+    node.answer(1, &[]);
+    for time in 2_000..2_032 {
+        assert!(is_keep(node.receive(1, 0, &after(time))));
+    }
+    for (time, is_kept) in [
+        (2_032, false),
+        (2_032, false),
+        (1_999, true),
+        (2_031, false),
+    ] {
+        assert!(is_keep(node.receive(1, 0, &unknown.headers[7..])));
+        assert_eq!(is_keep(node.answer(1, &after(time))), is_kept, "{time}");
+        assert_eq!(node.sync.deferred(), 32);
+    }
 }
 
 /// The threshold counts when the time of the header comes, since the best chain has grown.
