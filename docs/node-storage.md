@@ -1,8 +1,8 @@
 # What a node stores, and what it can drop
 
 - **Status:** Draft for Testnet v0 ([#86](https://github.com/continuon-org/core/issues/86) slice N2). Pre-launch: no coin exists yet.
-- **Scope:** how a node can drop old signatures and keep the rest of every block, what it can still do afterwards, and why nodes do not share an archive among them yet. None of this is a consensus rule. No block becomes valid or invalid by it, and every node can choose differently.
-- **Code:** [`crates/node/src/thin.rs`](../crates/node/src/thin.rs) describes the file format, [`archive.rs`](../crates/node/src/archive.rs) replaces the files, and `ChainStore::drop_signatures` in [`chain.rs`](../crates/node/src/chain.rs) decides which signatures go. The option `--drop-signatures` of [`continuon-node`](./running-a-node.md) turns it on. Section 7 lists what is left.
+- **Scope:** how a node can drop old signatures and keep the rest of every block, how long it keeps the data to take blocks back, what it can still do afterwards, and why nodes do not share an archive among them yet. None of this is a consensus rule. No block becomes valid or invalid by it, and every node can choose differently.
+- **Code:** [`crates/node/src/thin.rs`](../crates/node/src/thin.rs) describes the file format, [`archive.rs`](../crates/node/src/archive.rs) replaces the files, and `ChainStore::drop_signatures` in [`chain.rs`](../crates/node/src/chain.rs) decides which signatures go. The option `--drop-signatures` of [`continuon-node`](./running-a-node.md) turns it on.
 
 ## 1. Where the space goes
 
@@ -14,12 +14,12 @@ One year of such full blocks, from the [calculator](../tools/node-costs/README.m
 | --- | --- | --- | --- |
 | Blocks | 492 GB | 10.8 GB | `[computed]` |
 | The newest 10,800 blocks, still whole | in the line above | 20.2 GB, once and not each year | `[computed]` |
-| Undo data, to take blocks back | 10.3 GB | 10.3 GB | `[computed]`, before the overhead of the database |
+| Undo data, to take the last 10,800 blocks back | 0.4 GB, once | 0.4 GB, once | `[computed]`, before the overhead of the database |
 | Unspent coins | 5.2 GB | 5.2 GB | `[computed]`, before the overhead of the database |
 
-The database takes about 2.2 times the bytes in it `[measured]`, so the last two lines come to about 34 GB on disk. They are then the largest part, and undo data can be dropped too (section 7).
+The database takes about 2.2 times the bytes in it `[measured]`, so with its list of blocks it comes to about 12 GB on disk after that year. If it kept all undo data, it would be 34 GB (section 7).
 
-Dropping signatures does not help against blocks that hold few of them. The worst ones only split coins: 50 GB of blocks and up to 283 GB of database in a year. The weight of an output is what limits those.
+Dropping signatures does not help against blocks that hold few of them. The worst ones only split coins: 50 GB of blocks and up to 201 GB of database in a year. The weight of an output is what limits those.
 
 ## 2. How signatures are dropped
 
@@ -37,7 +37,7 @@ A full file of 71 blocks shrinks from 133 MB to 2.9 MB in about 2 seconds `[meas
 
 ## 3. When the chain reorganizes
 
-A reorganization works at any depth, in both directions.
+A reorganization works at any depth, in both directions. One of more than 15 days takes much longer (section 7).
 
 - **Away from blocks without signatures.** Taking a block back needs undo data, not signatures.
 - **To another branch.** Its blocks are whole, and each is checked in full.
@@ -84,6 +84,12 @@ These nodes must be online, independent and honest. With 20 nodes that keep one 
 
 **Waiting costs nothing.** A year of full blocks takes 0.5 TB, which a few operators can keep in full. A part list can be added later without a new protocol version: 62 bits for what a node offers are unused, and nodes ignore those they do not know. The testnet should show how many nodes stay online, how full blocks are, and how many operators keep everything. If fewer than five independent operators do (a rule of thumb, not a calculation), this question comes back.
 
-## 7. What is left
+## 7. Undo data
 
-1. Dropping old undo data. It can be made again from the archive, but a reorganization deeper than that then needs a rebuild.
+To take a block back, a node needs the coins that the block spent. The database keeps them as undo data. Every node keeps it for the last 10,800 blocks of its chain, or 15 days, and drops the rest in the same step that adds a new block. There is no option for it, because nothing is lost: the blocks are enough to find the coins again. The database uses the freed space again and does not shrink by itself.
+
+**A deeper reorganization starts from the first block.** If a chain with more work leaves the node's own more than 10,800 blocks back, the node forgets its list of unspent coins and connects the better chain from its first block on. It does this by itself, and an interruption costs only the blocks since the last commit. But it takes roughly 5 hours for each year of full blocks `[computed]`, with one core for the signatures, and the node answers nobody meanwhile.
+
+Such a chain needs more work than the whole network did in those 15 days. It can come from a network that was split for that long, or from an attacker with most of the computing power. A new node can also meet a cheap one: someone shows it a long chain with little work before it hears of the real one. Little time is lost then.
+
+If such a chain breaks a rule, the node finds that out on the way and returns to its own chain, again from the first block. It does not remember this over a restart, and checks the chain again after each one until its own has more work.

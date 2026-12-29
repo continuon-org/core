@@ -66,6 +66,7 @@ ARCHIVE_RECORD_HEADER_BYTES = 16  # archive.rs: RECORD_HEADER = 16
 ARCHIVE_RECORD_CHECKSUM_BYTES = 4  # archive.rs: CHECKSUM = 4
 ARCHIVE_RECORD_OVERHEAD_BYTES = ARCHIVE_RECORD_HEADER_BYTES + ARCHIVE_RECORD_CHECKSUM_BYTES  # 20 B
 DEFAULT_SEGMENT_BYTES = 128 * 1024 * 1024  # archive.rs: 134,217,728 B (128 MiB)
+KEEP_UNDO_BLOCKS = 10_800  # chain.rs: KEEP_UNDO, 15 days of the active chain
 MAX_SEGMENT_U32_BYTES = (1 << 32) - 1  # archive.rs: u32 length cap in next segment header
 
 REDB_OUTPOINT_BYTES = 36  # redb_index.rs: 32B txid + 4B vout
@@ -808,14 +809,14 @@ def compute_storage_horizon(
     per_coin_record_bytes = REDB_OUTPOINT_BYTES + coin_bytes  # 36 + 41 = 77 B default
     coin_index_raw_bytes = unspent_coins * per_coin_record_bytes
 
-    # Active-chain rollback log (UNDO table, assuming 0 intra-block spends):
+    # Rollback log of the last KEEP_UNDO_BLOCKS active blocks (UNDO table, assuming 0 intra-block spends).
     # Genesis h=0 has 0 changed coins (0B value + 12B key).
     undo_value_per_block = (
         REDB_UNDO_CREATED_BYTES * block.coins_created
         + (REDB_UNDO_SPENT_FIXED_BYTES + coin_bytes) * block.coins_spent
     )
-    undo_value_raw_bytes = post_genesis_blocks * undo_value_per_block
-    undo_keys_raw_bytes = archived_blocks_total * REDB_POSITION_KEY_BYTES
+    undo_value_raw_bytes = min(post_genesis_blocks, KEEP_UNDO_BLOCKS) * undo_value_per_block
+    undo_keys_raw_bytes = min(archived_blocks_total, KEEP_UNDO_BLOCKS) * REDB_POSITION_KEY_BYTES
     undo_total_raw_bytes = undo_value_raw_bytes + undo_keys_raw_bytes
 
     # BLOCKS, NUMBERS, ACTIVE and STATE tables in index.redb:
@@ -866,7 +867,7 @@ def compute_storage_horizon(
             "redb_est_source": redb_factor_source,
         },
         "undo_data": {
-            "assumption": "active-chain undo retained from genesis (crates/node/src/chain.rs), 0 intra-block spends",
+            "assumption": "undo data of the last 10,800 active blocks (KEEP_UNDO in crates/node/src/chain.rs), 0 intra-block spends",
             "undo_value_bytes_per_block": undo_value_per_block,
             "raw_value_bytes": undo_value_raw_bytes,
             "raw_key_bytes": undo_keys_raw_bytes,

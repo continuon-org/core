@@ -483,8 +483,7 @@ impl StorageBackend for SimBackend {
     }
 }
 
-/// A memory index that can fail one read of a coin, one other read or every commit, and counts its
-/// commits.
+/// A memory index that can fail one read of a coin, one other read or commits, and counts its commits.
 #[derive(Debug, Default)]
 pub struct TestIndex {
     pub inner: MemoryIndex,
@@ -492,6 +491,8 @@ pub struct TestIndex {
     /// The same for reads about blocks and for undo data.
     pub block_reads_until_failure: Cell<Option<usize>>,
     pub fail_commits: Cell<bool>,
+    /// How many commits still work.
+    pub commits_until_failure: Cell<Option<usize>>,
     pub commits: usize,
 }
 
@@ -534,7 +535,12 @@ impl UtxoIndex for TestIndex {
         self.inner.undo(at)
     }
     fn commit(&mut self, change: IndexChange<'_>) -> Result<(), StoreError> {
-        if self.fail_commits.get() {
+        let left = self.commits_until_failure.get();
+        if left.is_some() {
+            self.commits_until_failure
+                .set(left.and_then(|n| n.checked_sub(1)).or(Some(0)));
+        }
+        if self.fail_commits.get() || left == Some(0) {
             return Err(io::Error::other("injected commit failure").into());
         }
         self.commits += 1;
