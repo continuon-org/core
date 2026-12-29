@@ -34,16 +34,16 @@ class CameraCharacteristics {
     }
 }
 
-class CameraDevice {
-    var closed = false
+class CameraDevice : AutoCloseable {
+    @Volatile var closed = false
         private set
     /** What the app asked of it, once it did. */
     var session: SessionConfiguration? = null
         private set
     var refuses: Exception? = null
-    fun close() { closed = true }
+    override fun close() { closed = true }
     fun createCaptureRequest(t: Int) = CaptureRequest.Builder()
-    fun createCaptureSession(c: SessionConfiguration) { refuses?.let { throw it }; session = c }
+    fun createCaptureSession(c: SessionConfiguration) { check(!closed) { "closed" }; refuses?.let { throw it }; session = c }
 
     abstract class StateCallback {
         abstract fun onOpened(d: CameraDevice)
@@ -54,12 +54,13 @@ class CameraDevice {
     companion object { const val TEMPLATE_PREVIEW = 1 }
 }
 
-class CameraCaptureSession {
+class CameraCaptureSession : AutoCloseable {
+    private var closed = false
     var streams = false
         private set
     var refuses: Exception? = null
-    fun close() { streams = false }
-    fun setRepeatingRequest(r: CaptureRequest, c: Any?, h: Handler?) = refuses?.let { throw it } ?: run { streams = true; 1 }
+    @Synchronized override fun close() { closed = true; streams = false }
+    @Synchronized fun setRepeatingRequest(r: CaptureRequest, c: Any?, h: Handler?): Int { check(!closed) { "closed" }; refuses?.let { throw it }; streams = true; return 1 }
 
     abstract class StateCallback {
         abstract fun onConfigured(s: CameraCaptureSession)

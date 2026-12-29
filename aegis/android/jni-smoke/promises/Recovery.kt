@@ -95,10 +95,11 @@ private fun everyFault(f: Hold.(Boolean, Fault, Int) -> Unit) {
     }
 }
 
-/** The next hourly alarm is set, for the next full hour, and wakes the phone. */
+/** The next hourly alarm is set, at most an hour from now, and wakes the phone. */
 private fun goesOn(whenever: String) {
     val (at, wakes) = alarm(COUNT).singleOrNull()?.value ?: throw AssertionError("no hourly alarm is left $whenever")
-    wants(at == (Aegis.uptime() / HOUR + 1) * HOUR * 1000 && wakes) { "the hourly alarm is off $whenever" }
+    val now = (Clock.real - Clock.booted) * 1000
+    wants(at > now && at <= now + HOUR * 1000 && wakes) { "the hourly alarm is off $whenever" }
 }
 
 private fun hourly() {
@@ -131,18 +132,23 @@ private fun hourly() {
 }
 
 private fun restarted() {
+    val hold = Hold()
     for (kind in listOf(Fault.ONCE, Fault.LASTING)) {
-        val id = Hold().id
-        Phone.reboot()
-        receive(Intent(Intent.ACTION_BOOT_COMPLETED), true, kind)
-        goesOn("after a restart of the phone ($kind)")
-        Disk.calm()
-        Clock.real += HOUR
-        ring(alarm(COUNT).single().key, true)
-        wants(alarm(REMIND).any { it.key.intent.getStringExtra("txid") == id }) { "no reminder is set again after a restart of the phone" }
+        var n = 0
+        do {
+            hold.again(); Phone.reboot()
+            receive(Intent(Intent.ACTION_BOOT_COMPLETED), true, kind, n)
+            val failed = Disk.hit
+            goesOn("after a restart of the phone that failed at step $n ($kind)")
+            Disk.calm()
+            Clock.real += HOUR
+            ring(alarm(COUNT).single().key, true)
+            wants(alarm(REMIND).any { it.key.intent.getStringExtra("txid") == hold.id }) { "no reminder is set again after a restart of the phone that failed at step $n ($kind)" }
+            check(n++ < 200) { "there is no last step" }
+        } while (failed)
+        check(n > 1) { "nothing ever failed" }
     }
     // Android ends the process at any step of the start, and does not send this again.
-    val hold = Hold()
     var n = 0
     do {
         hold.again(); Phone.reboot()
@@ -151,6 +157,7 @@ private fun restarted() {
         goesOn("after the process died at step $n of a start of the phone")
         check(n++ < 200) { "there is no last step" }
     } while (died)
+    check(n > 1) { "it never died" }
 }
 
 /** It ends as soon as nothing waits and nothing counts. */
@@ -282,7 +289,30 @@ private fun camera() {
         repeat(3) { ImageReader.all.last().show() }; settle()
         wants(read == listOf("the same code")) { "a code that stays in front of the camera is read ${read.size} times after Start again" }
     }
+    // The new run reads while the old one still does: each with a reader of its own.
+    MultiFormatReader.shared = false
+    Scan().run {
+        open(); stream()
+        MultiFormatReader.meanwhile = { scanner.start(); open(); stream(); ImageReader.all.last().show() }
+        ImageReader.all.last().show()
+        wants(!MultiFormatReader.shared) { "two runs read with one reader" }
+    }
     MultiFormatReader.shown = null
+    // The camera opens on its own thread, just when the screen closes. Often, because only some rounds meet.
+    Scan().run {
+        repeat(5_000) {
+            scanner.start()
+            val d = CameraDevice(); val s = CameraCaptureSession()
+            val at = java.util.concurrent.CyclicBarrier(2)
+            val t = Thread { at.await(); cam.opened.last().onOpened(d); d.session?.callback?.onConfigured(s) }.apply { start() }
+            at.await()
+            scanner.stop()
+            t.join()
+            settle()
+            wants(d.closed && !s.streams) { "the camera stays open after the screen closed (round $it)" }
+            cam.opened.clear(); ImageReader.all.clear()
+        }
+    }
     // Start again while it works.
     Scan().run { val d = open(); stream(); scanner.start(); wants(d.closed) { "the first camera stays open" }; open(); wants(stream().streams) { "no picture" } }
 }

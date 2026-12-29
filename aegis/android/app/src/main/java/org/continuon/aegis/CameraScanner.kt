@@ -46,8 +46,6 @@ class CameraScanner(
 ) {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
-    private var device: CameraDevice? = null
-    private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
     // One token per start(); stop() clears it. A callback acts only while its
     // own run's token is current, so one queued before stop() does nothing,
@@ -55,17 +53,36 @@ class CameraScanner(
     // camera late.
     @Volatile private var run: Run? = null
 
-    /** [last] is the text this run read last. A frame that was being read when
-     * the owner tapped Start again must not count for the next run. */
-    private class Run { var last: String? = null }
+    /** What belongs to one start(). The camera thread of a run can still be at
+     * work when the owner taps Start again, so it shares nothing with the next. */
+    private class Run {
+        /** The text this run read last. */
+        var last: String? = null
 
-    private val zxing = MultiFormatReader().apply {
-        setHints(
-            mapOf(
-                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-                DecodeHintType.TRY_HARDER to true,
+        val zxing = MultiFormatReader().apply {
+            setHints(
+                mapOf(
+                    DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                    DecodeHintType.TRY_HARDER to true,
+                )
             )
-        )
+        }
+
+        private val open = mutableListOf<AutoCloseable>()
+        private var over = false
+
+        /** Close [c] when the run ends, or now if it has ended. False if it has. */
+        fun keep(c: AutoCloseable): Boolean {
+            val kept = synchronized(this) { if (!over) open += c; !over }
+            if (!kept) c.close()
+            return kept
+        }
+
+        /** Close the camera, the last thing opened first. */
+        fun end() {
+            val all = synchronized(this) { over = true; open.toList().also { open.clear() } }
+            all.asReversed().forEach { it.close() }
+        }
     }
 
     /** Open the camera, after closing it if it was open. Accepts any text again. */
@@ -85,9 +102,9 @@ class CameraScanner(
     }
 
     fun stop() {
+        val ended = run
         run = null
-        session?.close(); session = null
-        device?.close(); device = null
+        ended?.end()
         val r = reader
         reader = null
         val h = handler
@@ -135,8 +152,7 @@ class CameraScanner(
         reader = r
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) {
-                if (run !== token) { d.close(); return }
-                device = d
+                if (!token.keep(d)) return
                 attempt(token) { stream(d, r, size, token, h) }
             }
 
@@ -160,8 +176,7 @@ class CameraScanner(
             { cmd -> h?.post(cmd) },
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
-                    if (run !== token) { s.close(); return }
-                    session = s
+                    if (!token.keep(s)) return
                     attempt(token) { s.setRepeatingRequest(req.build(), null, h) }
                 }
 
@@ -188,11 +203,11 @@ class CameraScanner(
             buf.get(data, 0, minOf(data.size, buf.remaining()))
             val src = PlanarYUVLuminanceSource(data, stride, h, 0, 0, w, h, false)
             val text = try {
-                zxing.decodeWithState(BinaryBitmap(HybridBinarizer(src))).text
+                token.zxing.decodeWithState(BinaryBitmap(HybridBinarizer(src))).text
             } catch (e: ReaderException) {
                 null
             } finally {
-                zxing.reset()
+                token.zxing.reset()
             }
             if (text != null && text != token.last) {
                 token.last = text
