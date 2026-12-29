@@ -363,6 +363,9 @@ fn a_saved_table_comes_back() {
         if n % 7 == 0 {
             table.failed(&addr, START);
         }
+        if n % 10 == 0 {
+            table.seen(&addr, 3, START);
+        }
     }
     let extra = [v4(1, 2), v6(3, 4)];
     let saved = table.save(&extra);
@@ -1541,12 +1544,12 @@ fn sources_have_equal_chances() {
             _ => 3,
         }] += 1;
     }
-    // Four sources with 75 each on average. The table holds the addresses of all three senders,
-    // so about half of its picks land in the last class and most others in the one before it.
+    // Four sources with 75 each on average. The table holds the addresses of all three senders, and
+    // each of them has a third of its picks: 25.
     assert!((50..=100).contains(&from[0]), "{from:?}");
-    assert!((50..=100).contains(&from[1]), "{from:?}");
-    assert!((85..=140).contains(&from[2]), "{from:?}");
-    assert!((20..=60).contains(&from[3]), "{from:?}");
+    assert!((70..=130).contains(&from[1]), "{from:?}");
+    assert!((70..=130).contains(&from[2]), "{from:?}");
+    assert!((8..=45).contains(&from[3]), "{from:?}");
 }
 
 /// Strangers reach an honest outbound peer, and it passes their addresses on to this node.
@@ -2190,8 +2193,10 @@ fn one_sample_a_day() {
     let next = node.finder.getaddr_answer(at(24 * HOUR));
     assert_eq!(next.len(), 1_000);
     let both = next.iter().filter(|e| ips.contains(&e.ip)).count();
-    // About 1,000 of the 3,000 to 3,400 known ones again.
-    assert!((200..450).contains(&both), "{both}");
+    // Each known one is in both with the same chance. The standard deviation is below 16.
+    let expected = 1_000 * 1_000 / (node.finder.table().len() - 1);
+    assert!((250..500).contains(&expected), "{expected}");
+    assert!(both.abs_diff(expected) < 64, "{both} and not {expected}");
 }
 
 #[test]
@@ -2526,7 +2531,7 @@ fn a_flood_through_honest_nodes() {
         node.first_sync_done();
         let entries = node.table().entries();
         let hostile = entries.filter(|e| e.addr.is_ipv6()).count();
-        assert!(hostile > 1_000, "{hostile}");
+        assert!(hostile > 700, "{hostile}");
         // One place is free, and every attempt fails.
         let full = (0..world.next).map(PeerId).find(|id| {
             let there = world.links.keys().any(|(_, i)| i == id);
@@ -2572,4 +2577,150 @@ fn a_flood_does_not_take_over_the_table() {
     assert_eq!(table.entries().filter(honest).count(), before);
     let hostile = table.len() - before;
     assert!((30_000..=48_000).contains(&hostile), "{hostile}");
+}
+
+/// Strangers from 48 address groups send 192,000 made-up addresses, and fill the part of the table
+/// for addresses that nobody has tried. Other nodes start after that.
+#[test]
+fn a_flood_does_not_keep_new_addresses_out() {
+    let mut table = Table::new([7; 32], hash);
+    for n in 0..192_000 {
+        let addr = v6(n, 1);
+        table.heard(addr, &claim(addr, START), sender(20_000 + n % 48), START);
+    }
+    let hostile = table.len();
+    assert!(hostile > 50_000, "{hostile}");
+    let honest = |n: u32| v4(n, 1);
+    for n in 0..1_000 {
+        table.heard(honest(n), &claim(honest(n), START), sender(n % 97), START);
+    }
+    let there = (0..1_000).filter(|n| table.get(&honest(*n)).is_some());
+    // Two of them share a slot about 8 times: 1,000 * 999 / 2 / 65,536, or more often within one
+    // group of senders. Those keep the first.
+    let there = there.count();
+    assert!(there > 950, "{there}");
+}
+
+/// Only a group of senders with more than its share of 64 gives way, and not to one that then has
+/// more.
+#[test]
+fn the_largest_group_of_senders_gives_way() {
+    let count = |table: &Table, from: Group| {
+        let part = |e: &&Entry| e.part == Part::Heard(from);
+        table.entries().filter(part).count()
+    };
+    let (large, small) = (sender(1), sender(2));
+    // How many both have, and how many the first one keeps.
+    for (has, other, keeps) in [
+        (64, 0, 64),
+        (65, 0, 64),
+        (66, 0, 64),
+        (99, 97, 98),
+        (99, 98, 99),
+    ] {
+        let mut table = Table::new([8; 32], hash);
+        let mut numbers = 0..;
+        for (group, wanted) in [(large, has), (small, other)] {
+            while count(&table, group) < wanted {
+                let addr = v6(numbers.next().unwrap(), 1);
+                table.heard(addr, &claim(addr, START), group, START);
+            }
+        }
+        // The counts are not saved, but come back with the addresses.
+        let saved = table.save(&[]);
+        let (mut table, _) = Table::load(&saved, hash, START).ok().unwrap();
+        // 100,000 addresses, and those that find a place leave it again.
+        for n in 0..100_000 {
+            let addr = v4(n % 20_000, (n / 20_000) as u16);
+            table.heard(addr, &claim(addr, START), small, START);
+            table.remove(&addr);
+        }
+        assert_eq!(count(&table, large), keeps, "{has} {other}");
+        assert_eq!(count(&table, small), other);
+    }
+}
+
+/// Of the addresses that nobody has tried, each group of senders has the same chance.
+#[test]
+fn a_flood_does_not_choose_the_next_peers() {
+    let (mut made_up, mut all) = (0, 0);
+    for key in 0..20 {
+        let mut node = Node::with(Finder::new(Config::default(), hash, [key; 32], at(T0)));
+        // 95 honest nodes that announce themselves, and strangers from 16 groups.
+        for n in 0..95 {
+            let id = node.inbound(v4(n, 1), 1);
+            node.tell(id, [v4(n, 1)]);
+        }
+        for s in 0..16 {
+            let id = node.inbound(v4(10_000 + s, 1), 1);
+            node.tell(id, (0..1_000).map(|n| v6(s * 1_000 + n, 1)));
+        }
+        for (id, addr, _) in node.fill(at(T0)) {
+            made_up += u32::from(addr.is_ipv6());
+            all += 1;
+            node.close(id, at(T0));
+        }
+    }
+    // 16 of 111 groups are 14%.
+    assert_eq!(all, 200);
+    assert!((10..=60).contains(&made_up), "{made_up} of {all}");
+}
+
+/// A new node that asks this one learns of its own earlier peers, although the table is full of
+/// made-up addresses.
+#[test]
+fn a_flood_leaves_known_peers_in_the_answer() {
+    for (known, expected) in [(30, 30..=30), (700, 500..=560)] {
+        let mut table_peers = HashSet::new();
+        let mut node = Node::new(Config::default());
+        let now = at(T0);
+        for n in 0..known {
+            let id = PeerId(1 << 40 | u64::from(n));
+            let full = Some(Outbound::Full);
+            node.finder.connected(id, v4(n, 1), full, &hello(1), now);
+            node.finder.closed(id, now);
+            table_peers.insert(v4(n, 1).ip());
+        }
+        for s in 0..20 {
+            let id = node.inbound(v6(100_000 + s, 1), 1);
+            node.tell(id, (0..1_000).map(|n| v6(s * 1_000 + n, 1)));
+        }
+        let answer = node.finder.getaddr_answer(now);
+        assert_eq!(answer.len(), 1_000);
+        let ours = answer
+            .iter()
+            .filter(|e| table_peers.contains(&e.ip))
+            .count();
+        assert!(expected.contains(&ours), "{ours} of {known}");
+        // They are not marked by their place.
+        let first = answer[..500].iter().filter(|e| table_peers.contains(&e.ip));
+        assert!(first.count() < ours, "{ours}");
+    }
+}
+
+/// A connection that nobody may find out about does not get an address into the answer.
+#[test]
+fn an_answer_does_not_show_secret_peers() {
+    let mut node = Node::new(Config::default());
+    let now = at(T0);
+    let secret: Vec<_> = (0..40).map(|n| v4(n, 1)).collect();
+    let id = node.inbound(v6(1, 1), 1);
+    node.tell(id, secret.iter().copied());
+    for (n, addr) in secret.iter().enumerate() {
+        let id = PeerId(1 << 40 | n as u64);
+        let kind = [Outbound::BlockOnly, Outbound::Temporary][n % 2];
+        node.finder.connected(id, *addr, Some(kind), &hello(1), now);
+        node.finder.closed(id, now);
+    }
+    for s in 0..20 {
+        let id = node.inbound(v6(100_000 + s, 1), 1);
+        node.tell(id, (0..1_000).map(|n| v6(s * 1_000 + n, 1)));
+    }
+    let answer = node.finder.getaddr_answer(now);
+    let shown = answer
+        .iter()
+        .filter(|e| secret.iter().any(|a| a.ip() == e.ip));
+    // 40 * 1,000 / 18,000 or more are 2.
+    let shown = shown.count();
+    assert!(shown < 10, "{shown}");
 }
