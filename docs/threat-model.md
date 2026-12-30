@@ -30,7 +30,7 @@
 | `tools/genesis-beacon` | Values of the first block, of a launch and of a test network | Covered: §4 (P8) |
 | `.github`, `scripts` | CI gates, review counting, release builds | Covered: §2 to §5 (A6, P7) |
 | `lean`, `verification`, `vectors`, `breaks` | Locked rules, proofs, test vectors and records of fixed flaws | Covered: §3 and §5 (A6) |
-| `crates/crypto-diff`, `crates/decoder-fuzz`, `crates/work-harness`, `crates/aegis-trezor-emulator` | Tests of other code. | Covered: §4 (A6) |
+| `crates/crypto-diff`, `crates/decoder-fuzz`, `crates/aegis-fuzz`, `crates/work-harness`, `crates/aegis-trezor-emulator` | Tests of other code. | Covered: §4 (A6) |
 | `crates/adversary-sim`, `crates/pq-bench`, `crates/slh-verify` | Simulations, benchmarks and a trial verifier | Out of scope: offline, and used at most by tests |
 | `hardware/gpu`, `hardware/fpga` | Open mining designs | Out of scope: the node checks every result. See the first chips in §4 |
 | `tools/archive-check`, `tools/block-space`, `tools/codec-check`, `tools/hash-margins`, `tools/hopping-sim`, `tools/launch-numbers`, `tools/node-costs`, `tools/research`, `tools/self-verify`, `tools/timestamp-sim`, `tools/wallet-latency` | Calculators and second readers of our formats | Out of scope: no program that people run depends on their output |
