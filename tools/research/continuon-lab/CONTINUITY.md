@@ -30,6 +30,14 @@ One SQLite database per history serializes all exercises; a second exercise
 cannot change a recorded destination, even on reopening. Tests also race two
 choices, reject an out-of-date version and detect damaged or duplicate pieces.
 
+The shared-domain test groups G,H,I,J into all 15 possible partitions.
+Each host belongs to exactly one group. Withhold one group's files at a
+time: 32 of 37 cases restore and allow the first owner's choice exactly
+once. In the other five, three or four hosts share the failed group, so
+the reader refuses to create a ledger. These are separate hypothetical
+histories, not outage probabilities. The test assumes the grouping is
+known; it cannot detect a common provider or overlapping dependencies.
+
 **Boundary:** Operator loss is directory deletion, not independent infrastructure.
 The fixture assumes an authentic, current checkpoint, correct caller identity,
 one active ledger and no changes during the handoff. Receipt IDs are not

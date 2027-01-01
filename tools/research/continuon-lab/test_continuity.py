@@ -1,4 +1,5 @@
 import concurrent.futures
+from itertools import product
 import json
 from pathlib import Path
 import shutil
@@ -55,6 +56,36 @@ print(client.exercise("db", Path("owners/0").read_bytes(), "owner0", "successor"
         result = subprocess.check_output([sys.executable, "-E", "-S", "-c", code],
                                          cwd=self.root, text=True)
         self.assertEqual(result.strip(), "True")
+
+    def test_shared_domain_loss_after_turnover(self):
+        # Label independent domains in order of first appearance. For example,
+        # 0,0,1,1 means G/H go out together and I/J go out together.
+        hosts = "GHIJ"
+        self.assertEqual(self.trace[-1]["after"], dict.fromkeys(hosts, 3))
+        layouts = restored = refused = 0
+        for labels in product(range(4), repeat=4):
+            if tuple(dict.fromkeys(labels)) != tuple(range(len(set(labels)))):
+                continue
+            layouts += 1
+            for failed in set(labels):
+                with self.subTest(layout=labels, failed=failed):
+                    lost = {h for h, label in zip(hosts, labels) if label == failed}
+                    paths = [p for p in self.paths if p.parent.name not in lost]
+                    db = self.root / f"history-{layouts}-{failed}.db"
+                    # Three pieces per host. At least two hosts must remain.
+                    if len(lost) > 2:
+                        with self.assertRaisesRegex(ValueError, "fewer than six"):
+                            reader.restore(db, paths, self.cp)
+                        self.assertFalse(db.exists())
+                        refused += 1
+                    else:
+                        reader.restore(db, paths, self.cp)
+                        self.assertTrue(reader.exercise(db, self.r, "owner0", "local"))
+                        self.assertFalse(reader.exercise(db, self.r, "owner0", "successor"))
+                        restored += 1
+        # 1 + 7 + 6 + 1 partitions; 1 + 14 + 18 + 4 single-domain failures.
+        # The four triples and one group of four leave too few pieces.
+        self.assertEqual((layouts, restored, refused), (15, 32, 5))
 
     def test_racing_choices_and_reopen(self):
         reader.restore(self.db, self.paths, self.cp)
