@@ -319,6 +319,20 @@ def _copy_lean_sources(repo_root: Path, clean: Path) -> None:
                             ignore=shutil.ignore_patterns(".lake", "*.olean"))
 
 
+def _sandboxed_lake(repo_root: Path, pkg_dir: Path) -> list[str]:
+    """`lake` in CI's sandbox: building a proof file can run any code, and here it can write only to .lake."""
+    prefix = Path(_run_cmd(["lean", "--print-prefix"], cwd=pkg_dir).stdout.strip()).resolve()
+    box = ["bwrap", "--unshare-all", "--die-with-parent", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+           "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+           "--symlink", "usr/lib64", "/lib64", "--ro-bind", str(prefix), str(prefix),
+           "--ro-bind", str(repo_root), str(repo_root)]
+    for package in discover_lean_packages(repo_root):
+        cache = repo_root / package / ".lake"
+        cache.mkdir(exist_ok=True)
+        box += ["--bind", str(cache), str(cache)]
+    return [*box, "--chdir", str(pkg_dir), str(prefix / "bin/lake")]
+
+
 def verify_g2_lean(
     repo_root: Path = REPO_ROOT, require_all_tools: bool = False
 ) -> dict[str, Any]:
@@ -346,7 +360,8 @@ def _verify_g2_copy(repo_root: Path, require_all_tools: bool) -> dict[str, Any]:
 
     for rel_pkg in packages:
         pkg_dir = repo_root / rel_pkg
-        build = _run_cmd([lake_bin, "build"], cwd=pkg_dir)
+        lake = _sandboxed_lake(repo_root, pkg_dir) if can_replay else [lake_bin]
+        build = _run_cmd([*lake, "build"], cwd=pkg_dir)
         entry: dict[str, Any] = {
             "build_status": "pass" if build.returncode == 0 else "fail",
             "build_returncode": build.returncode,
@@ -372,7 +387,7 @@ def _verify_g2_copy(repo_root: Path, require_all_tools: bool) -> dict[str, Any]:
         )
 
         if has_axioms_exe:
-            ax = _run_cmd([lake_bin, "exe", "axioms"], cwd=pkg_dir)
+            ax = _run_cmd([*lake, "exe", "axioms"], cwd=pkg_dir)
             entry["axioms_status"] = "pass" if ax.returncode == 0 else "fail"
             if ax.returncode != 0:
                 entry["axioms_stderr_tail"] = ax.stderr[-500:]
@@ -385,7 +400,7 @@ def _verify_g2_copy(repo_root: Path, require_all_tools: bool) -> dict[str, Any]:
             all_ok = False
 
         if can_replay:
-            # As in CI: the programs above may load what a proof file wrote while it was built.
+            # As in CI: Lake would load this compiled lakefile outside the sandbox.
             shutil.rmtree(pkg_dir / ".lake/config", ignore_errors=True)
             replay = _run_cmd([sys.executable, "-I", LEAN_CHECK, rel_pkg, "--paranoid"], cwd=repo_root)
             entry["replay_status"] = "pass" if replay.returncode == 0 else "fail"
@@ -417,7 +432,8 @@ def _verify_g2_copy(repo_root: Path, require_all_tools: bool) -> dict[str, Any]:
             vector_results[rel_vec] = {"status": "fail", "detail": "missing package or vector file"}
             all_ok = False
             continue
-        exp = _run_cmd([lake_bin, "exe", exe], cwd=pkg_dir)
+        lake = _sandboxed_lake(repo_root, pkg_dir) if can_replay else [lake_bin]
+        exp = _run_cmd([*lake, "exe", exe], cwd=pkg_dir)
         if exp.returncode != 0:
             vector_results[rel_vec] = {
                 "status": "fail",

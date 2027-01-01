@@ -1011,7 +1011,8 @@ class DisclosureTests(unittest.TestCase):
     def test_an_empty_label_names_no_model(self) -> None:
         """The next part of the text, if it named any model, passed for the value."""
         for text in ("Assisted-by:", "Assisted-by:  \n\n", "- **Assisted-by:**\n- **Issue:** Claude\n- **Reviewed by:** Gemini",
-                     "Assisted-by:\n\nReviewed-by: Codex", "Assisted-by:\n## Found by Claude"):
+                     "Assisted-by:\n\nReviewed-by: Codex", "Assisted-by:\n## Found by Claude",
+                     "Assisted-by:\n\nThis lets GPT reviews count."):
             with self.subTest(text=text):
                 self.assertEqual(self.ambiguous(text), [""])
         # The model on the next line, or the template's empty line with a filled one below.
@@ -1050,11 +1051,21 @@ class DisclosureTests(unittest.TestCase):
             (f"Co-Authored-By: {bob}", "a PR author"), (f"- Co-Authored-By: {bob}", "a PR author"),
             (f"> 1. **Co-Authored-By:** {bob}", "a PR author"), (f"Co&#45;Authored-By: {bob}", "a PR author"),
             (f"Co-<!-- -->Authored-By: {bob}", "a PR author"),
+            (f"Co-Authored-By:\n{bob}", "a PR author"), (f"Co-Authored-By:\n- {bob}", "a PR author"),
+            (f"Co-Authored-By:\n\n{bob}", "a PR author"), (f"Co-Authored-By:\n\n- Carol <2+carol@users.noreply.github.com>\n- {bob}", "a PR author"),
+            (f"- [x] Co-Authored-By (human): {bob}", "a PR author"),
+            (f"Co-Authored-By: Carol <2+carol@users.noreply.github.com>, {bob}", "a PR author"),
+            (f"Co-Authored-By: Carol <2+carol@users.noreply.github.com>\n  {bob}", "a PR author"),
+            ("Co-Authored-By: Robert <robert@example.org>, Claude <noreply@anthropic.com>", "no GitHub noreply address"),
+            ("Co-Authored-By:\n- Robert <robert@example.org>", "no GitHub noreply address"),
+            ("Co-Authored-By:\n\nRobert <robert@example.org>", "no GitHub noreply address"),
             ("Co-Authored-By: Robert <robert@example.org>", "no GitHub noreply address"),
             ("* Co-Authored-By: Robert", "no GitHub noreply address"),
             ("Co-Authored-By: Carol <2+carol@users.noreply.github.com>", ""),
             ("Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>", ""),
             ("Co-authored-by: Cursor <cursoragent@cursor.com>", ""),
+            ("Co-authored-by: gemini-code-assist[bot] <1+gemini-code-assist[bot]@users.noreply.github.com>", ""),
+            ("Co-authored-by: None", ""), ("Co-authored-by:\n\nThis fixes the count.", ""),
         ):
             with self.subTest(line=line):
                 result = check_review_passes.evaluate(Reviewed(line), "o/r", 1)
@@ -1072,7 +1083,7 @@ class DisclosureTests(unittest.TestCase):
             check_review_passes.parse_pass(body, "u", "bob", "t")
         for body in ("\n" * 65000 + "x", "Assisted-by:\n- a\n" * 4000, "Assisted-by: a" + "\n  - a" * 13000):
             check_review_passes.scan_disclosures(body)
-            check_review_passes.CO_AUTHOR.findall(body)
+            check_review_passes.co_authors(body.replace("Assisted", "Co-Authored"))
         self.assertLess(time.process_time() - start, 5)
 
     def test_antigravity_with_an_unrecognized_model_blocks(self) -> None:

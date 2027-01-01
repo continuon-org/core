@@ -235,6 +235,10 @@ class TestSelfVerifyProtocol(unittest.TestCase):
         self.assertIn(["scripts/lean_check.py", "lean/demo", "--paranoid"], [cmd[-3:] for cmd, _ in ran])
         self.assertTrue(all("lakefile.lean" in found and "Forged.olean" not in found for _, found in ran), ran)
 
+        for cmd, _ in ran:
+            if cmd[-1] == "build" or "exe" in cmd:
+                self.assertEqual(cmd[0], "bwrap")
+
         result, _ = self.g2_on_a_tree_with_compiled_files({"lake", "bwrap"}, refuse="--paranoid")
         self.assertEqual(result["status"], "fail")
         self.assertEqual(result["packages"]["lean/demo"]["replay_status"], "fail")

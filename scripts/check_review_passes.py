@@ -57,7 +57,7 @@ G1_GLOBS = [
     "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
     "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
     # What decides if the signature check is proved. No CI job runs it yet, and the statements and the script that it
-    # needs are not locked. That comes with the job.
+    # needs are not locked. That comes with the job. The same holds for all of verification/fips205-agree.
     "verification/slh-verify-aeneas/Axioms.lean",
     # The rule proofs are about the programs that these two build. A change here could build other rules, and the
     # proof job does not run this script (review of #600).
@@ -180,10 +180,9 @@ DISCLOSURE_FIELD = re.compile(rf"(?i)^[\s>*#+\-|_\[\]xX\d.)]*{LABEL}")
 # What ends the lines that belong to a disclosure: a blank line, a heading or another field ("Name: ...").
 NEW_BLOCK = re.compile(r"[ \t>]*(?:$|#)")
 OTHER_FIELD = re.compile(r"[\s>*+\-|_`\d.)]*[A-Za-z][^:]*:")
-CO_AUTHOR = re.compile(rf"(?im)^[ \t>*+\-#|_`\d.)]*co{HYPHEN}authored{HYPHEN}by[*_`]*:[ \t*_`]*(.+)$")
 # The address of a tool, such as <noreply@anthropic.com>, which is no person's.
 TOOL_ADDRESS = re.compile(r"(?i)<(?:no-?reply@|cursoragent@cursor\.com>)")
-NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*)@users\.noreply\.github\.com>")
+NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)@users\.noreply\.github\.com>")
 # GitHub App reviewers whose identity GitHub itself vouches for ("[bot]" logins
 # cannot be taken by user accounts). Their passes need no Reviewer: header.
 CODEX_BOT = "chatgpt-codex-connector[bot]"
@@ -291,9 +290,11 @@ def no_value(text: str, m: re.Match) -> bool:
     if "\n" not in text[m.end(1):m.start(2)]:
         return not m[2]
     line = text[text.rfind("\n", 0, m.start(2)) + 1:m.end(2)]
+    if DISCLOSURE_FIELD.match(line):  # under a template's empty line, the label may follow with its value
+        return False
     field = OTHER_FIELD.match(line)
-    # Under a template's empty line, the same label may follow with its value.
-    return bool(NEW_BLOCK.match(line) or field and not families_in(field[0]) and not DISCLOSURE_FIELD.match(line))
+    new_paragraph = text.count("\n", m.end(1), m.start(2)) > 1 and not LIST_ITEM.match(line)
+    return bool(NEW_BLOCK.match(line) or new_paragraph or field and not families_in(field[0]))
 
 
 def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
@@ -326,6 +327,26 @@ def scan_text(text: str) -> tuple[set[str], list[str]]:
                 values = [""]
             ambiguous += [v.strip() for v in values if not families_in(v) and not NO_DISCLOSURE.match(v)]
     return families, ambiguous
+
+
+def co_authors(text: str) -> tuple[list[str], list[str]]:
+    """Return the lines that belong to Co-Authored-By labels, as written and as shown on the page, and those
+    of them that name somebody without a GitHub noreply address."""
+    lines: list[str] = []
+    unknown: list[str] = []
+    for source in dict.fromkeys((text, rendered(text))):
+        for m in DISCLOSURE.finditer(source):
+            start = source.rfind("\n", 0, m.start()) + 1
+            if m[1].lower().startswith("assisted") or not DISCLOSURE_FIELD.match(source[start:m.end()]):
+                continue
+            values = [] if no_value(source, m) else [m[2], *list_below(source, m)]
+            for line in (m[2], *values, *lines_below(source, start, m.end())):
+                lines.append(line)
+                addresses = re.findall(r"<[^<>\s]+@[^<>\s]+>", line)
+                if any(not (NOREPLY_LOGIN.match(a) or TOOL_ADDRESS.match(a)) for a in addresses) or (
+                        not addresses and line in values and not NO_DISCLOSURE.match(line)):
+                    unknown.append(line)
+    return list(dict.fromkeys(lines)), list(dict.fromkeys(unknown))
 
 
 def parse_pass(body: str, url: str, poster: str, at: str) -> Pass | None:
@@ -503,15 +524,9 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         authoring_text += "\n\n" + c["commit"]["message"]  # apart, or a subject would continue a trailer
     # Human co-authors: GitHub noreply addresses name the login; otherwise the
     # whole trailer is kept so a handle appearing in it is excluded too.
-    co_author_lines = list(dict.fromkeys(
-        line.lower() for text in (authoring_text, rendered(authoring_text)) for line in CO_AUTHOR.findall(text)))
-    unknown_co_authors = []
+    co_author_lines, unknown_co_authors = co_authors(authoring_text)
     for line in co_author_lines:
-        login = NOREPLY_LOGIN.search(line)
-        if login:
-            authors.add(login.group(1).lower())
-        elif not TOOL_ADDRESS.search(line):
-            unknown_co_authors.append(line)
+        authors |= {login.lower() for login in NOREPLY_LOGIN.findall(line)}
     authors -= NON_AUTHOR_ACCOUNTS
     authoring_families, ambiguous_disclosures = scan_disclosures(authoring_text)
 
@@ -558,7 +573,7 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         if p.sha != head:
             p.problems.append("Commit Reviewed is not the current head" if p.sha else "no Commit Reviewed SHA")
         if p.kind == "human" and (p.handle.lower() in authors or any(
-                re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln) for ln in co_author_lines)):
+                re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln.lower()) for ln in co_author_lines)):
             p.problems.append("a PR author cannot give a human pass on their own change")
         if p.kind == "human" and unknown_co_authors:
             p.problems.append(f"a co-author has no GitHub noreply address ({unknown_co_authors[0][:60]!r}), so nobody "
