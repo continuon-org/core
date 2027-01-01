@@ -211,3 +211,44 @@ fn amounts_have_one_reading() {
     assert_eq!(coins_text(1_050_000_007), "10.50000007 CTN");
     assert_eq!(coins_text(99), "0.00000099 CTN");
 }
+
+/// Decimal amounts use integer arithmetic even at the limits of their storage type.
+#[test]
+fn atom_text_roundtrips_across_the_u64_range() {
+    const UNIT: u64 = 100_000_000;
+    let cap = core_types::codec::MAX_SUPPLY_ATOMS;
+    let boundaries = [
+        0,
+        1,
+        UNIT - 1,
+        UNIT,
+        UNIT + 1,
+        cap - 1,
+        cap,
+        cap + 1,
+        u64::MAX - 1,
+        u64::MAX,
+    ];
+    // Fixed seed and LCG for replayable coverage, not cryptographic randomness.
+    let mut state = 1u64;
+    let sampled = (0..10_000).map(|_| {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        state
+    });
+    for atoms in boundaries.into_iter().chain(sampled) {
+        let text = format!(
+            "{}.{:08}",
+            u128::from(atoms) / u128::from(UNIT),
+            u128::from(atoms) % u128::from(UNIT)
+        );
+        assert_eq!(coins_text(atoms), format!("{text} CTN"));
+        assert_eq!(atoms_from_text(&text), Some(atoms), "{text}");
+    }
+    let beyond = u128::from(u64::MAX) + 1;
+    let text = format!(
+        "{}.{:08}",
+        beyond / u128::from(UNIT),
+        beyond % u128::from(UNIT)
+    );
+    assert_eq!(atoms_from_text(&text), None);
+}

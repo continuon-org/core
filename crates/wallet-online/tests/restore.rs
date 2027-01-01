@@ -266,6 +266,31 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         error.contains("more than 100 times the lowest fee"),
         "{error}"
     );
+    // Refusing a real funded send must leave neither a signed file nor a submitted payment.
+    let declined = dir.file("declined");
+    let port = node.port().to_string();
+    let args = [
+        "send", &restored, &to, "10", "--out", &declined, "--port", &port,
+    ]
+    .map(String::from);
+    for answer in ["", "no\n", "y\n"] {
+        let mut printed = Vec::new();
+        assert_eq!(
+            wallet_online::run(&args, &mut answer.as_bytes(), &mut printed),
+            Err("nothing was signed".into())
+        );
+        let printed = String::from_utf8(printed).unwrap();
+        assert!(printed.contains("Type yes to sign: "));
+        assert!(printed.contains(&to));
+        assert!(!printed.contains("Signed."));
+        assert!(!Path::new(&declined).exists());
+        let info: Value = call(node, "getchaininfo", json!({})).unwrap();
+        assert_eq!(info["pending_transactions"], 0);
+    }
+    assert_eq!(
+        online(&["balance", &restored]),
+        balance(723, [&coins[..4], &coins[4..], &[]])
+    );
     // The first try waits when the next one takes its place, and pays the default fee: 16,900 for
     // two inputs and two outputs. The next one pays for both.
     let early = dir.file("early");
