@@ -451,7 +451,10 @@ def check_zone2(
 
 
 def check_one_copy_of_the_rules(root: Path, members: list[str], workspace_deps: dict, lock: LockGraph) -> None:
-    """Every crate uses the rules in ZONE1_DIR, which the proofs and the rule tests read, and no copy of them."""
+    """Every crate uses the rules in ZONE1_DIR, which the proofs and the rule tests read, and no copy of the same name.
+
+    Code in crates/node can still put another crate or file in their place. So its lib.rs and Cargo.toml need
+    two review passes (AGENTS.md §1.7)."""
     names = set()
     for rel_dir in members:
         rel = f"{rel_dir}/Cargo.toml"

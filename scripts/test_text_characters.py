@@ -68,7 +68,7 @@ class TextCharacters(unittest.TestCase):
                 self.assertEqual(self.lint({"a": f"one\ntwo {chr(code)}\n".encode()}, git=False), [("a", 2)])
 
     def test_ordinary_text_passes(self) -> None:
-        text = "\ttab, space, é, ∀ x ≤ 2⁶⁴, “quotes”, –, …, 漢字, ✅, ⚠️, ↔️, ℹ️, 1️⃣\n"
+        text = "\ttab, space, é, ∀ x ≤ 2⁶⁴, “quotes”, –, …, \u6f22\u5b57, ✅, ⚠️, ↔️, \u2139\ufe0f, 1️⃣\n"
         self.assertEqual(self.lint({"a.md": text.encode(), "empty": b""}), [])
 
     def test_an_emoji_sign_only_where_it_makes_an_emoji(self) -> None:
@@ -77,8 +77,9 @@ class TextCharacters(unittest.TestCase):
                 self.assertEqual(self.lint({"a.md": text.encode()}, git=False), [("a.md", 1)])
 
     def test_look_alike_letters_in_code(self) -> None:
-        # Cyrillic ie and es, Greek omicron and capital alpha, dotless i, Armenian, Cherokee, wide and bold a.
-        for letter in "\u0435\u0441\u03bf\u0391\u0131\u0585\u13aa\uff41\U0001d41a":
+        # Cyrillic ie and es, Greek omicron and capital alpha, dotless i, Armenian, Cherokee, wide and bold a,
+        # small capital o and c, Roman i and c, script e and o, Planck's h, a Gurmukhi zero.
+        for letter in "\u1d0f\u1d04\u2170\u217d\u212f\u2134\u210e\u0a66\u0435\u0441\u03bf\u0391\u0131\u0585\u13aa\uff41\U0001d41a":
             with self.subTest(ascii(letter)):
                 text = f"one\nfn rul{letter}s_ok() {{}}\n".encode()
                 for name in ("a.rs", "a.py", "A.lean", "a.sh", "a.yml"):

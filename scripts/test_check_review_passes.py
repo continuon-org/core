@@ -278,6 +278,62 @@ class RequiredFamilyTests(unittest.TestCase):
                         self.assertEqual(self.count(self.CLAUDE, ("gemini", "deepseek", reviewer), verdict=verdict,
                                                     sha="2" * 40)["state"], "success")
 
+    def sequence(self, passes, body="", commit="chore: test", files=("AGENTS.md",)):
+        """Counts (account, model, session, verdict) passes on one head, posted in this order."""
+        class Reviewed(_FakeGitHub):
+            def request(self, method, path, data=None):
+                if "/collaborators/" in path:
+                    return {"role_name": "maintain" if "/r-boss/" in path else "read"}
+                answer = super().request(method, path, data)
+                if "head" in answer:
+                    answer["body"] = f"Learning: none | Fixture.\n{body}"
+                return answer
+
+            def pages(self, path):
+                if path.endswith("/pulls/1/commits"):
+                    return [{"author": {"login": "alice"}, "committer": {"login": "alice"}, "commit": {"message": commit}}]
+                if path.endswith("/issues/1/comments"):
+                    return [{"user": {"login": who}, "html_url": f"https://example.org/{n}",
+                             "created_at": f"2026-12-25T00:00:{n:02}Z",
+                             "body": (f"Reviewer: @{who} " + (f"via Tool ({model}), session {session}" if model else "(human)")
+                                      + f" — non-author\nCommit Reviewed: {HEAD_SHA}\nVerdict: {verdict}")}
+                            for n, (who, model, session, verdict) in enumerate(passes)]
+                return super().pages(path)
+
+        result = check_review_passes.evaluate(Reviewed(list(files)), "org/repo", 1)
+        self.assertEqual([p for p in result["counted"] if p["verdict"] not in ("APPROVE", "COMMENT")], [])
+        return result["state"]
+
+    def test_only_a_pass_that_could_count_lifts_an_objection(self) -> None:
+        # Opus review of 1b995c0: the objection was replaced as an objection, and then counted as an approval.
+        others = [("r-a", "deepseek/deepseek-v4.1-flash", "gen-11111111", "APPROVE"),
+                  ("r-b", "Gemini 4 Carbon", "gem-11111111", "APPROVE")]
+        objection = ("r-boss", "GPT-6", "codex-11111111", "REQUEST CHANGES")
+        later = ("r-boss", "GPT-6", "codex-22222222", "APPROVE")
+        named = "Reviewed in codex-22222222."
+        for files in (("AGENTS.md",), ("deny.toml",)):
+            for before in (others, others[:1]):
+                for body, commit, last, state in (
+                        ("", "chore: test", [], "failure"), ("", "chore: test", [later], "success"),
+                        (named, "chore: test", [later], "failure"), ("", f"chore: test\n\n{named}", [later], "failure"),
+                        ("Assisted-by: somebody", "chore: test", [later], "failure"),
+                        ("", "chore: test", [("r-a", *later[1:])], "failure")):
+                    with self.subTest(files=files, before=len(before), body=body, commit=commit, last=last):
+                        self.assertEqual(self.sequence([*before, objection, *last], body, commit, files), state)
+
+    def test_who_can_withdraw_an_objection_that_could_not_count(self) -> None:
+        others = [("r-a", "deepseek/deepseek-v4.1-flash", "gen-11111111", "APPROVE"),
+                  ("r-b", "Gemini 4 Carbon", "gem-11111111", "APPROVE")]
+        claude = [("r-boss", "Claude Opus 5.6", "cc-11111111", "REQUEST CHANGES"),
+                  ("r-boss", "Claude Opus 5.6", "cc-22222222", "APPROVE")]
+        human = [("r-c", "", "", "REQUEST CHANGES"), ("r-c", "", "", "APPROVE")]
+        co_author = "Co-Authored-By: C <1+r-c@users.noreply.github.com>"
+        for passes, body, state in ((claude[:1], self.CLAUDE, "failure"), (claude, self.CLAUDE, "success"),
+                                    (claude, f"{self.CLAUDE}\nWritten in cc-22222222.", "failure"),
+                                    (human[:1], co_author, "failure"), (human, co_author, "success")):
+            with self.subTest(passes=len(passes), body=body):
+                self.assertEqual(self.sequence([*others, *passes], body), state)
+
     def test_lists_that_github_cuts_short(self) -> None:
         for field, total in (("changed_files", 2), ("commits", 2)):
             class Cut(_FakeGitHub):

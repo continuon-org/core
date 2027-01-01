@@ -2834,17 +2834,13 @@ CODE_SUFFIXES = (
     *PYTHON_SUFFIXES, ".c", ".cl", ".gradle", ".h", ".java", ".js", ".json", ".kt", ".kts", ".lean", ".rs", ".sh",
     ".sv", ".toml", ".ts", ".v", ".yaml", ".yml",
 )
-# Letters that look like a Latin letter or belong to a script with many of them: Greek capitals, omicron, nu,
-# iota and the like, Coptic, Cyrillic, Armenian, Cherokee, Lisu, and the styled and wide forms of a to z.
-# Other Greek letters stay allowed, because Lean and the documents use them.
-LOOK_ALIKE_RE = re.compile(
-    "[\u0131\u0251\u0261\u037f\u0391\u0392\u0395-\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7"
-    "\u03b9\u03bd\u03bf\u03c5\u03f2\u03f3\u03f9\u0400-\u058f\u13a0-\u13ff\u1c80-\u1c8f\u2c80-\u2cff\u2de0-\u2dff"
-    "\ua4d0-\ua4ff\ua640-\ua69f\uab30-\uabbf\uff10-\uff5a\U0001d400-\U0001d7ff]"
-)
-# These compare such letters, so they name them.
+# The letters and digits beside ASCII that code may hold: accented Latin ones, and those that the proofs and
+# formulas use. Any other one, such as a Cyrillic ie, can look like a Latin letter.
+CODE_LETTERS = frozenset(map(chr, range(0xC0, 0x100))) | frozenset("\u00b5\u0394\u03a3\u03b1\u03b2\u03b3\u03bb\u03c0\u03c1\u03c3\u207f\u2098\u2113")
+# These compare such letters or test with them.
 LOOK_ALIKE_FILES = frozenset({
-    "crates/aegis-check/src/payee.rs", "crates/aegis-check/tests/payee.rs", "tools/claim-check/test_claim_check.py",
+    "crates/aegis-check/src/payee.rs", "crates/aegis-check/tests/payee.rs", "crates/aegis-jni/tests/app_flow.rs",
+    "crates/wallet/tests/formats.rs", "tools/claim-check/test_claim_check.py", "tools/trick-the-judge/test_judge.py",
 })
 # Python reads such a file in another encoding than every check does (PEP 263).
 PYTHON_CODING_RE = re.compile(r"(?:[ \t]*(?:#[^\n]*)?\n)?[ \t]*#[^\n]*coding[:=][ \t]*[-\w.]")
@@ -2877,6 +2873,12 @@ def _hidden_characters(text: str) -> dict[str, int]:
     return {c: text.index(c) for c in sorted(hidden) if c != " "}
 
 
+def _foreign_letters(text: str) -> list[str]:
+    """The letters and digits in text that are neither ASCII nor in CODE_LETTERS."""
+    return sorted(c for c in set(text) - CODE_LETTERS
+                  if not c.isascii() and unicodedata.category(c) in ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl", "Nd"))
+
+
 def _is_python(rel: str, text: str) -> bool:
     return rel.endswith(PYTHON_SUFFIXES) or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
 
@@ -2900,7 +2902,7 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
     findings: list[LintFinding] = []
     for path in paths:
         rel = path.relative_to(root).as_posix()
-        if _hidden_characters(rel) or LOOK_ALIKE_RE.search(rel):
+        if _hidden_characters(rel) or _foreign_letters(rel):
             findings.append(
                 LintFinding("TEXT", ascii(rel), 0, "The file's name contains a hidden character or a look-alike letter.")
             )
@@ -2927,7 +2929,7 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
             findings.append(LintFinding("TEXT", rel, line, "Remove the encoding declaration. Python reads UTF-8 without it."))
         bad = {c: place for c, place in _hidden_characters(text).items() if c not in "\t\n"}
         if rel not in LOOK_ALIKE_FILES and (rel.endswith(CODE_SUFFIXES) or text.startswith("#!")):
-            bad |= {c: text.index(c) for c in sorted(set(LOOK_ALIKE_RE.findall(text)))}
+            bad |= {c: text.index(c) for c in _foreign_letters(text)}
         if bad:
             first = min(bad.values())
             names = ", ".join(f"U+{ord(c):04X}" for c in bad)
