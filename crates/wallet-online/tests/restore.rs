@@ -754,3 +754,110 @@ fn a_saved_scan_changes_only_the_speed() {
     );
     assert_eq!(read, 8);
 }
+
+#[test]
+fn saved_balance_preview_is_local_and_read_only() {
+    use std::process::Command;
+
+    // A separate directory so this can run concurrently with the long restore test.
+    let path = std::env::temp_dir().join(format!("ctn-preview-{}", std::process::id()));
+    std::fs::create_dir(&path).unwrap();
+    let dir = Dir(path);
+    let service = Arc::new(new_node(&dir.0.join("node")));
+    let node = serve(service);
+    let genesis = to_hex(&GENESIS_ID);
+    let wallet = dir.file("wallet");
+    let other = dir.file("other");
+    for path in [&wallet, &other] {
+        run(
+            wallet::cli::run,
+            &["new", path, "--network", "regtest", "--genesis", &genesis],
+            "",
+        )
+        .unwrap();
+    }
+    let cache = format!("{wallet}.scan");
+    let preview = |path: &str| {
+        Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args(["balance-preview", path])
+            .output()
+            .unwrap()
+    };
+    let fails = |path: &str, reason: &str| {
+        let result = preview(path);
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.contains(reason), "{error}");
+    };
+
+    fails(&wallet, "No saved balance");
+    assert!(!Path::new(&cache).exists());
+    let address = run(wallet::cli::run, &["address", &wallet], "").unwrap();
+    let digest = address.trim().parse::<Address>().unwrap().locking_digest;
+    let port = node.port().to_string();
+    let balance = || {
+        run(
+            wallet_online::run,
+            &["balance", &wallet, "--port", &port],
+            "",
+        )
+        .unwrap()
+    };
+    balance();
+    let zero = preview(&wallet);
+    assert!(zero.status.success());
+    let zero = String::from_utf8(zero.stdout).unwrap();
+    assert!(zero.contains("Last scanned height: 0"), "{zero}");
+    assert!(zero.contains("0.00000000 CTN"), "{zero}");
+    assert!(
+        zero.contains("a zero here does not prove none exist"),
+        "{zero}"
+    );
+    let reward = mine(node, digest);
+    balance();
+    let info: Value = call(node, "getchaininfo", json!({})).unwrap();
+    let original = std::fs::read(&cache).unwrap();
+    let wallet_before = std::fs::read(&wallet).unwrap();
+    let result = preview(&wallet);
+    assert!(result.status.success(), "{:?}", result.stderr);
+    assert!(result.stderr.is_empty());
+    let first = String::from_utf8(result.stdout).unwrap();
+    for text in [
+        "NOT a current balance",
+        "Last scanned height: 1",
+        info["tip"].as_str().unwrap(),
+        &coins_text(reward),
+        "Pending payments are omitted",
+        "shake receive 0..40, change 0..40",
+        "sha2 receive 0..40, change 0..40",
+        "a zero here does not prove none exist",
+    ] {
+        assert!(first.contains(text), "{text}\n{first}");
+    }
+    assert_eq!(std::fs::read(&cache).unwrap(), original);
+    assert_eq!(std::fs::read(&wallet).unwrap(), wallet_before);
+
+    // A new block pays the wallet; preview is still dated and unchanged until an online scan.
+    let second_reward = mine(node, digest);
+    assert_eq!(preview(&wallet).stdout, first.as_bytes());
+    assert_eq!(std::fs::read(&cache).unwrap(), original);
+    balance();
+    let second_result = preview(&wallet);
+    assert!(second_result.status.success());
+    let second = String::from_utf8(second_result.stdout).unwrap();
+    assert!(second.contains("Last scanned height: 2"), "{second}");
+    assert!(
+        second.contains(&coins_text(reward + second_reward)),
+        "{second}"
+    );
+
+    std::fs::write(format!("{other}.scan"), &original).unwrap();
+    fails(&other, "belongs to another wallet");
+    // A copy of the valid scan with one byte changed is not displayed or rewritten.
+    let mut damaged = original;
+    damaged[0] ^= 1;
+    std::fs::write(&cache, &damaged).unwrap();
+    fails(&wallet, "damaged");
+    assert_eq!(std::fs::read(&cache).unwrap(), damaged);
+}

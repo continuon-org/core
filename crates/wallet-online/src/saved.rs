@@ -26,6 +26,19 @@ impl SavedScan {
         History::from_bytes(wallet, &std::fs::read(&self.path).ok()?)
     }
 
+    /// Reads the cache for an explicitly offline preview; never removes or repairs it.
+    pub fn read_preview(&self, wallet: &Wallet) -> std::result::Result<History, String> {
+        let bytes = std::fs::read(&self.path).map_err(|e| {
+            format!(
+                "No saved balance: {}: {e}. Run balance with a node to refresh.",
+                self.path
+            )
+        })?;
+        History::from_bytes(wallet, &bytes).ok_or_else(|| {
+            format!("No saved balance: {} is damaged, unsupported or belongs to another wallet. Run balance with a node to refresh.", self.path)
+        })
+    }
+
     /// Replaces the file. If the program or the computer stops meanwhile, the old one is still
     /// there, or [`Self::read`] refuses the new one.
     pub fn write(&self, wallet: &Wallet, history: &History) -> std::result::Result<(), String> {

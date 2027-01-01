@@ -5,6 +5,7 @@
 //! the same wallet file, and every payment goes through the same review and signer.
 #![forbid(unsafe_code)]
 
+mod preview;
 mod saved;
 
 use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, Wire};
@@ -32,6 +33,8 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
 
   balance <wallet>
       Says what the wallet holds.
+  balance-preview <wallet>
+      Reads the last saved scan offline; not a current balance or spending authority.
   receive <wallet> [--scheme shake|sha2]
       Prints the first address that has never been used.
   send <wallet> <address> <amount> --out <file> [--instead-of <file>]
@@ -46,9 +49,9 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
 
-Every command takes --port <n>, the node's port (19332 if absent). The first three take --gap <n>,
+The online commands take --port <n>, the node's port (19332 if absent). balance, receive and send take --gap <n>,
 the number of unused addresses to search after the last used one (20 if absent, and never fewer).
-The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
+Those three online commands also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
 continuon-wallet.
@@ -72,6 +75,9 @@ pub fn run(args: &[String], input: &mut dyn BufRead, output: &mut dyn Write) -> 
         return Err(USAGE.into());
     };
     let mut args = Args::new(rest);
+    if command == "balance-preview" {
+        return preview::run(&mut args, output);
+    }
     let port = u16::try_from(args.number("--port", DEFAULT_PORT.into())?)
         .map_err(|_| "--port needs a number up to 65,535")?;
     let node = (Ipv4Addr::LOCALHOST, port).into();

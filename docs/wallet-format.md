@@ -118,6 +118,7 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 | Command | What it does |
 | --- | --- |
 | `balance` | Says how much can be spent in the next block, how much was mined less than 720 blocks ago, and how much comes from payments that wait for a block |
+| `balance-preview <wallet>` | Displays only the local saved scan, with no network access or wallet/scan writes. Shows the last scanned height and block ID, recorded unspent total and exact key ranges (including extra searched keys), never a current spendable amount. Missing, damaged or incompatible cache is an error. |
 | `receive` | Prints the first receive address that was never used. This keeps the rule of section 5 |
 | `send` | Shows the payment as `continuon-wallet sign` does, asks, signs, writes the transaction to a file and gives it to the node |
 | `send … --instead-of <file>` | The same, but the new payment spends all coins of the one in the file, so that they cannot both go through |
@@ -137,7 +138,7 @@ A lying node cannot change who gets paid, or how much, because every payment is 
 
 ## 8. The saved scan
 
-The commands with a wallet file keep what they have read of the chain in `<wallet>.scan`, so that the next one needs only the new blocks. A command never says anything else because of this file, only sooner. It can be deleted at any time, and a backup does not need it. On our test machine with four cores, the first command on a chain of 3,000 nearly empty blocks took 4.6 seconds, mostly for making keys, and the next one 0.01 seconds.
+The online commands with a wallet file keep what they have read of the chain in `<wallet>.scan`, so that the next one needs only the new blocks. For online commands the file changes only speed, not results. The explicit offline `balance-preview` command is different: it reads the last saved scan and does not inspect or validate the current chain. The file does not save the requested gap or pending incoming or outgoing payments, so this preview totals all recorded unspent outputs, not the last online balance. The scan can be old, replaced, or incomplete beyond the reported ranges. A zero is not definitive. The scan file can be deleted at any time, and a backup does not need it. On our test machine with four cores, the first command on a chain of 3,000 nearly empty blocks took 4.6 seconds, mostly for making keys, and the next one 0.01 seconds.
 
 **Contents.** After the line `continuon-wallet-scan 1` come, in binary:
 
