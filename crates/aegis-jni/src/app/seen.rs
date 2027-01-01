@@ -104,19 +104,30 @@ impl App {
     /// From when on a payment to `payee` may be the one the owner now makes. That
     /// is now, or earlier: the day the payee was added, until a day after its
     /// cooling-off, and the Confirm of a payment to it that is on hold, was
-    /// released or lost its coins. A lost phone may have paid just before, and a
-    /// mislaid one is found with its own payment unfinished, or ended because the
-    /// other phone picked the same coins.
+    /// released, lost its coins or was signed elsewhere. A lost phone may have
+    /// paid just before, and a mislaid one is found with its own payment
+    /// unfinished, or ended because the other phone picked the same coins or
+    /// sent that very payment.
     pub(super) fn since(&self, payee: &PayeeEntry, now: u64) -> u64 {
         let wait = payee.cooling_off.max(DAY).saturating_add(DAY);
         let new = payee.addresses.iter().filter(|a| now < a.added_at.saturating_add(wait) || self.state.address_waited(a) < wait);
-        let open = |a: &&ApprovalRecord| matches!(a.status, Status::Held | Status::Released | Status::Voided) && a.paid_to(payee) > 0;
+        let ends = |a: &ApprovalRecord| matches!(a.status, Status::Held | Status::Released | Status::Voided) || self.signed_elsewhere(&a.txid);
+        let open = |a: &&ApprovalRecord| ends(a) && a.paid_to(payee) > 0;
         let lost = self.ended.iter().filter(|e| e.scripts.iter().any(|s| payee.addresses.iter().any(|a| a.script == *s)));
         new.map(|a| a.added_at).chain(self.state.approvals.iter().filter(open).map(|a| a.confirmed_at)).chain(lost.map(|e| e.confirmed_at)).fold(now, u64::min)
     }
 
+    /// Whether a block holds an approved payment whose signing QR this phone never
+    /// showed. Another phone or a computer sent it: with the same coin, amount
+    /// and fee rate, two phones build the same transaction.
+    fn signed_elsewhere(&self, txid: &Txid) -> bool {
+        self.state.approval(txid).is_some_and(|a| matches!(a.status, Status::Mined | Status::OnChain))
+            && !self.extras.iter().any(|x| x.txid == *txid && x.relay.is_some())
+    }
+
     /// The wallet's payments in the last `blocks`, and those that wait for a
-    /// block, that have no approval here. Empty without the wallet's history.
+    /// block, that have no approval here or were signed elsewhere. Empty
+    /// without the wallet's history.
     pub(super) fn elsewhere(&self, chain: &ChainInput, blocks: u64) -> Vec<Elsewhere> {
         let Some(s) = self.snapshot(chain) else {
             return Vec::new();
@@ -124,7 +135,8 @@ impl App {
         let own: BTreeSet<&[u8]> = s.used.iter().map(|u| u.script.as_slice()).collect();
         let txs: BTreeMap<Txid, &Tx> = s.txs.iter().map(|t| (t.txid, &t.tx)).collect();
         let coin = |p: &OutPoint| txs.get(&p.txid).and_then(|t| t.outputs.get(p.vout as usize)).is_some_and(|o| own.contains(o.script.as_slice()));
-        let known = |t: &Txid| self.state.spent.contains(t) || self.state.approval(t).is_some_and(|a| a.status != Status::Cancelled);
+        let approved = |t: &Txid| self.state.spent.contains(t) || self.state.approval(t).is_some_and(|a| a.status != Status::Cancelled);
+        let known = |t: &Txid| approved(t) && !self.signed_elsewhere(t);
         s.txs
             .iter()
             .filter_map(|t| {
@@ -162,15 +174,17 @@ impl App {
         let apart = |txid: &Txid, mut inputs: Box<dyn Iterator<Item = &OutPoint> + '_>| *txid != p.txid && !inputs.any(|i| p.inputs.iter().any(|j| j.prevout == *i));
         let recent = &Recent::of(chain);
         let back = |e: &PayeeEntry| blocks(self.since(e, now), now);
+        let others = self.elsewhere(chain, payees.iter().map(|e| back(e)).max().unwrap_or_default());
+        let listed = |a: &ApprovalRecord| others.iter().any(|t| t.txid == a.txid);
         let approved = st
             .approvals
             .iter()
+            .filter(|a| !listed(a))
             .filter(|a| {
                 let new = || now < a.confirmed_at.max(a.release_at).saturating_add(DAY) || !st.waited_a_day(&a.txid);
                 apart(&a.txid, Box::new(a.inputs.iter())) && (a.status.live() || matches!(a.status, Status::Mined | Status::OnChain) && new())
             })
             .flat_map(|a| payees.iter().map(move |e| (e, a.paid_to(e), Some(a.confirmed_at), seen(recent, &a.txid, &a.inputs).filter(|_| a.status.live()))));
-        let others = self.elsewhere(chain, payees.iter().map(|e| back(e)).max().unwrap_or_default());
         let names = |t: &Elsewhere, e: &PayeeEntry| t.within(back(e)) && t.paid_to(e) > 0;
         let others = others
             .iter()

@@ -489,6 +489,24 @@ struct FarChange {
     reaches: u32,
 }
 
+/// What a refusal says of the owner's own addresses past the window.
+struct FarNotes {
+    /// They are its only sign of tampering, so it is none ([`only_far`]).
+    harmless: bool,
+    notes: Vec<String>,
+}
+
+impl FarNotes {
+    fn add_to(self, v: &mut Value) {
+        if self.harmless {
+            v["tampering"] = json!(false);
+        }
+        if let Some(f) = v["findings"].as_array_mut() {
+            f.extend(self.notes.into_iter().map(|t| json!(t)));
+        }
+    }
+}
+
 fn hold(reason: &str) -> Value {
     json!({"result": "refused", "decision": "HOLD", "findings": [reason], "tampering": false})
 }
@@ -1087,15 +1105,7 @@ impl App {
             if more > 0 {
                 v["conflicts_more"] = json!(more);
             }
-            let far = self.far_change(chain, ctx, &p, s);
-            if !far.is_empty() && only_far(&far, ctx, &p) {
-                v["tampering"] = json!(false);
-            }
-            let notes = far.iter().map(|f| describe::far_change(self.network(), &f.script, f.index, f.reaches));
-            let notes = notes.chain(self.far_inputs(chain, ctx, &p, s));
-            if let Some(f) = v["findings"].as_array_mut() {
-                f.extend(notes.map(|t| json!(t)));
-            }
+            self.far_notes(chain, ctx, &p, s).add_to(&mut v);
             v
         };
         let intended = self.by_stored_name(intended);
@@ -1274,6 +1284,16 @@ impl App {
             }
         }
         found
+    }
+
+    /// What to add to a refusal of `p` for the owner's own addresses past the window.
+    fn far_notes(&self, chain: &ChainInput, ctx: &aegis_check::rules::Context, p: &Psbt, s: &Summary) -> FarNotes {
+        let far = self.far_change(chain, ctx, p, s);
+        let change = far.iter().map(|f| describe::far_change(self.network(), &f.script, f.index, f.reaches));
+        FarNotes {
+            harmless: !far.is_empty() && only_far(&far, ctx, p),
+            notes: change.chain(self.far_inputs(chain, ctx, p, s)).collect(),
+        }
     }
 
     /// What to say of an input that is the owner's, but past the address window,
@@ -1837,6 +1857,7 @@ impl App {
                 None
             };
         let clock = now.min(chain.chain.mtp);
+        let far = self.far_notes(chain, &ctx, &p, &s);
         let report = self.refusal(s.decision, chain, now, &ctx, &p);
         let result = self.with_store(sink, clock, extras, |st, c| match action {
             Action::Release => st.release(c, ext, &p).map(Confirmed::Show),
@@ -1862,6 +1883,7 @@ impl App {
                 };
                 if v["result"] == "refused" {
                     v["report"] = report;
+                    far.add_to(&mut v);
                 }
                 v
             }
