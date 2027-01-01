@@ -754,3 +754,250 @@ fn a_saved_scan_changes_only_the_speed() {
     );
     assert_eq!(read, 8);
 }
+
+/// Opt-in local wall-clock samples: not a timing gate in the default test suite.
+#[test]
+#[ignore = "wallet scan benchmark; run explicitly with --ignored --nocapture"]
+fn benchmark_cold_warm_deleted_scan() {
+    use std::{fs, time::Instant};
+    const BLOCKS: u64 = 64;
+    let repeats = std::env::var("CONTINUON_WALLET_BENCH_REPEATS")
+        .ok()
+        .map_or(50, |value| {
+            value.parse::<usize>().expect("positive repeat count")
+        });
+    assert!(repeats > 0);
+    let dir = Dir::new();
+    let seed_wallet = dir.file("seed-wallet");
+    let genesis = to_hex(&GENESIS_ID);
+    let offline = |args: &[&str], input: &str| run(wallet::cli::run, args, input).unwrap();
+    offline(
+        &[
+            "new",
+            &seed_wallet,
+            "--network",
+            "regtest",
+            "--genesis",
+            &genesis,
+        ],
+        "",
+    );
+    let backup = offline(&["backup", &seed_wallet], "");
+    let address = offline(&["address", &seed_wallet], "");
+    let owned = address.trim().parse::<Address>().unwrap().locking_digest;
+    let service = Arc::new(new_node(&dir.0.join("node")));
+    let counter = Arc::new(Counting(service.clone(), AtomicU32::new(0)));
+    let node = serve(counter.clone());
+    let mut atoms = 0;
+    for h in 1..=BLOCKS {
+        let is_ours = h == 1 || h == BLOCKS;
+        let amount = mine(node, if is_ours { owned } else { STRANGER });
+        if is_ours {
+            atoms += amount;
+        }
+    }
+    let truth = format!(
+        "Height   {BLOCKS}\nReady    0.00000000 CTN in 0 coin(s)\nMined    {} in 2 coin(s), less than 720 blocks ago\nComing   0.00000000 CTN in 0 coin(s), in payments that wait for a block\n",
+        coins_text(atoms)
+    );
+    let timed = |wallet: &str| {
+        let port = node.port().to_string();
+        let before = counter.1.load(Ordering::Relaxed);
+        let start = Instant::now();
+        let answer = run(
+            wallet_online::run,
+            &["balance", wallet, "--port", &port],
+            "",
+        )
+        .unwrap();
+        let elapsed = start.elapsed().as_micros() as u64;
+        let reads = counter.1.load(Ordering::Relaxed) - before;
+        assert_eq!(answer, truth);
+        (elapsed, reads)
+    };
+    let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..repeats {
+        let wallet = dir.file(&format!("restored-{i}"));
+        let scan = format!("{wallet}.scan");
+        offline(&["restore", &wallet, "--genesis", &genesis], &backup);
+        let original = fs::read(&wallet).unwrap();
+        assert!(!Path::new(&scan).exists());
+        let cold = timed(&wallet);
+        assert!(Path::new(&scan).exists());
+        let warm = timed(&wallet);
+        fs::remove_file(&scan).unwrap();
+        let deleted = timed(&wallet);
+        assert!(Path::new(&scan).exists());
+        assert_eq!(fs::read(&wallet).unwrap(), original);
+        assert_eq!(cold.1, deleted.1);
+        assert_eq!(warm.1, 2);
+        assert!(cold.1 > warm.1);
+        for (sample, (time, reads)) in samples.iter_mut().zip([cold, warm, deleted]) {
+            sample.push((time, reads));
+        }
+        println!(
+            "wallet_scan_sample {}",
+            json!({"sample":i+1,"cold_us":cold.0,"warm_us":warm.0,"deleted_us":deleted.0,"cold_getblock":cold.1,"warm_getblock":warm.1,"deleted_getblock":deleted.1})
+        );
+        fs::remove_file(&wallet).unwrap();
+        fs::remove_file(&scan).unwrap();
+    }
+    for (case, rows) in ["cold", "warm", "deleted"].into_iter().zip(samples) {
+        let mut times: Vec<_> = rows.iter().map(|row| row.0).collect();
+        let mut calls: Vec<_> = rows.iter().map(|row| row.1).collect();
+        times.sort_unstable();
+        calls.sort_unstable();
+        let median = |v: &[u64]| (v[(v.len() - 1) / 2] as f64 + v[v.len() / 2] as f64) / 2.0;
+        println!(
+            "wallet_scan_summary {}",
+            json!({"case":case,"repeats":repeats,"min_us":times[0],"median_us":median(&times),"max_us":times[times.len()-1],"p95_us":times[(times.len()*95).div_ceil(100)-1],"min_getblock":calls[0],"max_getblock":calls[calls.len()-1]})
+        );
+    }
+
+    // Interrupted scan after a few real block reads: no partial result or saved scan.
+    struct Interrupted(Arc<TestNode>, AtomicU32);
+    impl Service for Interrupted {
+        fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+            if method == "getblock" && self.1.fetch_add(1, Ordering::Relaxed) == 3 {
+                return Err(RpcError::new(
+                    RpcError::INTERNAL,
+                    "scan interrupted by test",
+                ));
+            }
+            self.0.call(method, params)
+        }
+    }
+    let wallet = dir.file("interrupted");
+    offline(&["restore", &wallet, "--genesis", &genesis], &backup);
+    let interrupted = Arc::new(Interrupted(service, AtomicU32::new(0)));
+    let interrupted_node = serve(interrupted.clone());
+    let port = interrupted_node.port().to_string();
+    let error = run(
+        wallet_online::run,
+        &["balance", &wallet, "--port", &port],
+        "",
+    )
+    .unwrap_err();
+    assert!(error.contains("scan interrupted by test"));
+    assert_eq!(interrupted.1.load(Ordering::Relaxed), 4);
+    assert!(!Path::new(&format!("{wallet}.scan")).exists());
+    let retry = timed(&wallet);
+    assert!(Path::new(&format!("{wallet}.scan")).exists());
+    println!(
+        "wallet_scan_interrupted {}",
+        json!({"block_requests_before_error":4,"retry_us":retry.0,"retry_getblock":retry.1,"retry_matches":true})
+    );
+}
+
+/// Isolates chain-scan and saved-history costs; prederives real wallet keys outside timing.
+#[test]
+#[ignore = "isolated scan benchmark; run explicitly with --ignored --nocapture"]
+fn benchmark_prederived_scan() {
+    use core_types::codec::SchemeId;
+    use std::time::Instant;
+    use wallet::file::Wallet;
+    use wallet::history::History;
+    use wallet::keys::{Branch, KeyPath, Network, Seed};
+    use wallet::scan::{resume, GAP};
+
+    let dir = Dir::new();
+    let wallet = Wallet {
+        network: Network::Regtest,
+        genesis_id: GENESIS_ID,
+        seed: Seed::from_bytes(&[42; 32]),
+    };
+    let mut paths = Vec::new();
+    for scheme in [SchemeId::Sha2_128s, SchemeId::Shake128s] {
+        for branch in [Branch::Receive, Branch::Change] {
+            for index in 0..=GAP {
+                let path = KeyPath {
+                    scheme,
+                    branch,
+                    index,
+                };
+                paths.push((path, wallet.key(&path).locking_digest()));
+            }
+        }
+    }
+    let digest = |path: &KeyPath| paths.iter().find(|(p, _)| p == path).unwrap().1;
+    let owned = digest(&KeyPath {
+        scheme: SchemeId::Sha2_128s,
+        branch: Branch::Receive,
+        index: 0,
+    });
+    let counter = Arc::new(Counting(
+        Arc::new(new_node(&dir.0.join("node"))),
+        AtomicU32::new(0),
+    ));
+    let node = serve(counter.clone());
+    let mut total = 0;
+    for h in 1..=64 {
+        let ours = h == 1 || h == 64;
+        let amount = mine(node, if ours { owned } else { STRANGER });
+        if ours {
+            total += amount;
+        }
+    }
+    let measure = |saved: Option<&[u8]>| {
+        let count = counter.1.load(Ordering::Relaxed);
+        let start = Instant::now();
+        let saved = saved.map(|bytes| History::from_bytes(&wallet, bytes).unwrap());
+        let (found, history) = resume(
+            &GENESIS_ID,
+            GAP,
+            saved,
+            digest,
+            |height| {
+                let answer: Option<Value> =
+                    call(node, "getblock", json!({"height":height})).unwrap();
+                Ok::<_, std::convert::Infallible>(answer.map(|value| {
+                    serde_json::from_value::<Hex<Vec<u8>>>(value["block"].clone())
+                        .unwrap()
+                        .0
+                }))
+            },
+            &[],
+        )
+        .unwrap();
+        let saved = history.to_bytes(&wallet);
+        let us = start.elapsed().as_micros() as u64;
+        let calls = counter.1.load(Ordering::Relaxed) - count;
+        assert_eq!(found.height, 64);
+        assert_eq!(found.coins.len(), 2);
+        assert_eq!(
+            found
+                .coins
+                .iter()
+                .map(|coin| coin.output.amount.get())
+                .sum::<u64>(),
+            total
+        );
+        ((us, calls), found, saved)
+    };
+    let mut samples = [Vec::new(), Vec::new(), Vec::new()];
+    for i in 0..50 {
+        let (cold, found, saved) = measure(None);
+        let (warm, found_warm, _) = measure(Some(&saved));
+        drop(saved);
+        let (deleted, found_deleted, _) = measure(None);
+        assert_eq!(found, found_warm);
+        assert_eq!(found, found_deleted);
+        assert_eq!(cold.1, 66);
+        assert_eq!(warm.1, 2);
+        assert_eq!(deleted.1, 66);
+        for (sample, (time, _)) in samples.iter_mut().zip([cold, warm, deleted]) {
+            sample.push(time);
+        }
+        println!(
+            "prederived_scan_sample {}",
+            json!({"sample":i+1,"cold_us":cold.0,"warm_us":warm.0,"deleted_us":deleted.0,"cold_getblock":cold.1,"warm_getblock":warm.1,"deleted_getblock":deleted.1})
+        );
+    }
+    for (case, mut times) in ["cold", "warm", "deleted"].into_iter().zip(samples) {
+        times.sort_unstable();
+        println!(
+            "prederived_scan_summary {}",
+            json!({"case":case,"repeats":50,"min_us":times[0],"median_us":(times[24] as f64+times[25] as f64)/2.0,"p95_us":times[47],"max_us":times[49]})
+        );
+    }
+}
