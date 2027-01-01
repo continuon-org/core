@@ -46,9 +46,9 @@ After Mainnet, a repair to Layer 1 must also meet [`CONSTITUTION.md`](./CONSTITU
 
 If you are the first to report a flaw in Continuon's rules, their proofs or our code on `main`, and we reproduce and fix it before launch, we keep a test for it. This does not cover Aegis, or flaws that maintainers find ([what counts](./breaks/README.md#what-counts)). Every version we release after that has to pass your test, whether a person or an AI wrote it. [`breaks/`](./breaks/README.md) lists these tests and says what protects them and what does not.
 
-- **You choose whether you are named.** Add a line to your report: `Name me as: <name>` or `Do not name me`. Without that line, we do not name you. A pseudonym is fine. For an AI agent, we name the person or organization that ran it.
+- **You choose whether you are named.** Add a line to your report: `Name me as: <name>` or `Do not name me`. Without that line, we do not name you. A pseudonym is fine. A public Issue or PR always shows your GitHub name. If you do not want that, use the [private link](https://github.com/continuon-org/core/security/advisories/new) even for a flaw that the [table](#where-to-report) wants in public, and say why. We then publish the flaw without your name. For an AI agent, we name the person or organization that ran it.
 - **A name can be removed later,** without a reason. Read [what we cannot remove](./breaks/README.md#names) before you choose.
-- **Your GitHub name also appears in [`LEDGER.json`](./LEDGER.json)** if a finding earns credit. If you did not ask to be named, we ask you before we make an entry. Without your yes, there is none.
+- **Your GitHub name also appears in [`LEDGER.json`](./LEDGER.json)** if a finding earns credit. If you did not ask to be named, we ask you before we make an entry. Without your yes, there is none. If you change your mind later, we take your name out there, and the entry stays.
 - This is recognition. It gives no right to a payment or to coins.
 
 ## Rules of engagement for testers and their AI agents

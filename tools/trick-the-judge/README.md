@@ -98,7 +98,7 @@ We tried 21 cheats ourselves, and the judge refused them all. They are in [`atta
 
 ## What you get
 
-A public thank-you: 300 to 800 credit points in [`LEDGER.json`](../../LEDGER.json) under your GitHub name, as for any other break of code on `main` ([tier `T4`](../../INCENTIVES.md)). A maintainer runs your entry again, then sets the points by how deep the flaw goes. We fix the flaw and add your entry to `attacks/`, so that it can't work again.
+A public thank-you: 300 to 800 credit points in [`LEDGER.json`](../../LEDGER.json) under your GitHub name, as for any other break of code on `main` ([tier `T4`](../../INCENTIVES.md)). If you did not say that we may name you, we ask first, and without your yes there is no entry. A maintainer runs your entry again, then sets the points by how deep the flaw goes. We fix the flaw and add your entry to `attacks/`, so that it can't work again.
 
 **Credit points are not coins and not money.** They can't be exchanged for either, and they give you no right to a payment.
 
