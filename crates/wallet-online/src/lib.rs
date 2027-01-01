@@ -7,7 +7,7 @@
 
 mod saved;
 
-use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, Wire};
+use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, TxOut, Wire};
 use core_types::weight::W_MAX;
 use core_types::Hash32;
 use node_rpc::client::{call, CallError};
@@ -23,6 +23,7 @@ use wallet::cli::{address_of, print, read_file, read_wallet, sign_reviewed, Args
 use wallet::file::{from_hex, to_hex, Wallet};
 use wallet::keys::{Branch, KeyPath};
 use wallet::pay::{pay, Fee, MIN_RATE};
+use wallet::request::SigningRequest;
 use wallet::scan::{fate, resume, Coin, Fate, Found, COINBASE_MATURITY, GAP};
 use wallet::tagged_sha3;
 use wallet::text::{atoms_from_text, coins_text, Address};
@@ -317,11 +318,11 @@ fn send(
     let atoms = |text: &str| atoms_from_text(text).ok_or(format!("{text} is not an amount"));
     let amount = atoms(&amount)?;
     let fee = fee.map(|fee| atoms(&fee)).transpose()?;
-    let old = old.map(|path| Payment::read(&path)).transpose()?;
+    let prior = old.map(|path| Payment::read(&path)).transpose()?;
     let wallet = read_wallet(&path)?;
     let to = Address::parse_for(wallet.network, &to).map_err(|e| format!("{to}: {e}"))?;
 
-    let old = old.as_ref().map(|old| &old.spend);
+    let old = prior.as_ref().map(|old| &old.spend);
     let found = find(node, gap, &path, &wallet, old)?;
     let fee = match fee {
         Some(fee) => Fee::Atoms(fee),
@@ -329,8 +330,93 @@ fn send(
     };
     let request = pay(&wallet, &found, &to, amount, fee, scheme, old).map_err(|e| e.to_string())?;
     let reviewed = request.review(&wallet).map_err(|e| e.to_string())?;
+    if let Some(prior) = &prior {
+        let comparison = replacement(prior, &request, &to, amount, reviewed.fee_atoms());
+        print(output, &comparison)?;
+    }
     sign_reviewed(&wallet, reviewed, &out, yes, input, output)?;
     submit_file(node, &out, old, output)
+}
+
+/// A transaction file has no change labels. Compare just the proposed recipient's address,
+/// without assuming any other output was change or even that this file reached a node.
+fn replacement(
+    prior: &Payment,
+    new: &SigningRequest,
+    to: &Address,
+    amount: u64,
+    fee: u64,
+) -> String {
+    let mut matches = prior
+        .spend
+        .outputs
+        .as_slice()
+        .iter()
+        .filter_map(|out| match out {
+            TxOut::Spendable(coin) if coin.locking_digest == to.locking_digest => {
+                Some(coin.amount.get())
+            }
+            _ => None,
+        });
+    let comparison = match (matches.next(), matches.next()) {
+        (None, _) => "NEW address: no output to this address in the file.".into(),
+        (Some(_), Some(_)) => {
+            "Multiple outputs to this address in the file. Amount comparison unavailable.".into()
+        }
+        (Some(old), None) if old == amount => {
+            "One output in the file matches this address and amount.".into()
+        }
+        (Some(old), None) => format!(
+            "AMOUNT CHANGED at this address: {} to {}.",
+            coins_text(old),
+            coins_text(amount)
+        ),
+    };
+    let difference = match prior_fee(&prior.spend, new) {
+        None => "unknown".into(),
+        Some(old) if old > fee => format!("{} less", coins_text(old - fee)),
+        Some(old) if old == fee => "unchanged".into(),
+        Some(old) => format!("{} more", coins_text(fee - old)),
+    };
+    format!(
+        "REPLACEMENT for transaction in file: {}\n\
+         {comparison}\n\
+         Fee change from file: {difference}\n\
+         The file does not label change. Other outputs may change. Review the entire new payment.\n",
+        to_hex(&prior.txid)
+    )
+}
+
+/// Use only the old inputs, matched by outpoint to the reviewed request's wallet scan.
+/// Do not infer a fee from the requested rate, or turn inconsistent amounts into a zero fee.
+fn prior_fee(old: &Spend, new: &SigningRequest) -> Option<u64> {
+    let inputs = old.inputs.as_slice();
+    let mut missing: HashSet<_> = inputs.iter().map(|input| input.prevout).collect();
+    if missing.len() != inputs.len() {
+        return None;
+    }
+    let mut atoms = 0u64;
+    for (input, source) in new
+        .spend
+        .inputs
+        .as_slice()
+        .iter()
+        .zip(new.sources.as_slice())
+    {
+        if missing.remove(&input.prevout) {
+            atoms = atoms.checked_add(source.spent.amount.get())?;
+        }
+    }
+    if !missing.is_empty() {
+        return None;
+    }
+    for output in old.outputs.as_slice() {
+        atoms = atoms.checked_sub(match output {
+            TxOut::Spendable(coin) => coin.amount.get(),
+            TxOut::BurnData(burn) => burn.amount.get(),
+        })?;
+    }
+    Some(atoms)
 }
 
 /// The rate at which a payment is mined within so many blocks, if nothing better comes.
