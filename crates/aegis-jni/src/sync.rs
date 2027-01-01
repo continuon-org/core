@@ -193,7 +193,7 @@ fn explain(e: &Error) -> Value {
         Error::Invalid(Invalid::Header(_, HeaderError::TimeTooNew)) => failed("server", "The server's newest block is dated more than two hours ahead of this phone's clock. Check the phone's date and time first. If they are right, use another server."),
         Error::Invalid(i) => failed("server", format!("The server's data failed a check ({i:?}). Nothing from it was used. Check that it serves the right network, or use another server.")),
         Error::HistoryTooLong | Error::TooMuchData => failed("server", "The server sent more data than this phone accepts. Use another server. If every server gives this error, the wallet's history is too long for this build."),
-        Error::TooManyHeaders => failed("history", "The wallet or the server is too many blocks away from the checkpoint. Set the block height at which the wallet was first used."),
+        Error::TooManyHeaders => failed("history", "This wallet has payments too many blocks before the checkpoint. On the screen where you set the server, enter the block height at which the wallet was first used."),
         Error::TipTooOld { .. } => failed("server", "The server's newest block is more than three hours old. It may be behind, or this phone's clock may be wrong."),
         Error::ServerBehind { .. } => failed("server", "The server is behind the blocks this phone already knows. Try again later or use another server."),
         Error::Store(m) => failed("store", format!("The stored chain data cannot be used ({m}).")),
@@ -275,7 +275,25 @@ pub fn sync<L: Link>(
                 break;
             }
         }
-        cs.sync(&mut srv, now).map_err(|e| explain(&e))?;
+        // A server years ahead is followed in parts, each saved, as with the
+        // backfill. Ten are about twenty years of blocks.
+        let mut parts = 0;
+        loop {
+            match cs.sync(&mut srv, now) {
+                Ok(_) => break,
+                Err(e @ Error::TooManyHeaders) => {
+                    if parts == 10 {
+                        return Err(failed("history", "The server has more blocks than one sync can take. Those checked so far are saved. Sync again to go on."));
+                    }
+                    if !cs.catch_up(&mut srv, now).map_err(|e| explain(&e))? {
+                        return Err(explain(&e));
+                    }
+                    parts += 1;
+                    save(&cs)?;
+                }
+                Err(e) => return Err(explain(&e)),
+            }
+        }
         let encode = |cs: &ChainSource| {
             let s = cs.snapshot();
             let origin = ChainOrigin {

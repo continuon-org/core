@@ -349,12 +349,38 @@ impl HeaderChain {
         now: u64,
         max: u64,
     ) -> Result<Header, Error> {
+        self.take(src, now, max, false)
+    }
+
+    /// Like [`HeaderChain::sync_at_most`], but of a server that is further
+    /// ahead it takes the first `max` headers and stops there, so a retry
+    /// continues. They pass the same checks and must have more work than those
+    /// they replace; that they lead to the announced tip is only known at the
+    /// end. Returns whether the tip is higher than before.
+    pub fn extend_at_most<S: Source>(
+        &mut self,
+        src: &mut S,
+        now: u64,
+        max: u64,
+    ) -> Result<bool, Error> {
+        let before = self.tip_height();
+        self.take(src, now, max, true)?;
+        Ok(self.tip_height() > before)
+    }
+
+    fn take<S: Source>(
+        &mut self,
+        src: &mut S,
+        now: u64,
+        max: u64,
+        part: bool,
+    ) -> Result<Header, Error> {
         let (srv_height, srv_tip) = src.tip()?;
         let cp = self.checkpoint.height;
         if srv_height < cp {
             return Err(Invalid::NotMoreWork.into());
         }
-        if srv_height - self.tip_height().min(srv_height) > max {
+        if !part && srv_height - self.tip_height().min(srv_height) > max {
             return Err(Error::TooManyHeaders);
         }
         // The highest height where the server's header equals ours: step
@@ -395,10 +421,11 @@ impl HeaderChain {
             }
             fork = lo;
         }
-        let end = srv_height
-            .checked_add(1)
-            .filter(|e| e - (fork + 1) <= max)
-            .ok_or(Error::TooManyHeaders)?;
+        let all = srv_height.checked_add(1).ok_or(Error::TooManyHeaders)?;
+        let end = all.min((fork + 1).saturating_add(max));
+        if end < all && !part {
+            return Err(Error::TooManyHeaders);
+        }
         // Fetch and check chunk by chunk, so junk stops at its first chunk.
         let p = self.network.params();
         let mut new: Vec<Header> = Vec::new();
@@ -428,7 +455,9 @@ impl HeaderChain {
         }
         let announced = srv_tip.hash();
         match new.last() {
-            Some(last) if last.hash() != announced => return Err(Invalid::TipMismatch.into()),
+            Some(last) if end == all && last.hash() != announced => {
+                return Err(Invalid::TipMismatch.into())
+            }
             None if self.hash_at(srv_height) != Some(announced) => {
                 return Err(Invalid::TipMismatch.into())
             }

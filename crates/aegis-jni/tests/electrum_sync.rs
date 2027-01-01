@@ -842,6 +842,26 @@ fn an_old_wallet_gets_its_older_blocks_and_a_refused_server_its_reason() {
     assert!(why.contains("dishonest") && why.contains("Start over from the checkpoint"), "{r}");
 }
 
+/// Issue 884, F-07: after more than two years without a sync, the server is further
+/// ahead than one part. Nothing is asked of the owner, and each part is saved.
+#[test]
+fn a_server_years_ahead_is_followed_in_parts() {
+    let f = fixture();
+    let p = plan(&app(Network::Regtest));
+    let tip = aegis_chain::chain::MAX_NEW_HEADERS as u32 + 5;
+    let (mut l, _) = mined(&f, tip, &[]);
+    let r = sync(&mut l, &p, &settings(), None, now(&f));
+    assert_eq!((&r["result"], &r["tip"]), (&json!("ok"), &json!(tip)), "{r}");
+    assert_eq!(l.saved.len(), 2);
+    // Cut off after the first part, the next sync goes on from it.
+    let part = l.saved.swap_remove(0);
+    l.server.calls.clear();
+    let r = sync(&mut l, &p, &settings(), Some(&part), now(&f));
+    assert_eq!(r["tip"], json!(tip), "{r}");
+    let asked = l.server.calls.iter().filter(|(m, _)| m == "blockchain.block.headers").map(|(_, q)| q[0].as_u64().unwrap()).min();
+    assert_eq!(asked, Some(aegis_chain::chain::MAX_NEW_HEADERS));
+}
+
 #[test]
 fn the_plan_covers_a_window_that_is_waiting_to_widen() {
     let mut a = app(Network::Regtest);

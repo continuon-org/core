@@ -432,8 +432,20 @@ fn sync_live(params: LiveSyncParams<'_>) -> Result<ChainSource, LiveSyncError> {
             }
         }
     }
-    cs.sync(&mut electrum, params.now)
-        .map_err(LiveSyncError::Chain)?;
+    // A server more than about two years ahead is followed in parts.
+    loop {
+        let e = match cs.sync(&mut electrum, params.now) {
+            Ok(_) => break,
+            Err(e) => e,
+        };
+        let more = e == aegis_chain::Error::TooManyHeaders
+            && cs
+                .catch_up(&mut electrum, params.now)
+                .map_err(LiveSyncError::Chain)?;
+        if !more {
+            return Err(LiveSyncError::Chain(e));
+        }
+    }
     Ok(cs)
 }
 

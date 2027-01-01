@@ -117,6 +117,10 @@ object Aegis {
     @Synchronized
     fun chainJson(): String? = chain.get()
 
+    /** No snapshot is stored, not even one that cannot be read. */
+    @Synchronized
+    fun neverSynced(): Boolean = !chain.exists()
+
     /** The snapshot's tip and age, for the owner. */
     @Synchronized
     fun chainSummary(): String = when {

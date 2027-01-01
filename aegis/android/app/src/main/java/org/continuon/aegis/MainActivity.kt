@@ -1194,6 +1194,8 @@ class MainActivity : Activity() {
         button("Connect and save (needs unlock)") {
             val e = Endpoint.parse(addr.text.toString())
                 ?: return@button toast("Give the server as ssl://host:port or tcp://host:port.")
+            // The same server keeps the certificate that the owner accepted for it.
+            val pin = old?.endpoint?.takeIf { it.copy(pin = null) == e }?.pin
             val c = cp.text.toString().trim().lowercase().ifEmpty { null }
             if (c != null && !CHECKPOINT.matches(c)) return@button toast("The checkpoint must be a height, a colon and a 64-character block hash.")
             val b = birth.text.toString().trim()
@@ -1208,6 +1210,7 @@ class MainActivity : Activity() {
                 r.onSuccess { unknown ->
                     fun save(x: Endpoint) = saveServer(Server(x, net, c, height))
                     when {
+                        unknown != null && unknown == pin -> save(e.copy(pin = pin))
                         unknown != null -> ask(
                             "Is this your server's certificate?",
                             "This phone cannot tell whether it reached ${e.host}: no authority it knows vouches for this certificate and this name. That is normal only for a server you run with a certificate you made.\n\n" +

@@ -13,7 +13,7 @@ use aegis_check::state::Outgoing;
 use aegis_check::tx::{parse_tx, Tx, TxIn};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Checkpoint, HeaderChain};
+use crate::chain::{Checkpoint, HeaderChain, MAX_NEW_HEADERS};
 use crate::exposure::unproven_key;
 use crate::header::{Header, Network};
 use crate::merkle::merkle_root;
@@ -646,6 +646,22 @@ impl ChainSource {
         self.chain.backfill(src, height)
     }
 
+    /// Take headers from a server that is too far ahead for one sync
+    /// (`Error::TooManyHeaders`), at most `chain::MAX_NEW_HEADERS` per call, and
+    /// keep them. The wallet was not looked at in those blocks, so the snapshot
+    /// reads as never synced until a sync succeeds. Returns false if nothing was
+    /// added: then the store lacks older headers ([`ChainSource::backfill`]).
+    pub fn catch_up<S: Source>(&mut self, src: &mut S, now: u64) -> Result<bool, Error> {
+        let more = self.chain.extend_at_most(src, now, MAX_NEW_HEADERS)?;
+        if self.chain.tip_hash() != self.snapshot.tip_hash {
+            self.snapshot.tip_height = self.chain.tip_height();
+            self.snapshot.tip_hash = self.chain.tip_hash();
+            self.snapshot.mtp = self.chain.tip_mtp() as u64;
+            self.snapshot.synced_at = 0;
+        }
+        Ok(more)
+    }
+
     /// Change the scan window. Widening it on either chain marks the snapshot
     /// as never synced, since the new indices have not been looked at.
     /// Narrowing it keeps scanning every index already found used.
@@ -859,7 +875,21 @@ impl ChainSource {
                         let hdr = chain
                             .header_at(ht)
                             .ok_or(Invalid::HeightAboveTip(item.txid))?;
-                        check_proof(&item.txid, hdr, &p)?;
+                        // A stored proof that still leads to this block's header is
+                        // as good as a new one.
+                        let held = cache
+                            .get(&item.txid)
+                            .filter(|w| w.height == Some(ht))
+                            .and_then(|w| w.proof.clone())
+                            .filter(|p| check_proof(&item.txid, hdr, p).is_ok());
+                        let p = match held {
+                            Some(p) => p,
+                            None => {
+                                let p = src.merkle(&item.txid, ht)?;
+                                check_proof(&item.txid, hdr, &p)?;
+                                p
+                            }
+                        };
                         (Some(ht), Some(p))
                     } else {
                         (None, None)

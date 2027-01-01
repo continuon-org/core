@@ -93,8 +93,11 @@ class ElectrumLink private constructor(
         val all = InetAddress.getAllByName(e.host)
         if (closed) throw IOException("closed")
         for ((i, a) in all.withIndex()) {
+            // An even share of the time left, so an address that never answers, such as
+            // an IPv6 one on a network without IPv6, leaves time for the next.
+            val share = (end - System.nanoTime()) / 1_000_000 / (all.size - i)
             try {
-                raw.connect(InetSocketAddress(a, e.port), requestMs.toInt())
+                raw.connect(InetSocketAddress(a, e.port), share.coerceAtLeast(1).toInt())
                 break
             } catch (x: IOException) {
                 if (closed || i == all.lastIndex) throw x
@@ -164,7 +167,8 @@ class ElectrumLink private constructor(
 
     companion object {
         const val REQUEST_MS = 15_000L
-        const val TOTAL_MS = 10 * 60_000L
+        /** A long history over a slow network takes a while. Each request has its own limit, and the owner can stop a sync. */
+        const val TOTAL_MS = 30 * 60_000L
 
         /**
          * Connect and, for TLS, authenticate the server before any request.

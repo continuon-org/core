@@ -1765,6 +1765,32 @@ fn unconfirmed_server_claims_do_not_poison_checker_chain_state() {
     assert_eq!(check(&ctx_reserved, &emergency_sweep), Decision::Reject);
 }
 
+/// Issue 884, F-19: a proof that the phone holds is not asked for again, unless
+/// another block took the height.
+#[test]
+fn a_second_sync_asks_only_for_proofs_it_does_not_hold() {
+    let f = fixture();
+    let proofs = |cs: &mut ChainSource, name: &str| {
+        let mut srv = server(&f, name);
+        let s = cs.sync(&mut srv, now(&f, name)).unwrap().clone();
+        let calls = srv.into_inner().calls;
+        let asked = calls
+            .iter()
+            .filter(|(m, _)| m == "blockchain.transaction.get_merkle");
+        (asked.count(), s)
+    };
+    let mut cs = start(&f);
+    let (first, a) = proofs(&mut cs, "A");
+    let confirmed = a.txs.iter().filter(|t| t.height.is_some()).count();
+    assert_eq!((first, confirmed), (5, 5));
+    assert_eq!(proofs(&mut cs, "A"), (0, a));
+    // B differs from height 10 on, where it has one payment of its own.
+    let (asked, b) = proofs(&mut cs, "B");
+    assert_eq!(asked, 1);
+    let mut afresh = start(&f);
+    assert_eq!(proofs(&mut afresh, "B").1.txs, b.txs);
+}
+
 #[test]
 fn spends_and_prev_txs_report_only_confirmed_owner_spends() {
     let f = fixture();

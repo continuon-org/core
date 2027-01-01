@@ -6,9 +6,10 @@
 extern crate std;
 
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 use std::io;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use crate::electrum::Transport;
@@ -90,34 +91,37 @@ impl Write for DeadlineStream {
     }
 }
 
+/// The first of `all` that answers within `timeout` in all. Each gets an even
+/// share of the time left, so one that never answers, such as an IPv6 address on
+/// a network without IPv6, leaves time for the next.
+fn reach(all: &[SocketAddr], timeout: Duration) -> Result<TcpStream, Error> {
+    let mut last = Error::Transport("no address".to_string());
+    let deadline = Instant::now() + timeout;
+    for (i, a) in all.iter().enumerate() {
+        let left = match deadline.checked_duration_since(Instant::now()) {
+            Some(d) if !d.is_zero() => d,
+            _ => return Err(Error::Transport("connect deadline passed".to_string())),
+        };
+        let share = left / (all.len() - i) as u32;
+        match TcpStream::connect_timeout(a, share.max(Duration::from_millis(1))) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = Error::Transport(e.to_string()),
+        }
+    }
+    Err(last)
+}
+
 /// Connect to `host:port`, trying the resolved addresses in turn within one
 /// `timeout` in all.
 /// The same timeout bounds each write, and each request from its sending to
 /// the end of its reply (see `DeadlineStream`). Name resolution itself uses
 /// the system resolver's own timeout.
 pub fn connect(addr: &str, timeout: Duration) -> Result<LineTransport<DeadlineStream>, Error> {
-    let tr = |e: std::io::Error| Error::Transport(e.to_string());
-    let mut last = Error::Transport("no address".to_string());
-    let mut stream = None;
-    // One deadline for all resolved addresses, not `timeout` for each.
-    let deadline = Instant::now() + timeout;
-    for a in addr.to_socket_addrs().map_err(tr)? {
-        let left = match deadline.checked_duration_since(Instant::now()) {
-            Some(d) if !d.is_zero() => d,
-            _ => {
-                last = Error::Transport("connect deadline passed".to_string());
-                break;
-            }
-        };
-        match TcpStream::connect_timeout(&a, left) {
-            Ok(s) => {
-                stream = Some(s);
-                break;
-            }
-            Err(e) => last = tr(e),
-        }
-    }
-    let s = stream.ok_or(last)?;
+    let all: Vec<_> = addr
+        .to_socket_addrs()
+        .map_err(|e| Error::Transport(e.to_string()))?
+        .collect();
+    let s = reach(&all, timeout)?;
     s.set_write_timeout(Some(timeout))
         .map_err(|e| Error::Transport(e.to_string()))?;
     Ok(LineTransport::new(DeadlineStream {
@@ -125,4 +129,33 @@ pub fn connect(addr: &str, timeout: Duration) -> Result<LineTransport<DeadlineSt
         timeout,
         deadline: Instant::now() + timeout,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    /// Issue 884, F-18.
+    #[test]
+    fn an_address_that_never_answers_leaves_time_for_the_next() {
+        // Nobody accepts here, so once the queue is full a connection hangs.
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+        let bad = silent.local_addr().unwrap();
+        let mut queue = Vec::new();
+        while let Ok(s) = TcpStream::connect_timeout(&bad, Duration::from_millis(200)) {
+            queue.push(s);
+            assert!(queue.len() < 10_000, "the queue never fills");
+        }
+        let good = TcpListener::bind("127.0.0.1:0").unwrap();
+        let good = good.local_addr().map(|a| (good, a)).unwrap();
+        let t = Duration::from_millis(900);
+        assert!(reach(&[bad], t).is_err());
+        let s = reach(&[bad, bad, good.1], t).unwrap();
+        assert_eq!(s.peer_addr().unwrap(), good.1);
+        // All of them together still end in time.
+        let began = Instant::now();
+        assert!(reach(&[bad, bad, bad], t).is_err());
+        assert!(began.elapsed() < 3 * t);
+    }
 }
