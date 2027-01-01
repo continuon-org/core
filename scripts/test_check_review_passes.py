@@ -1015,6 +1015,7 @@ class DisclosureTests(unittest.TestCase):
                      "Assisted-by:\n\nThis lets GPT reviews count."):
             with self.subTest(text=text):
                 self.assertEqual(self.ambiguous(text), [""])
+        self.assertEqual(self.ambiguous("Co-Authored-By:\n\nAssisted-by: Antigravity"), ["Antigravity"])
         # The model on the next line, or the template's empty line with a filled one below.
         for text in ("Assisted-by:\nClaude Code (Claude Opus 5.6)", "Assisted-by:\n\nAssisted-by: Codex (GPT-6)", "Co-authored-by:"):
             with self.subTest(text=text):
@@ -1054,6 +1055,9 @@ class DisclosureTests(unittest.TestCase):
             (f"Co-Authored-By:\n{bob}", "a PR author"), (f"Co-Authored-By:\n- {bob}", "a PR author"),
             (f"Co-Authored-By:\n\n{bob}", "a PR author"), (f"Co-Authored-By:\n\n- Carol <2+carol@users.noreply.github.com>\n- {bob}", "a PR author"),
             (f"- [x] Co-Authored-By (human): {bob}", "a PR author"),
+            (f"Assisted-by:\n\nCo-Authored-By: {bob}", "a PR author"),
+            (f"Assisted-by:\nCo-Authored-By: Claude Opus 5.6, {bob}", "a PR author"),
+            (f"Co-Authored-By:\n\nCo-Authored-By:\n\n{bob}", "a PR author"),
             (f"Co-Authored-By: Carol <2+carol@users.noreply.github.com>, {bob}", "a PR author"),
             (f"Co-Authored-By: Carol <2+carol@users.noreply.github.com>\n  {bob}", "a PR author"),
             ("Co-Authored-By: Robert <robert@example.org>, Claude <noreply@anthropic.com>", "no GitHub noreply address"),

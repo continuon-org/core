@@ -15,6 +15,7 @@ regular expressions here, never executed.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 import fnmatch
 import html
@@ -251,6 +252,15 @@ class GitHub:
             page += 1
 
 
+def disclosures(text: str) -> Iterator[re.Match]:
+    """Every DISCLOSURE match, also one on the line that an empty label above it takes as its value."""
+    at = 0
+    while m := DISCLOSURE.search(text, at):
+        yield m
+        value = text.rfind("\n", 0, m.start(2)) + 1
+        at = value if value > m.start() and DISCLOSURE_FIELD.match(text[value:m.end()]) else m.end()
+
+
 def list_below(text: str, m: re.Match) -> list[str]:
     """The further items when a DISCLOSURE match has an empty label with a list below it."""
     label, first = (LIST_ITEM.match(text, text.rfind("\n", 0, at) + 1) for at in (m.start(), m.start(2)))
@@ -312,7 +322,7 @@ def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
 def scan_text(text: str) -> tuple[set[str], list[str]]:
     families: set[str] = set()
     ambiguous: list[str] = []
-    for m in DISCLOSURE.finditer(text):
+    for m in disclosures(text):
         values = [m.group(2), *list_below(text, m)]
         families |= set().union(*map(families_in, values))
         # An Assisted-by line that names only a harness (Antigravity, Cursor, ...)
@@ -335,14 +345,14 @@ def co_authors(text: str) -> tuple[list[str], list[str]]:
     lines: list[str] = []
     unknown: list[str] = []
     for source in dict.fromkeys((text, rendered(text))):
-        for m in DISCLOSURE.finditer(source):
+        for m in disclosures(source):
             start = source.rfind("\n", 0, m.start()) + 1
             if m[1].lower().startswith("assisted") or not DISCLOSURE_FIELD.match(source[start:m.end()]):
                 continue
             values = [] if no_value(source, m) else [m[2], *list_below(source, m)]
             for line in (m[2], *values, *lines_below(source, start, m.end())):
                 lines.append(line)
-                addresses = re.findall(r"<[^<>\s]+@[^<>\s]+>", line)
+                addresses = re.findall(r"<[^<>\s@]+@[^<>\s]+>", line)
                 if any(not (NOREPLY_LOGIN.match(a) or TOOL_ADDRESS.match(a)) for a in addresses) or (
                         not addresses and line in values and not NO_DISCLOSURE.match(line)):
                     unknown.append(line)
