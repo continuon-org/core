@@ -453,6 +453,17 @@ class RepoLintTests(unittest.TestCase):
             )
             self.assertEqual(repo_lint.run_rule_on_text("L002", "crates/core-types/src/lib.rs", exempt_match_src), [])
 
+    def test_l001_finds_the_words_outside_their_usual_forms(self) -> None:
+        # rustc gives each of these another answer in a debug build than in a release build.
+        for code in ("macro_rules! on { ($x:ident) => { cfg!($x) }; }\nfn valid() -> bool { on!(debug_assertions) }\n",
+                     "\nuse std::debug_assert as check;\n", "\nuse std::{debug_assert_eq as same};\n",
+                     "\nfn valid(n: u64) -> bool { r#debug_assert!(n > 0); true }\n"):
+            with self.subTest(code):
+                found = repo_lint.run_rule_on_text("L001", "crates/node/src/x.rs", code)
+                self.assertEqual([(f.rule, f.line) for f in found], [("L001", 2)])
+        for code in ("// debug_assertions\nfn f() {}\n", "fn my_debug_assert_count() {}\n"):
+            self.assertEqual(repo_lint.run_rule_on_text("L001", "crates/node/src/x.rs", code), [])
+
     def test_out_of_line_rust_test_modules_and_dual_ref_bypass_blocking(self) -> None:
         with self.subTest("cfg_test_out_of_line_and_nested_submodules_exempt"), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

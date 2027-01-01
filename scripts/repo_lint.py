@@ -55,7 +55,7 @@ RULE_LESSONS = {
     "L013": "L-261227-2dvv",
 }
 
-L001_RE = re.compile(r"\bdebug_assert(?:_eq|_ne)?\s*!")
+L001_RE = re.compile(r"\bdebug_assert(?:_eq|_ne)?\b")
 L002_RE = re.compile(
     r"\.\s*(?:unwrap|expect|unwrap_err|expect_err)\s*\("
     r"|::\s*(?:unwrap|expect|unwrap_err|expect_err)\b"
@@ -1322,15 +1322,8 @@ def parse_skill_frontmatter(text: str) -> tuple[dict[str, object] | None, str | 
 
 
 def _find_prod_debug_assertions_lines(prod: str) -> list[int]:
-    """Return line numbers of cfg/cfg_attr/cfg! constructs referencing debug_assertions in prod code."""
-    lines: list[int] = []
-    for m in re.finditer(r"\b(?:cfg_attr|cfg)\s*(?:!\s*)?\(", prod):
-        open_idx = m.end() - 1
-        end_idx = _scan_delimited_span(prod, open_idx)
-        inner = prod[open_idx + 1 : (end_idx - 1 if end_idx != -1 else len(prod))]
-        if re.search(r"\bdebug_assertions\b", inner):
-            lines.append(_line_number_at(prod, m.start()))
-    return lines
+    """Return line numbers of debug_assertions in prod code. Any use counts: a macro can pass the word on to cfg!."""
+    return [_line_number_at(prod, m.start()) for m in re.finditer(r"\bdebug_assertions\b", prod)]
 
 
 def run_rule_on_text(rule_id: str, virtual_path: str, text: str) -> list[LintFinding]:
@@ -1345,7 +1338,7 @@ def run_rule_on_text(rule_id: str, virtual_path: str, text: str) -> list[LintFin
                         "L001",
                         virtual_path,
                         _line_number_at(prod, m.start()),
-                        "debug_assert! is forbidden in consensus production code; use runtime checks returning Result or explicit error.",
+                        "debug_assert! is forbidden in consensus production code, also under another name; use runtime checks returning Result or explicit error.",
                     )
                 )
             for ln in _find_prod_debug_assertions_lines(prod):
@@ -2837,6 +2830,22 @@ INVISIBLE_RE = re.compile(
 EMOJI_OUTSIDE_SO = "\u203c\u2049\u2139\u2194\u2934\u2935\u25fb\u25fc\u25fd\u25fe\u3030\u303d"
 EMOJI_RE = re.compile("([^\x00-\x7f\u2800])\ufe0f|[0-9#*]\ufe0f\u20e3")
 PYTHON_SUFFIXES = (".py", ".pyi", ".pyw")
+CODE_SUFFIXES = (
+    *PYTHON_SUFFIXES, ".c", ".cl", ".gradle", ".h", ".java", ".js", ".json", ".kt", ".kts", ".lean", ".rs", ".sh",
+    ".sv", ".toml", ".ts", ".v", ".yaml", ".yml",
+)
+# Letters that look like a Latin letter or belong to a script with many of them: Greek capitals, omicron, nu,
+# iota and the like, Coptic, Cyrillic, Armenian, Cherokee, Lisu, and the styled and wide forms of a to z.
+# Other Greek letters stay allowed, because Lean and the documents use them.
+LOOK_ALIKE_RE = re.compile(
+    "[\u0131\u0251\u0261\u037f\u0391\u0392\u0395-\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7"
+    "\u03b9\u03bd\u03bf\u03c5\u03f2\u03f3\u03f9\u0400-\u058f\u13a0-\u13ff\u1c80-\u1c8f\u2c80-\u2cff\u2de0-\u2dff"
+    "\ua4d0-\ua4ff\ua640-\ua69f\uab30-\uabbf\uff10-\uff5a\U0001d400-\U0001d7ff]"
+)
+# These compare such letters, so they name them.
+LOOK_ALIKE_FILES = frozenset({
+    "crates/aegis-check/src/payee.rs", "crates/aegis-check/tests/payee.rs", "tools/claim-check/test_claim_check.py",
+})
 # Python reads such a file in another encoding than every check does (PEP 263).
 PYTHON_CODING_RE = re.compile(r"(?:[ \t]*(?:#[^\n]*)?\n)?[ \t]*#[^\n]*coding[:=][ \t]*[-\w.]")
 
@@ -2880,6 +2889,8 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
     in a text file is a tab, a line feed or a plain space. Characters that show nothing or change
     the direction of the text are refused too, and in file names a tab and a line feed as well.
     CRLF_FILES may have CRLF line ends.
+
+    Code must not hold a letter that looks like a Latin one: two names could then look the same.
     """
     root = files_root.resolve()
     try:
@@ -2889,8 +2900,10 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
     findings: list[LintFinding] = []
     for path in paths:
         rel = path.relative_to(root).as_posix()
-        if _hidden_characters(rel):
-            findings.append(LintFinding("TEXT", ascii(rel), 0, "The file's name contains a hidden character."))
+        if _hidden_characters(rel) or LOOK_ALIKE_RE.search(rel):
+            findings.append(
+                LintFinding("TEXT", ascii(rel), 0, "The file's name contains a hidden character or a look-alike letter.")
+            )
         if path.is_symlink():
             # The file behind it is judged by its own name, so an encoding declaration could hide there.
             if rel.endswith(PYTHON_SUFFIXES):
@@ -2913,6 +2926,8 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
             line = coding.group().count("\n") + 1
             findings.append(LintFinding("TEXT", rel, line, "Remove the encoding declaration. Python reads UTF-8 without it."))
         bad = {c: place for c, place in _hidden_characters(text).items() if c not in "\t\n"}
+        if rel not in LOOK_ALIKE_FILES and (rel.endswith(CODE_SUFFIXES) or text.startswith("#!")):
+            bad |= {c: text.index(c) for c in sorted(set(LOOK_ALIKE_RE.findall(text)))}
         if bad:
             first = min(bad.values())
             names = ", ".join(f"U+{ord(c):04X}" for c in bad)

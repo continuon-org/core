@@ -76,6 +76,18 @@ class TextCharacters(unittest.TestCase):
             with self.subTest(ascii(text)):
                 self.assertEqual(self.lint({"a.md": text.encode()}, git=False), [("a.md", 1)])
 
+    def test_look_alike_letters_in_code(self) -> None:
+        # Cyrillic ie and es, Greek omicron and capital alpha, dotless i, Armenian, Cherokee, wide and bold a.
+        for letter in "\u0435\u0441\u03bf\u0391\u0131\u0585\u13aa\uff41\U0001d41a":
+            with self.subTest(ascii(letter)):
+                text = f"one\nfn rul{letter}s_ok() {{}}\n".encode()
+                for name in ("a.rs", "a.py", "A.lean", "a.sh", "a.yml"):
+                    self.assertEqual(self.lint({name: text}, git=False), [(name, 2)])
+                self.assertEqual(self.lint({"run": b"#!/bin/sh\n" + text}, git=False), [("run", 3)])
+                self.assertEqual(self.lint({"a.md": text}, git=False), [])
+                self.assertEqual(len(self.lint({f"{letter}.rs": b""}, git=False)), 1)
+        self.assertEqual(self.lint({"A.lean": "α β γ σ π ρ λ Σ Δ ℓ 2ⁿ xₘ é".encode()}, git=False), [])
+
     def test_file_names(self) -> None:
         for name in ("a\u3164", "a\u202e/b", "a\nb", "a\tb", "a\u00a0b"):
             with self.subTest(ascii(name)):
