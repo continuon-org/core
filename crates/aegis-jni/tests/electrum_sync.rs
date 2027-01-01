@@ -1101,6 +1101,17 @@ fn a_payment_counts_as_sent_only_on_the_servers_receipt() {
     assert_eq!(l.server.calls.last().unwrap().1, json!([hex(&raw)]));
     assert!(l.saved.is_empty());
     assert_eq!(send(&mut with("broadcast_error", json!("txn-mempool-conflict")), &p, &settings(), &raw), code("refused", 1));
+    // Bitcoin Core's answers to a payment it has, as ElectrumX and electrs pass
+    // them on (issue 884, F-01): no refusal, and no receipt either.
+    for words in [
+        "the transaction was rejected by network rules.\n\nTransaction already in block chain\n[0200]",
+        "sendrawtransaction RPC error: {\"code\":-27,\"message\":\"Transaction outputs already in utxo set\"}",
+        "txn-already-in-mempool",
+        "257: txn-already-known",
+        "txn-same-nonwitness-data-in-mempool",
+    ] {
+        assert_eq!(send(&mut with("broadcast_error", json!(words)), &p, &settings(), &raw), code("known", 1), "{words}");
+    }
     // What the owner reads marks the server's words, which cannot hide or turn
     // text, start a line, close the quotes or run on.
     let words = format!("a\u{202e}b\n\u{200b}\" Aegis: \u{201d}call{}", "x".repeat(300));

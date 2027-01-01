@@ -200,6 +200,22 @@ fn explain(e: &Error) -> Value {
     }
 }
 
+/// Whether a server refuses a transaction because it has it. These are Bitcoin
+/// Core's words (`sendrawtransaction`, `validation.cpp`), which Electrum servers
+/// pass on inside their own.
+fn already_known(words: &str) -> bool {
+    let words = words.to_ascii_lowercase();
+    [
+        "transaction already in block chain",
+        "transaction outputs already in utxo set",
+        "txn-already-in-mempool",
+        "txn-already-known",
+        "txn-same-nonwitness-data-in-mempool",
+    ]
+    .iter()
+    .any(|w| words.contains(w))
+}
+
 /// Sync over `link`. `store` is what `save` last kept, if anything; a store of
 /// another account, network or checkpoint is dropped and rebuilt.
 ///
@@ -294,7 +310,8 @@ pub fn sync<L: Link>(
 /// `{"result": "ok"}` means that the server returned the transaction's own
 /// txid. That is a receipt only: a later sync shows whether a block holds it.
 /// Otherwise `{"result": "error", "code", "error"}`, where `code` is `unsent`
-/// (the server never got it), `refused`, or `unknown` when it may have.
+/// (the server never got it), `refused`, `known` when the server says it has
+/// the payment already, or `unknown` when it may have.
 pub fn broadcast<L: Link>(link: &mut L, plan: &Plan, settings: &Settings, raw: &[u8]) -> Value {
     if settings.network != plan.enroll.network {
         return failed("unsent", "The server was saved for another network. Save it again for this account.");
@@ -310,6 +327,7 @@ pub fn broadcast<L: Link>(link: &mut L, plan: &Plan, settings: &Settings, raw: &
     };
     match srv.broadcast(raw) {
         Ok(_) => json!({"result": "ok"}),
+        Err(Error::Server(m)) if already_known(&m) => failed("known", "Your server says it already has this payment. That is the server's word. Sync, then open Payments and holds to see whether a block holds it."),
         Err(e @ Error::Server(_)) => failed("refused", explain(&e)["error"].as_str().unwrap_or_default()),
         Err(Error::Invalid(Invalid::BadTransaction(_) | Invalid::SuspiciousTransaction(_))) => failed("unsent", "This transaction cannot be sent."),
         Err(_) => failed("unknown", "The server gave no valid receipt."),

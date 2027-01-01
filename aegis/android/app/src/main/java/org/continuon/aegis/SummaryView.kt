@@ -54,8 +54,11 @@ internal fun Ui.details(s: JSONObject) {
     val earlier = s.optJSONArray("earlier") ?: JSONArray()
     for (i in 0 until earlier.length()) {
         val e = earlier.getJSONObject(i)
-        text("You already approved ${e.getString("sats")} sats to ${e.getString("name")} on ${Ui.time(e.getLong("confirmed_at"))}. This is another payment: both can go through.", color = Ui.AMBER)
+        val to = "${e.getString("sats")} sats to ${e.getString("name")}"
+        val then = if (e.isNull("seen")) "This is another payment: both can go through." else e.getString("seen")
+        text((if (e.isNull("confirmed_at")) "Your wallet already sent $to, without an approval on this phone. " else "You already approved $to on ${Ui.time(e.getLong("confirmed_at"))}. ") + then, color = Ui.AMBER)
     }
+    more(s.optInt("earlier_more"))
     conflicts(s)
     leftBehind(s)
     if (!s.isNull("relay_error")) text(s.getString("relay_error"), color = Ui.RED)
@@ -91,4 +94,9 @@ internal fun Ui.refused(name: String, o: JSONObject, offer: (JSONObject) -> Unit
     val r = s.optJSONObject("report")
     if (r != null && (r.has("default") || r.has("error"))) offer(s)
     else text(if (s.optString("decision") in listOf("MATCH", "WAIT")) "No report to share: the checks found nothing wrong with this payment." else "No report to share was kept with this record.", size = 13f)
+}
+
+/** The core names only the newest payments that this phone did not approve. */
+internal fun Ui.more(n: Int) {
+    if (n > 0) text("And $n more that your server lists, not approved on this phone.", color = Ui.AMBER)
 }

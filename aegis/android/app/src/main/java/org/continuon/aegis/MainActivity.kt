@@ -912,12 +912,15 @@ class MainActivity : Activity() {
                 val blocked = p.optBoolean("cancel_only")
                 if (blocked) text("Instruction unavailable. Cancel this hold to free its reservation.", color = Ui.RED)
                 button(if (p.getBoolean("due")) "Review and release" else "Show the full summary", !blocked) { review(txid) }
+                if (!p.isNull("seen")) text(p.getString("seen"), size = 13f, color = Ui.AMBER)
             } else {
                 text(when (p.getString("status")) {
                     "voided" -> "Released, then replaced on chain"
                     "mined", "on_chain" -> if (p.optBoolean("exposed")) "Released, then confirmed on chain" else "On chain, but Aegis never showed its signing QR: it was signed another way. It counts in your limits."
                     else -> "Released to the signer"
                 }, size = 13f)
+                // What the last sync shows of it, until it is settled.
+                if (!p.isNull("seen")) text(p.getString("seen"), size = 13f)
                 button("Show signing QR again", p.getBoolean("signable")) { reshow(txid) }
                 button("Sign with a Trezor (USB)", p.getBoolean("signable")) { trezorSign(txid) }
                 button("Scan the signer's result", p.getBoolean("signable")) { go { scan(Purpose.Signed(txid)) } }

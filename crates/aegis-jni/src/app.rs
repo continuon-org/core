@@ -37,7 +37,7 @@ use aegis_check::rules::{
 use aegis_check::signed::{check_signed_with_history, unsigned_tx, Approved, SignedFinding, SignedNonce};
 use aegis_check::state::{
     ApprovalRecord, Confirmed, Error as StateError, External, Method, PayeeEntry, Setting, State, Status,
-    Store,
+    Store, REPLACED,
 };
 use aegis_check::summary::{summarize, Role, Summary};
 use aegis_check::timer::Timer;
@@ -51,11 +51,12 @@ use serde_json::{json, Value};
 
 use crate::codec::{
     self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_public_keys, ledger_signed_nonces, ledger_timer, network_name,
-    txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainHead, ChainInput, Config, EnrollRecord, Extra, R,
+    txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainHead, ChainInput, Config, EnrollRecord, Extra, Recent, R,
 };
-use crate::describe;
+use crate::describe::{self, Seen};
 
 mod moves;
+mod seen;
 
 const H: u32 = 0x8000_0000;
 
@@ -419,32 +420,15 @@ fn brief(s: &Summary) -> Vec<BriefLine> {
         .collect()
 }
 
-/// Add the other approvals to a payee `p` pays that are not settled yet or are
-/// less than a day old, counted from the release time for a held one, for the
-/// summary (§6). A wallet that asks for the same payment again from other coins
-/// gets a second payment, not a replacement, and both can confirm. One that
-/// spends a coin of `p` is left out: only one of the two can confirm.
-/// Information only: no decision reads it.
-fn with_earlier(mut v: Value, st: &State, p: &Psbt, now: u64) -> Value {
-    let pays = |e: &&PayeeEntry| p.outputs.iter().any(|o| e.addresses.iter().any(|a| a.script == o.txout.script));
-    let payees: Vec<_> = st.payees.iter().filter(pays).collect();
-    v["earlier"] = st
-        .approvals
-        .iter()
-        .filter(|a| {
-            a.txid != p.txid
-                && (a.status.live() || matches!(a.status, Status::Mined | Status::OnChain) && (now < a.confirmed_at.max(a.release_at).saturating_add(DAY) || !st.waited_a_day(&a.txid)))
-                && !a.inputs.iter().any(|i| p.inputs.iter().any(|j| j.prevout == *i))
-        })
-        .flat_map(|a| payees.iter().map(move |e| (a, e.name.as_str(), a.paid_to(e))))
-        .filter(|(_, _, sats)| *sats > 0)
-        .map(|(a, name, sats)| json!({"name": shown(name), "sats": sats, "confirmed_at": a.confirmed_at}))
-        .collect();
-    v
-}
-
 fn brief_json(b: &[BriefLine]) -> Vec<Value> {
     b.iter().map(|b| json!({"name": b.name, "sats": b.sats, "address": b.address})).collect()
+}
+
+/// Whether a payment that the rules let through (`d`) is held all the same:
+/// another one that spends its coins is in a block.
+fn replaced(chain: &ChainInput, p: &Psbt, d: Decision) -> bool {
+    matches!(d, Decision::Matched | Decision::Wait)
+        && State::replaced_on_chain(&chain.spends, &p.txid, p.inputs.iter().map(|i| &i.prevout)).is_some()
 }
 
 fn hold(reason: &str) -> Value {
@@ -661,7 +645,7 @@ impl App {
     /// is trusted as it is, so only a regtest account takes it.
     pub fn chain(&self, json: &str, now: u64) -> R<ChainInput> {
         let (mut c, origin) = codec::chain_parse_origin(json)?;
-        let head = ChainHead { origin, tip: c.chain.tip, mtp: c.chain.mtp, synced_at: c.chain.synced_at, began: c.began.clone() };
+        let head = ChainHead { origin, tip: c.chain.tip, mtp: c.chain.mtp, synced_at: c.chain.synced_at, began: c.began.clone(), recent: Recent::default() };
         c.chain.synced_at = self.synced_at(&head, now, self.state.timer.as_ref().map(|t| t.uptime))?;
         Ok(c)
     }
@@ -1017,7 +1001,11 @@ impl App {
         let left = |ctx: &aegis_check::rules::Context, s: &Summary| {
             let mut v = summary_json(s, None);
             v["left_behind"] = self.left_behind(chain, ctx, &p);
-            v["conflicts"] = json!(self.conflicts(&p));
+            let (conflicts, more) = self.conflicts(chain, &p);
+            v["conflicts"] = json!(conflicts);
+            if more > 0 {
+                v["conflicts_more"] = json!(more);
+            }
             let far = self.far_change(chain, ctx, &p, s);
             v["findings"].as_array_mut().into_iter().for_each(|f| f.extend(far.iter().map(|t| json!(t))));
             v
@@ -1058,7 +1046,7 @@ impl App {
                 }
                 let mut v = left(&ctx, &s);
                 v["report"] = self.refusal(s.decision, chain, now, &ctx, &p);
-                return with_earlier(v, &st, &p, now);
+                return self.with_earlier(v, &st, &p, chain, now);
             }
         }
         // Confirm refuses a payment its spends already settled (Error::Spent):
@@ -1074,6 +1062,9 @@ impl App {
             _ => {}
         }
         let mut s = summarize(&ctx, &p, self.network());
+        if replaced(chain, &p, s.decision) {
+            return hold(REPLACED);
+        }
         s.release_time = s.release_time.map(|end| {
             u64::try_from(end).map_or(end, |end| st.settled(clocks).wait_end(&p, end, clocks).into())
         });
@@ -1083,7 +1074,7 @@ impl App {
         let mut v = left(&ctx, &s);
         v["relay_error"] = json!(relay_error);
         v["report"] = self.refusal(s.decision, chain, now, &ctx, &p);
-        with_earlier(v, &st, &p, now)
+        self.with_earlier(v, &st, &p, chain, now)
     }
 
     /// The report of a payment refused before signing (§7.1), or `null` if it
@@ -1190,27 +1181,35 @@ impl App {
 
     // ------------------------------------------------------------ Payments created on the phone (§3.5)
 
-    /// Approvals in force, other than `p`'s own, that spend a coin `p` spends:
-    /// only one of them and `p` can confirm. Information only, as the checker
+    /// Approvals in force, other than `p`'s own, and recent payments that this
+    /// phone did not approve, that spend a coin `p` spends: only one of them and `p` can confirm. Information only, as the checker
     /// decides on `p` alone.
-    fn conflicts(&self, p: &Psbt) -> Vec<Value> {
+    fn conflicts(&self, chain: &ChainInput, p: &Psbt) -> (Vec<Value>, usize) {
         let coins: BTreeSet<_> = p.inputs.iter().map(|i| i.prevout).collect();
-        self.in_force(|a| a.txid != p.txid && a.inputs.iter().any(|i| coins.contains(i)))
+        let mut c = self.in_force(chain, |a| a.txid != p.txid && a.inputs.iter().any(|i| coins.contains(i)));
+        let others = self.elsewhere(chain, seen::RECENT_BLOCKS);
+        let (others, more) = seen::newest(others.iter().filter(|e| e.txid != p.txid && e.tx.inputs.iter().any(|i| coins.contains(&i.prevout))).collect());
+        c.extend(others.iter().map(|e| e.json(self)));
+        (c, more)
     }
 
     /// The held and released approvals that `which` picks, as the app lists them.
-    fn in_force(&self, which: impl Fn(&ApprovalRecord) -> bool) -> Vec<Value> {
+    fn in_force(&self, chain: &ChainInput, which: impl Fn(&ApprovalRecord) -> bool) -> Vec<Value> {
         let st = &self.state;
+        let recent = Recent::of(chain);
         let picked = st.approvals.iter().filter(|a| a.status.live() && !st.spent.contains(&a.txid) && which(a));
         picked
             .map(|a| {
                 let x = self.extras.iter().find(|e| e.txid == a.txid);
                 let paid = a.paid.iter().fold(0u64, |t, q| t.saturating_add(q.amount));
+                let seen = seen::seen(&recent, &a.txid, &a.inputs);
                 json!({
                     "txid": txid_display(&a.txid),
                     "status": codec::status_name(a.status),
                     "confirmed_at": a.confirmed_at,
-                    "signable": a.status == Status::Released && x.is_some_and(|x| x.approved.is_some()),
+                    "signable": self.signable(a, x, seen),
+                    "seen": seen.map(describe::seen),
+                    "replaced": matches!(seen, Some(describe::Seen::Replaced(_))),
                     "brief": x.map(|x| brief_json(&x.brief)).unwrap_or_default(),
                     // A transfer to yourself records no debit, so its fee is not known here.
                     "fee": (paid > 0).then(|| a.debit.saturating_sub(paid)),
@@ -1271,6 +1270,12 @@ impl App {
     /// "held_by"}`, where `held_by` lists the payments whose coins would help
     /// if the owner sets `use_committed`.
     ///
+    /// A payment that the last sync shows and that this phone did not approve
+    /// counts as one in force for a day (`App::since`): its `status` is
+    /// `elsewhere` and its `confirmed_at` null. `more` is how many of those the
+    /// list leaves out. `seen` is what a sync showed of each, or null, and
+    /// `replaced` is true if another payment took its coins.
+    ///
     /// A request with `move` is for a move (§4.6), see [`App::build_move`].
     pub fn build(&self, request: &str, chain: &ChainInput, now: u64) -> Value {
         if moves::is_move(request) {
@@ -1299,17 +1304,23 @@ impl App {
             address: address(self.network(), &script).map(|a| grouped(&a)).unwrap_or_default(),
         }];
         // This much to the payee in total, or to this address beside its others.
-        let mut already = self.in_force(|a| {
+        let mut already = self.in_force(chain, |a| {
             a.paid_to(payee) == intended.amount
                 || a.paid.iter().any(|q| (&q.script, q.amount) == (&script, intended.amount))
         });
+        // And one from another phone or a computer, which has no approval here.
+        let back = seen::blocks(self.since(payee, None, now), now);
+        let others = self.elsewhere(chain, back);
+        let pays_this = |e: &&seen::Elsewhere| e.paid_to(payee) == intended.amount || e.tx.outputs.iter().any(|o| (&o.script, o.value) == (&script, intended.amount));
+        let (others, more) = seen::newest(others.iter().filter(pays_this).collect());
+        already.extend(others.iter().map(|e| e.json(self)));
         if !already.is_empty() && !again {
             // It is this payment only if it pays this address this amount and
             // nobody else: the owner may have given up the payee's other one.
             for p in &mut already {
                 p["same"] = json!(p["brief"] == json!(brief_json(&this)));
             }
-            return json!({"result": "already", "shown": shown(&intended.payee), "payments": already});
+            return json!({"result": "already", "shown": shown(&intended.payee), "payments": already, "more": more});
         }
         let (snapshot, account, st) = match self.for_builder(chain, now) {
             Ok(x) => x,
@@ -1335,7 +1346,7 @@ impl App {
                 if matches!(e, BuildError::Insufficient { committed, .. } if committed > 0) {
                     // Not a payment whose coins a known transaction already spends.
                     let gone: BTreeSet<_> = snapshot.txs.iter().flat_map(|t| t.tx.inputs.iter().map(|i| i.prevout)).collect();
-                    v["held_by"] = json!(self.in_force(|a| a.inputs.iter().any(|i| !gone.contains(i))));
+                    v["held_by"] = json!(self.in_force(chain, |a| a.inputs.iter().any(|i| !gone.contains(i))));
                 }
                 v
             }
@@ -1626,6 +1637,9 @@ impl App {
         }
         let ctx = self.state.context(ext.clone(), &p);
         let s = summarize(&ctx, &p, n);
+        if replaced(chain, &p, s.decision) {
+            return hold(REPLACED);
+        }
         let mut extras = self.extras.clone();
         let existing = self.state.approval(&p.txid);
         // A HOLD or REJECT is refused below as usual; this catches a
@@ -1829,6 +1843,20 @@ impl App {
             r["decision"] = json!("HOLD");
             r["findings"] = json!([describe::SIGNATURE_NOT_RECORDED]);
             r["advice"] = json!(describe::SIGNATURE_NOT_RECORDED_ADVICE);
+            return r;
+        }
+        // The signature is good, but there is nothing to send: say what became
+        // of the payment since.
+        let seen = chain.and_then(|c| seen::seen(&Recent::of(c), &txid, &self.state.approval(&txid)?.inputs));
+        let over = match seen {
+            Some(Seen::InBlock(_)) => Some((describe::IN_BLOCK, "Do not send or create it again.")),
+            Some(Seen::Replaced(_)) => Some((REPLACED, "Do not send it. Sync again in an hour or two: it ends by itself once the other payment is 6 blocks deep.")),
+            _ => None,
+        };
+        if let Some((why, advice)) = over.filter(|_| c.decision == Decision::Matched) {
+            r["decision"] = json!("HOLD");
+            r["findings"] = json!([why]);
+            r["advice"] = json!(advice);
             return r;
         }
         r["decision"] = json!(describe::decision_name(c.decision));
@@ -2048,9 +2076,15 @@ impl App {
 
     // ------------------------------------------------------------ View
 
+    /// [`App::view_synced`] before any sync.
+    pub fn view(&self, now: u64, mtp: u64) -> Value {
+        self.view_synced(now, mtp, &Recent::default())
+    }
+
     /// Everything the screens and the reminders show. Pending loosenings
     /// show as settled only once both clocks pass them, as at a check.
-    pub fn view(&self, now: u64, mtp: u64) -> Value {
+    /// `recent` is from the last sync.
+    pub fn view_synced(&self, now: u64, mtp: u64, recent: &Recent) -> Value {
         let n = self.network();
         let clocks = Clocks::new(now, mtp);
         let st = self.state.settled(clocks);
@@ -2117,6 +2151,7 @@ impl App {
                 // For the reminders, in seconds that the phone clock cannot move.
                 let timer = held.as_ref().and_then(|p| st.hold_timer(p));
                 let release_at = held.as_ref().map_or(a.release_at, |p| st.wait_end(p, a.release_at, clocks));
+                let seen = seen::seen(recent, &a.txid, &a.inputs).filter(|_| a.status.live());
                 json!({
                     "txid": txid_display(&a.txid),
                     "status": codec::status_name(a.status),
@@ -2130,9 +2165,8 @@ impl App {
                     "debit": a.debit,
                     "exposed": x.is_some_and(|e| e.relay.is_some()),
                     "cancel_only": x.is_some_and(|e| e.cancel_only),
-                    "signable": a.status == Status::Released
-                        && !st.spent.contains(&a.txid)
-                        && x.and_then(|x| x.approved.as_ref()).is_some(),
+                    "signable": self.signable(a, x, seen),
+                    "seen": seen.map(describe::seen),
                     "brief": x.map(|x| brief_json(&x.brief)),
                 })
             }).collect::<Vec<_>>(),

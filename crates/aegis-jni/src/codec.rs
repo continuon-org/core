@@ -16,6 +16,7 @@
 //! wrong type is an error. An otherwise intact, unexposed hold may be
 //! opened for cancellation only when its instruction cannot be restored.
 
+use std::collections::BTreeSet;
 use std::fmt::{self, Write};
 
 use aegis_chain::wallet::{Snapshot, UsedScript, WalletTx};
@@ -27,6 +28,7 @@ use aegis_check::rules::{
 use aegis_check::signed::{Approved, SignedNonce};
 use aegis_check::state::{
     ApprovalRecord, Method, PayeeAddress, PayeeEntry, Setting, State, Status, CHANGE_WINDOW,
+    RELEASE_CONFIRMATIONS,
 };
 use aegis_check::timer::Timer;
 use aegis_check::tx::{parse_tx, Tx};
@@ -1280,6 +1282,59 @@ fn began_parse(o: &Map<String, Value>) -> R<Option<(String, u64)>> {
     Ok(Some((str_of(b, "boot")?.to_string(), u64_of(b, "uptime")?)))
 }
 
+/// What a sync showed of payments that are not final yet, for what the owner
+/// is told of an approval. Only what is in a block is checked: that a payment
+/// waits for one is the server's word.
+#[derive(Clone, Debug, Default)]
+pub struct Recent {
+    /// Spends in blocks, as [`ChainInput::spends`].
+    pub spends: Vec<(OutPoint, Txid, u64)>,
+    pub pending: BTreeSet<Txid>,
+}
+
+/// Most unconfirmed transactions that a [`ChainHead::text`] names: a server can
+/// make up any number.
+const MAX_PENDING: usize = 1000;
+
+impl Recent {
+    pub fn of(c: &ChainInput) -> Recent {
+        Recent {
+            spends: c.spends.clone(),
+            pending: c.wallet.iter().flat_map(|w| &w.pending).map(Tx::txid).collect(),
+        }
+    }
+
+    /// The part of a snapshot that goes into its head.
+    fn text(snapshot: &Value) -> Value {
+        // A deeper spend is recorded in the state.
+        let new = |s: &&Value| s["n"].as_u64().is_some_and(|n| n < RELEASE_CONFIRMATIONS);
+        let spends: Vec<_> = snapshot["spends"].as_array().into_iter().flatten().filter(new).collect();
+        let pending = snapshot["wallet"]["pending"].as_array().into_iter().flatten().take(MAX_PENDING);
+        let txid = |t: &Value| Some(txid_display(&parse_tx(&unhex(t.as_str()?).ok()?, true).ok()?.txid()));
+        json!({"spends": spends, "pending": pending.filter_map(txid).collect::<Vec<_>>()})
+    }
+
+    fn parse(o: &Map<String, Value>) -> R<Recent> {
+        let Some(x) = o.get("recent") else {
+            return Ok(Recent::default());
+        };
+        let x = obj(x, "recent")?;
+        let txid = |t: &Value| txid_parse(t.as_str().ok_or("pending: not a txid")?);
+        Ok(Recent {
+            spends: spends_of(x)?,
+            pending: arr_of(x, "pending")?.iter().map(txid).collect::<R<_>>()?,
+        })
+    }
+}
+
+fn spends_of(o: &Map<String, Value>) -> R<Vec<(OutPoint, Txid, u64)>> {
+    let spend = |x: &Value| {
+        let xo = obj(x, "spend")?;
+        Ok((outpoint_parse(x)?, txid_parse(str_of(xo, "by")?)?, u64_of(xo, "n")?))
+    };
+    arr_of(o, "spends")?.iter().map(spend).collect()
+}
+
 /// What says how old a stored snapshot is, for whom it was made and when.
 /// [`ChainHead::text`] is small, so the app keeps that instead of opening the
 /// whole file for every screen. It only passes the text back: no check of a
@@ -1292,6 +1347,7 @@ pub struct ChainHead {
     /// As [`ChainState::synced_at`]: 0 if no check may use the snapshot.
     pub synced_at: u64,
     pub began: Option<(String, u64)>,
+    pub recent: Recent,
 }
 
 impl ChainHead {
@@ -1306,6 +1362,7 @@ impl ChainHead {
         if v.get("unconfirmed").is_some() {
             head.insert("unconfirmed".into(), json!([]));
         }
+        head.insert("recent".into(), Recent::text(&v));
         let head = Value::Object(head).to_string();
         ChainHead::parse(&head).map(|_| head)
     }
@@ -1321,6 +1378,7 @@ impl ChainHead {
             tip: u64_of(o, "tip")?,
             mtp: u64_of(o, "mtp")?,
             began: began_parse(o)?,
+            recent: Recent::parse(o)?,
         })
     }
 }
@@ -1366,18 +1424,7 @@ fn chain_value(v: &Value) -> R<ChainInput> {
                 .map(|c| Ok((outpoint_parse(c)?, u64_of(obj(c, "confirmation")?, "n")?)))
                 .collect::<R<_>>()?,
         },
-        spends: match o.get("spends") {
-            None => Vec::new(),
-            Some(v) => v
-                .as_array()
-                .ok_or("spends: not an array")?
-                .iter()
-                .map(|x| {
-                    let xo = obj(x, "spend")?;
-                    Ok((outpoint_parse(x)?, txid_parse(str_of(xo, "by")?)?, u64_of(xo, "n")?))
-                })
-                .collect::<R<_>>()?,
-        },
+        spends: if o.contains_key("spends") { spends_of(o)? } else { Vec::new() },
         highest_used: PerChain {
             external: opt_u32_of(hu, "external")?,
             internal: opt_u32_of(hu, "internal")?,

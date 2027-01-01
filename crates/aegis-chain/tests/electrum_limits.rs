@@ -368,11 +368,11 @@ fn hand_encode_store(
 fn electrum_constants_match_documented_budgets() {
     // crates/aegis-chain/README.md §What is checked (History):
     // - SMALL_REPLY = 8 KiB = 8 * 1024 = 8,192 bytes
-    // - HISTORY_REPLY = 256 KiB = 256 * 1024 = 262,144 bytes (hand arithmetic: 256 * 1024 = 262144)
+    // - HISTORY_REPLY = 1 MiB = 1024 * 1024 = 1,048,576 bytes
     assert_eq!(SMALL_REPLY, 8_192);
-    assert_eq!(HISTORY_REPLY, 262_144);
+    assert_eq!(HISTORY_REPLY, 1_048_576);
     let e = ScriptedTransport::connected([]);
-    assert_eq!(e.history_reply_limit, 262_144);
+    assert_eq!(e.history_reply_limit, 1_048_576);
 }
 
 #[test]
@@ -697,19 +697,19 @@ fn electrum_headers_reply_size_and_count_boundaries() {
 
 #[test]
 fn electrum_history_default_reply_limit_at_n_minus_1_n_and_n_plus_1() {
-    // Default `history_reply_limit` is `HISTORY_REPLY = 256 * 1024 = 262,144` bytes.
-    // Test 262,143 (n-1), 262,144 (n), and 262,145 (n+1 -> TooMuchData) without overriding
-    // `e.history_reply_limit`, so any mutation to `HISTORY_REPLY` (`256 + 1024 = 1280`) is caught.
+    // Default `history_reply_limit` is `HISTORY_REPLY = 1024 * 1024 = 1,048,576` bytes.
+    // Test 1,048,575 (n-1), 1,048,576 (n), and 1,048,577 (n+1 -> TooMuchData) without overriding
+    // `e.history_reply_limit`, so any mutation to `HISTORY_REPLY` (`1024 + 1024 = 2048`) is caught.
     let script = from_hex(EXT0_SCRIPT_HEX).unwrap();
     let base = json!({"jsonrpc": "2.0", "id": 1, "result": []}).to_string();
-    for ok_len in [262_143usize, 262_144] {
+    for ok_len in [1_048_575usize, 1_048_576] {
         let mut e = ScriptedTransport::connected([pad_json_object(base.clone(), ok_len)]);
         assert!(
             e.history(&script).unwrap().is_empty(),
             "default history reply of {ok_len} bytes must succeed"
         );
     }
-    let mut e = ScriptedTransport::connected([pad_json_object(base.clone(), 262_145)]);
+    let mut e = ScriptedTransport::connected([pad_json_object(base.clone(), 1_048_577)]);
     assert_eq!(e.history(&script), Err(Error::TooMuchData));
     // A caller's own limit replaces the default.
     for (len, want) in [
@@ -721,6 +721,23 @@ fn electrum_history_default_reply_limit_at_n_minus_1_n_and_n_plus_1() {
         e.history_reply_limit = 5000;
         assert_eq!(e.history(&script), want, "{len} bytes with a limit of 5000");
     }
+}
+
+/// Issue 884, F-02: anyone can add entries to an address, and a wallet with more
+/// than the limit cannot sync on any server. So the history of one address may
+/// be as long as `max_history`, written with spaces as ElectrumX does.
+#[test]
+fn a_history_of_ten_thousand_payments_fits_in_one_reply() {
+    let script = from_hex(EXT0_SCRIPT_HEX).unwrap();
+    let most = Config::default_for(Network::Mainnet).max_history;
+    let entry = |n: usize| format!("{{\"tx_hash\": \"{n:064x}\", \"height\": 900000}}");
+    let list: Vec<String> = (0..most).map(entry).collect();
+    let line = format!(
+        "{{\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": [{}]}}",
+        list.join(", ")
+    );
+    let mut e = ScriptedTransport::connected([line]);
+    assert_eq!(e.history(&script).unwrap().len(), 10_000);
 }
 
 #[test]
@@ -870,7 +887,7 @@ fn wallet_config_defaults_and_window_limits_at_999_1000_and_1001() {
     // Expected values from `crates/aegis-chain/README.md` §What is checked and
     // `aegis/phone-verifier.md` §5.3:
     // - default window: 20 external, 20 internal; `MAX_WINDOW = 1,000`
-    // - `max_history = 500`
+    // - `max_history = 10,000`
     // - `max_tip_age`: `None` on `Network::Regtest`; `Some(3 * 3600) = Some(10_800)` (3 h)
     //   on Mainnet, Testnet4, and Signet
     // - `max_sync_bytes = 16 MiB = 16 * 1024 * 1024 = 16_777_216`
@@ -889,7 +906,7 @@ fn wallet_config_defaults_and_window_limits_at_999_1000_and_1001() {
             internal: 20
         }
     );
-    assert_eq!(reg.max_history, 500);
+    assert_eq!(reg.max_history, 10_000);
     assert_eq!(reg.max_tip_age, None);
     assert_eq!(reg.max_sync_bytes, 16_777_216);
     assert_eq!(reg.max_kept_bytes, 33_554_432);

@@ -508,11 +508,13 @@ fn most_scripts_and_history() {
         },
         ..config()
     };
-    // Every one of the 401 scripts lists the kept transaction 500 times.
+    // Every one of the 401 scripts lists the kept transaction 10,000 times.
     l.others = vec![l.first[0].clone(); cfg.max_history];
     let (peak, r) = sync_peak(cfg, &mut l);
     assert_eq!(r, Ok(()));
-    assert!(peak <= FIXED, "{peak}");
+    // One list at a time, of a txid and a height each.
+    let list = 40 * cfg.max_history as u64;
+    assert!(peak <= FIXED + list, "{peak}");
     l.others.push(l.first[0].clone());
     assert_eq!(sync_peak(cfg, &mut l).1, Err(Error::HistoryTooLong));
 }

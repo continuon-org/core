@@ -49,6 +49,7 @@ private fun outcome(r: JSONObject): Pair<String, String> {
         "The server took the payment" to "That is only its receipt. Payments and holds shows it as confirmed after a sync once it is 6 blocks deep, usually in about an hour."
     } else when (r.optString("code")) {
         "refused" -> "The server refused the payment" to "$why\nIt can also say this when it already has the payment, for example from an earlier try."
+        "known" -> "The server already has the payment" to why
         "unsent" -> "This try did not send the payment" to "$why\nIf you tried before, that try may have sent it."
         else -> "It is not known whether the payment was sent" to why
     }

@@ -61,6 +61,7 @@ pub fn aegis_jni::app::App::tick(&mut self, u64)
 pub fn aegis_jni::app::App::to_send(&self, &str) -> aegis_jni::codec::R<(aegis_jni::sync::Plan, alloc::vec::Vec<u8>)>
 pub fn aegis_jni::app::App::trezor_plan<S: aegis_jni::app::Sink>(&mut self, &mut S, &str, &aegis_jni::codec::ChainInput, u64) -> core::result::Result<aegis_trezor::plan::Plan, serde_json::value::Value>
 pub fn aegis_jni::app::App::view(&self, u64, u64) -> serde_json::value::Value
+pub fn aegis_jni::app::App::view_synced(&self, u64, u64, &aegis_jni::codec::Recent) -> serde_json::value::Value
 impl aegis_jni::app::App
 pub fn aegis_jni::app::App::build_move(&self, &str, &aegis_jni::codec::ChainInput, u64) -> serde_json::value::Value
 pub fn aegis_jni::app::App::check_as(&self, &[u8], &aegis_jni::codec::ChainInput, u64, &str) -> serde_json::value::Value
@@ -115,6 +116,7 @@ pub struct aegis_jni::codec::ChainHead
 pub aegis_jni::codec::ChainHead::began: core::option::Option<(alloc::string::String, u64)>
 pub aegis_jni::codec::ChainHead::mtp: u64
 pub aegis_jni::codec::ChainHead::origin: core::option::Option<aegis_jni::codec::ChainOrigin>
+pub aegis_jni::codec::ChainHead::recent: aegis_jni::codec::Recent
 pub aegis_jni::codec::ChainHead::synced_at: u64
 pub aegis_jni::codec::ChainHead::tip: u64
 impl aegis_jni::codec::ChainHead
@@ -193,6 +195,17 @@ pub fn aegis_jni::codec::Extra::eq(&self, &Self) -> bool
 impl core::fmt::Debug for aegis_jni::codec::Extra
 pub fn aegis_jni::codec::Extra::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for aegis_jni::codec::Extra
+pub struct aegis_jni::codec::Recent
+pub aegis_jni::codec::Recent::pending: alloc::collections::btree::set::BTreeSet<aegis_check::rules::Txid>
+pub aegis_jni::codec::Recent::spends: alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)>
+impl aegis_jni::codec::Recent
+pub fn aegis_jni::codec::Recent::of(&aegis_jni::codec::ChainInput) -> aegis_jni::codec::Recent
+impl core::clone::Clone for aegis_jni::codec::Recent
+pub fn aegis_jni::codec::Recent::clone(&self) -> Self
+impl core::default::Default for aegis_jni::codec::Recent
+pub fn aegis_jni::codec::Recent::default() -> Self
+impl core::fmt::Debug for aegis_jni::codec::Recent
+pub fn aegis_jni::codec::Recent::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct aegis_jni::codec::WalletPart
 pub aegis_jni::codec::WalletPart::heights: alloc::vec::Vec<u64>
 pub aegis_jni::codec::WalletPart::paths: alloc::vec::Vec<(aegis_check::rules::Chain, u32)>
@@ -238,9 +251,23 @@ pub fn aegis_jni::codec::unhex(&str) -> aegis_jni::codec::R<alloc::vec::Vec<u8>>
 pub type aegis_jni::codec::Ledger = (alloc::vec::Vec<aegis_check::state::ApprovalRecord>, alloc::vec::Vec<aegis_check::rules::Txid>, alloc::vec::Vec<aegis_check::rules::Bytes>, alloc::vec::Vec<aegis_jni::codec::Extra>)
 pub type aegis_jni::codec::R<T> = core::result::Result<T, alloc::string::String>
 pub mod aegis_jni::describe
+pub enum aegis_jni::describe::Seen
+pub aegis_jni::describe::Seen::InBlock(u64)
+pub aegis_jni::describe::Seen::Pending
+pub aegis_jni::describe::Seen::Replaced(u64)
+impl core::clone::Clone for aegis_jni::describe::Seen
+pub fn aegis_jni::describe::Seen::clone(&self) -> Self
+impl core::cmp::Eq for aegis_jni::describe::Seen
+impl core::cmp::PartialEq for aegis_jni::describe::Seen
+pub fn aegis_jni::describe::Seen::eq(&self, &Self) -> bool
+impl core::fmt::Debug for aegis_jni::describe::Seen
+pub fn aegis_jni::describe::Seen::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::Copy for aegis_jni::describe::Seen
+impl core::marker::StructuralPartialEq for aegis_jni::describe::Seen
 pub const aegis_jni::describe::DAY_OLD_SYNC: &str
 pub const aegis_jni::describe::EXPOSURE_LIMITS: &str
 pub const aegis_jni::describe::GIVEN_BEFORE_NOTE: &str
+pub const aegis_jni::describe::IN_BLOCK: &str
 pub const aegis_jni::describe::LEFT_BEHIND_UNKNOWN: &str
 pub const aegis_jni::describe::MOVE_ADDRESS_TAKEN: &str
 pub const aegis_jni::describe::NOT_A_MOVE: &str
@@ -262,9 +289,11 @@ pub fn aegis_jni::describe::finding(&aegis_check::rules::Finding, aegis_check::a
 pub fn aegis_jni::describe::left_behind(core::option::Option<aegis_check::rules::ScriptKind>) -> &'static str
 pub fn aegis_jni::describe::malformed(&aegis_check::psbt::Malformed) -> alloc::string::String
 pub fn aegis_jni::describe::move_error(&aegis_chain::payment::MoveError) -> alloc::string::String
+pub fn aegis_jni::describe::other(aegis_jni::describe::Seen) -> alloc::string::String
 pub fn aegis_jni::describe::own_payee(&str) -> alloc::string::String
 pub fn aegis_jni::describe::receive_signer_note(u32, &str) -> alloc::string::String
 pub fn aegis_jni::describe::receive_sync_note(core::option::Option<u64>, u64) -> core::option::Option<&'static str>
+pub fn aegis_jni::describe::seen(aegis_jni::describe::Seen) -> alloc::string::String
 pub fn aegis_jni::describe::signed(&aegis_check::signed::SignedFinding) -> alloc::string::String
 pub fn aegis_jni::describe::signed_advice(&[aegis_check::signed::SignedFinding]) -> &'static str
 pub fn aegis_jni::describe::signed_report(&[aegis_check::signed::SignedFinding]) -> serde_json::value::Value

@@ -90,10 +90,21 @@ private fun JSONObject.with(k: String) = JSONObject(toString()).put(k, true)
 /** §3.5: an approval in force already pays this payee, or this address, this amount. */
 private fun MainActivity.already(ask: JSONObject, r: JSONObject): Unit = page {
     val payments = r.getJSONArray("payments")
-    val same = (0 until payments.length()).any { payments.getJSONObject(it).getBoolean("same") }
-    title(if (same) "You already approved this payment" else "You already approved a payment like this one")
-    text("${r.getString("shown")}, ${Ui.sats(ask.getString("sats"))}. " + (if (same) "If it never reached the network, continue with it instead of paying twice." else "If that payment reached the network, this one pays a second time."), color = Ui.AMBER)
+    val all = (0 until payments.length()).map { payments.getJSONObject(it) }
+    val same = all.any { it.getBoolean("same") }
+    val sent = all.any { it.getBoolean("same") && !it.isNull("seen") && !it.getBoolean("replaced") }
+    // Another payment took the coins of every one that is this payment.
+    val lost = same && all.all { !it.getBoolean("same") || it.getBoolean("replaced") }
+    title((if (all.all { it.isNull("confirmed_at") }) "Your wallet already sent" else "You already approved") + if (same) " this payment" else " a payment like this one")
+    val then = when {
+        sent -> "Do not pay it again, unless you mean to pay twice."
+        lost -> "It did not go through: another payment took its coins. This one pays a second time only if the block with that other payment is undone."
+        same -> "If it never reached the network, continue with it instead of paying twice."
+        else -> "If that payment reached the network, this one pays a second time."
+    }
+    text("${r.getString("shown")}, ${Ui.sats(ask.getString("sats"))}. $then", color = Ui.AMBER)
     earlier(payments)
+    more(r.getInt("more"))
     for (i in 0 until payments.length()) {
         val p = payments.getJSONObject(i)
         // Any other payment stays under Payments and holds, which shows it.
@@ -123,7 +134,8 @@ internal fun Ui.earlier(payments: JSONArray) {
         if (paid.length() == 0) text("A transfer to yourself", bold = true)
         brief(paid)
         val fee = if (p.isNull("fee")) "" else "Fee ${Ui.sats(p.getString("fee"))}, "
-        text("$fee${if (p.getString("status") == "held") "on hold" else "released"}, confirmed by you ${Ui.time(p.getLong("confirmed_at"))}")
+        text(if (p.isNull("confirmed_at")) "Not approved on this phone" else "$fee${if (p.getString("status") == "held") "on hold" else "released"}, confirmed by you ${Ui.time(p.getLong("confirmed_at"))}")
+        if (!p.isNull("seen")) text(p.getString("seen"))
     }
 }
 
@@ -140,6 +152,7 @@ internal fun Ui.brief(paid: JSONArray?) {
 internal fun Ui.conflicts(s: JSONObject) {
     val c = s.optJSONArray("conflicts") ?: return
     if (c.length() == 0) return
-    text("This payment spends the same coins as a payment you approved earlier. Only one of them can go through:", bold = true, color = Ui.AMBER)
+    text("This payment spends the same coins as an earlier one. Only one of them can go through:", bold = true, color = Ui.AMBER)
     earlier(c)
+    more(s.optInt("conflicts_more"))
 }

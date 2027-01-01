@@ -34,7 +34,11 @@ pub struct Config {
     /// before an index it once found used, so narrowing loses no found coin.
     pub window: PerChain<u32>,
     /// Most history entries accepted for one script. More is
-    /// `Error::HistoryTooLong` (a dusted address, or a server padding replies).
+    /// `Error::HistoryTooLong` (a server padding replies). Anyone can add
+    /// entries to an address by paying to it, and then no server can sync that
+    /// wallet any more, so this is far above what an owner meets: 10,000
+    /// payments of the smallest amount that nodes relay (294 sats) cost about
+    /// 0.03 BTC without their fees.
     pub max_history: usize,
     /// A sync fails when the tip's timestamp is older than this, since the
     /// server may be behind or withholding blocks. `None` turns the check off
@@ -104,7 +108,7 @@ impl Config {
                 external: 20,
                 internal: 20,
             },
-            max_history: 500,
+            max_history: 10_000,
             max_tip_age: match n {
                 Network::Regtest => None,
                 _ => Some(3 * HOUR),
