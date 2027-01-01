@@ -503,7 +503,17 @@ fn paying_anew_leaves_other_payments_alone() {
     std::fs::create_dir(&dir.0).unwrap();
     let service = Arc::new(new_node(&dir.0.join("node")));
     let refusing = serve(Arc::new(Faulty(service.clone(), Vec::from([REFUSES]))));
-    let node = serve(service);
+    struct SubmitCount(Arc<TestNode>, AtomicU32);
+    impl Service for SubmitCount {
+        fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+            if method == "sendtransaction" {
+                self.1.fetch_add(1, Ordering::Relaxed);
+            }
+            self.0.call(method, params)
+        }
+    }
+    let counter = Arc::new(SubmitCount(service, AtomicU32::new(0)));
+    let node = serve(counter.clone());
     let offline = |args: &[&str]| run(wallet::cli::run, args, "").unwrap();
     let genesis = to_hex(&GENESIS_ID);
     let new_wallet = |name: &str| {
@@ -541,7 +551,10 @@ fn paying_anew_leaves_other_payments_alone() {
     let id = to_hex(&txid(&tagged_sha3, paid.base()));
     // Submitting Alice's again must not cancel Bob's.
     let port = node.port().to_string();
+    let calls = || counter.1.load(Ordering::Relaxed);
+    let before = calls();
     let error = run(wallet_online::run, &["submit", &first, "--port", &port], "").unwrap_err();
+    assert_eq!(calls(), before);
     assert!(waiting() == to_bob, "{error}");
     assert!(error.starts_with("Not submitted: "), "{error}");
     for part in [
@@ -559,10 +572,30 @@ fn paying_anew_leaves_other_payments_alone() {
         "{error}"
     );
     assert!(error.contains(&format!("for a block: {id}\n")), "{error}");
+    assert_eq!(calls(), before);
+    let retry = run(
+        wallet_online::run,
+        &["submit", &second, "--port", &port],
+        "",
+    )
+    .unwrap();
+    assert_eq!(retry.trim(), format!("Waiting for a block: {id}"));
+    assert_eq!(calls(), before + 1);
+    assert_eq!(waiting(), to_bob);
     // Bob's payment itself can be replaced.
     pay(node, &bob, &third, &["--instead-of", &second]).unwrap();
     assert_eq!(waiting().len(), 1);
     assert!(waiting() != to_bob);
+    let pending = waiting();
+    let before = calls();
+    std::fs::remove_file(&third).unwrap();
+    let error = run(wallet_online::run, &["submit", &third, "--port", &port], "").unwrap_err();
+    assert!(
+        error.contains("does not cancel a signed payment"),
+        "{error}"
+    );
+    assert_eq!(calls(), before);
+    assert_eq!(waiting(), pending);
 }
 
 /// A replacement can spend more coins than the payment before it. If a block takes one of those, the
