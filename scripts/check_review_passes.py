@@ -181,8 +181,9 @@ DISCLOSURE_FIELD = re.compile(rf"(?i)^[\s>*#+\-|_\[\]xX\d.)]*{LABEL}")
 # What ends the lines that belong to a disclosure: a blank line, a heading or another field ("Name: ...").
 NEW_BLOCK = re.compile(r"[ \t>]*(?:$|#)")
 OTHER_FIELD = re.compile(r"[\s>*+\-|_`\d.)]*[A-Za-z][^:]*:")
-# The address of a tool, such as <noreply@anthropic.com>, which is no person's.
-TOOL_ADDRESS = re.compile(r"(?i)<(?:no-?reply@|cursoragent@cursor\.com>)")
+# The addresses of tools. Any other noreply address could be a person's.
+TOOL_ADDRESS = re.compile(r"(?i)<(?:noreply@(?:anthropic|openai)\.com|cursoragent@cursor\.com)>")
+ADDRESS = re.compile(r"<[^<>\s@]+@[^<>\s]+>")
 NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)@users\.noreply\.github\.com>")
 # GitHub App reviewers whose identity GitHub itself vouches for ("[bot]" logins
 # cannot be taken by user accounts). Their passes need no Reviewer: header.
@@ -197,9 +198,13 @@ def plain(text: str) -> str:
     return " ".join(re.sub(r"[`*_]", " ", re.sub(r"[\u2010\u2011]", "-", text)).split()).replace(" ,", ",")
 
 
+# A comment, or a tag with its attributes. An address such as <bob@example.org> is no tag.
+TAG = r"""<!--.*?(?:-->|\Z)|</?[a-zA-Z][a-zA-Z0-9-]*(?:[\s/](?:"[^"]*"|'[^']*'|[^"'<>])*)?>"""
+
+
 def rendered(text: str) -> str:
     """text as a reader of the page sees it: without HTML comments and tags, and with "&#45;" as "-"."""
-    return html.unescape(re.sub(r"<!--.*?(?:-->|\Z)|</?[a-zA-Z][^<>@]*>", "", text, flags=re.S))
+    return html.unescape(re.sub(TAG, "", text, flags=re.S))
 
 
 def families_in(text: str) -> set[str]:
@@ -349,13 +354,22 @@ def co_authors(text: str) -> tuple[list[str], list[str]]:
             start = source.rfind("\n", 0, m.start()) + 1
             if m[1].lower().startswith("assisted") or not DISCLOSURE_FIELD.match(source[start:m.end()]):
                 continue
-            values = [] if no_value(source, m) else [m[2], *list_below(source, m)]
-            for line in (m[2], *values, *lines_below(source, start, m.end())):
-                lines.append(line)
-                addresses = re.findall(r"<[^<>\s@]+@[^<>\s]+>", line)
-                if any(not (NOREPLY_LOGIN.match(a) or TOOL_ADDRESS.match(a)) for a in addresses) or (
-                        not addresses and line in values and not NO_DISCLOSURE.match(line)):
-                    unknown.append(line)
+            value_at = source.rfind("\n", 0, m.start(2)) + 1
+            first = source[value_at:m.end()]
+            # A label on the next line is read by itself. Other text below an empty label must name somebody.
+            if value_at > start and DISCLOSURE_FIELD.match(first) or no_value(source, m) and not re.match(
+                    rf"[^:<>]*{ADDRESS.pattern}", first):
+                continue
+            values = [m[2], *list_below(source, m)]
+            below = lines_below(source, start, m.end())
+            lines += [*values, *below]
+            indent = len(source[start:m.end()]) - len(source[start:m.end()].lstrip())
+            # In a value or its indented next line, every name needs an address. Other lines below may be prose.
+            entries = [e for line in (*values, *(b for b in below if len(b) - len(b.lstrip()) > indent))
+                       if not NO_DISCLOSURE.match(line) for e in re.split(r"[,;&]|\band\b", line) if e.strip(" \t*_`.")]
+            unknown += [e.strip() for e in entries if not ADDRESS.search(e)]
+            unknown += [a for line in (*values, *below) for a in ADDRESS.findall(line)
+                        if not (NOREPLY_LOGIN.match(a) or TOOL_ADDRESS.match(a))]
     return list(dict.fromkeys(lines)), list(dict.fromkeys(unknown))
 
 

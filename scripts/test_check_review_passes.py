@@ -1023,7 +1023,8 @@ class DisclosureTests(unittest.TestCase):
 
     def test_a_disclosure_is_read_as_the_page_shows_it(self) -> None:
         scan = check_review_passes.scan_disclosures
-        for label in ("Assisted&#45;by", "Assisted&#x2d;by", "Assisted<!-- x -->-by", "Assi<!-- a\nb -->sted-by", "<b>Assisted</b>-by"):
+        for label in ("Assisted&#45;by", "Assisted&#x2d;by", "Assisted<!-- x -->-by", "Assi<!-- a\nb -->sted-by", "<b>Assisted</b>-by",
+                      "Assi<span title=\"@\"></span>sted-by", "Assi<span title='>'></span>sted-by"):
             with self.subTest(label=label):
                 self.assertEqual(scan(f"{label}: Codex (GPT-6)"), ({"openai"}, []))
                 self.assertEqual(scan(f"{label}: Antigravity"), (set(), ["Antigravity"]))
@@ -1065,11 +1066,21 @@ class DisclosureTests(unittest.TestCase):
             ("Co-Authored-By:\n\nRobert <robert@example.org>", "no GitHub noreply address"),
             ("Co-Authored-By: Robert <robert@example.org>", "no GitHub noreply address"),
             ("* Co-Authored-By: Robert", "no GitHub noreply address"),
+            (f'Co<span title="@"></span>-Authored-By: {bob}', "a PR author"),
+            (f"Co-Authored-By: {bob.replace('1+', '')}", "a PR author"),
+            ("Co-Authored-By: Robert <noreply@example.org>", "no GitHub noreply address"),
+            ("Co-Authored-By: Robert, Claude <noreply@anthropic.com>", "no GitHub noreply address"),
+            ("Co-Authored-By: Claude <noreply@anthropic.com> and Robert", "no GitHub noreply address"),
+            ("Co-Authored-By: Claude <noreply@anthropic.com>\n  Robert", "no GitHub noreply address"),
             ("Co-Authored-By: Carol <2+carol@users.noreply.github.com>", ""),
             ("Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>", ""),
             ("Co-authored-by: Cursor <cursoragent@cursor.com>", ""),
             ("Co-authored-by: gemini-code-assist[bot] <1+gemini-code-assist[bot]@users.noreply.github.com>", ""),
             ("Co-authored-by: None", ""), ("Co-authored-by:\n\nThis fixes the count.", ""),
+            ("Co-Authored-By:\nAssisted-by: Claude Code (Claude Opus 5.6)", ""),
+            ("Co-Authored-By:\nSigned-off-by: Alice <alice@example.org>", ""),
+            ("Co-Authored-By:\n\nRequested review from @bob.\nReported by <alice@example.org>", ""),
+            ("Co-Authored-By: Claude <noreply@anthropic.com>\nThis was reported by Alice.", ""),
         ):
             with self.subTest(line=line):
                 result = check_review_passes.evaluate(Reviewed(line), "o/r", 1)

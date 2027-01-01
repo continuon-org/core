@@ -333,84 +333,97 @@ def _sandboxed_lake(repo_root: Path, pkg_dir: Path) -> list[str]:
     return [*box, "--chdir", str(pkg_dir), str(prefix / "bin/lake")]
 
 
+def _check_package(
+    repo_root: Path, rel_pkg: str, exports: list[tuple[str, str]], lake_bin: str, can_replay: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build one package in a clean copy of the sources, compare its vectors, check its axioms and replay it.
+
+    Returns the entry of the package and those of its (program, vector file) pairs."""
+    pkg_dir = repo_root / rel_pkg
+    vectors: dict[str, Any] = {}
+    lake = _sandboxed_lake(repo_root, pkg_dir) if can_replay else [lake_bin]
+    build = _run_cmd([*lake, "build"], cwd=pkg_dir)
+    entry: dict[str, Any] = {
+        "build_status": "pass" if build.returncode == 0 else "fail",
+        "build_returncode": build.returncode,
+    }
+    if build.returncode != 0:
+        entry["build_stderr_tail"] = build.stderr[-500:]
+        return entry, {rel_vec: {"status": "fail", "detail": f"{rel_pkg} does not build"} for _, rel_vec in exports}
+
+    lakefiles = [
+        f.read_text(encoding="utf-8")
+        for f in (pkg_dir / "lakefile.lean", pkg_dir / "lakefile.toml")
+        if f.is_file()
+    ]
+    has_axioms_exe = bool(
+        re.search(
+            r'^\s*lean_exe\s+axioms(\s|$)|^\s*name\s*=\s*"axioms"',
+            "\n".join(lakefiles),
+            re.MULTILINE,
+        )
+    )
+    if has_axioms_exe:
+        ax = _run_cmd([*lake, "exe", "axioms"], cwd=pkg_dir)
+        entry["axioms_status"] = "pass" if ax.returncode == 0 else "fail"
+        if ax.returncode != 0:
+            entry["axioms_stderr_tail"] = ax.stderr[-500:]
+    elif rel_pkg in AXIOMS_EXEMPT_PACKAGES:
+        entry["axioms_status"] = "exempt_statement_only"
+    else:
+        entry["axioms_status"] = "fail"
+        entry["detail"] = "Missing required 'axioms' lean_exe target"
+
+    for exe, rel_vec in exports:
+        vec_file = repo_root / rel_vec
+        if not vec_file.is_file():
+            vectors[rel_vec] = {"status": "fail", "detail": "missing vector file"}
+            continue
+        exp = _run_cmd([*lake, "exe", exe], cwd=pkg_dir)
+        if exp.returncode != 0:
+            vectors[rel_vec] = {"status": "fail", "returncode": exp.returncode, "stderr_tail": exp.stderr[-500:]}
+        elif exp.stdout.encode("utf-8") == vec_file.read_bytes():
+            vectors[rel_vec] = {"status": "pass"}
+        else:
+            vectors[rel_vec] = {
+                "status": "fail",
+                "detail": f"Lean {exe} output differs from committed vector file",
+            }
+
+    if can_replay:
+        # As in CI: Lake would load these compiled lakefiles outside the sandbox. A proof file can put a link there,
+        # which rmtree refuses.
+        configs = [repo_root / package / ".lake/config" for package in discover_lean_packages(repo_root)]
+        subprocess.run(["rm", "-rf", "--", *map(str, configs)], check=False)
+        if any(os.path.lexists(config) for config in configs):
+            entry["replay_status"] = "fail"
+            entry["replay_output_tail"] = "cannot remove .lake/config"
+            return entry, vectors
+        replay = _run_cmd([sys.executable, "-I", LEAN_CHECK, rel_pkg, "--paranoid"], cwd=repo_root)
+        entry["replay_status"] = "pass" if replay.returncode == 0 else "fail"
+        if replay.returncode != 0:
+            entry["replay_output_tail"] = (replay.stdout + replay.stderr)[-500:]
+    else:
+        entry["replay_status"] = "skipped_missing_tool"
+    return entry, vectors
+
+
 def verify_g2_lean(
     repo_root: Path = REPO_ROOT, require_all_tools: bool = False
 ) -> dict[str, Any]:
-    """Build each Lean 4 package from a clean copy, check its axioms, replay it in Lean's external
-    checkers as CI does, and compare the test vectors."""
-    with tempfile.TemporaryDirectory() as tmp:
-        clean = Path(tmp).resolve()
-        _copy_lean_sources(repo_root, clean)
-        return _verify_g2_copy(clean, require_all_tools)
-
-
-def _verify_g2_copy(repo_root: Path, require_all_tools: bool) -> dict[str, Any]:
+    """Build each Lean 4 package, check its axioms, replay it in Lean's external checkers as CI does, and compare
+    the test vectors. Each package gets a clean copy, as in CI, so that none can change what another one built."""
     packages = discover_lean_packages(repo_root)
+    missing = "fail" if require_all_tools else "skipped_missing_tool"
     lake_bin = shutil.which("lake")
-    if lake_bin is None:
-        return {
-            "status": "fail" if require_all_tools else "skipped_missing_tool",
-            "discovered_packages": packages,
-            "detail": "lake executable not found on PATH",
-        }
-
-    pkg_results: dict[str, Any] = {}
-    all_ok = True
+    for tool in ("lake", "lean"):
+        if shutil.which(tool) is None:
+            return {
+                "status": missing,
+                "discovered_packages": packages,
+                "detail": f"{tool} executable not found on PATH",
+            }
     can_replay = shutil.which("bwrap") is not None
-
-    for rel_pkg in packages:
-        pkg_dir = repo_root / rel_pkg
-        lake = _sandboxed_lake(repo_root, pkg_dir) if can_replay else [lake_bin]
-        build = _run_cmd([*lake, "build"], cwd=pkg_dir)
-        entry: dict[str, Any] = {
-            "build_status": "pass" if build.returncode == 0 else "fail",
-            "build_returncode": build.returncode,
-        }
-        if build.returncode != 0:
-            entry["build_stderr_tail"] = build.stderr[-500:]
-            all_ok = False
-            pkg_results[rel_pkg] = entry
-            continue
-
-        lakefiles = [
-            f.read_text(encoding="utf-8")
-            for f in (pkg_dir / "lakefile.lean", pkg_dir / "lakefile.toml")
-            if f.is_file()
-        ]
-        lake_text = "\n".join(lakefiles)
-        has_axioms_exe = bool(
-            re.search(
-                r'^\s*lean_exe\s+axioms(\s|$)|^\s*name\s*=\s*"axioms"',
-                lake_text,
-                re.MULTILINE,
-            )
-        )
-
-        if has_axioms_exe:
-            ax = _run_cmd([*lake, "exe", "axioms"], cwd=pkg_dir)
-            entry["axioms_status"] = "pass" if ax.returncode == 0 else "fail"
-            if ax.returncode != 0:
-                entry["axioms_stderr_tail"] = ax.stderr[-500:]
-                all_ok = False
-        elif rel_pkg in AXIOMS_EXEMPT_PACKAGES:
-            entry["axioms_status"] = "exempt_statement_only"
-        else:
-            entry["axioms_status"] = "fail"
-            entry["detail"] = "Missing required 'axioms' lean_exe target"
-            all_ok = False
-
-        if can_replay:
-            # As in CI: Lake would load this compiled lakefile outside the sandbox.
-            shutil.rmtree(pkg_dir / ".lake/config", ignore_errors=True)
-            replay = _run_cmd([sys.executable, "-I", LEAN_CHECK, rel_pkg, "--paranoid"], cwd=repo_root)
-            entry["replay_status"] = "pass" if replay.returncode == 0 else "fail"
-            if replay.returncode != 0:
-                entry["replay_output_tail"] = (replay.stdout + replay.stderr)[-500:]
-                all_ok = False
-        else:
-            entry["replay_status"] = "fail" if require_all_tools else "skipped_missing_tool"
-
-        pkg_results[rel_pkg] = entry
 
     vector_results: dict[str, Any] = {}
     try:
@@ -418,45 +431,35 @@ def _verify_g2_copy(repo_root: Path, require_all_tools: bool) -> dict[str, Any]:
     except ValueError as e:
         exports = []
         vector_results[VECTOR_LIST] = {"status": "fail", "detail": str(e)}
-        all_ok = False
+    for rel_pkg, _, rel_vec in exports:
+        if rel_pkg not in packages:
+            vector_results[rel_vec] = {"status": "fail", "detail": "missing package"}
     printed = {rel_vec for _, _, rel_vec in exports}
     for vec_file in sorted((repo_root / "vectors").glob("*.json")):
         rel_vec = f"vectors/{vec_file.name}"
         if rel_vec not in printed:
             vector_results[rel_vec] = {"status": "fail", "detail": f"no program in {VECTOR_LIST} prints it"}
-            all_ok = False
-    for rel_pkg, exe, rel_vec in exports:
-        pkg_dir = repo_root / rel_pkg
-        vec_file = repo_root / rel_vec
-        if not pkg_dir.is_dir() or not vec_file.is_file():
-            vector_results[rel_vec] = {"status": "fail", "detail": "missing package or vector file"}
-            all_ok = False
-            continue
-        lake = _sandboxed_lake(repo_root, pkg_dir) if can_replay else [lake_bin]
-        exp = _run_cmd([*lake, "exe", exe], cwd=pkg_dir)
-        if exp.returncode != 0:
-            vector_results[rel_vec] = {
-                "status": "fail",
-                "returncode": exp.returncode,
-                "stderr_tail": exp.stderr[-500:],
-            }
-            all_ok = False
-        elif exp.stdout.encode("utf-8") == vec_file.read_bytes():
-            vector_results[rel_vec] = {"status": "pass"}
-        else:
-            vector_results[rel_vec] = {
-                "status": "fail",
-                "detail": f"Lean {exe} output differs from committed vector file",
-            }
-            all_ok = False
 
+    pkg_results: dict[str, Any] = {}
+    for rel_pkg in packages:
+        with tempfile.TemporaryDirectory() as tmp:
+            clean = Path(tmp).resolve()
+            _copy_lean_sources(repo_root, clean)
+            pkg_results[rel_pkg], vectors = _check_package(
+                clean, rel_pkg, [(exe, vec) for pkg, exe, vec in exports if pkg == rel_pkg], lake_bin, can_replay)
+            vector_results |= vectors
+
+    all_ok = all(v["status"] == "pass" for v in vector_results.values()) and not any(
+        "fail" in (entry["build_status"], entry.get("axioms_status"), entry.get("replay_status"))
+        for entry in pkg_results.values()
+    )
     result = {
         "status": "pass" if all_ok else "fail",
         "packages": pkg_results,
         "vectors": vector_results,
     }
     if all_ok and not can_replay:
-        result["status"] = "fail" if require_all_tools else "skipped_missing_tool"
+        result["status"] = missing
         result["detail"] = f"bwrap executable not found on PATH, and {LEAN_CHECK} needs it"
     return result
 

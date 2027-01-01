@@ -229,7 +229,7 @@ class TestSelfVerifyProtocol(unittest.TestCase):
         return result, ran
 
     def test_g2_replays_each_package_without_old_compiled_files(self) -> None:
-        result, ran = self.g2_on_a_tree_with_compiled_files({"lake", "bwrap"})
+        result, ran = self.g2_on_a_tree_with_compiled_files({"lake", "lean", "bwrap"})
         self.assertEqual(result["status"], "pass")
         self.assertEqual(result["packages"]["lean/demo"]["replay_status"], "pass")
         self.assertIn(["scripts/lean_check.py", "lean/demo", "--paranoid"], [cmd[-3:] for cmd, _ in ran])
@@ -239,15 +239,47 @@ class TestSelfVerifyProtocol(unittest.TestCase):
             if cmd[-1] == "build" or "exe" in cmd:
                 self.assertEqual(cmd[0], "bwrap")
 
-        result, _ = self.g2_on_a_tree_with_compiled_files({"lake", "bwrap"}, refuse="--paranoid")
+        result, _ = self.g2_on_a_tree_with_compiled_files({"lake", "lean", "bwrap"}, refuse="--paranoid")
         self.assertEqual(result["status"], "fail")
         self.assertEqual(result["packages"]["lean/demo"]["replay_status"], "fail")
 
     def test_g2_without_the_sandbox_never_passes(self) -> None:
         for strict, refuse, want in ((False, "", "skipped_missing_tool"), (True, "", "fail"), (False, "axioms", "fail")):
             with self.subTest(strict=strict, refuse=refuse):
-                result, _ = self.g2_on_a_tree_with_compiled_files({"lake"}, refuse, strict)
+                result, _ = self.g2_on_a_tree_with_compiled_files({"lake", "lean"}, refuse, strict)
                 self.assertEqual(result["status"], want)
+
+    def test_no_package_can_change_what_another_one_built(self) -> None:
+        """What a proof file can do while it is built: write below any .lake, and put a link at .lake/config."""
+        seen = []
+
+        def run(cmd, cwd):
+            if cmd[-1] == "build":
+                root = cwd.parent.parent
+                seen.append(sorted(p.name for p in root.rglob("planted-*")))
+                for package in ("a", "b"):
+                    lake = root / "lean" / package / ".lake"
+                    lake.mkdir(exist_ok=True)
+                    (lake / f"planted-{cwd.name}").mkdir()
+                    (lake / "config").symlink_to(f"planted-{cwd.name}")
+            if "--paranoid" in cmd:
+                self.assertEqual([p for p in cwd.rglob("*") if p.name == "config"], [])
+                seen.append("replay")
+            return subprocess.CompletedProcess(cmd, 0, "{}\n", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for package in ("a", "b"):
+                (root / "lean" / package).mkdir(parents=True)
+                (root / "lean" / package / "lakefile.lean").write_text("lean_exe axioms\n", encoding="utf-8")
+            (root / "scripts").mkdir()
+            (root / "scripts/lean_check.py").write_text('VECTORS = {"a": {"x": "a.json"}}\n', encoding="utf-8")
+            (root / "vectors").mkdir()
+            (root / "vectors/a.json").write_bytes(b"{}\n")
+            with mock.patch("shutil.which", side_effect=lambda name: name), \
+                    mock.patch.object(vp, "_run_cmd", side_effect=run):
+                self.assertEqual(vp.verify_g2_lean(root)["status"], "pass")
+        self.assertEqual(seen, [[], "replay", [], "replay"])
 
     def test_domain_merkle_export_mismatch_fails_g2(self) -> None:
         target = "vectors/domain_merkle_vectors.json"

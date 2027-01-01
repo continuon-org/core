@@ -1012,7 +1012,8 @@ class RepoLintTests(unittest.TestCase):
             # verification/ is read too, except the audit programs and the copies of rust-pq.
             bad = "axiom evil : False\n"
             for rel, count in (("rules/Rules/Proofs.lean", 1), ("rules/Axioms.lean", 0), ("rules/Rules/Axioms.lean", 1),
-                               ("fips205-agree/rust-pq/Spec/Sha256.lean", 0), ("fips205-agree/Proofs.lean", 1),
+                               ("fips205-agree/rust-pq/Spec/Sha256.lean", 0), ("fips205-agree/rust-pq/Spec/Extra.lean", 1),
+                               ("fips205-agree/Proofs.lean", 1),
                                ("rules/.lake/Built.lean", 0)):
                 with self.subTest(rel=rel):
                     path = root / "verification" / rel

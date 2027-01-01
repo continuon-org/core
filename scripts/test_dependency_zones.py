@@ -385,10 +385,13 @@ class Zone2AndFailClosedTests(DependencyZoneFixtureCase):
         crate("node", "core-types")
         crate("helper", "node")
         crate("new-tool", "helper")
+        crate("node-rpc", "core-types")
+        crate("rpc-tool", "node-rpc")
         crate("apart", "core-types")
         out = self.assert_passes()
         self.assertIn("Zone 2 (crates/helper): 2 transitive", out)
         self.assertIn("Zone 2 (crates/new-tool): 3 transitive", out)
+        self.assertIn("Zone 2 (crates/rpc-tool): 2 transitive", out)
         self.assertNotIn("crates/apart", out)
 
         crate("mcp-server")

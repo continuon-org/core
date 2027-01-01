@@ -34,8 +34,8 @@ DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 
 ZONE1_DIR, ZONE1_NAME = "crates/core-types", "core-types"
 # Zone 2 crates: (relative directory, Cargo package name, required now). check_repository adds every
-# workspace crate that uses NODE_NAME, so a new program cannot be left out of this list by mistake.
-NODE_NAME = "node"
+# workspace crate that uses one of NODE_NAMES, so a new program cannot be left out of this list by mistake.
+NODE_NAMES = ("node", "node-rpc")
 ZONE2_CRATES = (
     ("crates/crypto-diff", "crypto-diff", True),
     ("crates/node", "node", False),
@@ -467,7 +467,7 @@ def check_repository(repo_root: Path) -> list[tuple[str, int]]:
             continue
         name = load_toml(root, f"{rel_dir}/Cargo.toml")["package"]["name"]
         used = lock.closure(lock.workspace_package(name))
-        if any(p.name == NODE_NAME and p.source is None for p in used):
+        if any(p.name in NODE_NAMES and p.source is None for p in used):
             counts.append((rel_dir, check_zone2(root, rel_dir, name, members, workspace_deps, lock)))
     return counts
 

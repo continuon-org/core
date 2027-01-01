@@ -2484,7 +2484,7 @@ L005_VERIFICATION_EXEMPT = (
     # The audit programs name what they refuse, such as sorryAx. No proof imports them.
     re.compile(r"verification/[^/]+/Axioms\.lean"),
     # Copies of somebody else's files, which must stay as they are. Axioms.lean there checks them compiled.
-    re.compile(r"verification/fips205-agree/rust-pq/Spec/[^/]+\.lean"),
+    re.compile(r"verification/fips205-agree/rust-pq/Spec/(?:Sha256|Sha512|Shake256|SlhDsa)\.lean"),
 )
 
 
