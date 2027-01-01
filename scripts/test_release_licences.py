@@ -68,6 +68,9 @@ class Licences(unittest.TestCase):
         """Cargo's settings, in a folder above or in the environment, can replace the source of the libraries."""
         with self.assertRaisesRegex(SystemExit, "lib 1.0.0 is not a fresh download"):
             r.licences([self.package("lib", "LICENSE-MIT")], self.root, self.root / "cargo/registry/src")
+        # One from a folder that `paths` names has no source, like our own crates.
+        with self.assertRaisesRegex(SystemExit, "sha3 1.0.0 is not a fresh download"):
+            r.licences([self.package("sha3", "LICENSE-MIT", own=True)], self.root / "src", self.root)
 
 
 if __name__ == "__main__":

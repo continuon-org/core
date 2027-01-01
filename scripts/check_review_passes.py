@@ -356,17 +356,22 @@ def co_authors(text: str) -> tuple[list[str], list[str]]:
                 continue
             value_at = source.rfind("\n", 0, m.start(2)) + 1
             first = source[value_at:m.end()]
-            # A label on the next line is read by itself. Other text below an empty label must name somebody.
-            if value_at > start and DISCLOSURE_FIELD.match(first) or no_value(source, m) and not re.match(
-                    rf"[^:<>]*{ADDRESS.pattern}", first):
-                continue
             values = [m[2], *list_below(source, m)]
             below = lines_below(source, start, m.end())
             lines += [*values, *below]
+            # Who is named below an empty label gives no pass, but other text there blocks nobody else. A label on
+            # the next line is read by itself.
+            if value_at > start and DISCLOSURE_FIELD.match(first) or no_value(source, m) and not re.match(
+                    rf"[^:<>]*{ADDRESS.pattern}", first):
+                continue
             indent = len(source[start:m.end()]) - len(source[start:m.end()].lstrip())
             # In a value or its indented next line, every name needs an address. Other lines below may be prose.
-            entries = [e for line in (*values, *(b for b in below if len(b) - len(b.lstrip()) > indent))
-                       if not NO_DISCLOSURE.match(line) for e in re.split(r"[,;&]|\band\b", line) if e.strip(" \t*_`.")]
+            # A note in brackets is no name, and a comma in quotes divides none.
+            entries: list[str] = []
+            for line in (*values, *(b for b in below if len(b) - len(b.lstrip()) > indent)):
+                if not NO_DISCLOSURE.match(line):
+                    line = re.sub(r"\([^()]*\)", "", re.sub(r'"[^"]*"', "name", line))
+                    entries += [e for e in re.split(r"[,;&]|\band\b", line) if e.strip(" \t*_`.")]
             unknown += [e.strip() for e in entries if not ADDRESS.search(e)]
             unknown += [a for line in (*values, *below) for a in ADDRESS.findall(line)
                         if not (NOREPLY_LOGIN.match(a) or TOOL_ADDRESS.match(a))]

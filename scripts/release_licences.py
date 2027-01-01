@@ -53,11 +53,13 @@ def licences(parts: list[dict], root: Path, downloads: Path) -> str:
     own = [root / "LICENSE-APACHE", root / "LICENSE-MIT"]
     out = [("Continuon", "MIT OR Apache-2.0", own), (f"musl {MUSL}", "MIT", [MUSL_FILE])]
     for part in parts:
-        if part["source"] is None:
-            continue
         folder = Path(part["manifest_path"]).parent
-        if not folder.resolve().is_relative_to(downloads.resolve()):  # cargo's settings can name another source
+        own_crate = part["source"] is None
+        # Cargo's settings can name another source, or a folder for one library, which then has no source.
+        if not folder.resolve().is_relative_to((root if own_crate else downloads).resolve()):
             raise SystemExit(f"error: {part['name']} {part['version']} is not a fresh download: {folder}")
+        if own_crate:
+            continue
         files = sorted(f for f in folder.iterdir()
                        if (f.is_file() or f.is_symlink()) and f.name.upper().startswith(NAMES))
         if any(f.is_symlink() for f in files):  # it could show a file of this machine

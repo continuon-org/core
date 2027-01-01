@@ -1068,6 +1068,11 @@ class DisclosureTests(unittest.TestCase):
             ("* Co-Authored-By: Robert", "no GitHub noreply address"),
             (f'Co<span title="@"></span>-Authored-By: {bob}', "a PR author"),
             (f"Co-Authored-By: {bob.replace('1+', '')}", "a PR author"),
+            (f"Co-Authored-By:\n- Human: {bob}", "a PR author"), (f"Co-Authored-By:\nTests: {bob}", "a PR author"),
+            (f"Co-Authored-By:\n- Human: Carol <2+carol@users.noreply.github.com>\n- Tests: {bob}", "a PR author"),
+            (f"Co-Authored-By:\nAssisted-by: Claude (Opus 5.6), {bob}", "a PR author"),
+            ("Co-Authored-By:\n\n@bob", "a PR author"), ("Co-Authored-By:\n\nRobert (@bob)", "a PR author"),
+            ('Co-Authored-By: "Robert", Claude <noreply@anthropic.com>', "no GitHub noreply address"),
             ("Co-Authored-By: Robert <noreply@example.org>", "no GitHub noreply address"),
             ("Co-Authored-By: Robert, Claude <noreply@anthropic.com>", "no GitHub noreply address"),
             ("Co-Authored-By: Claude <noreply@anthropic.com> and Robert", "no GitHub noreply address"),
@@ -1079,8 +1084,10 @@ class DisclosureTests(unittest.TestCase):
             ("Co-authored-by: None", ""), ("Co-authored-by:\n\nThis fixes the count.", ""),
             ("Co-Authored-By:\nAssisted-by: Claude Code (Claude Opus 5.6)", ""),
             ("Co-Authored-By:\nSigned-off-by: Alice <alice@example.org>", ""),
-            ("Co-Authored-By:\n\nRequested review from @bob.\nReported by <alice@example.org>", ""),
+            ("Co-Authored-By:\n\nRequested review from @dave.\nReported by <alice@example.org>", ""),
             ("Co-Authored-By: Claude <noreply@anthropic.com>\nThis was reported by Alice.", ""),
+            ("Co-Authored-By: Claude <noreply@anthropic.com> (code, tests and docs)\n  (on Linux)", ""),
+            ('Co-Authored-By: "Smith, Jane" <3+jane@users.noreply.github.com>', ""),
         ):
             with self.subTest(line=line):
                 result = check_review_passes.evaluate(Reviewed(line), "o/r", 1)
