@@ -1243,8 +1243,13 @@ fn live_observe_spends_reconciles_5_vs_6_confirmations_across_sync_chain_confirm
         "5 confirmations must not void Payment 1"
     );
     // Another transaction that spends its coin does not put Payment 1 on chain.
-    let (_, out, _) = run_bin(&["check", "--context", ctx_s, "--state", state_s, "--chain-cache", cache_s, "--psbt", p1_s], None);
-    assert!(!String::from_utf8_lossy(&out).contains("already on chain"));
+    // It is not signed again either (issue 884, F-17).
+    for cmd in ["check", "confirm", "release"] {
+        let (code, out, err) = run_bin(&[cmd, "--context", ctx_s, "--state", state_s, "--chain-cache", cache_s, "--psbt", p1_s], None);
+        let text = format!("{}{err}", String::from_utf8_lossy(&out));
+        assert!(!text.contains("already on chain"), "{cmd}: {text}");
+        assert_eq!((code, text.contains("Another payment that spends the same coins is in a block")), (3, true), "{cmd}: {text}");
+    }
 
     // Mine 1 more block -> `conflict_tx` now has 6 confirmations (`RELEASE_CONFIRMATIONS`)!
     srv.mine_block(t_base + 600, Vec::new());

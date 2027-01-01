@@ -1214,6 +1214,7 @@ pub fn aegis_check::state::State::payee_named(&self, &aegis_check::payee::PayeeN
 pub fn aegis_check::state::State::pending_from(&self, aegis_check::time::Clocks) -> alloc::vec::Vec<(u64, &aegis_check::state::Setting)>
 pub fn aegis_check::state::State::release<S: aegis_check::state::Store>(&mut self, &mut S, aegis_check::state::External, &aegis_check::rules::Psbt) -> core::result::Result<aegis_check::state::ShowQr, aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
 pub fn aegis_check::state::State::remove_payee<S: aegis_check::state::Store>(&mut self, &mut S, &str) -> core::result::Result<alloc::vec::Vec<aegis_check::rules::Txid>, aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
+pub fn aegis_check::state::State::replaced_on_chain<'a>(&[(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)], &aegis_check::rules::Txid, impl core::iter::traits::collect::IntoIterator<Item = &'a aegis_check::rules::OutPoint>) -> core::option::Option<u64>
 pub fn aegis_check::state::State::set<S: aegis_check::state::Store>(&mut self, &mut S, aegis_check::state::Setting, aegis_check::time::Clocks) -> core::result::Result<u64, aegis_check::state::Error<<S as aegis_check::state::Store>::Error>>
 pub fn aegis_check::state::State::settled(&self, aegis_check::time::Clocks) -> aegis_check::state::State
 pub fn aegis_check::state::State::wait_end(&self, &aegis_check::rules::Psbt, u64, aegis_check::time::Clocks) -> u64
@@ -1236,6 +1237,7 @@ pub const aegis_check::state::MAX_CLOCK_AHEAD: u64
 pub const aegis_check::state::MAX_WINDOW: u32
 pub const aegis_check::state::MONTH: u64
 pub const aegis_check::state::RELEASE_CONFIRMATIONS: u64
+pub const aegis_check::state::REPLACED: &str
 pub trait aegis_check::state::Store
 pub type aegis_check::state::Store::Error
 pub fn aegis_check::state::Store::commit(&mut self, &aegis_check::state::State) -> core::result::Result<(), Self::Error>

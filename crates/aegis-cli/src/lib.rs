@@ -241,6 +241,13 @@ fn on_chain(st: &state::State, chain: &ChainOverlayResult, id: &Txid, typed: Opt
     st.already_on_chain(&chain.snapshot.as_ref()?.spends(), id, typed)
 }
 
+/// Why a payment that the rules let through (`d`) is held all the same:
+/// another one that spends its coins is in a block.
+fn replaced(chain: &ChainOverlayResult, psbt: &Psbt, d: Decision) -> Option<&'static str> {
+    let spends = chain.snapshot.as_ref().filter(|_| matches!(d, Decision::Matched | Decision::Wait))?.spends();
+    state::State::replaced_on_chain(&spends, &psbt.txid, psbt.inputs.iter().map(|i| &i.prevout)).map(|_| state::REPLACED)
+}
+
 fn hold_on_chain(warning: &str, why: &str) -> RunOutput {
     RunOutput {
         exit_code: EXIT_HOLD,
@@ -568,7 +575,7 @@ fn run_check(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput, C
             } else if differs {
                 None
             } else {
-                done
+                done.or_else(|| Some(("replaced_on_chain", replaced(&chain_res, &psbt, summary.decision)?)))
             };
             if let Some((status, detail)) = refused {
                 return Ok(RunOutput {
@@ -824,6 +831,9 @@ fn run_confirm(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
     // or reservations to durable state.
     let preview_ctx = st.context(ext.clone(), &psbt);
     let mut preview_fs = rules::findings(&preview_ctx, &psbt);
+    if let Some(why) = replaced(&chain_res, &psbt, rules::verdict(&preview_fs)) {
+        return Ok(hold_on_chain(&chain_res.warning, why));
+    }
     if chain_res.unsynced {
         if st
             .approval(&psbt.txid)
@@ -1143,6 +1153,10 @@ fn run_release(args: &[String], stdin_bytes: Option<&[u8]>) -> Result<RunOutput,
             stdout: Vec::new(),
             stderr: msg,
         });
+    }
+
+    if let Some(why) = replaced(&chain_res, &psbt, rules::verdict(&rules::findings(&preview_ctx, &psbt))) {
+        return Ok(hold_on_chain(&chain_res.warning, why));
     }
 
     let all_prev_txs = collect_prev_txs(&psbt_bytes, &loaded.prev_txs);

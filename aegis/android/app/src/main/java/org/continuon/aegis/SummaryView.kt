@@ -54,7 +54,9 @@ internal fun Ui.details(s: JSONObject) {
     val earlier = s.optJSONArray("earlier") ?: JSONArray()
     for (i in 0 until earlier.length()) {
         val e = earlier.getJSONObject(i)
-        text("You already approved ${e.getString("sats")} sats to ${e.getString("name")} on ${Ui.time(e.getLong("confirmed_at"))}. This is another payment: both can go through.", color = Ui.AMBER)
+        val to = "${e.getString("sats")} sats to ${e.getString("name")}"
+        val seen = if (e.isNull("seen")) "" else " ${e.getString("seen")}"
+        text((if (e.isNull("confirmed_at")) "Your wallet already sent $to, without an approval on this phone.$seen" else "You already approved $to on ${Ui.time(e.getLong("confirmed_at"))}.$seen") + " This is another payment: both can go through.", color = Ui.AMBER)
     }
     conflicts(s)
     leftBehind(s)

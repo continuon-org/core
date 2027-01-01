@@ -57,7 +57,7 @@ impl App {
         // Offer the coins of earlier payments only if they would move.
         let more = build(&Move { use_committed: true, ..ask.clone() }).map(|p| spends(&p)).unwrap_or_default();
         let now_spent = built.as_ref().map(|p| spends(p)).unwrap_or_default();
-        let held = self.in_force(|a| a.inputs.iter().any(|i| more.contains(i) && !now_spent.contains(i)));
+        let held = self.in_force(chain, |a| a.inputs.iter().any(|i| more.contains(i) && !now_spent.contains(i)));
         let mut v = match &built {
             Ok(psbt) => json!({"result": "ok", "psbt": hex(psbt), "intended": {"move": true}}),
             Err(e) => json!({"result": "error", "error": describe::move_error(e)}),

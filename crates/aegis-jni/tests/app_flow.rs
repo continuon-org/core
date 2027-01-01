@@ -11,7 +11,7 @@ use aegis_check::rules::{Chain, OutPoint, PerChain, TxOut};
 use aegis_check::state::{Method, Status};
 use aegis_check::tx::{self, Tx, TxIn};
 use aegis_jni::app::{parse_descriptor, parse_setting, App, Sink};
-use aegis_jni::codec::{config_decode, hex, ledger_decode, ledger_timer, network_parse, txid_display, unhex};
+use aegis_jni::codec::{config_decode, ChainHead, hex, ledger_decode, ledger_timer, network_parse, txid_display, unhex};
 use aegis_check::address::Network;
 use serde_json::{json, Value};
 
@@ -1120,17 +1120,18 @@ fn export_android_restart_fixtures() {
 fn the_summary_applies_the_chain_spends_that_confirm_applies() {
     let (mut app, mut m) = enrolled();
     app.set_rule(&mut m, parse_setting(r#"{"kind": "day_cap", "value": 55000}"#).unwrap(), NOW, NOW - 3600);
-    let (first, unsigned) = wallet_psbt(ALICE_SCRIPT, 50_000, 151);
+    let first = one_coin(0, 0, 151);
     assert_eq!(app.confirm(&mut m, &first, &chain(NOW), NOW, None)["result"], "show");
-    // A second payment from the same coins, to the change address the first
+    // A second payment from another coin, to the change address the first
     // approval reserved, is over the day cap together with the first.
-    let (second, _) = wallet_psbt(ALICE_SCRIPT, 5_000, 152);
+    let second = one_coin(1, 0, 152);
     let s = app.check(&second, &chain(NOW + 60), NOW + 60, None);
     assert_eq!((&s["decision"], &s["tampering"]), (&Value::from("WAIT"), &Value::from(false)), "{s}");
     // The chain reports the first payment's input spent by another transaction
     // with six confirmations: Confirm voids the first approval before
     // deciding, and the summary must already show that outcome.
-    let prev = &unsigned.inputs[0].prevout;
+    let DecodeResult::Ok(p) = decode(&first) else { panic!() };
+    let prev = &p.inputs[0].prevout;
     let spends = format!(
         r#"[{{"txid": "{}", "vout": {}, "by": "{}", "n": 6}}]"#,
         txid_display(&prev.txid),
@@ -1736,12 +1737,12 @@ fn a_mined_payment_scanned_or_shown_again_blames_no_computer() {
         c.chain.used.push(p.outputs[1].txout.script.clone());
         let mined = *by == id;
         let s = app.check(&first, &c, t, None);
-        let want = if mined { json!("HOLD") } else { json!("MATCH") };
-        assert_eq!((&s["decision"], s["tampering"] == true), (&want, false), "{s}");
+        assert_eq!((&s["decision"], s["tampering"] == true), (&json!("HOLD"), false), "{s}");
         assert_eq!(s["findings"].to_string().contains("already on chain"), mined, "{s}");
         for r in [app.redisplay(&mut m, &id, &c, t), app.confirm(&mut m, &first, &c, t, None)] {
-            assert_eq!((r["result"] == "show", r["tampering"] == true), (!mined, false), "{r}");
+            assert_eq!((r["result"] == "show", r["tampering"] == true), (false, false), "{r}");
             assert_eq!(r.to_string().contains("already on chain"), mined, "{r}");
+            assert_eq!(r.to_string().contains("Another payment that spends the same coins is in a block"), !mined, "{r}");
         }
         let typed = || aegis_jni::app::parse_intended(r#"{"payee":"Alice","sats":40000}"#).unwrap();
         assert_eq!(app.check(&first, &c, t, typed())["tampering"], true);
@@ -2470,7 +2471,7 @@ fn a_repeated_payment_names_the_earlier_one() {
     assert_eq!(app.check(&first, &chain(NOW), NOW, None)["earlier"], json!([]));
     let s = app.check(&second, &chain(NOW), NOW, None);
     assert_eq!(s["decision"], "MATCH");
-    assert_eq!(s["earlier"], json!([{"name": "Alice", "sats": 30_000, "confirmed_at": NOW}]));
+    assert_eq!(s["earlier"], json!([{"name": "Alice", "sats": 30_000, "confirmed_at": NOW, "seen": null}]));
     // Nor is a replacement: it spends the same coin, so only one can confirm.
     let s = app.check(&one_coin(0, 1, 151), &chain(NOW), NOW, None);
     assert_eq!((&s["decision"], &s["earlier"]), (&json!("MATCH"), &json!([])));
@@ -2495,7 +2496,7 @@ fn a_held_payment_is_named_until_a_day_after_its_release() {
         let spends = if by.is_empty() { "[]" } else { &spends };
         app.check(&one_coin_to(to, 1, 1, 150), &chain_with(t, "[]", "[]", spends), t, None)["earlier"].clone()
     };
-    let line = json!([{"name": "Alice", "sats": 30_000, "confirmed_at": NOW}]);
+    let line = json!([{"name": "Alice", "sats": 30_000, "confirmed_at": NOW, "seen": null}]);
     assert_eq!(named(&app, ALICE_SCRIPT, NOW + 60, ""), line);
     assert_eq!(named(&app, BOB_SCRIPT, NOW + 60, ""), json!([]));
     // Signed without the phone and in a block while it waits: it is paid, and named for as long.
@@ -2619,6 +2620,160 @@ fn a_payment_is_sent_only_under_its_own_name() {
         a.status = Status::Voided;
     }
     assert!(app.to_send(id).is_err(), "another payment spent its coins");
+}
+
+/// The JSON of a snapshot as the app stores it, and as [`App::chain`] reads it.
+/// `blocks` are transactions with the confirmations of each.
+fn snapshot(funding: &Tx, blocks: &[(&Tx, u64)], pending: &[&Tx]) -> (String, aegis_jni::codec::ChainInput) {
+    let spends: Vec<_> = blocks
+        .iter()
+        .flat_map(|(t, n)| t.inputs.iter().map(move |i| json!({"txid": txid_display(&i.prevout.txid), "vout": i.prevout.vout, "by": txid_display(&t.txid()), "n": n})))
+        .collect();
+    let mut c = synced_wallet(NOW, funding);
+    c.chain.utxos.retain(|(o, _)| !blocks.iter().any(|(t, _)| t.inputs.iter().any(|i| i.prevout == *o)));
+    for (t, n) in blocks {
+        for (vout, o) in (0u32..).zip(&t.outputs).filter(|(_, o)| [R0.1, R1.1].contains(&hex(&o.script).as_str())) {
+            let at = OutPoint { txid: t.txid(), vout };
+            c.chain.utxos.push((at, o.clone()));
+            c.chain.confirmations.push((at, *n));
+        }
+    }
+    let all = || std::iter::once((funding, 11)).chain(blocks.iter().copied());
+    let v = json!({
+        "tip": 200, "mtp": NOW - 3600, "synced_at": NOW,
+        "highest_used": {"external": 1, "internal": null}, "used": [R0.1, R1.1],
+        "utxos": [], "confirmations": [], "spends": spends, "unconfirmed": [],
+        "txs": all().map(|(t, _)| hex(&t.serialize())).collect::<Vec<_>>(),
+        "wallet": {
+            "paths": [[0, 0], [0, 1]],
+            "heights": all().map(|(_, n)| 201 - n).collect::<Vec<_>>(),
+            "pending": pending.iter().map(|t| hex(&t.serialize())).collect::<Vec<_>>(),
+        },
+    })
+    .to_string();
+    let read = aegis_jni::codec::chain_parse(&v).unwrap();
+    (c.txs, c.wallet, c.spends) = (read.txs, read.wallet, read.spends);
+    c.began = Some(("one".into(), 40 * DAY));
+    (v, c)
+}
+
+/// Issue 884, F-01 and F-17: the answer to a send can get lost. After a sync the
+/// phone says whether the payment arrived, and it signs or sends nothing that
+/// is already in a block or whose coins another payment took.
+#[test]
+fn a_sync_shows_what_became_of_a_released_payment() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let in_block = |n: u64| format!("In a block, with {n} of 6 confirmations. There is nothing left to sign or send.");
+    let replaced = |n: u64| format!("Another payment that spends the same coins is in a block, with {n} of 6 confirmations. This one can go through only if that block is undone.");
+    #[derive(Debug, Clone, Copy)]
+    enum At {
+        Nowhere,
+        Pending,
+        Block(u64),
+        Other(u64),
+    }
+    for (at, seen, open) in [
+        (At::Nowhere, Value::Null, true),
+        (At::Pending, json!("Your server says it has this payment. No block holds it yet."), true),
+        (At::Block(1), json!(in_block(1)), false),
+        (At::Block(5), json!(in_block(5)), false),
+        (At::Other(1), json!(replaced(1)), false),
+        (At::Other(5), json!(replaced(5)), false),
+    ] {
+        let (_, mut m) = enrolled();
+        let mut app = started(&m, 0);
+        app.tick(40 * DAY);
+        let (_, c) = snapshot(&funding, &[], &[]);
+        let b = app.build(&request(50_000, "2", false, false), &c, NOW);
+        let psbt = psbt_of(&b);
+        let r = app.confirm_as(&mut m, &psbt, &c, NOW, &b["intended"].to_string(), "MATCH");
+        assert_eq!(r["result"], "show", "{r}");
+        let id = r["txid"].as_str().unwrap();
+        let DecodeResult::Ok(p) = decode(&psbt) else { panic!() };
+        let mut signed = aegis_check::signed::unsigned_tx(&p);
+        let unsigned = signed.clone();
+        signed.inputs[0].witness = ecdsa::sign(&ecdsa::BIP84_KEY0, &unsigned, 0, &funding.outputs[0], k256::Scalar::from(5u32));
+        let other = moving(signed.inputs[0].prevout, vec![], &[(59_000, BOB_SCRIPT)]);
+
+        let (json, c) = match at {
+            At::Nowhere => snapshot(&funding, &[], &[]),
+            At::Pending => snapshot(&funding, &[], &[&signed]),
+            At::Block(n) => snapshot(&funding, &[(&signed, n)], &[]),
+            At::Other(n) => snapshot(&funding, &[(&other, n)], &[]),
+        };
+        assert_eq!(app.observe_chain(&mut m, &c, NOW)["result"], "ok");
+        // The list reads only the small part of the snapshot.
+        let head = ChainHead::parse(&ChainHead::text(&json).unwrap()).unwrap();
+        let a = app.view_synced(NOW, NOW, &head.recent)["approvals"][0].clone();
+        assert_eq!((&a["status"], &a["seen"], &a["signable"]), (&json!("released"), &seen, &json!(open)), "{at:?}");
+        // Asked for again, it is this payment, and the phone says where it is.
+        let r = app.build(&request(50_000, "2", false, false), &c, NOW);
+        assert_eq!(r["payments"].as_array().unwrap().len(), 1, "{at:?} {r}");
+        let q = &r["payments"][0];
+        assert_eq!((&r["result"], &q["same"], &q["seen"], &q["signable"]), (&json!("already"), &json!(true), &seen, &json!(open)), "{at:?}");
+        // Nothing to sign or to send.
+        let r = app.redisplay(&mut m, id, &c, NOW);
+        assert_eq!(r["result"] == "show", open, "{at:?} {r}");
+        for e in &mut app.extras {
+            e.built = true;
+        }
+        let r = app.check_signed(&mut m, id, &signed.serialize(), Some(&c), NOW);
+        assert_eq!((&r["decision"], app.to_send(id).is_ok()), (&json!(if open { "MATCH" } else { "HOLD" }), open), "{at:?} {r}");
+        // A wrong return is still called that.
+        let mut wrong = signed.clone();
+        wrong.outputs[0].value -= 1;
+        let r = app.check_signed(&mut m, id, &wrong.serialize(), Some(&c), NOW);
+        assert_eq!(r["decision"], "REJECT", "{at:?} {r}");
+    }
+}
+
+/// Issue 884, F-01 on a replaced phone: it has no record of a payment that the
+/// lost one, or a computer, sent from this wallet. The sync has, so the owner
+/// is told before paying a second time.
+#[test]
+fn a_payment_made_without_this_phone_is_named_before_it_is_made_again() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let coin = |vout| OutPoint { txid: funding.txid(), vout };
+    let paid = moving(coin(0), vec![], &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    let brief = json!([{"name": "Alice", "sats": 30_000, "address": "bc1q w508 d6qe jxtd g4y5 r3za rvar y0c5 xw7k v8f3 t4"}]);
+    let waiting = "Your server says it has this payment. No block holds it yet.";
+    let deep = "In a block, with 6 of 6 confirmations. There is nothing left to sign or send.";
+    // 144 blocks are about a day.
+    for (c, seen) in [
+        (snapshot(&funding, &[], &[&paid]).1, Some(waiting)),
+        (snapshot(&funding, &[(&paid, 6)], &[]).1, Some(deep)),
+        (snapshot(&funding, &[(&paid, 144)], &[]).1, Some(deep)),
+        (snapshot(&funding, &[(&paid, 145)], &[]).1, None),
+    ] {
+        let (app, _) = enrolled();
+        let r = app.build(&request(30_000, "2", false, false), &c, NOW);
+        assert_eq!(r["result"], if seen.is_some() { "already" } else { "ok" }, "{r}");
+        if let Some(seen) = seen {
+            let q = &r["payments"][0];
+            assert_eq!((&q["status"], &q["seen"], &q["same"], &q["signable"]), (&json!("elsewhere"), &json!(seen), &json!(true), &json!(false)), "{r}");
+            assert_eq!((&q["brief"], &q["txid"], &q["confirmed_at"]), (&brief, &json!(txid_display(&paid.txid())), &Value::Null), "{r}");
+        }
+        // Another amount is another payment. Its summary still names this one,
+        // and so does that of one a computer built.
+        let b = app.build(&request(20_000, "2", false, false), &c, NOW);
+        assert_eq!(b["result"], "ok", "{b}");
+        let line = seen.map_or(json!([]), |s| json!([{"name": "Alice", "sats": 30_000, "confirmed_at": null, "seen": s}]));
+        for psbt in [psbt_of(&b), one_coin(1, 1, 150)] {
+            let s = app.check(&psbt, &c, NOW, None);
+            assert_eq!((&s["decision"], &s["earlier"], &s["conflicts"]), (&json!("MATCH"), &line, &json!([])), "{s}");
+        }
+    }
+    // One that spends the same coin replaces it, if no block holds it yet.
+    let (app, _) = enrolled();
+    let s = app.check(&one_coin(0, 1, 151), &snapshot(&funding, &[], &[&paid]).1, NOW, None);
+    assert_eq!((&s["decision"], &s["earlier"]), (&json!("MATCH"), &json!([])), "{s}");
+    assert_eq!((&s["conflicts"][0]["status"], &s["conflicts"][0]["brief"]), (&json!("elsewhere"), &brief), "{s}");
+    let s = app.check(&one_coin(0, 1, 151), &snapshot(&funding, &[(&paid, 1)], &[]).1, NOW, None);
+    assert_eq!(s["decision"], "HOLD", "{s}");
+    // A payment to the wallet is not one of its payments, whoever else it pays.
+    let gift = moving(OutPoint { txid: [7; 32], vout: 0 }, vec![], &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    let c = snapshot(&funding, &[(&gift, 1)], &[]).1;
+    assert_eq!(app.build(&request(30_000, "2", false, false), &c, NOW)["result"], "ok");
 }
 
 /// Two payments in one sitting, before any sync shows the first.
@@ -4096,7 +4251,7 @@ fn a_settled_payment_is_neither_forgotten_nor_left_out_early() {
     let coin = OutPoint { txid: wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2.txid(), vout: 0 };
     let next = one_coin(1, 1, 150);
     observe(&mut app, &mut m, &coin, id, NOW);
-    let line = json!([{"name": "Alice", "sats": 30_000, "confirmed_at": old}]);
+    let line = json!([{"name": "Alice", "sats": 30_000, "confirmed_at": old, "seen": null}]);
     for (up, earlier) in [(41 * DAY - 1, line), (41 * DAY, json!([]))] {
         app.tick(up);
         let s = app.check(&next, &chain(NOW), NOW, None);

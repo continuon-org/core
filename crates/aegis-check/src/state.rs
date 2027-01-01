@@ -23,7 +23,7 @@
 //!
 //! [`rules::findings`]: crate::rules::findings
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -42,6 +42,9 @@ pub const LOOSEN_DELAY: u64 = DAY;
 pub const MONTH: u64 = 30 * DAY;
 /// Confirmations of a conflicting spend that release an approval (§5.2, §5.3).
 pub const RELEASE_CONFIRMATIONS: u64 = 6;
+
+/// The HOLD on a payment that [`State::replaced_on_chain`] finds replaced.
+pub const REPLACED: &str = "Another payment that spends the same coins is in a block, so this one cannot go through unless that block is undone. If you did not make that other payment, someone else may be able to sign for your wallet.";
 /// The largest receive gap limit or change window the owner may set (§5.3).
 pub const MAX_WINDOW: u32 = 1000;
 
@@ -1211,6 +1214,24 @@ impl State {
             Status::OnChain => "This payment is already on chain. Aegis never showed it to your signer, so it was signed another way.",
             _ => "This payment is already on chain. There is nothing left to sign or confirm.",
         })
+    }
+
+    /// The confirmations of the deepest transaction in `spends` other than
+    /// `txid` that spends one of `inputs`: then `txid` cannot confirm unless
+    /// that block is undone. An approval is voided only at
+    /// [`RELEASE_CONFIRMATIONS`]; until then a caller that would sign or send
+    /// the payment answers HOLD instead. Like [`State::already_on_chain`], it is
+    /// not in Lean and may never soften a decision.
+    pub fn replaced_on_chain<'a>(
+        spends: &[(OutPoint, Txid, u64)],
+        txid: &Txid,
+        inputs: impl IntoIterator<Item = &'a OutPoint>,
+    ) -> Option<u64> {
+        let coins: BTreeSet<_> = inputs.into_iter().collect();
+        let others = spends
+            .iter()
+            .filter(|(o, by, n)| *n >= 1 && by != txid && coins.contains(o));
+        others.map(|(_, _, n)| *n).max()
     }
 
     /// Record spends of approved inputs from the chain source: `(outpoint,

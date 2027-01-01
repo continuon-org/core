@@ -10,6 +10,7 @@ use aegis_check::payee::{shown, AddressError, NameError, PayeeName, MAX_NAME};
 use aegis_check::psbt::Malformed;
 use aegis_check::rules::{Decision, Finding, OutPoint, ScriptKind, DAY};
 use aegis_check::signed::{Earlier, SignedFinding};
+use aegis_check::state::RELEASE_CONFIRMATIONS;
 
 use crate::codec::txid_display;
 
@@ -223,6 +224,28 @@ pub fn far_change(n: Network, script: &[u8], index: u32, window: u32) -> String 
         addr(n, script)
     )
 }
+
+/// What the last sync shows of a payment that is not final yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    /// A server lists it, but no block holds it.
+    Pending,
+    /// In a block, with this many confirmations.
+    InBlock(u64),
+    /// Another transaction that spends its coins is in a block.
+    Replaced(u64),
+}
+
+pub fn seen(s: Seen) -> String {
+    let blocks = |n: u64| format!("{n} of {RELEASE_CONFIRMATIONS} confirmations", n = n.min(RELEASE_CONFIRMATIONS));
+    match s {
+        Seen::Pending => "Your server says it has this payment. No block holds it yet.".into(),
+        Seen::InBlock(n) => format!("In a block, with {}. There is nothing left to sign or send.", blocks(n)),
+        Seen::Replaced(n) => format!("Another payment that spends the same coins is in a block, with {}. This one can go through only if that block is undone.", blocks(n)),
+    }
+}
+
+pub const IN_BLOCK: &str = "This payment is already in a block.";
 
 /// Next to the amount a payment leaves on an address it spends from (§4.6).
 pub fn left_behind(kind: Option<ScriptKind>) -> &'static str {

@@ -33,8 +33,10 @@ const MAX_SKIPPED: usize = 100;
 const MAX_NOTIFICATION: usize = 4096;
 /// Longest reply to the small fixed-shape calls (version, tip, proof).
 pub const SMALL_REPLY: usize = 8192;
-/// Longest history reply by default: about 2,500 entries.
-pub const HISTORY_REPLY: usize = 256 * 1024;
+/// Longest history reply by default: some 10,000 entries of about 100 bytes, as
+/// many as [`crate::wallet::Config::max_history`] takes. Parsing the densest
+/// reply of this length takes under 50 MB.
+pub const HISTORY_REPLY: usize = 1024 * 1024;
 /// Fewest JSON values any reply may hold (some 340 KB at 633 bytes each), more than any reply without a list needs.
 const MIN_VALUES: usize = 512;
 

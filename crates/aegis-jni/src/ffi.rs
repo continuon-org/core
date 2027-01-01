@@ -378,8 +378,9 @@ pub extern "system" fn Java_org_continuon_aegis_Native_appView<'l>(
     // Without a set clock or a snapshot no loosening is in force yet. The owner
     // still sees the payments on hold, and can cancel them.
     let head = take!(env, jstr(&mut env, &head));
-    let (now, mtp) = (now.seconds().unwrap_or(0), ChainHead::parse(&head).map_or(0, |h| h.mtp));
-    with_app(&mut env, h, |a, _| a.view(now, mtp))
+    let (mtp, recent) = ChainHead::parse(&head).map(|h| (h.mtp, h.recent)).unwrap_or_default();
+    let now = now.seconds().unwrap_or(0);
+    with_app(&mut env, h, |a, _| a.view_synced(now, mtp, &recent))
 }
 
 /// The network of a new account. Sync has no mainnet header rules.
