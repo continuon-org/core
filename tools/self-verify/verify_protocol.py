@@ -19,6 +19,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 from pathlib import Path
@@ -38,8 +39,9 @@ ALLOWED_PERMISSIVE_SPDX = {
 
 AXIOMS_EXEMPT_PACKAGES = {"lean/open-challenges"}
 
-# Gate G2 keeps the only list of the programs that print the files in vectors/.
-VECTOR_LIST = "scripts/lean_check.py"
+# What Gate G2 runs on each Lean package. It also holds the only list of the programs that print the files in vectors/.
+LEAN_CHECK = "scripts/lean_check.py"
+VECTOR_LIST = LEAN_CHECK
 
 REQUIRED_GATES = ("g0_licenses", "g2_lean4_axioms", "g3_rust_tests")
 
@@ -309,10 +311,26 @@ def read_vector_exports(repo_root: Path) -> list[tuple[str, str, str]]:
     return exports
 
 
+def _copy_lean_sources(repo_root: Path, clean: Path) -> None:
+    """Copy what Gate G2 reads, without anything compiled: a forged file below .lake would count as built."""
+    for rel in ("lean", "vectors", "scripts", ".github/workflows"):
+        if (repo_root / rel).is_dir():
+            shutil.copytree(repo_root / rel, clean / rel, symlinks=True,
+                            ignore=shutil.ignore_patterns(".lake", "*.olean"))
+
+
 def verify_g2_lean(
     repo_root: Path = REPO_ROOT, require_all_tools: bool = False
 ) -> dict[str, Any]:
-    """Run Lean 4 package builds, standard axiom checks, and Lean->Rust vector diff."""
+    """Build each Lean 4 package from a clean copy, check its axioms, replay it in Lean's external
+    checkers as CI does, and compare the test vectors."""
+    with tempfile.TemporaryDirectory() as tmp:
+        clean = Path(tmp).resolve()
+        _copy_lean_sources(repo_root, clean)
+        return _verify_g2_copy(clean, require_all_tools)
+
+
+def _verify_g2_copy(repo_root: Path, require_all_tools: bool) -> dict[str, Any]:
     packages = discover_lean_packages(repo_root)
     lake_bin = shutil.which("lake")
     if lake_bin is None:
@@ -324,6 +342,7 @@ def verify_g2_lean(
 
     pkg_results: dict[str, Any] = {}
     all_ok = True
+    can_replay = shutil.which("bwrap") is not None
 
     for rel_pkg in packages:
         pkg_dir = repo_root / rel_pkg
@@ -365,6 +384,17 @@ def verify_g2_lean(
             entry["detail"] = "Missing required 'axioms' lean_exe target"
             all_ok = False
 
+        if can_replay:
+            # As in CI: the programs above may load what a proof file wrote while it was built.
+            shutil.rmtree(pkg_dir / ".lake/config", ignore_errors=True)
+            replay = _run_cmd([sys.executable, "-I", LEAN_CHECK, rel_pkg, "--paranoid"], cwd=repo_root)
+            entry["replay_status"] = "pass" if replay.returncode == 0 else "fail"
+            if replay.returncode != 0:
+                entry["replay_output_tail"] = (replay.stdout + replay.stderr)[-500:]
+                all_ok = False
+        else:
+            entry["replay_status"] = "fail" if require_all_tools else "skipped_missing_tool"
+
         pkg_results[rel_pkg] = entry
 
     vector_results: dict[str, Any] = {}
@@ -404,11 +434,15 @@ def verify_g2_lean(
             }
             all_ok = False
 
-    return {
+    result = {
         "status": "pass" if all_ok else "fail",
         "packages": pkg_results,
         "vectors": vector_results,
     }
+    if all_ok and not can_replay:
+        result["status"] = "fail" if require_all_tools else "skipped_missing_tool"
+        result["detail"] = f"bwrap executable not found on PATH, and {LEAN_CHECK} needs it"
+    return result
 
 
 def verify_g3_rust(
@@ -520,6 +554,7 @@ def _collect_environment(skipped_gates: list[str]) -> dict[str, Any]:
             "cargo": shutil.which("cargo"),
             "cargo_deny": shutil.which("cargo-deny"),
             "lake": shutil.which("lake"),
+            "bwrap": shutil.which("bwrap"),
             "git": shutil.which("git"),
         },
     }

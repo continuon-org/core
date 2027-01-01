@@ -204,13 +204,54 @@ class TestSelfVerifyProtocol(unittest.TestCase):
             with self.subTest(table=table), tempfile.TemporaryDirectory() as tmp:
                 self.assertEqual(self.run_g2_with_exports(Path(tmp), table)["status"], "fail")
 
+    def g2_on_a_tree_with_compiled_files(self, tools: set[str], refuse: str = "", strict: bool = False):
+        """Returns the result, and for each command its arguments with the files that it found."""
+        ran = []
+
+        def run(cmd, cwd):
+            ran.append((cmd, sorted(p.name for p in cwd.rglob("*") if p.is_file())))
+            return subprocess.CompletedProcess(cmd, int(bool(refuse) and refuse in " ".join(cmd)), "{}\n", "")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lean/demo/.lake/build").mkdir(parents=True)
+            (root / "lean/demo/.lake/build/Forged.olean").touch()
+            (root / "lean/demo/Forged.olean").touch()
+            (root / "lean/demo/lakefile.lean").write_text("lean_exe axioms\n", encoding="utf-8")
+            (root / "scripts").mkdir()
+            (root / "scripts/lean_check.py").write_text('VECTORS = {"demo": {"a": "a.json"}}\n', encoding="utf-8")
+            (root / "vectors").mkdir()
+            (root / "vectors/a.json").write_bytes(b"{}\n")
+            with mock.patch("shutil.which", side_effect=lambda name: name if name in tools else None), \
+                    mock.patch.object(vp, "_run_cmd", side_effect=run):
+                result = vp.verify_g2_lean(root, require_all_tools=strict)
+            self.assertTrue((root / "lean/demo/.lake/build/Forged.olean").exists())  # the tree is left alone
+        return result, ran
+
+    def test_g2_replays_each_package_without_old_compiled_files(self) -> None:
+        result, ran = self.g2_on_a_tree_with_compiled_files({"lake", "bwrap"})
+        self.assertEqual(result["status"], "pass")
+        self.assertEqual(result["packages"]["lean/demo"]["replay_status"], "pass")
+        self.assertIn(["scripts/lean_check.py", "lean/demo", "--paranoid"], [cmd[-3:] for cmd, _ in ran])
+        self.assertTrue(all("lakefile.lean" in found and "Forged.olean" not in found for _, found in ran), ran)
+
+        result, _ = self.g2_on_a_tree_with_compiled_files({"lake", "bwrap"}, refuse="--paranoid")
+        self.assertEqual(result["status"], "fail")
+        self.assertEqual(result["packages"]["lean/demo"]["replay_status"], "fail")
+
+    def test_g2_without_the_sandbox_never_passes(self) -> None:
+        for strict, refuse, want in ((False, "", "skipped_missing_tool"), (True, "", "fail"), (False, "axioms", "fail")):
+            with self.subTest(strict=strict, refuse=refuse):
+                result, _ = self.g2_on_a_tree_with_compiled_files({"lake"}, refuse, strict)
+                self.assertEqual(result["status"], want)
+
     def test_domain_merkle_export_mismatch_fails_g2(self) -> None:
         target = "vectors/domain_merkle_vectors.json"
 
         def run(cmd, cwd):
             output = ""
             exports = {(pkg, exe): vec for pkg, exe, vec in vp.read_vector_exports(REPO_ROOT)}
-            path = exports.get((cwd.relative_to(REPO_ROOT).as_posix(), cmd[-1]))
+            path = exports.get((f"lean/{cwd.name}", cmd[-1]))
             if path:
                 output = (REPO_ROOT / path).read_text(encoding="utf-8")
                 if path == target:
