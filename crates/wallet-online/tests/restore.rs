@@ -634,10 +634,11 @@ fn a_lost_replacement_leads_back_to_the_first_payment() {
 }
 
 /// Counts the blocks that are asked for.
-struct Counting(Arc<TestNode>, AtomicU32);
+struct Counting(Arc<TestNode>, AtomicU32, AtomicU32);
 
 impl Service for Counting {
     fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        self.2.fetch_add(1, Ordering::Relaxed);
         if method == "getblock" {
             self.1.fetch_add(1, Ordering::Relaxed);
         }
@@ -669,7 +670,7 @@ fn a_saved_scan_changes_only_the_speed() {
     // Two nodes that agree about the blocks 1 to 5. The second one has the longer chain.
     let services = ["one", "two"].map(|name| {
         let node = Arc::new(new_node(&dir.0.join(name)));
-        Arc::new(Counting(node, AtomicU32::new(0)))
+        Arc::new(Counting(node, AtomicU32::new(0), AtomicU32::new(0)))
     });
     let [one, two] = services.each_ref().map(|service| serve(service.clone()));
     for to in [key("0"), STRANGER, STRANGER, STRANGER, STRANGER] {
@@ -706,6 +707,44 @@ fn a_saved_scan_changes_only_the_speed() {
     assert_eq!(at(one, "balance", &me), (truth[0].clone(), 8));
     assert_eq!(at(one, "balance", &me), (truth[0].clone(), 2));
     let sound = std::fs::read(&scan).unwrap();
+    // The same saved scan used with and without progress has byte-identical stdout and RPC counts.
+    let with_progress = |node: SocketAddr, enabled: bool| {
+        let port = node.port().to_string();
+        let mut args = vec!["balance".to_owned(), me.clone(), "--port".into(), port];
+        if enabled {
+            args.push("--progress".into());
+        }
+        let all = || {
+            services
+                .iter()
+                .map(|s| s.2.load(Ordering::Relaxed))
+                .sum::<u32>()
+        };
+        let before = all();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        (
+            result.stdout,
+            all() - before,
+            String::from_utf8(result.stderr).unwrap(),
+        )
+    };
+    let quiet = with_progress(one, false);
+    let detailed = with_progress(one, true);
+    assert_eq!((&quiet.0, quiet.1), (&detailed.0, detailed.1));
+    assert!(quiet.2.is_empty());
+    assert!(detailed.2.contains("sampled tip 6"));
+    assert!(detailed.2.contains("Wallet scan returned at height 6"));
+    // The new branch checks the old height, moves backwards, then scans the new suffix.
+    let reorg = with_progress(two, true);
+    assert_eq!(String::from_utf8(reorg.0).unwrap(), truth[1]);
+    assert!(reorg.2.contains("revisiting earlier or repeated heights"));
+    assert!(reorg.2.contains("Wallet scan returned at height 7"));
+    std::fs::write(&scan, &sound).unwrap();
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
