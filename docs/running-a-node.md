@@ -32,7 +32,7 @@ The blocks appear on both. The wallet and `continuon-devnet mine` work with this
 | `--seed <address:port[=operator]>` | A node to connect to first. Can be repeated. Seeds with the same operator name count as one source. They take the place of the first nodes in the network's file |
 | `--rpc-port <port>` | The port for programs on this computer, 19332 if it is left out |
 | `--launch <file>` | Run a rehearsed launch. The file is the answer of the [launch tool](../tools/genesis-beacon/LAUNCH.md#from-the-answer-to-a-node). The node derives the genesis block itself and stops if it does not have the ID in the answer |
-| `--drop-signatures` | Delete the signatures of blocks older than about 15 days, once the node has checked them. A year of full blocks then takes about 11 GB in place of 492 GB, without the [database](./node-storage.md#1-what-a-node-stores). The node no longer gives old blocks to new nodes, so the first nodes of a network should not use it. It cannot be undone: to get the signatures back, start with an empty directory |
+| `--drop-signatures` | Delete the signatures of blocks older than about 15 days, once the node has checked them. A year of full blocks then takes about 11 GB in place of 492 GB, without the [database](./node-storage.md#1-where-the-space-goes). The node no longer gives old blocks to new nodes, so the first nodes of a network should not use it. It cannot be undone: to get the signatures back, start with an empty directory |
 | `--private` | With `--network` or `--launch`: the nodes have private addresses, such as 10.0.0.1 |
 
 A node without seeds and without known nodes takes itself for the first one of its network and starts with the chain it has. A node that names a seed looks for the best chain first. If two nodes name each other, the one that starts first tries again about once a minute, so the first contact can take that long.
@@ -43,14 +43,20 @@ If a node loses the only other node it knows, for example because that one resta
 
 Ctrl-C or SIGTERM stops the node after the block that it is checking. A second signal ends it at once. That is safe too, as is a crash or a power cut: at the next start the node goes back to the last block that is whole on disk and downloads the rest again.
 
+One case takes longer: if the network was split for more than 15 days, the node may have to [connect the better chain from its first block on](./node-storage.md#7-undo-data). That can take hours. The node prints nothing and answers nobody meanwhile, and the first signal counts only when it is done. A second signal is safe here too. The next start goes on where the node stopped, before it prints its first line.
+
 The node ends by itself, with an error and exit code 1, when it cannot go on, for example when a write to its database fails in a way that needs a new start. A service manager should then start it again.
+
+A wrong bit in the memory or on the disk must not take the node off the chain without a word. The node therefore checks `index.redb` against its checksums at every start, and each row again when it reads it. If it finds damage while it runs, it ends as above. If it finds damage at the start, it makes the file again from the blocks. With a long chain, this takes hours.
+
+A bit can also have been wrong before the checksum was computed. The node may then refuse a good block. As long as it refuses a block whose chain has more work than its own, `continuon-node status` says so, and `synced` is `false`. Such a block can also really be bad, and then the honest chain soon has more work. If other nodes accept the block, stop the node, delete `index.redb` and start it again. The node does not do this by itself, because anyone who mines a bad block could then keep every node that restarts busy for hours.
 
 While the disk is full, the node keeps its last good state and refuses new blocks. If a block from another node cannot be put aside in `bodies/`, the node reports the failure and tries again. If a write to `blk*.dat`, `index.redb` or `headers.redb` fails, it ends as above. New headers are written once a minute, so a node whose disk stays full usually ends within a minute.
 
 | In the directory | Content | If it is lost |
 | --- | --- | --- |
 | `blk*.dat`, `thin*.dat` | Every block, in `thin*.dat` [without its signatures](./node-storage.md) | The node refuses to start ("the archive is missing"). Delete `index.redb` too, and it downloads all blocks again |
-| `index.redb` | The unspent coins | Made again from the blocks |
+| `index.redb` | The unspent coins, and what it takes to go [15 days back](./node-storage.md#7-undo-data) | Made again from the blocks, also if it is damaged |
 | `headers.redb` | The headers of all known chains | Made again from the blocks and from other nodes |
 | `bodies/` | Blocks that wait for the one before them | Emptied at every start anyway |
 | `waiting` | Transactions that wait for a block | They are gone, unless another node or the wallet sends them again |

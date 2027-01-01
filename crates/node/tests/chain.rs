@@ -11,7 +11,7 @@ use core_types::asert::expand;
 use core_types::chainwork::{block_work, ChainWork};
 use core_types::Hash32;
 use node::archive::{BlockArchive, Position, RecordMark};
-use node::chain::{Added, Ancestors, BlockLink, ChainRules, ChainStore, Coins};
+use node::chain::{Added, Ancestors, BlockLink, ChainRules, ChainStore, Coins, KEEP_UNDO};
 use node::error::StoreError;
 use node::fs::DirFs;
 use node::index::{
@@ -809,7 +809,7 @@ fn recovers_from_an_io_error_at_every_operation() {
     .unwrap();
 }
 
-/// A reorganization of 40 blocks is one step. Wherever the power goes, the index is as it was before
+/// A reorganization of 40 blocks is one step, also if the index keeps the undo data of no more. Wherever the power goes, the index is as it was before
 /// or as it is after, never between, and the store then ends up on the better branch if it has it.
 #[test]
 fn survives_a_power_cut_in_the_middle_of_a_long_reorganization() {
@@ -833,12 +833,22 @@ fn survives_a_power_cut_in_the_middle_of_a_long_reorganization() {
 
     let add = |fault| {
         let disk = disk.after_kill(fault);
-        let added = open_redb(&disk).and_then(|mut store| store.add_block(&last));
+        let added = open_redb(&disk).and_then(|mut store| {
+            store.set_keep_undo(40);
+            store.add_block(&last)
+        });
         (disk, added.is_ok())
     };
     let (done, _) = add(Fault::Never);
-    let after = rebuilt(&done);
+    let full = rebuilt(&done);
+    let mut after = full.clone();
     assert_eq!(after.state.unwrap().tip, name(240));
+    // Genesis and 41 blocks.
+    assert_eq!(undo_heights(&after), (0..=41).collect::<Vec<_>>());
+    for height in 0..2 {
+        let at = after.blocks[after.active[height] as usize].at;
+        after.undo.remove(&at).unwrap();
+    }
     let (mut old, mut new) = (0, 0);
     for at in 0..=done.changes_made() {
         let (disk, acknowledged) = add(Fault::PowerOff(at));
@@ -855,15 +865,210 @@ fn survives_a_power_cut_in_the_middle_of_a_long_reorganization() {
                     old += 1;
                 }
                 let mut store = open(&left, index).unwrap();
+                store.set_keep_undo(40);
                 let is_there = store.block(&name(240)).unwrap().is_some();
                 assert!(is_there || !acknowledged);
                 assert_eq!(store.tip(), name(if is_there { 240 } else { 139 }));
                 assert_eq!(store.add_block(&last).unwrap(), Added::Active);
-                assert_eq!(store.index().contents().unwrap(), after);
+                let contents = store.index().contents().unwrap();
+                // Opening the store may have done it, before it was told to keep less.
+                assert!(contents == after || contents == full);
             }
         }
     }
     assert!(old > 20 && new > 20, "{old} before, {new} after");
+}
+
+/// The heights whose undo data an index holds. All of it must belong to the active chain.
+fn undo_heights(contents: &IndexContents) -> Vec<u64> {
+    let active = contents
+        .active
+        .iter()
+        .map(|&n| &contents.blocks[n as usize]);
+    let heights = active.filter(|block| contents.undo.contains_key(&block.at));
+    let heights: Vec<_> = heights.map(|block| block.height).collect();
+    assert_eq!(heights.len(), contents.undo.len());
+    heights
+}
+
+/// However few blocks keep their undo data, the store follows the best chain. If the data is there, it
+/// takes blocks back, and else it starts from genesis.
+#[test]
+fn follows_every_branch_with_little_undo_data() {
+    let (mut switches, mut from_genesis, mut exact) = (0, 0, 0);
+    for seed in 0..100 {
+        let keep = seed % 5;
+        let tree = random_tree(seed, 40);
+        let (disk_a, disk_b) = (SimDisk::new(Fault::Never), SimDisk::new(Fault::Never));
+        let mut memory = open(&disk_a, MemoryIndex::default()).unwrap();
+        let mut redb = open_redb(&disk_b).unwrap();
+        let mut model = Model {
+            blocks: vec![genesis()],
+        };
+        // The chain of a block up to genesis, itself first.
+        let chain = |id: Hash32| {
+            let parent = |id: &Hash32| {
+                let block = tree.iter().find(|block| block.id == *id).unwrap();
+                (block.id != genesis().id).then_some(block.parent)
+            };
+            std::iter::successors(Some(id), parent).collect::<Vec<_>>()
+        };
+        // Below this height there is no undo data.
+        let mut first_kept = 0;
+        for (n, block) in tree[1..].iter().enumerate() {
+            memory.set_keep_undo(keep);
+            redb.set_keep_undo(keep);
+            if seed % 2 == 0 {
+                memory.set_coins_per_commit(5);
+                redb.set_coins_per_commit(5);
+            }
+            let old = chain(model.best().0);
+            model.blocks.push(block.clone());
+            let added = memory.add_block(&block.encode()).unwrap();
+            assert_eq!(redb.add_block(&block.encode()).unwrap(), added);
+
+            let (tip, coins) = model.best();
+            let new = chain(tip);
+            let undone = old.iter().filter(|id| !new.contains(id)).count() as u64;
+            let shared = old.len() as u64 - undone;
+            if undone > 0 {
+                switches += 1;
+                exact += u32::from(undone == keep);
+                if shared < first_kept {
+                    from_genesis += 1;
+                    first_kept = 0;
+                }
+            }
+            first_kept = first_kept.max((new.len() as u64).saturating_sub(keep));
+            let contents = memory.index().contents().unwrap();
+            assert_eq!((memory.tip(), &contents.coins), (tip, &coins));
+            let kept: Vec<_> = (first_kept..new.len() as u64).collect();
+            assert_eq!(undo_heights(&contents), kept, "seed {seed}, block {n}");
+            assert_eq!(redb.index().contents().unwrap(), contents);
+            check_tree(&redb);
+        }
+    }
+    assert!(
+        switches > 100 && from_genesis > 50 && exact > 20,
+        "{switches} switches, {exact} of them at the limit, {from_genesis} from genesis"
+    );
+}
+
+/// From genesis on, a branch is connected in several commits. Here the heaviest one turns out invalid
+/// after some of them, and the store returns to the old one. Whichever commit is the last one before
+/// the program dies, the next start ends with the same coins.
+#[test]
+fn a_switch_from_genesis_in_several_commits() {
+    // 60,000 new coins a block, so that every second block is a commit.
+    let large = |n, parent| {
+        let mut block = Block::new(n, parent, EASY);
+        block.txs[0].outputs = 60_000;
+        block
+    };
+    let branch = |first: u32, len: u32| {
+        (0..len).map(move |i| large(first + i, if i == 0 { 0 } else { first + i - 1 }))
+    };
+    let mut blocks: Vec<_> = branch(100, 5).chain(branch(200, 6)).collect();
+    // The blocks of the new branch spend coins of its first one, which an earlier commit has made.
+    for (vout, block) in blocks[6..].iter_mut().enumerate() {
+        *block = block.clone().spending(&[out(200, vout as u32)]);
+    }
+    // Invalid, but its block 205 is the best one.
+    let bad = blocks.pop().unwrap().spending(&[out(999, 0)]);
+    let good: Vec<_> = blocks[..5].to_vec();
+    let run = |index: TestIndex, disk: &SimDisk, commits: usize| {
+        let mut store = open(disk, index)?;
+        store.set_keep_undo(1);
+        store.add_block(&good[0].encode())?;
+        for block in &blocks {
+            store.add_block(&block.encode())?;
+        }
+        assert_eq!(store.tip(), name(104));
+        store.index().commits_until_failure.set(Some(commits));
+        let added = store.add_block(&bad.encode());
+        let refused = store.first_invalid(&bad.id)?;
+        Ok::<_, StoreError>((store.index().inner.clone(), added, store.tip(), refused))
+    };
+    let mut partial = 0;
+    for commits in 0.. {
+        let disk = SimDisk::new(Fault::Never);
+        let (index, added, tip, refused) = run(TestIndex::default(), &disk, commits).unwrap();
+        // The index as the last commit left it.
+        partial += u32::from(index.state().unwrap().unwrap().tip != name(104));
+        let store = open(&disk, index).unwrap();
+        assert_eq!(store.tip(), name(104), "{commits} commits");
+        let (contents, expected) = (store.index().contents().unwrap(), rebuilt(&disk));
+        assert!((contents.coins, contents.active) == (expected.coins, expected.active));
+        if let Ok(added) = added {
+            assert_eq!((added, tip), (Added::Invalid, name(104)));
+            // Not one of the good blocks before it.
+            assert_eq!(refused, Some(bad.id));
+            break;
+        }
+    }
+    assert!(partial >= 3, "{partial}");
+}
+
+/// Without being told otherwise, a store keeps the undo data of the last 10,800 blocks. An index that
+/// has more, from an older program, loses the rest with its next block.
+#[test]
+fn undo_data_of_15_days_stays() {
+    assert_eq!(KEEP_UNDO, 15 * 24 * 30);
+    let disk = SimDisk::new(Fault::Never);
+    // Larger files than elsewhere, because there are so many blocks.
+    let open = |index| {
+        let genesis = genesis();
+        let disk = disk.clone();
+        ChainStore::open(
+            disk,
+            1 << 20,
+            index,
+            ToyRules,
+            genesis.id,
+            &genesis.encode(),
+        )
+        .unwrap()
+    };
+    let mut store = open(MemoryIndex::default());
+    store.set_keep_undo(u64::MAX);
+    let blocks = KEEP_UNDO as u32 + 50;
+    for n in 1..blocks {
+        store
+            .add_block(&Block::new(n, n - 1, EASY).encode())
+            .unwrap();
+    }
+    let undo = |store: &Store<MemoryIndex>| undo_heights(&store.index().contents().unwrap());
+    assert_eq!(undo(&store).len() as u32, blocks);
+    let index = store.index().clone();
+    drop(store);
+    let kept: Vec<_> = (51..=u64::from(blocks)).collect();
+    assert_eq!(kept.len(), 10_800);
+    let last = Block::new(blocks, blocks - 1, EASY).encode();
+    let mut store = open(index);
+    store.add_block(&last).unwrap();
+    assert_eq!(undo(&store), kept);
+    // An index built from the archive has the same.
+    drop(store);
+    let mut store = open(MemoryIndex::default());
+    assert_eq!(undo(&store), kept);
+
+    // A longer branch from genesis is followed too, and also when the index is built again, although
+    // the archive still has the other one first.
+    let end = 2 * blocks + 1;
+    for n in blocks + 1..=end {
+        let parent = if n == blocks + 1 { 0 } else { n - 1 };
+        store
+            .add_block(&Block::new(n, parent, EASY).encode())
+            .unwrap();
+    }
+    assert_eq!(
+        (store.tip(), store.height()),
+        (name(end), u64::from(blocks) + 1)
+    );
+    let contents = store.index().contents().unwrap();
+    assert_eq!(contents.coins.len() as u32, 2 * (blocks + 2));
+    drop(store);
+    assert!(open(MemoryIndex::default()).index().contents().unwrap() == contents);
 }
 
 /// The process dies again and again, at any operation, while blocks arrive that often switch
@@ -871,8 +1076,10 @@ fn survives_a_power_cut_in_the_middle_of_a_long_reorganization() {
 #[test]
 fn random_histories_with_many_crashes() {
     let (mut crashes, mut switches) = (0, 0);
-    for seed in 0..40 {
+    for seed in 0..80 {
         let mut random = seed + 1_000;
+        // Half of them keep all undo data, and the others that of few blocks.
+        let keep = if seed < 40 { 40 } else { seed % 4 };
         let tree = random_tree(seed, 40);
         let mut disk = SimDisk::new(Fault::Never);
         drop(open_redb(&disk).unwrap());
@@ -880,6 +1087,10 @@ fn random_histories_with_many_crashes() {
         while next_block < tree.len() {
             disk = disk.after_kill(Fault::PowerOff(next(&mut random, 150)));
             if let Ok(mut store) = open_redb(&disk) {
+                store.set_keep_undo(keep);
+                if seed % 8 < 4 {
+                    store.set_coins_per_commit(5);
+                }
                 while next_block < tree.len() {
                     let old = store.tip();
                     match store.add_block(&tree[next_block].encode()) {
@@ -897,11 +1108,12 @@ fn random_histories_with_many_crashes() {
             let cut = CUTS[next(&mut random, CUTS.len())];
             disk = disk.after_power_cut(cut, next(&mut random, 2) == 0, Fault::Never);
             let store = open_redb(&disk).unwrap();
-            assert_eq!(
-                store.index().contents().unwrap(),
-                rebuilt(&disk),
-                "seed {seed}"
-            );
+            let (mut contents, mut expected) = (store.index().contents().unwrap(), rebuilt(&disk));
+            if keep < 40 {
+                contents.undo.clear();
+                expected.undo.clear();
+            }
+            assert_eq!(contents, expected, "seed {seed}");
         }
         let store = open_redb(&disk).unwrap();
         check_tree(&store);
@@ -1205,6 +1417,7 @@ fn refuses_an_index_that_does_not_fit() {
                 connected: active,
                 coins: &coins,
                 undo: &undo,
+                undo_from: Position::START,
             })
             .unwrap();
         open(&disk, index)
@@ -1587,12 +1800,12 @@ fn an_archive_that_is_not_a_tree_is_refused() {
 }
 
 /// Version 1 had a shorter state row, version 2 a shorter block row and version 3 other block keys,
-/// which `redb` reports as another table type. Version 4 has the same tables as today, but says of a
-/// coin only whether it was mined, so its number must refuse it.
+/// and version 4 rows without a checksum, which `redb` reports as another table type. Version 5 has the
+/// same tables as today, but says of a coin only whether it was mined, so its number must refuse it.
 #[test]
 fn an_index_file_of_the_old_format_is_refused() {
     let path = std::env::temp_dir().join(format!("node-old-index-{}", std::process::id()));
-    for version in [1, 2, 3, 4] {
+    for version in [1, 2, 3, 4, 5] {
         let _ = std::fs::remove_file(&path);
         let db = redb::Database::create(&path).unwrap();
         let txn = db.begin_write().unwrap();
@@ -1609,19 +1822,23 @@ fn an_index_file_of_the_old_format_is_refused() {
                 "blocks",
             ))
             .unwrap();
-        } else {
-            let mut row = [0; 92];
-            row[0] = 4;
-            let mut state = txn
-                .open_table(redb::TableDefinition::<(), &[u8; 92]>::new("state"))
+        } else if version == 4 {
+            txn.open_table(redb::TableDefinition::<(), &[u8; 92]>::new("state"))
                 .unwrap();
-            state.insert((), &row).unwrap();
+        } else {
+            let mut row = vec![0; 92];
+            row[0] = 5;
+            row.extend(node::crc32c::crc32c(&[&row]).to_le_bytes());
+            let mut state = txn
+                .open_table(redb::TableDefinition::<(), &[u8]>::new("state"))
+                .unwrap();
+            state.insert((), &row[..]).unwrap();
         }
         txn.commit().unwrap();
         drop(db);
         let opened = RedbIndex::open(&path, CACHE_BYTES).and_then(|index| index.state());
         match opened {
-            Err(StoreError::IndexCorrupt(why)) if version == 4 => {
+            Err(StoreError::IndexCorrupt(why)) if version == 5 => {
                 assert_eq!(why, "it has another format version")
             }
             other => assert!(matches!(other, Err(StoreError::IndexCorrupt(_)))),
@@ -1667,6 +1884,7 @@ fn a_block_entry_survives_the_index_file_in_full() {
         connected: &[0],
         coins: &CoinChanges::new(),
         undo: &BTreeMap::new(),
+        undo_from: Position::START,
     };
     index.commit(change).unwrap();
     let work: std::collections::BTreeSet<_> =

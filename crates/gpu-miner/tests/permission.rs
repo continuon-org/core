@@ -35,11 +35,12 @@ fn place(name: &str) -> PathBuf {
 }
 
 /// The owner says yes to 150 of 400 watts: a load of 37%.
-fn allowed(dir: &Path, computer: &Computer) -> Permit {
+fn allowed(dir: &Path, computer: &Computer, pool: Option<u16>) -> Permit {
     let wish = Wish {
         card_watts: 400,
         max_watts: 150,
         hours_per_day: 8,
+        pool,
         ..Wish::default()
     };
     let mut page = Vec::new();
@@ -110,7 +111,7 @@ fn no_mining_without_the_owner() {
         refused(&args, variables, code);
     };
     mine("rctn1x", &[], &[], "permission_missing");
-    let owner = allowed(&dir, &this_computer()).address;
+    let owner = allowed(&dir, &this_computer(), None).address;
     for name in ["CI", "CLAUDE_CODE_REMOTE"] {
         mine(&owner, &[], &[(name, "true")], "mining_forbidden_here");
     }
@@ -153,7 +154,7 @@ fn no_mining_without_the_owner() {
 fn both_programs_together() {
     let place = place("both-programs-together");
     let dir = place.join("mine");
-    let permit = allowed(&dir, &this_computer());
+    let permit = allowed(&dir, &this_computer(), None);
     let fs = DirFs::open(place.join("chain")).unwrap();
     let index = MemoryIndex::default();
     let store = REGTEST.open(fs, DEFAULT_SEGMENT_BYTES, index, Spending::REAL);
@@ -164,13 +165,12 @@ fn both_programs_together() {
     let text = format!("#!/bin/sh\nexec {MINER} \"$@\" --max-hashes 1000000\n");
     std::fs::write(&script, text).unwrap();
     std::fs::set_permissions(&script, PermissionsExt::from_mode(0o700)).unwrap();
-    let mut setup = Setup {
+    let setup = Setup {
         dir: dir.clone(),
         computer: this_computer(),
         node: place.join("no-such-node"),
         node_port: at.port(),
         miner: vec![script.to_str().unwrap().into()],
-        pool: None,
         device: Some(0),
         count: Some(3),
     };
@@ -200,7 +200,7 @@ fn both_programs_together() {
         }
     });
     let port = serve(pool).port();
-    setup.pool = Some(port);
+    allowed(&dir, &this_computer(), Some(port));
     run(&setup, std::io::stdout(), &AtomicBool::new(false)).unwrap();
     let last = status();
     assert_eq!(last["reason"], "count_reached", "{last}");

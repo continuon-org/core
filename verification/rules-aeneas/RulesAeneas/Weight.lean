@@ -31,6 +31,31 @@ theorem slice_loop {T σ : Type} {s : Slice T}
       exact hinv
   · exact ⟨rfl, Nat.zero_le _, h0⟩
 
+/-- A loop over a slice that may stop early. `inv i st` says what `st` holds after the first `i`
+elements, and `Q` what the loop returns. -/
+theorem slice_try_loop {T σ ρ : Type} {s : Slice T}
+    {f : core.slice.iter.Iter T × σ → Result (ControlFlow (core.slice.iter.Iter T × σ) ρ)}
+    (inv : Nat → σ → Prop) {st : σ} (Q : ρ → Prop) (h0 : inv 0 st)
+    (hdone : ∀ st, inv s.val.length st → f (⟨s, s.val.length⟩, st) ⦃ r => ∃ o, r = .done o ∧ Q o ⦄)
+    (hstep : ∀ i st, (hi : i < s.val.length) → inv i st → f (⟨s, i⟩, st) ⦃ r =>
+      (∃ st', r = .cont (⟨s, i + 1⟩, st') ∧ inv (i + 1) st') ∨ ∃ o, r = .done o ∧ Q o ⦄) :
+    loop f (⟨s, 0⟩, st) ⦃ o => Q o ⦄ := by
+  apply loop.spec_decr_nat
+    (measure := fun (p : core.slice.iter.Iter T × σ) => s.val.length - p.1.i)
+    (inv := fun p => p.1.slice = s ∧ p.1.i ≤ s.val.length ∧ inv p.1.i p.2)
+  · rintro ⟨⟨s', i⟩, st⟩ ⟨rfl, hi, hinv⟩
+    simp only at *
+    by_cases h : i < s'.val.length
+    · refine WP.spec_mono (hstep i st h hinv) ?_
+      rintro _ (⟨st', rfl, hst'⟩ | ⟨o, rfl, ho⟩)
+      · exact ⟨⟨rfl, h, hst'⟩, by simp only; omega⟩
+      · exact ho
+    · obtain rfl : i = s'.val.length := by omega
+      refine WP.spec_mono (hdone st hinv) ?_
+      rintro _ ⟨o, rfl, ho⟩
+      exact ho
+  · exact ⟨rfl, Nat.zero_le _, h0⟩
+
 /-! ## Sums that may not fit -/
 
 /-- `o` is the number `n`, or `none` if that needs more than 64 bits. -/
@@ -48,12 +73,6 @@ theorem sums_checked_add (x y : Std.U64) : Sums (U64.checked_add x y) (x.val + y
   · rename_i z hz; rw [hz]; exact sums_some h.2.1
   · rename_i hz; rw [hz, Sums, ite_eq_right (by scalar_tac)]; rfl
 
-theorem sums_checked_mul (x y : Std.U64) : Sums (U64.checked_mul x y) (x.val * y.val) := by
-  have h := U64.checked_mul_bv_spec x y
-  split at h
-  · rename_i z hz; rw [hz]; exact sums_some h.2.1
-  · rename_i hz; rw [hz, Sums, ite_eq_right (by scalar_tac)]; rfl
-
 theorem sums_cases {o : Option Std.U64} {n : Nat} (h : Sums o n) :
     (∃ x, o = some x ∧ x.val = n) ∨ o = none ∧ 2 ^ 64 ≤ n := by
   unfold Sums at h
@@ -64,15 +83,35 @@ theorem sums_cases {o : Option Std.U64} {n : Nat} (h : Sums o n) :
 theorem sums_none {n : Nat} (h : 2 ^ 64 ≤ n) : Sums none n := by
   rw [Sums, ite_eq_right (by omega)]; rfl
 
-@[step]
-theorem add_spec {a b : Option Std.U64} {m n : Nat} (ha : Sums a m) (hb : Sums b n) :
-    weight.add a b ⦃ o => Sums o (m + n) ⦄ := by
-  unfold weight.add
-  rcases sums_cases ha with ⟨x, rfl, rfl⟩ | ⟨rfl, hm⟩
-  · rcases sums_cases hb with ⟨y, rfl, rfl⟩ | ⟨rfl, hn⟩
-    · exact (WP.spec_ok _).mpr (sums_checked_add x y)
-    · exact (WP.spec_ok _).mpr (sums_none (by omega))
-  · exact (WP.spec_ok _).mpr (sums_none (by omega))
+/-- A loop that adds up `g` and stops when a sum does not fit. -/
+theorem sum_loop {T : Type} {s : Slice T}
+    {body : core.slice.iter.Iter T → Std.U64 →
+      Result (ControlFlow (core.slice.iter.Iter T × Std.U64) (Option Std.U64))}
+    (g : List Nat) (hg : g.length = s.val.length) (start : Std.U64)
+    (hdone : ∀ t, body ⟨s, s.val.length⟩ t ⦃ r => r = .done (some t) ⦄)
+    (hstep : ∀ i t, (hi : i < g.length) → body ⟨s, i⟩ t ⦃ r => ∃ o, Sums o (t.val + g[i]) ∧
+      r = match o with
+        | none => .done none
+        | some x => .cont (⟨s, i + 1⟩, x) ⦄) :
+    loop (fun (it, t) => body it t) (⟨s, 0⟩, start) ⦃ o => Sums o (start.val + g.sum) ⦄ := by
+  refine slice_try_loop (fun i (t : Std.U64) => t.val = start.val + (g.take i).sum) _ (by simp) ?_ ?_
+  · intro t ht
+    refine WP.spec_mono (hdone t) ?_
+    rintro _ rfl
+    rw [← hg, List.take_length] at ht
+    exact ⟨_, rfl, sums_some ht⟩
+  · intro i t hi ht
+    have hig : i < g.length := by omega
+    have hsum : (g.take (i + 1)).sum = (g.take i).sum + g[i] := by
+      rw [List.take_succ_eq_append_getElem hig, List.sum_append]; simp
+    refine WP.spec_mono (hstep i t hig) ?_
+    rintro _ ⟨o, ho, rfl⟩
+    rcases sums_cases ho with ⟨x, rfl, hx⟩ | ⟨rfl, hn⟩
+    · exact .inl ⟨x, rfl, by omega⟩
+    · refine .inr ⟨none, rfl, sums_none ?_⟩
+      have := congrArg List.sum (List.take_append_drop (i + 1) g)
+      rw [List.sum_append] at this
+      omega
 
 /-! ## The weight of what was measured -/
 
@@ -87,50 +126,55 @@ structure SameMeasure (m : ConsensusRules.Weight.TxMeasure) (v : weight.TxMeasur
   schemes : v.schemes.val.map rustScheme = m.schemes
   spendables : v.spendables.val = m.spendables
 
-theorem sum_take_succ {T : Type} (f : T → Nat) {l : List T} {i : Nat} (hi : i < l.length) :
-    ((l.take (i + 1)).map f).sum = ((l.take i).map f).sum + f l[i] := by
-  rw [List.take_succ_eq_append_getElem hi, List.map_append, List.sum_append]; simp
-
 theorem tx_weight_spec (e : weight.ExtraSigWeight) {m : ConsensusRules.Weight.TxMeasure}
     {v : weight.TxMeasure} (hv : SameMeasure m v) :
     weight.tx_weight e v ⦃ o => Sums o (ConsensusRules.Weight.txWeight (extraOf e) m) ⦄ := by
-  unfold weight.tx_weight weight.tx_weight_loop
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+  have h471 : weight.S_OUT_WEIGHT.val = 471 := by unfold weight.S_OUT_WEIGHT; rfl
+  have hmax : U64.rMax = 2 ^ 64 - 1 := rfl
+  have hsum : ConsensusRules.Weight.txWeight (extraOf e) m = v.wire_bytes.val +
+      471 * v.spendables.val + (v.schemes.val.map (extraOf e ∘ rustScheme)).sum := by
+    rw [ConsensusRules.Weight.txWeight, ConsensusRules.Weight.S_OUT_WEIGHT, Nat.add_right_comm,
+      ← hv.wireBytes, ← hv.spendables, ← hv.schemes, List.map_map]
+  rw [hsum]
+  unfold weight.tx_weight
+  step as ⟨q, hq⟩
+  split
+  · rename_i h
+    refine (WP.spec_ok _).mpr (sums_none ?_)
+    have h : q.val < v.spendables.val := by scalar_tac
+    rw [hq, h471, hmax] at h
+    omega
+  rename_i h
+  have h : v.spendables.val ≤ q.val := by scalar_tac
+  rw [hq, h471, hmax] at h
+  step as ⟨outputs, ho⟩
+  rw [h471] at ho
   simp only [lift, bind_ok]
-  refine WP.spec_bind (Pₘ := fun o => Sums o (m.wireBytes + 471 * m.spendables)) ?_ ?_
-  · have h := sums_checked_mul weight.S_OUT_WEIGHT v.spendables
-    rw [hv.spendables, show weight.S_OUT_WEIGHT.val = 471 by unfold weight.S_OUT_WEIGHT; rfl] at h
-    rcases sums_cases h with ⟨x, hx, hxv⟩ | ⟨hx, hn⟩ <;> rw [hx]
-    · refine (WP.spec_ok _).mpr ?_
-      rw [← hxv, ← hv.wireBytes]; exact sums_checked_add _ _
-    · exact (WP.spec_ok _).mpr (sums_none (by omega))
-  intro st hst
-  refine WP.spec_mono (slice_loop (fun i st => Sums st (m.wireBytes + 471 * m.spendables +
-    (((alloc.vec.Vec.deref v.schemes).val.take i).map (extraOf e ∘ rustScheme)).sum))
-    (by simpa using hst) ?_ ?_) ?_
-  · intro st
-    unfold weight.tx_weight_loop.body
-    step with slice_next_spec as ⟨o, it, ho, _⟩
-    rw [ho, List.getElem?_eq_none (Nat.le_refl _)]
-    exact (WP.spec_ok _).mpr rfl
-  · intro i st hi hst
-    unfold weight.tx_weight_loop.body weight.ExtraSigWeight.get
-    step with slice_next_spec as ⟨o, it, ho, hit⟩
-    rw [ho, List.getElem?_eq_getElem hi, hit hi]
-    simp only
-    refine WP.spec_bind (Pₘ := fun x : Std.U64 => x.val =
-      extraOf e (rustScheme (alloc.vec.Vec.deref v.schemes).val[i])) ?_ ?_
-    · cases (alloc.vec.Vec.deref v.schemes).val[i] <;> exact (WP.spec_ok _).mpr rfl
-    intro x hx
-    step with add_spec hst (sums_some hx) as ⟨o', ho'⟩
-    refine ⟨o', rfl, ?_⟩
-    rw [sum_take_succ _ hi, ← Nat.add_assoc]
-    exact ho'
-  · intro o ho
-    rw [List.take_length, deref_val, ← List.map_map, hv.schemes] at ho
-    rw [ConsensusRules.Weight.txWeight, ConsensusRules.Weight.S_OUT_WEIGHT,
-      Nat.add_right_comm]
-    exact ho
+  rcases sums_cases (sums_checked_add v.wire_bytes outputs) with ⟨x, hx, hxv⟩ | ⟨hx, hn⟩ <;> rw [hx]
+  · unfold weight.tx_weight_loop
+      SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+    simp only [bind_ok]
+    rw [← ho, ← hxv, ← deref_val v.schemes]
+    refine sum_loop (body := weight.tx_weight_loop.body e) _ (by simp) x ?_ ?_
+    · intro t
+      unfold weight.tx_weight_loop.body
+      step with slice_next_spec as ⟨o, it, ho, _⟩
+      rw [ho, List.getElem?_eq_none (Nat.le_refl _)]
+      exact (WP.spec_ok _).mpr rfl
+    · intro i t hi
+      have hi' : i < (alloc.vec.Vec.deref v.schemes).val.length := by simpa using hi
+      unfold weight.tx_weight_loop.body weight.ExtraSigWeight.get
+      step with slice_next_spec as ⟨o, it, ho, hit⟩
+      rw [ho, List.getElem?_eq_getElem hi', hit hi']
+      simp only
+      refine WP.spec_bind (Pₘ := fun y : Std.U64 => y.val =
+        extraOf e (rustScheme (alloc.vec.Vec.deref v.schemes).val[i])) ?_ ?_
+      · cases (alloc.vec.Vec.deref v.schemes).val[i] <;> exact (WP.spec_ok _).mpr rfl
+      intro y hy
+      simp only [lift, bind_ok, List.getElem_map, Function.comp_apply, ← hy]
+      have hs := sums_checked_add t y
+      cases hc : U64.checked_add t y <;> rw [hc] at hs <;> exact (WP.spec_ok _).mpr ⟨_, hs, rfl⟩
+  · exact (WP.spec_ok _).mpr (sums_none (by omega))
 
 theorem framing_spec (s : Slice weight.TxMeasure) : weight.framing_bytes s ⦃ x => x.val =
     ConsensusRules.Weight.HEADER_BYTES + ConsensusRules.Weight.compactSizeBytes s.val.length ⦄ := by
@@ -157,27 +201,27 @@ theorem block_weight_spec (e : weight.ExtraSigWeight) {ms : List ConsensusRules.
   unfold weight.block_weight weight.block_weight_loop
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
   step with framing_spec as ⟨f, hf⟩
-  refine WP.spec_mono (slice_loop (fun i st => Sums st (f.val +
-    ((ms.take i).map (ConsensusRules.Weight.txWeight (extraOf e))).sum)) (sums_some (by simp))
-    ?_ ?_) ?_
-  · intro st
+  rw [ConsensusRules.Weight.blockWeight, hl, ← hf]
+  refine sum_loop (body := weight.block_weight_loop.body e) _ (by simpa using hl) f ?_ ?_
+  · intro t
     unfold weight.block_weight_loop.body
     step with slice_next_spec as ⟨o, it, ho, _⟩
     rw [ho, List.getElem?_eq_none (Nat.le_refl _)]
     exact (WP.spec_ok _).mpr rfl
-  · intro i st hi hst
+  · intro i t hi
+    have hi : i < ms.length := by simpa using hi
+    have hi' : i < s.val.length := by omega
     unfold weight.block_weight_loop.body
     step with slice_next_spec as ⟨o, it, ho, hit⟩
-    rw [ho, List.getElem?_eq_getElem hi, hit hi]
-    simp only
-    step with tx_weight_spec e (hs.get (by omega) hi) as ⟨w, hw⟩
-    step with add_spec hst hw as ⟨o', ho'⟩
-    refine ⟨o', rfl, ?_⟩
-    rw [sum_take_succ _ (by omega), ← Nat.add_assoc]
-    exact ho'
-  · intro o ho
-    rw [List.take_of_length_le (by omega), hf, ← hl] at ho
-    exact ho
+    rw [ho, List.getElem?_eq_getElem hi', hit hi']
+    simp only [List.getElem_map]
+    step with tx_weight_spec e (hs.get hi hi') as ⟨w, hw⟩
+    change Sums w (ConsensusRules.Weight.txWeight (extraOf e) ms[i]) at hw
+    rcases sums_cases hw with ⟨x, rfl, hx⟩ | ⟨rfl, hn⟩
+    · simp only [lift, bind_ok, ← hx]
+      have hs := sums_checked_add t x
+      cases hc : U64.checked_add t x <;> rw [hc] at hs <;> exact (WP.spec_ok _).mpr ⟨_, hs, rfl⟩
+    · exact (WP.spec_ok _).mpr ⟨none, sums_none (by omega), rfl⟩
 
 theorem block_weight_valid_spec (e : weight.ExtraSigWeight)
     {ms : List ConsensusRules.Weight.TxMeasure} {s : Slice weight.TxMeasure}

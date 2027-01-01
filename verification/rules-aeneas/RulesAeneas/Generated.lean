@@ -3829,47 +3829,17 @@ def block.measure (tx : codec.Transaction) : Result weight.TxMeasure := do
   ok { wire_bytes := i1, schemes, spendables }
 
 /-- [core_types::weight::compact_size_bytes]:
-    Source: 'crates/core-types/src/weight.rs', lines 78:0-85:1
+    Source: 'crates/core-types/src/weight.rs', lines 78:0-88:1
     Visibility: public -/
 def weight.compact_size_bytes (n : Std.U64) : Result Std.U64 := do
-  if 0#u64 <= n
-  then
-    if n <= 252#u64
-    then ok 1#u64
-    else
-      if 253#u64 <= n
-      then
-        if n <= 65535#u64
-        then ok 3#u64
-        else
-          if 65536#u64 <= n
-          then if n <= 4294967295#u64
-               then ok 5#u64
-               else ok 9#u64
-          else ok 9#u64
-      else
-        if 65536#u64 <= n
-        then if n <= 4294967295#u64
-             then ok 5#u64
-             else ok 9#u64
-        else ok 9#u64
+  if n <= 252#u64
+  then ok 1#u64
   else
-    if 253#u64 <= n
-    then
-      if n <= 65535#u64
-      then ok 3#u64
-      else
-        if 65536#u64 <= n
-        then if n <= 4294967295#u64
-             then ok 5#u64
-             else ok 9#u64
-        else ok 9#u64
-    else
-      if 65536#u64 <= n
-      then if n <= 4294967295#u64
-           then ok 5#u64
-           else ok 9#u64
-      else ok 9#u64
+    if n <= 65535#u64
+    then ok 3#u64
+    else if n <= 4294967295#u64
+         then ok 5#u64
+         else ok 9#u64
 
 /-- [core_types::weight::HEADER_BYTES]
     Source: 'crates/core-types/src/weight.rs', lines 28:0-28:34
@@ -3877,25 +3847,12 @@ def weight.compact_size_bytes (n : Std.U64) : Result Std.U64 := do
 @[global_simps, irreducible] def weight.HEADER_BYTES : Std.U64 := 144#u64
 
 /-- [core_types::weight::framing_bytes]:
-    Source: 'crates/core-types/src/weight.rs', lines 110:0-112:1 -/
+    Source: 'crates/core-types/src/weight.rs', lines 111:0-113:1 -/
 def weight.framing_bytes (txs : Slice weight.TxMeasure) : Result Std.U64 := do
   let i := Slice.len txs
   let i1 ← lift (UScalar.cast .U64 i)
   let i2 ← weight.compact_size_bytes i1
   weight.HEADER_BYTES + i2
-
-/-- [core_types::weight::add]:
-    Source: 'crates/core-types/src/weight.rs', lines 102:0-107:1 -/
-def weight.add
-  (sum : Option Std.U64) (next : Option Std.U64) :
-  Result (Option Std.U64)
-  := do
-  match sum with
-  | none => ok none
-  | some sum1 =>
-    match next with
-    | none => ok none
-    | some next1 => ok (U64.checked_add sum1 next1)
 
 /-- [core_types::weight::ExtraSigWeight]
     Source: 'crates/core-types/src/weight.rs', lines 41:0-46:1
@@ -3921,99 +3878,110 @@ def weight.ExtraSigWeight.get
 @[global_simps, irreducible] def weight.S_OUT_WEIGHT : Std.U64 := 471#u64
 
 /-- [core_types::weight::tx_weight]: loop body 0:
-    Source: 'crates/core-types/src/weight.rs', lines 94:4-96:5
+    Source: 'crates/core-types/src/weight.rs', lines 101:4-108:1
     Visibility: public -/
 @[rust_loop_body]
 def weight.tx_weight_loop.body
   (extra : weight.ExtraSigWeight) (iter : core.slice.iter.Iter weight.SchemeId)
-  (sum : Option Std.U64) :
-  Result (ControlFlow ((core.slice.iter.Iter weight.SchemeId) × (Option
-    Std.U64)) (Option Std.U64))
+  (total : Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter weight.SchemeId) × Std.U64)
+    (Option Std.U64))
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
-  | none => ok (done sum)
+  | none => ok (done (some total))
   | some scheme =>
     let i ← weight.ExtraSigWeight.get extra scheme
-    let sum1 ← weight.add sum (some i)
-    ok (cont (iter1, sum1))
+    let o1 ← lift (U64.checked_add total i)
+    match o1 with
+    | none => ok (done none)
+    | some sum => ok (cont (iter1, sum))
 
 /-- [core_types::weight::tx_weight]: loop 0:
-    Source: 'crates/core-types/src/weight.rs', lines 94:4-96:5
+    Source: 'crates/core-types/src/weight.rs', lines 101:4-108:1
     Visibility: public -/
 @[rust_loop]
 def weight.tx_weight_loop
   (iter : core.slice.iter.Iter weight.SchemeId) (extra : weight.ExtraSigWeight)
-  (sum : Option Std.U64) :
+  (total : Std.U64) :
   Result (Option Std.U64)
   := do
   loop
-    (fun (iter1, sum1) => weight.tx_weight_loop.body extra iter1 sum1)
-    (iter, sum)
+    (fun (iter1, total1) => weight.tx_weight_loop.body extra iter1 total1)
+    (iter, total)
 
 /-- [core_types::weight::tx_weight]:
-    Source: 'crates/core-types/src/weight.rs', lines 88:0-98:1
+    Source: 'crates/core-types/src/weight.rs', lines 92:0-108:1
     Visibility: public -/
 def weight.tx_weight
   (extra : weight.ExtraSigWeight) (tx : weight.TxMeasure) :
   Result (Option Std.U64)
   := do
-  let o ← lift (U64.checked_mul weight.S_OUT_WEIGHT tx.spendables)
-  let sum ←
+  let i ← core.num.U64.MAX / weight.S_OUT_WEIGHT
+  if tx.spendables > i
+  then ok none
+  else
+    let outputs ← weight.S_OUT_WEIGHT * tx.spendables
+    let o ← lift (U64.checked_add tx.wire_bytes outputs)
     match o with
     | none => ok none
-    | some outputs => ok (U64.checked_add tx.wire_bytes outputs)
-  let schemes := alloc.vec.Vec.deref tx.schemes
-  let iter ←
-    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
-      schemes
-  weight.tx_weight_loop iter extra sum
+    | some total =>
+      let schemes := alloc.vec.Vec.deref tx.schemes
+      let iter ←
+        SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter
+          schemes
+      weight.tx_weight_loop iter extra total
 
 /-- [core_types::weight::block_weight]: loop body 0:
-    Source: 'crates/core-types/src/weight.rs', lines 127:4-129:5
+    Source: 'crates/core-types/src/weight.rs', lines 133:4-143:1
     Visibility: public -/
 @[rust_loop_body]
 def weight.block_weight_loop.body
   (extra : weight.ExtraSigWeight)
-  (iter : core.slice.iter.Iter weight.TxMeasure) (sum : Option Std.U64) :
-  Result (ControlFlow ((core.slice.iter.Iter weight.TxMeasure) × (Option
-    Std.U64)) (Option Std.U64))
+  (iter : core.slice.iter.Iter weight.TxMeasure) (total : Std.U64) :
+  Result (ControlFlow ((core.slice.iter.Iter weight.TxMeasure) × Std.U64)
+    (Option Std.U64))
   := do
   let (o, iter1) ← core.slice.iter.IteratorSliceIter.next iter
   match o with
-  | none => ok (done sum)
+  | none => ok (done (some total))
   | some tx =>
     let o1 ← weight.tx_weight extra tx
-    let sum1 ← weight.add sum o1
-    ok (cont (iter1, sum1))
+    match o1 with
+    | none => ok (done none)
+    | some part =>
+      let o2 ← lift (U64.checked_add total part)
+      match o2 with
+      | none => ok (done none)
+      | some sum => ok (cont (iter1, sum))
 
 /-- [core_types::weight::block_weight]: loop 0:
-    Source: 'crates/core-types/src/weight.rs', lines 127:4-129:5
+    Source: 'crates/core-types/src/weight.rs', lines 133:4-143:1
     Visibility: public -/
 @[rust_loop]
 def weight.block_weight_loop
   (iter : core.slice.iter.Iter weight.TxMeasure)
-  (extra : weight.ExtraSigWeight) (sum : Option Std.U64) :
+  (extra : weight.ExtraSigWeight) (total : Std.U64) :
   Result (Option Std.U64)
   := do
   loop
-    (fun (iter1, sum1) => weight.block_weight_loop.body extra iter1 sum1)
-    (iter, sum)
+    (fun (iter1, total1) => weight.block_weight_loop.body extra iter1 total1)
+    (iter, total)
 
 /-- [core_types::weight::block_weight]:
-    Source: 'crates/core-types/src/weight.rs', lines 125:0-131:1
+    Source: 'crates/core-types/src/weight.rs', lines 131:0-143:1
     Visibility: public -/
 def weight.block_weight
   (extra : weight.ExtraSigWeight) (txs : Slice weight.TxMeasure) :
   Result (Option Std.U64)
   := do
-  let i ← weight.framing_bytes txs
+  let total ← weight.framing_bytes txs
   let iter ←
     SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter txs
-  weight.block_weight_loop iter extra (some i)
+  weight.block_weight_loop iter extra total
 
 /-- [core_types::weight::block_weight_valid]:
-    Source: 'crates/core-types/src/weight.rs', lines 134:0-140:1
+    Source: 'crates/core-types/src/weight.rs', lines 146:0-151:1
     Visibility: public -/
 def weight.block_weight_valid
   (extra : weight.ExtraSigWeight) (txs : Slice weight.TxMeasure) :
@@ -4022,7 +3990,7 @@ def weight.block_weight_valid
   let o ← weight.block_weight extra txs
   match o with
   | none => ok false
-  | some sum => ok (sum <= weight.W_MAX)
+  | some total => ok (total <= weight.W_MAX)
 
 /-- [core_types::block::body_weight_valid]: loop body 0:
     Source: 'crates/core-types/src/block.rs', lines 290:4-292:5

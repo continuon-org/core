@@ -2454,7 +2454,8 @@ def check_cargo_tests(files_root: Path) -> list[LintFinding]:
         findings.extend(read_findings)
         if manifest is None:
             continue
-        off = [f"package.{key}" for key in ("autotests", "autolib", "autobins", "autoexamples")
+        off = ["project"] if "project" in manifest else []  # Cargo's old name for [package]
+        off += [f"package.{key}" for key in ("autotests", "autolib", "autobins", "autoexamples")
                if _toml_table(manifest.get("package")).get(key) is False]
         for kind in ("lib", "bin", "example", "test"):
             tables = manifest.get(kind, [])
@@ -3921,7 +3922,7 @@ BREAK_FIELDS = {"number", "date", "flaw", "reported", "fixed", "test", "name"}
 # What would keep a break's test from running, or move its content into a file that is not locked.
 BREAK_TEST_OFF_RE = re.compile(
     r"\b(?:ignore|should_panic|cfg|cfg_attr|include|include_str|include_bytes|macro_rules)\b"
-    r"|#\s*\[\s*path\b|\bmod\s+\w+\s*;"
+    r"|#\s*\[\s*path\b|\bmod\s+(?:r#)?\w+\s*;"
 )
 
 

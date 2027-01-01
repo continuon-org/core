@@ -527,12 +527,22 @@
       "token sale",
       "airdrop",
       "mainnet",
-      "presale"
+      "presale",
+      "buy",
+      "buy ctn",
+      "can i buy ctn",
+      "where to buy",
+      "continuum finance",
+      "core token"
     ],
     "rule": [
       {
         "path": "README.md",
         "text": "**Pre-launch. No coin exists yet.** There is no token, sale, airdrop or presale, and there never will be one."
+      },
+      {
+        "path": "docs/names.md",
+        "text": "CTN does not exist on any chain today, and there will never be a sale, presale or airdrop."
       },
       {
         "path": "docs/running-a-node.md",

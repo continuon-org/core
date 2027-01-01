@@ -17,6 +17,7 @@ use crate::pool::{
 use crate::remote::{digest, Limits};
 use crate::share::nonce;
 use crate::sign::Identity;
+use crate::tell::tell;
 use crate::wire::{
     clean, encode, receive, send, Answer, Ask, Part, SignedJob, MOST_ANSWERED, VERSION,
 };
@@ -513,7 +514,7 @@ impl Proxy {
                 let Err(e) = proxy.connect();
                 let problem = clean(&e.to_string(), MOST_TEXT);
                 if problem != shown {
-                    eprintln!("No connection to the pool: {problem}");
+                    tell(format_args!("No connection to the pool: {problem}"));
                     shown = problem;
                 }
                 // As soon as the pool works, a short break is no reason to wait long.

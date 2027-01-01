@@ -12,32 +12,11 @@ namespace RulesAeneas
 open ConsensusRules.Spend (UtxoEntry Utxo lookup createdFrom coinbaseWait removeSpent resolve ageOk toU32 toU64
   totalOut totalIn outAtoms burnCount allFresh)
 
-/-- A loop over a slice that may stop early. `inv i st` says what `st` holds after the first `i`
-elements, and `Q` what the loop returns. -/
-theorem slice_try_loop {T σ ρ : Type} {s : Slice T}
-    {f : core.slice.iter.Iter T × σ → Result (ControlFlow (core.slice.iter.Iter T × σ) ρ)}
-    (inv : Nat → σ → Prop) {st : σ} (Q : ρ → Prop) (h0 : inv 0 st)
-    (hdone : ∀ st, inv s.val.length st → f (⟨s, s.val.length⟩, st) ⦃ r => ∃ o, r = .done o ∧ Q o ⦄)
-    (hstep : ∀ i st, (hi : i < s.val.length) → inv i st → f (⟨s, i⟩, st) ⦃ r =>
-      (∃ st', r = .cont (⟨s, i + 1⟩, st') ∧ inv (i + 1) st') ∨ ∃ o, r = .done o ∧ Q o ⦄) :
-    loop f (⟨s, 0⟩, st) ⦃ o => Q o ⦄ := by
-  apply loop.spec_decr_nat
-    (measure := fun (p : core.slice.iter.Iter T × σ) => s.val.length - p.1.i)
-    (inv := fun p => p.1.slice = s ∧ p.1.i ≤ s.val.length ∧ inv p.1.i p.2)
-  · rintro ⟨⟨s', i⟩, st⟩ ⟨rfl, hi, hinv⟩
-    simp only at *
-    by_cases h : i < s'.val.length
-    · refine WP.spec_mono (hstep i st h hinv) ?_
-      rintro _ (⟨st', rfl, hst'⟩ | ⟨o, rfl, ho⟩)
-      · exact ⟨⟨rfl, h, hst'⟩, by simp only; omega⟩
-      · exact ho
-    · obtain rfl : i = s'.val.length := by omega
-      refine WP.spec_mono (hdone st hinv) ?_
-      rintro _ ⟨o, rfl, ho⟩
-      exact ho
-  · exact ⟨rfl, Nat.zero_le _, h0⟩
-
 /-! ## Sums -/
+
+theorem sum_take_succ {T : Type} (f : T → Nat) {l : List T} {i : Nat} (hi : i < l.length) :
+    ((l.take (i + 1)).map f).sum = ((l.take i).map f).sum + f l[i] := by
+  rw [List.take_succ_eq_append_getElem hi, List.map_append, List.sum_append]; simp
 
 theorem cast_u128 (x : Std.U64) : (UScalar.cast .U128 x : Std.U128).val = x.val := by
   have := x.hBounds

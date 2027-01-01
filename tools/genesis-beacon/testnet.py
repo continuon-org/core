@@ -30,6 +30,8 @@ BLOCK_SECS = 120  # wave 2 §3.3.1
 NAME = re.compile(r"testnet-[a-z0-9-]{1,24}")
 OPERATOR = re.compile(r"[a-z0-9-]{1,32}")
 MAX_SAFETY = 1_000_000
+# The block rules that the network runs, the same number as in `crates/node-cli/src/testnet.rs`.
+RULES = 2
 
 
 def compress(target: int) -> int:
@@ -93,6 +95,7 @@ def make(
     launch._check_genesis_n_bits(n_bits)
     block = launch.build_genesis_block(opens, n_bits, first_text(name))
     return {
+        "rules": RULES,
         "name": name,
         "genesis_time": opens,
         "hashrate": hashrate,

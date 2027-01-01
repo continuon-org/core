@@ -1,6 +1,7 @@
 //! The index in a [`redb`] database file.
 
 use crate::archive::{Position, RecordMark};
+use crate::crc32c::crc32c;
 use crate::error::StoreError;
 use crate::index::{
     BlockEntry, CoinChanges, IndexChange, IndexContents, IndexState, OutPoint, UtxoIndex,
@@ -8,31 +9,34 @@ use crate::index::{
 use core_types::chainwork::ChainWork;
 use core_types::Hash32;
 use redb::{
-    Builder, Database, ReadableDatabase, ReadableTable, ReadableTableMetadata, StorageBackend,
-    TableDefinition,
+    Builder, Database, Key, ReadTransaction, ReadableDatabase, ReadableTable,
+    ReadableTableMetadata, StorageBackend, Table, TableDefinition,
 };
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fs, io};
 
-const FORMAT_VERSION: u32 = 5;
+const FORMAT_VERSION: u32 = 6;
 
 const OUTPOINT_BYTES: usize = 36;
 const STATE_BYTES: usize = 92;
 const BLOCK_BYTES: usize = 152;
 
+/// Every row ends with a checksum. See [`put`].
+type Rows<K> = TableDefinition<'static, K, &'static [u8]>;
+
 /// Single row. Format version, genesis ID, tip, last archived record: segment, start, end, checksum.
-const STATE: TableDefinition<(), &[u8; STATE_BYTES]> = TableDefinition::new("state");
+const STATE: Rows<()> = TableDefinition::new("state");
 /// By number. ID, parent, work, timestamp, `n_bits`, position, the parent's number, height.
-const BLOCKS: TableDefinition<u64, &[u8; BLOCK_BYTES]> = TableDefinition::new("blocks");
+const BLOCKS: Rows<u64> = TableDefinition::new("blocks");
 /// Block numbers by ID.
-const NUMBERS: TableDefinition<&Hash32, u64> = TableDefinition::new("numbers");
+const NUMBERS: Rows<&Hash32> = TableDefinition::new("numbers");
 /// Block numbers of the active chain by height.
-const ACTIVE: TableDefinition<u64, u64> = TableDefinition::new("active");
+const ACTIVE: Rows<u64> = TableDefinition::new("active");
 /// By transaction ID and output number.
-const COINS: TableDefinition<&[u8; OUTPOINT_BYTES], &[u8]> = TableDefinition::new("coins");
+const COINS: Rows<&[u8; OUTPOINT_BYTES]> = TableDefinition::new("coins");
 /// By archive position. See [`encode_changes`].
-const UNDO: TableDefinition<(u32, u64), &[u8]> = TableDefinition::new("undo");
+const UNDO: Rows<(u32, u64)> = TableDefinition::new("undo");
 
 /// An index in one `redb` file.
 ///
@@ -46,8 +50,9 @@ impl RedbIndex {
     /// Opens or creates the file. `cache_bytes` bounds the database's page cache.
     ///
     /// Opening reads the whole file to verify its checksums, because `redb` does not check them
-    /// when it reads a page later. Damage that happens while the file is open is therefore only
-    /// noticed the next time.
+    /// when it reads a page later. If a page is wrong then, because of the memory or the disk, a
+    /// commit can copy the damage into a new page with a good checksum. So each row has a checksum
+    /// of its own, which is checked here and at every read of the row.
     ///
     /// `redb` cannot open a file whose creation was interrupted. A new file is therefore made
     /// under another name, `path` with `.new` added, and renamed once it is complete.
@@ -82,7 +87,29 @@ impl RedbIndex {
         txn.commit().map_err(database)?;
         let index = RedbIndex { db };
         index.state()?;
+        index.check_rows()?;
         Ok(index)
+    }
+
+    fn check_rows(&self) -> Result<(), StoreError> {
+        let txn = self.db.begin_read().map_err(database)?;
+        check_table(&txn, BLOCKS)?;
+        check_table(&txn, NUMBERS)?;
+        check_table(&txn, ACTIVE)?;
+        check_table(&txn, COINS)?;
+        check_table(&txn, UNDO)
+    }
+
+    fn read<K: Key>(
+        &self,
+        table: Rows<K>,
+        key: &K::SelfType<'_>,
+    ) -> Result<Option<Vec<u8>>, StoreError> {
+        let txn = self.db.begin_read().map_err(database)?;
+        let table = txn.open_table(table).map_err(database)?;
+        let row = table.get(key).map_err(database)?;
+        row.map(|row| Ok(checked::<K>(key, row.value())?.to_vec()))
+            .transpose()
     }
 
     /// Closes the database, reporting errors that dropping it would hide.
@@ -100,71 +127,60 @@ impl RedbIndex {
 
 impl UtxoIndex for RedbIndex {
     fn state(&self) -> Result<Option<IndexState>, StoreError> {
-        let txn = self.db.begin_read().map_err(database)?;
-        let table = txn.open_table(STATE).map_err(database)?;
-        let row = table.get(()).map_err(database)?;
-        row.map(|row| decode_state(row.value())).transpose()
+        let row = self.read(STATE, &())?;
+        row.map(|row| decode_state(&exact(&row)?)).transpose()
     }
 
     fn blocks(&self, from: u64, count: usize) -> Result<Vec<BlockEntry>, StoreError> {
         let txn = self.db.begin_read().map_err(database)?;
         let table = txn.open_table(BLOCKS).map_err(database)?;
         let rows = table.range(from..).map_err(database)?.take(count);
-        rows.map(|row| Ok(decode_block(row.map_err(database)?.1.value())))
-            .collect()
+        rows.map(|row| {
+            let (number, row) = row.map_err(database)?;
+            let row = checked::<u64>(&number.value(), row.value())?;
+            Ok(decode_block(&exact(row)?))
+        })
+        .collect()
     }
 
     fn block(&self, number: u64) -> Result<Option<BlockEntry>, StoreError> {
-        let txn = self.db.begin_read().map_err(database)?;
-        let table = txn.open_table(BLOCKS).map_err(database)?;
-        let row = table.get(number).map_err(database)?;
-        Ok(row.map(|row| decode_block(row.value())))
+        let row = self.read(BLOCKS, &number)?;
+        row.map(|row| Ok(decode_block(&exact(&row)?))).transpose()
     }
 
     fn number(&self, id: &Hash32) -> Result<Option<u64>, StoreError> {
-        let txn = self.db.begin_read().map_err(database)?;
-        let table = txn.open_table(NUMBERS).map_err(database)?;
-        let row = table.get(id).map_err(database)?;
-        Ok(row.map(|number| number.value()))
+        let row = self.read(NUMBERS, &id)?;
+        row.map(|row| Ok(u64::from_le_bytes(exact(&row)?)))
+            .transpose()
     }
 
     fn active(&self, height: u64) -> Result<Option<u64>, StoreError> {
-        let txn = self.db.begin_read().map_err(database)?;
-        let table = txn.open_table(ACTIVE).map_err(database)?;
-        let row = table.get(height).map_err(database)?;
-        Ok(row.map(|number| number.value()))
+        let row = self.read(ACTIVE, &height)?;
+        row.map(|row| Ok(u64::from_le_bytes(exact(&row)?)))
+            .transpose()
     }
 
     fn coin(&self, outpoint: &OutPoint) -> Result<Option<Vec<u8>>, StoreError> {
-        let txn = self.db.begin_read().map_err(database)?;
-        let table = txn.open_table(COINS).map_err(database)?;
-        let row = table.get(&encode_outpoint(outpoint)).map_err(database)?;
-        Ok(row.map(|coin| coin.value().to_vec()))
+        self.read(COINS, &&encode_outpoint(outpoint))
     }
 
     fn undo(&self, at: Position) -> Result<Option<CoinChanges>, StoreError> {
-        let txn = self.db.begin_read().map_err(database)?;
-        let table = txn.open_table(UNDO).map_err(database)?;
-        let row = table.get((at.segment, at.offset)).map_err(database)?;
-        row.map(|undo| decode_changes(undo.value())).transpose()
+        let row = self.read(UNDO, &(at.segment, at.offset))?;
+        row.map(|undo| decode_changes(&undo)).transpose()
     }
 
     fn commit(&mut self, change: IndexChange<'_>) -> Result<(), StoreError> {
         let txn = begin_write(&self.db)?;
         {
             let mut state = txn.open_table(STATE).map_err(database)?;
-            state
-                .insert((), &encode_state(&change.state))
-                .map_err(database)?;
+            put(&mut state, &(), &encode_state(&change.state))?;
 
             let mut blocks = txn.open_table(BLOCKS).map_err(database)?;
             let mut numbers = txn.open_table(NUMBERS).map_err(database)?;
             let known = blocks.len().map_err(database)?;
             for (number, block) in (known..).zip(change.new_blocks) {
-                blocks
-                    .insert(number, &encode_block(block))
-                    .map_err(database)?;
-                numbers.insert(&block.id, number).map_err(database)?;
+                put(&mut blocks, &number, &encode_block(block))?;
+                put(&mut numbers, &&block.id, &number.to_le_bytes())?;
             }
 
             let mut active = txn.open_table(ACTIVE).map_err(database)?;
@@ -175,28 +191,32 @@ impl UtxoIndex for RedbIndex {
                     .map_err(database)?;
             }
             for (height, number) in (change.shared..).zip(change.connected) {
-                active.insert(height, number).map_err(database)?;
+                put(&mut active, &height, &number.to_le_bytes())?;
             }
 
+            if change.shared == 0 {
+                txn.delete_table(COINS).map_err(database)?;
+                txn.delete_table(UNDO).map_err(database)?;
+            }
             let mut coins = txn.open_table(COINS).map_err(database)?;
             for (outpoint, coin) in change.coins {
                 let key = encode_outpoint(outpoint);
                 match coin {
-                    Some(coin) => coins.insert(&key, coin.as_slice()),
-                    None => coins.remove(&key),
+                    Some(coin) => put(&mut coins, &&key, coin)?,
+                    None => drop(coins.remove(&key).map_err(database)?),
                 }
-                .map_err(database)?;
             }
 
             let mut undos = txn.open_table(UNDO).map_err(database)?;
             for (at, undo) in change.undo {
                 let at = (at.segment, at.offset);
                 match undo {
-                    Some(undo) => undos.insert(at, encode_changes(undo).as_slice()),
-                    None => undos.remove(at),
+                    Some(undo) => put(&mut undos, &at, &encode_changes(undo))?,
+                    None => drop(undos.remove(at).map_err(database)?),
                 }
-                .map_err(database)?;
             }
+            let from = (change.undo_from.segment, change.undo_from.offset);
+            undos.retain_in(..from, |_, _| false).map_err(database)?;
         }
         txn.commit().map_err(database)
     }
@@ -211,7 +231,9 @@ impl UtxoIndex for RedbIndex {
             .map_err(database)?
         {
             let (outpoint, coin) = row.map_err(database)?;
-            coins.insert(decode_outpoint(outpoint.value()), coin.value().to_vec());
+            let key = outpoint.value();
+            let coin = checked::<&[u8; OUTPOINT_BYTES]>(&key, coin.value())?;
+            coins.insert(decode_outpoint(key), coin.to_vec());
         }
         let mut active = Vec::new();
         for row in txn
@@ -220,7 +242,9 @@ impl UtxoIndex for RedbIndex {
             .iter()
             .map_err(database)?
         {
-            active.push(row.map_err(database)?.1.value());
+            let (height, number) = row.map_err(database)?;
+            let number = checked::<u64>(&height.value(), number.value())?;
+            active.push(u64::from_le_bytes(exact(number)?));
         }
         let mut undo = BTreeMap::new();
         for row in txn
@@ -230,11 +254,9 @@ impl UtxoIndex for RedbIndex {
             .map_err(database)?
         {
             let (at, changes) = row.map_err(database)?;
+            let changes = checked::<(u32, u64)>(&at.value(), changes.value())?;
             let (segment, offset) = at.value();
-            undo.insert(
-                Position { segment, offset },
-                decode_changes(changes.value())?,
-            );
+            undo.insert(Position { segment, offset }, decode_changes(changes)?);
         }
         Ok(IndexContents {
             state: self.state()?,
@@ -244,6 +266,49 @@ impl UtxoIndex for RedbIndex {
             undo,
         })
     }
+}
+
+/// The checksum of a row covers its key too, so that no row passes for another.
+fn checksum<K: Key>(key: &K::SelfType<'_>, row: &[u8]) -> [u8; 4] {
+    crc32c(&[K::as_bytes(key).as_ref(), row]).to_le_bytes()
+}
+
+/// Writes a row and its checksum.
+fn put<K: Key>(
+    table: &mut Table<'_, K, &'static [u8]>,
+    key: &K::SelfType<'_>,
+    row: &[u8],
+) -> Result<(), StoreError> {
+    let sealed = [row, &checksum::<K>(key, row)].concat();
+    let before = table.insert(key, sealed.as_slice()).map_err(database)?;
+    drop(before);
+    Ok(())
+}
+
+/// What [`put`] got, if the row is still right.
+fn checked<'a, K: Key>(key: &K::SelfType<'_>, sealed: &'a [u8]) -> Result<&'a [u8], StoreError> {
+    let (row, sum) = sealed.split_last_chunk().ok_or(DAMAGED_ROW)?;
+    match checksum::<K>(key, row) == *sum {
+        true => Ok(row),
+        false => Err(DAMAGED_ROW),
+    }
+}
+
+const DAMAGED_ROW: StoreError = StoreError::IndexCorrupt("a row does not match its checksum");
+
+/// A row of a fixed size.
+fn exact<const N: usize>(row: &[u8]) -> Result<[u8; N], StoreError> {
+    row.try_into()
+        .map_err(|_| StoreError::IndexCorrupt("a row has the wrong size"))
+}
+
+fn check_table<K: Key>(txn: &ReadTransaction, table: Rows<K>) -> Result<(), StoreError> {
+    let table = txn.open_table(table).map_err(database)?;
+    for row in table.iter().map_err(database)? {
+        let (key, row) = row.map_err(database)?;
+        checked::<K>(&key.value(), row.value())?;
+    }
+    Ok(())
 }
 
 /// Opens a database file. `create` puts the tables into a new one and closes it.

@@ -36,7 +36,7 @@ const OBEY: Duration = Duration::from_secs(10);
 /// It writes a status every 5 seconds.
 const SILENCE: Duration = Duration::from_secs(30);
 /// For its check of a pool's log after it has stopped hashing. A copy can take 10 minutes with a
-/// slow pool, and there are two if the one of every six hours is under way.
+/// slow pool, and there are two if one of those in between is under way.
 pub(crate) const LAST_CHECK: Duration = Duration::from_secs(1500);
 /// From the end of its output to the end of the miner.
 const LAST_MOMENT: Duration = Duration::from_secs(2);
@@ -53,8 +53,6 @@ pub struct Setup {
     pub node_port: u16,
     /// The miner and the arguments before the ones that every miner gets.
     pub miner: Vec<String>,
-    /// The local port of a pool. Without one it mines alone.
-    pub pool: Option<u16>,
     pub device: Option<u32>,
     /// It stops after this many blocks, or shares with a pool. Without a number it goes on until it is
     /// stopped, but on the local test network, where a block takes milliseconds, after 10.
@@ -154,7 +152,7 @@ impl Miner {
             .arg("--permission")
             .arg(&dir)
             .current_dir(permit.network.place(&dir));
-        match setup.pool {
+        match permit.pool {
             Some(port) => command.args(["--pool", &port.to_string()]),
             None => command.arg("--solo"),
         };
@@ -296,6 +294,7 @@ impl Watch<'_> {
             "until_blocks_or_shares": self.count,
             "coins_have_value": false,
             "address": self.permit.address,
+            "pool_port": self.permit.pool,
             "limits": limits(&self.permit),
             "stop_with": "continuon-mine stop",
         }));
@@ -326,6 +325,7 @@ impl Watch<'_> {
             "event": "status",
             "state": self.state,
             "reason": self.reason,
+            "pool_port": self.permit.pool,
             "blocks": self.blocks,
             "shares": self.shares,
             "hashes": self.hashes,
@@ -564,9 +564,19 @@ impl Watch<'_> {
             }
             "stopped" => self.hashes = event.get("hashes").cloned().unwrap_or_default(),
             "error" => {
-                let message = format!("{} ({})", text("message"), text("code"));
+                let mut message = format!("{} ({})", text("message"), text("code"));
                 let code = match text("code") {
                     "wrong_network" => "wrong_network",
+                    "pool_log" => {
+                        // Otherwise the next start would give this pool the same again.
+                        let fault: String = text("message").chars().take(500).collect();
+                        let file = self.setup.dir.join(files::POOL_FAULT);
+                        if let Err(e) = files::write(&file, &fault) {
+                            message +=
+                                &format!(". And this could not be written down: {}", e.message);
+                        }
+                        "pool_log"
+                    }
                     _ => "miner_failed",
                 };
                 return Err(Failure::new(code, message));

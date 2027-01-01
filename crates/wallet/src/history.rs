@@ -136,7 +136,13 @@ impl Outputs {
     }
 
     /// Marks the outputs that `txs` spend and adds the new ones to `keys`.
-    fn apply(&mut self, keys: &Keys, height: u64, txs: &[Transaction]) {
+    fn apply(
+        &mut self,
+        hash: &impl Fn(u8, &[u8]) -> Hash32,
+        keys: &Keys,
+        height: u64,
+        txs: &[Transaction],
+    ) {
         for tx in txs {
             let mut before = 0;
             let (inputs, new, is_coinbase) = match tx.base() {
@@ -148,6 +154,9 @@ impl Outputs {
                     output.spent.get_or_insert(height);
                 }
             }
+            // Made for the first of our outputs. It is a hash of the whole transaction, and there can be
+            // hundreds of them.
+            let mut id = None;
             for (vout, output) in (0..).zip(new) {
                 // What the outputs up to this one hold decides how long it waits, whoever owns them.
                 let start = before;
@@ -162,7 +171,7 @@ impl Outputs {
                     continue;
                 };
                 let at = OutPoint {
-                    txid: txid(&tagged_sha3, tx.base()),
+                    txid: *id.get_or_insert_with(|| txid(hash, tx.base())),
                     vout,
                 };
                 let coin = Coin {
@@ -304,7 +313,7 @@ impl History {
             self.ids.pop_front();
         }
         self.outputs
-            .apply(&self.keys, self.height, block.txs.as_slice());
+            .apply(&tagged_sha3, &self.keys, self.height, block.txs.as_slice());
     }
 
     /// What the wallet has if the next block contains `waiting`, or `None` if this needs keys that
@@ -316,7 +325,7 @@ impl History {
         digest: &(impl Fn(&KeyPath) -> Hash32 + Sync),
     ) -> Option<Found> {
         let mut outputs = self.outputs.clone();
-        outputs.apply(&self.keys, self.height + 1, waiting);
+        outputs.apply(&tagged_sha3, &self.keys, self.height + 1, waiting);
         if self.keys.cover(outputs.used, gap, digest) {
             return None;
         }
@@ -430,4 +439,42 @@ fn tag(wallet: &Wallet, content: &[u8]) -> Hash32 {
     let mut out = [0; 32];
     hasher.finalize_xof().read(&mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core_types::codec::{Amount, BoundedVec, Coinbase};
+    use std::cell::Cell;
+
+    /// Anybody can send a wallet payments with hundreds of outputs, and each command reads those that wait.
+    /// An ID is a hash of the whole payment, so making it for each output takes the square of the size.
+    #[test]
+    fn the_id_of_a_payment_is_made_once() {
+        let mut keys = Keys::default();
+        keys.push(0, [1; 32]);
+        let payment = |digests: &[Hash32]| {
+            let outputs = digests.iter().map(|digest| {
+                TxOut::Spendable(Spendable {
+                    amount: Amount::new(1_000).unwrap(),
+                    locking_digest: *digest,
+                })
+            });
+            let outputs = BoundedVec::new(outputs.collect()).unwrap();
+            let coinbase = Coinbase::new(1, BoundedVec::new(vec![]).unwrap(), outputs).unwrap();
+            Transaction::new(BaseTx::Coinbase(coinbase), BoundedVec::new(vec![]).unwrap()).unwrap()
+        };
+        let made = Cell::new(0);
+        let hash = |tag: u8, data: &[u8]| {
+            made.set(made.get() + 1);
+            tagged_sha3(tag, data)
+        };
+        let ours = payment(&[[1; 32]; 500]);
+        let others = payment(&[[2; 32]; 500]);
+        let mut outputs = Outputs::default();
+        outputs.apply(&hash, &keys, 1, &[others, ours.clone()]);
+        assert_eq!((outputs.all.len(), made.get()), (500, 1));
+        let id = txid(&tagged_sha3, ours.base());
+        assert!((0..500).all(|vout| outputs.all.contains_key(&OutPoint { txid: id, vout })));
+    }
 }

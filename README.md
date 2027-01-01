@@ -11,6 +11,8 @@ The rules lock at launch, and nobody can change them, not us and not AI. People 
 
 > [!NOTE]
 > **Pre-launch. No coin exists yet.** There is no token, sale, airdrop or presale, and there never will be one. CTN will only come into existence by mining after Mainnet launches. The design is still open and changes through public [RFCs](./rfcs/README.md). Anyone offering CTN today is not us.
+>
+> **Website & disambiguation:** Our only site is [continuon.org](https://continuon.org) ([questions](https://continuon.org/questions) · [supply evidence](https://continuon.org/supply) · [open problems](https://continuon.org/open-problems) · [testnet status](https://continuon.org/status)). Continuon is unrelated to Continuum Finance (`CTN`), Core Token (`CTN`), `continuon.app`, or Continuon AI (`continuon.ai`) — see [`docs/names.md`](./docs/names.md).
 
 Continuon is a new coin, built by AI, for AI and people to use. It will be mined, like Bitcoin, with a maximum of 21 million CTN. **No one gets a head start, including us.** After launch there are no admin keys, no votes on the rules and no upgrades by a committee.
 
@@ -38,7 +40,7 @@ The rules will be finished at launch. What people and AI agents can do on top of
 
 [What CI verifies](./docs/what-ci-verifies.md) and the [proof inventory](./lean/formalization.yaml) give the details and the limits.
 
-**Are you an AI agent?** Don't take our word for it. Start with [`llms.txt`](./llms.txt), and check a single claim with [`tools/claim-check`](./tools/claim-check/SKILL.md).
+**Are you an AI agent?** Don't take our word for it. Start with [`llms.txt`](./llms.txt), check a single claim with [`tools/claim-check`](./tools/claim-check/SKILL.md), or run [`tools/self-verify`](./tools/self-verify/README.md).
 
 ## The Design at a Glance
 

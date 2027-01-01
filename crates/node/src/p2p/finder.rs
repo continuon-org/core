@@ -509,15 +509,18 @@ impl Finder {
         None
     }
 
-    /// An address from the part of the table for those that worked, or from the other part.
+    /// An address from the part of the table for those that worked, or from the other part. There, each
+    /// group of senders has the same chance, however many addresses it has sent.
     fn pick_from_table(&mut self, worked: bool) -> Option<SocketAddr> {
-        let known: Vec<_> = self
-            .table
-            .part(worked)
-            .map(|e| e.addr)
-            .filter(|a| self.may_dial_unlisted(a))
-            .collect();
-        self.rng.choose(&known)
+        let known = self.table.part(worked);
+        let known = known.filter(|e| self.may_dial_unlisted(&e.addr));
+        let mut known: Vec<_> = known.map(|e| (e.part, e.addr)).collect();
+        let mut parts: Vec<_> = known.iter().map(|(part, _)| *part).collect();
+        parts.sort_unstable();
+        parts.dedup();
+        let chosen = self.rng.choose(&parts)?;
+        known.retain(|(part, _)| *part == chosen);
+        self.rng.choose(&known).map(|(_, addr)| addr)
     }
 
     /// Whether an address that comes from somewhere other than the seed list may be dialled.
@@ -676,11 +679,17 @@ impl Finder {
         // During the first sync blocks are missing anyway.
         if let (Check::Ahead(blocks, work), true, false) = (check, is_first, self.first_sync) {
             let blocks = u32::try_from(blocks).unwrap_or(u32::MAX);
-            self.missing.get_or_insert(Missing {
+            let new = Missing {
                 work,
                 since: now.mono,
                 late_at: now.mono + LATE_AFTER + LATE_EACH.saturating_mul(blocks),
-            });
+            };
+            // An earlier peer can have given the others more time than they need. One that shows less
+            // work must not end the wait for the rest.
+            let is_stricter = |old: &Missing| new.late_at < old.late_at && new.work >= old.work;
+            if self.missing.as_ref().is_none_or(is_stricter) {
+                self.missing = Some(new);
+            }
         }
     }
 
@@ -871,6 +880,9 @@ impl Finder {
     /// The answer to a `getaddr`: the same random sample for 24 h. A sample of fewer than 1,000
     /// addresses is topped up once an hour. So nobody learns more than 1,000 addresses a day, and
     /// a node that was asked when it had just started does not answer with nothing for a day.
+    ///
+    /// Up to half of it is for full peers that this node had, because anyone can make up the others.
+    /// It does not favour one whose connection was secret, or still lasts.
     pub fn getaddr_answer(&mut self, now: Now) -> Vec<AddrEntry> {
         let old = self
             .sample
@@ -890,15 +902,21 @@ impl Finder {
                 .iter()
                 .map(|e| SocketAddr::new(e.ip, e.port))
                 .collect();
-            let mut more: Vec<_> = self
-                .table
-                .entries()
-                .filter(|e| !e.is_old(now.unix) && !given.contains(&e.addr))
-                .map(Entry::message)
-                .collect();
-            while sample.entries.len() < MAX_ADDRESSES && !more.is_empty() {
-                let entry = more.swap_remove(self.rng.below(more.len()));
-                sample.entries.push(entry);
+            let known = self.table.entries();
+            let known = known.filter(|e| !e.is_old(now.unix) && !given.contains(&e.addr));
+            let (mut peers, mut more): (Vec<_>, Vec<_>) = known.partition(|e| e.ended);
+            let mut new: Vec<&Entry> = Vec::new();
+            while given.len() + new.len() < MAX_ADDRESSES / 2 && !peers.is_empty() {
+                new.push(peers.swap_remove(self.rng.below(peers.len())));
+            }
+            more.append(&mut peers);
+            while given.len() + new.len() < MAX_ADDRESSES && !more.is_empty() {
+                new.push(more.swap_remove(self.rng.below(more.len())));
+            }
+            // The place of an address does not say which kind it is.
+            while !new.is_empty() {
+                let entry = new.swap_remove(self.rng.below(new.len()));
+                sample.entries.push(entry.message());
             }
         }
         let answer = sample.entries.clone();

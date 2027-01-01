@@ -668,6 +668,8 @@ fn a_hold_is_not_released_when_no_signing_qr_can_be_built() {
     // Due, but the chain source lacks the funding transaction the Relay
     // rebuild needs: the hold stays, so it can still be cancelled.
     let later = NOW + DAY + 3600;
+    let s = app.review(&txid, &at(later, "[]"), later);
+    assert_eq!((&s["decision"], &s["releasable"]), (&Value::from("MATCH"), &Value::from(false)), "{s}");
     let r = app.release(&mut m, &txid, &at(later, "[]"), later);
     assert_eq!(r["result"], "error", "{r}");
     assert_eq!(app.view(later, later)["approvals"][0]["status"], "held");
@@ -4734,11 +4736,15 @@ fn a_wrong_date_does_not_come_back() {
 /// waiting payment and a new address get, and what the replace-by-fee button asks for.
 #[test]
 fn the_view_says_what_waits_and_what_the_next_step_is() {
-    let (app, _, _, _) = instructed_hold();
+    let (app, m, _, _) = instructed_hold();
     for (t, due) in [(NOW, false), (NOW + DAY - 1, false), (NOW + DAY, true)] {
         let v = app.view(t, t);
         assert_eq!((&v["approvals"][0]["release_at"], &v["approvals"][0]["due"]), (&Value::from(NOW + DAY), &Value::from(due)), "{t}: {v}");
     }
+    // The clock was set ahead, and the phone has not run for a day since.
+    let late = NOW + 2 * DAY;
+    let v = started(&m, 0).view(late, late);
+    assert!(v["approvals"][0]["release_at"].as_u64().unwrap() > late && v["approvals"][0]["due"] == false, "{v}");
 
     let (mut app, mut m) = enrolled();
     app.state.payees[0].addresses[0].added_at = NOW;
@@ -4756,6 +4762,8 @@ fn the_view_says_what_waits_and_what_the_next_step_is() {
     app.state.rules.allow_rbf = false;
     let start = rbf(&app, NOW);
     assert_eq!(start, json!({"waits": false, "next": true}));
+    let other = parse_setting(r#"{"kind": "fee_cap", "value": 1000000}"#).unwrap();
+    assert!(app.set_rule(&mut m, other, NOW, NOW)["waits"] == true && rbf(&app, NOW) == start, "another change waits");
     allow(&mut app, &mut m, &start["next"]);
     let waiting = rbf(&app, NOW);
     assert_eq!(waiting, json!({"waits": true, "next": false}));
@@ -4781,4 +4789,31 @@ fn a_window_outside_the_bounds_is_refused() {
         }
         assert_eq!(app.change_rule(&mut m, set(tightest), "", NOW)["result"], "ok");
     }
+}
+
+/// §5.6: reminders an hour after Confirm, three hours before the end and at the
+/// end, counted on the time that the phone runs and not on its clock.
+#[test]
+fn the_reminders_of_a_hold_come_when_the_specification_says() {
+    const H: u64 = 3600;
+    let (_, m, _, _) = instructed_hold();
+    for (ran, want) in [
+        (0, json!([H, 21 * H, 24 * H])),
+        (H - 1, json!([1, 20 * H + 1, 23 * H + 1])),
+        (H, json!([null, 20 * H, 23 * H])),
+        (21 * H - 1, json!([null, 1, 3 * H + 1])),
+        (21 * H, json!([null, null, 3 * H])),
+        (24 * H - 1, json!([null, null, 1])),
+        (24 * H, json!([null, null, null])),
+        (30 * H, json!([null, null, null])),
+    ] {
+        let mut app = started(&m, 0);
+        app.tick(ran);
+        for clock in [NOW, NOW + 3 * DAY] {
+            assert_eq!(app.view(clock, clock)["approvals"][0]["reminders"], want, "{ran}");
+        }
+    }
+    // A payment that is not on hold has none.
+    let (app, _, _, _) = one_approval(false);
+    assert_eq!(app.view(NOW, NOW)["approvals"][0]["reminders"], json!([]));
 }

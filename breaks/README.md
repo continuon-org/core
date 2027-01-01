@@ -17,7 +17,7 @@ This folder has one numbered record per flaw: what was wrong, where it was repor
 
 1. **A lock.** Gate G1 refuses a pull request that adds, changes or deletes a file here or a `break_*.rs` test, unless a maintainer has added the `spec-lock-approved` label.
 2. **A check.** [`repo_lint.py`](../scripts/repo_lint.py) fails if a record is deleted, if its test is missing, or if the test is marked to be skipped or takes code from another file in one of the usual ways.
-3. **A run.** Gate G3 runs each test by its name, in debug and release builds, before every merge. [`run_breaks.py`](../scripts/run_breaks.py) fails unless as many tests passed as the file has.
+3. **A run.** Gate G3 runs each test by its name, in debug and release builds, before every merge and before any other test. [`run_breaks.py`](../scripts/run_breaks.py) fails unless as many tests passed as the file has.
 4. **Proof that it works.** A new test is accepted only after it has failed with the fix taken out. The pull request shows the output.
 
 ## What this cannot do

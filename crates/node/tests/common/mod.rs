@@ -94,6 +94,18 @@ struct State {
     skip: Skip,
     /// The next read of this file fails.
     failing_read: Option<String>,
+    flip: Option<Flip>,
+}
+
+/// One wrong bit in what a read of the index gives. The disk itself stays right.
+#[derive(Debug, Clone)]
+struct Flip {
+    /// Only reads with these bytes count.
+    what: Vec<u8>,
+    /// Which byte after their start gets the wrong bit.
+    at: usize,
+    /// How many such reads come before.
+    before: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -111,11 +123,27 @@ impl SimDisk {
             fault,
             skip,
             failing_read: None,
+            flip: None,
         })))
     }
 
     pub fn fail_next_read(&self, name: &str) {
         self.state().failing_read = Some(name.to_owned());
+    }
+
+    /// Of the coming reads of the index that contain `what`, number `n` gets a wrong bit, `at` bytes
+    /// after the start of these bytes. The first one has the number 0.
+    pub fn flip_in_read(&self, what: &[u8], at: usize, n: usize) {
+        self.state().flip = Some(Flip {
+            what: what.to_vec(),
+            at,
+            before: n,
+        });
+    }
+
+    /// Whether the wrong bit is still to come.
+    pub fn has_flip(&self) -> bool {
+        self.state().flip.is_some()
     }
 
     pub fn skipping(skip: Skip, fault: Fault) -> SimDisk {
@@ -334,6 +362,19 @@ impl ArchiveFs for SimDisk {
             .get(start..start + buf.len())
             .ok_or(io::ErrorKind::UnexpectedEof)?;
         buf.copy_from_slice(bytes);
+        if let Some(flip) = state.flip.as_mut().filter(|_| name == "index.redb") {
+            let mut windows = buf.windows(flip.what.len());
+            let place = windows.position(|part| part == flip.what);
+            let place = place.filter(|at| at + flip.at < buf.len());
+            match (place, flip.before.checked_sub(1)) {
+                (None, _) => {}
+                (_, Some(before)) => flip.before = before,
+                (Some(place), None) => {
+                    buf[place + flip.at] ^= 1;
+                    state.flip = None;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -483,8 +524,7 @@ impl StorageBackend for SimBackend {
     }
 }
 
-/// A memory index that can fail one read of a coin, one other read or every commit, and counts its
-/// commits.
+/// A memory index that can fail one read of a coin, one other read or commits, and counts its commits.
 #[derive(Debug, Default)]
 pub struct TestIndex {
     pub inner: MemoryIndex,
@@ -492,6 +532,8 @@ pub struct TestIndex {
     /// The same for reads about blocks and for undo data.
     pub block_reads_until_failure: Cell<Option<usize>>,
     pub fail_commits: Cell<bool>,
+    /// How many commits still work.
+    pub commits_until_failure: Cell<Option<usize>>,
     pub commits: usize,
 }
 
@@ -534,7 +576,12 @@ impl UtxoIndex for TestIndex {
         self.inner.undo(at)
     }
     fn commit(&mut self, change: IndexChange<'_>) -> Result<(), StoreError> {
-        if self.fail_commits.get() {
+        let left = self.commits_until_failure.get();
+        if left.is_some() {
+            self.commits_until_failure
+                .set(left.and_then(|n| n.checked_sub(1)).or(Some(0)));
+        }
+        if self.fail_commits.get() || left == Some(0) {
             return Err(io::Error::other("injected commit failure").into());
         }
         self.commits += 1;

@@ -78,12 +78,21 @@ class Packages(unittest.TestCase):
 
     def test_both_packages_have_readme_licences_and_names(self):
         for folder, manifest in (("rust", "Cargo.toml"), ("python", "pyproject.toml")):
+            readme = (self.out / folder / "README.md").read_text(encoding="utf-8")
+            self.assertIn("https://continuon.org", readme, folder)
             for name in ("README.md", "LICENSE-MIT", "LICENSE-APACHE"):
                 self.assertTrue((self.out / folder / name).read_text(encoding="utf-8").strip(), name)
             package = tomllib.loads((self.out / folder / manifest).read_text(encoding="utf-8"))
             package = package.get("package") or package["project"]
             self.assertEqual((package["name"], package["license"], package["readme"]),
                              ("continuon", "MIT OR Apache-2.0", "README.md"))
+            self.assertIn("post-quantum", package["keywords"])
+            self.assertIn("slh-dsa", package["keywords"])
+        cargo_pkg = tomllib.loads((self.out / "rust/Cargo.toml").read_text(encoding="utf-8"))["package"]
+        self.assertEqual(cargo_pkg["homepage"], "https://continuon.org")
+        self.assertLessEqual(len(cargo_pkg["keywords"]), 5)
+        self.assertTrue(all(len(k) <= 20 for k in cargo_pkg["keywords"]))
+        self.assertEqual(package["urls"]["Homepage"], "https://continuon.org")
         self.assertEqual(package["license-files"], ["LICENSE-*"])
         self.assertEqual(package["scripts"], {"continuon": "continuon.cli:main"})
         # Another build backend needs a licence check first: hatchling brings in pathspec (MPL-2.0).

@@ -64,7 +64,8 @@ pub struct IndexChange<'a> {
     pub state: IndexState,
     /// Their numbers follow those of the blocks that the index knows.
     pub new_blocks: &'a [BlockEntry],
-    /// How many blocks of the old active chain stay, from genesis on.
+    /// How many blocks of the old active chain stay, from genesis on. With 0, all coins and undo data
+    /// go first, because they belong to no block any more.
     pub shared: u64,
     /// The numbers of the blocks that follow these in the new active chain.
     pub connected: &'a [u64],
@@ -72,6 +73,8 @@ pub struct IndexChange<'a> {
     /// By block position: the coin changes that take a newly active block back, or `None` for a
     /// block that is no longer active.
     pub undo: &'a BTreeMap<Position, Option<CoinChanges>>,
+    /// The undo data of all blocks before this position goes, that in `undo` too.
+    pub undo_from: Position,
 }
 
 /// The whole content of an index, for comparing two of them.
@@ -98,7 +101,7 @@ pub trait UtxoIndex {
     /// The number of the active block at `height`.
     fn active(&self, height: u64) -> Result<Option<u64>, StoreError>;
     fn coin(&self, outpoint: &OutPoint) -> Result<Option<Vec<u8>>, StoreError>;
-    /// The changes that take back the active block at `at`.
+    /// The changes that take back the active block at `at`, unless they are no longer kept.
     fn undo(&self, at: Position) -> Result<Option<CoinChanges>, StoreError>;
     /// Applies all of `change` or none of it, durably if the index is durable at all.
     ///
@@ -161,6 +164,10 @@ impl UtxoIndex for MemoryIndex {
             self.blocks.push(block.clone());
         }
         self.active.truncate(change.shared as usize);
+        if change.shared == 0 {
+            self.coins.clear();
+            self.undo.clear();
+        }
         self.active.extend_from_slice(change.connected);
         for (outpoint, coin) in change.coins {
             match coin {
@@ -174,6 +181,7 @@ impl UtxoIndex for MemoryIndex {
                 None => self.undo.remove(at),
             };
         }
+        self.undo = self.undo.split_off(&change.undo_from);
         Ok(())
     }
 

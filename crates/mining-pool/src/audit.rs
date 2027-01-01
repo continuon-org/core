@@ -204,7 +204,7 @@ impl Report {
 }
 
 /// A reorganization can bring a pool to a lower height, but never by this much.
-const DEEPEST_STEP: u64 = 100;
+pub(crate) const DEEPEST_STEP: u64 = 100;
 
 #[derive(Deserialize)]
 struct ChainInfo {

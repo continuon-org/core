@@ -66,15 +66,19 @@ ARCHIVE_RECORD_HEADER_BYTES = 16  # archive.rs: RECORD_HEADER = 16
 ARCHIVE_RECORD_CHECKSUM_BYTES = 4  # archive.rs: CHECKSUM = 4
 ARCHIVE_RECORD_OVERHEAD_BYTES = ARCHIVE_RECORD_HEADER_BYTES + ARCHIVE_RECORD_CHECKSUM_BYTES  # 20 B
 DEFAULT_SEGMENT_BYTES = 128 * 1024 * 1024  # archive.rs: 134,217,728 B (128 MiB)
+KEEP_UNDO_BLOCKS = 10_800  # chain.rs: KEEP_UNDO, 15 days of the active chain
 MAX_SEGMENT_U32_BYTES = (1 << 32) - 1  # archive.rs: u32 length cap in next segment header
 
 REDB_OUTPOINT_BYTES = 36  # redb_index.rs: 32B txid + 4B vout
 REDB_POSITION_KEY_BYTES = 12  # redb_index.rs: (u32 segment, u64 offset)
-REDB_STATE_ROW_BYTES = 92  # redb_index.rs: STATE_BYTES = 92
-REDB_BLOCK_VALUE_BYTES = 152  # redb_index.rs: BLOCK_BYTES = 152 (index format 5)
+REDB_ROW_CHECKSUM_BYTES = 4  # redb_index.rs: `put` ends every row with a CRC-32C (since index format 5)
+REDB_STATE_ROW_BYTES = 92 + REDB_ROW_CHECKSUM_BYTES  # redb_index.rs: STATE_BYTES = 92
+REDB_BLOCK_VALUE_BYTES = 152  # redb_index.rs: BLOCK_BYTES = 152
 # One row per block in each of three tables: BLOCKS (u64 number -> value), NUMBERS (32B block ID ->
 # u64 number) and ACTIVE (u64 height -> u64 number).
-REDB_BLOCK_ROW_BYTES = (8 + REDB_BLOCK_VALUE_BYTES) + (32 + 8) + (8 + 8)  # 216 B
+REDB_BLOCK_ROW_BYTES = (
+    (8 + REDB_BLOCK_VALUE_BYTES) + (32 + 8) + (8 + 8) + 3 * REDB_ROW_CHECKSUM_BYTES
+)  # 228 B
 # redb_index.rs encode_changes:
 # - Newly created coin (before == None): 36B outpoint + 1B tag(0) = 37 B
 # - Spent pre-existing coin (before == Some(coin)): 36B outpoint + 1B tag(1) + 8B u64le len + len(coin)
@@ -805,18 +809,20 @@ def compute_storage_horizon(
 
     # Live UTXO set (COINS table): genesis has 0 outputs (wave2 §3.1).
     unspent_coins = post_genesis_blocks * block.net_new_coins
-    per_coin_record_bytes = REDB_OUTPOINT_BYTES + coin_bytes  # 36 + 41 = 77 B default
+    per_coin_record_bytes = REDB_OUTPOINT_BYTES + coin_bytes + REDB_ROW_CHECKSUM_BYTES
     coin_index_raw_bytes = unspent_coins * per_coin_record_bytes
 
-    # Active-chain rollback log (UNDO table, assuming 0 intra-block spends):
+    # Rollback log of the last KEEP_UNDO_BLOCKS active blocks (UNDO table, assuming 0 intra-block spends).
     # Genesis h=0 has 0 changed coins (0B value + 12B key).
     undo_value_per_block = (
         REDB_UNDO_CREATED_BYTES * block.coins_created
         + (REDB_UNDO_SPENT_FIXED_BYTES + coin_bytes) * block.coins_spent
     )
-    undo_value_raw_bytes = post_genesis_blocks * undo_value_per_block
-    undo_keys_raw_bytes = archived_blocks_total * REDB_POSITION_KEY_BYTES
-    undo_total_raw_bytes = undo_value_raw_bytes + undo_keys_raw_bytes
+    undo_blocks = min(archived_blocks_total, KEEP_UNDO_BLOCKS)
+    undo_value_raw_bytes = min(post_genesis_blocks, KEEP_UNDO_BLOCKS) * undo_value_per_block
+    undo_keys_raw_bytes = undo_blocks * REDB_POSITION_KEY_BYTES
+    undo_checksums_raw_bytes = undo_blocks * REDB_ROW_CHECKSUM_BYTES
+    undo_total_raw_bytes = undo_value_raw_bytes + undo_keys_raw_bytes + undo_checksums_raw_bytes
 
     # BLOCKS, NUMBERS, ACTIVE and STATE tables in index.redb:
     blocks_table_raw_bytes = archived_blocks_total * REDB_BLOCK_ROW_BYTES
@@ -866,10 +872,11 @@ def compute_storage_horizon(
             "redb_est_source": redb_factor_source,
         },
         "undo_data": {
-            "assumption": "active-chain undo retained from genesis (crates/node/src/chain.rs), 0 intra-block spends",
+            "assumption": "undo data of the last 10,800 active blocks (KEEP_UNDO in crates/node/src/chain.rs), 0 intra-block spends",
             "undo_value_bytes_per_block": undo_value_per_block,
             "raw_value_bytes": undo_value_raw_bytes,
             "raw_key_bytes": undo_keys_raw_bytes,
+            "raw_checksum_bytes": undo_checksums_raw_bytes,
             "raw_total_bytes": undo_total_raw_bytes,
             "raw_source": "computed",
             "redb_compacted_est_bytes": undo_redb_compacted_bytes,
@@ -1512,6 +1519,7 @@ def build_report(cfg: CalcConfig) -> dict[str, Any]:
                 "archive_record_overhead_bytes": ARCHIVE_RECORD_OVERHEAD_BYTES,
                 "archive_segment_limit_bytes": DEFAULT_SEGMENT_BYTES,
                 "redb_outpoint_bytes": REDB_OUTPOINT_BYTES,
+                "redb_row_checksum_bytes": REDB_ROW_CHECKSUM_BYTES,
                 "redb_block_row_bytes": REDB_BLOCK_ROW_BYTES,
                 "redb_state_row_bytes": REDB_STATE_ROW_BYTES,
                 "redb_undo_created_bytes": REDB_UNDO_CREATED_BYTES,
@@ -1632,8 +1640,9 @@ def render_text_report(report: dict[str, Any]) -> str:
     lines.append(
         f"- Archive & index record widths `[computed]`: `BlockArchive` = `+20 B`/record + "
         f"`60 B` per `128 MiB` segment; `RedbIndex` = `36 B` outpoint + `{coin_val} B` coin "
-        f"(`[{coin_tag}]`, `{36 + coin_val} B`/UTXO), `UNDO` = `37 B`/created + "
-        f"`{45 + coin_val} B`/spent + `12 B`/block key, `BLOCKS`, `NUMBERS` and `ACTIVE` = `{REDB_BLOCK_ROW_BYTES} B`/block, `STATE` = `92 B`."
+        f"+ `4 B` checksum (`[{coin_tag}]`, `{40 + coin_val} B`/UTXO), `UNDO` = `37 B`/created + "
+        f"`{45 + coin_val} B`/spent + `12 B`/block key + `4 B` checksum, `BLOCKS`, `NUMBERS` and `ACTIVE` = "
+        f"`{REDB_BLOCK_ROW_BYTES} B`/block, `STATE` = `{REDB_STATE_ROW_BYTES} B`."
     )
     lines.append(
         f"- `redb` B-tree file amplification `[{redb_tag}]`: `{redb_comp}x` compacted, "

@@ -27,7 +27,8 @@ use node_rpc::hex::Hex;
 use node_rpc::jsonrpc::{result, Params, RpcError, Service};
 use node_rpc::mining::solve;
 use parts::{
-    fill, mine_alone, mine_program, node_with, pool_program, serve, start_node, ticking, Place,
+    fill, mine_alone, mine_program, node_with, pass_on, pool_program, serve, start_node, ticking,
+    Place,
 };
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -497,9 +498,7 @@ impl Service for Shy {
             Some(status) if method == "submitblock" => return result(&json!({ "status": status })),
             _ => {}
         }
-        let params: Value = params.read()?;
-        call(self.node, method, params)
-            .map_err(|e| RpcError::new(RpcError::INTERNAL, e.to_string()))
+        pass_on(self.node, method, params.read()?)
     }
 }
 
@@ -562,6 +561,119 @@ fn a_block_on_its_way_is_not_sent_again() {
         assert_eq!(sent.join().unwrap(), "active");
     });
     assert_eq!(slow.asked.load(Ordering::SeqCst), 1);
+}
+
+/// A node that the operator can start with an empty directory, as others see it.
+struct Fresh {
+    node: Mutex<SocketAddr>,
+    /// What it says about its first sync. A node without a network does not have the method.
+    first_sync_done: Mutex<Option<bool>>,
+}
+
+impl Service for Fresh {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        if let Some(done) = *self.first_sync_done.lock().unwrap() {
+            if method == "getnetworkinfo" {
+                return result(&json!({ "first_sync_done": done }));
+            }
+        }
+        pass_on(*self.node.lock().unwrap(), method, params.read()?)
+    }
+}
+
+/// The pool's node downloads the chain again, in the middle of the pool's work. If the pool made jobs for
+/// the old blocks, its log would show a fault for good, although nobody cheated.
+#[test]
+fn no_job_while_the_node_downloads_the_chain() {
+    let place = Place::new("fresh");
+    let node = start_node(&place.0.join("node"));
+    let empty = start_node(&place.0.join("empty"));
+    let fresh = Arc::new(Fresh {
+        node: Mutex::new(node),
+        first_sync_done: Mutex::new(Some(true)),
+    });
+    let pool = Pool::open(&place.0.join("pool"), serve(fresh.clone()), RULES).unwrap();
+    let pool = Arc::new(pool);
+    let net = Network {
+        node,
+        at: serve(pool.clone()),
+        pool,
+        place,
+    };
+    let send = |node: SocketAddr, height: u64| {
+        let params = json!({ "block": Hex(net.block(height).encode()) });
+        let _: Value = call(node, "submitblock", params).unwrap();
+    };
+    // At level 0, every share is a block.
+    let mut miner = net.miner([1; 32], 0);
+    for _ in 0..120 {
+        assert_eq!(miner.step().unwrap().block.unwrap(), "active");
+    }
+    let work = miner.work().unwrap();
+    assert_eq!(work.height, 121);
+    let log = net.log();
+
+    // The node says itself that it is not ready, however far it is.
+    *fresh.node.lock().unwrap() = empty;
+    *fresh.first_sync_done.lock().unwrap() = Some(false);
+    (1..=110).for_each(|height| send(empty, height));
+    let refused = net.pool.refresh().unwrap_err().to_string();
+    assert!(refused.contains("still downloads the chain"), "{refused}");
+    // Who asks gets the last good job.
+    assert_eq!(miner.work().unwrap().job, work.job);
+    assert_eq!(net.log(), log);
+
+    // A block that is found now goes out as soon as the node can judge it.
+    assert_eq!(miner.step().unwrap().block.unwrap(), "waiting");
+    let log = net.log();
+    assert!(net.pool.refresh().is_err());
+    (111..=120).for_each(|height| send(empty, height));
+    *fresh.first_sync_done.lock().unwrap() = Some(true);
+    net.pool.refresh().unwrap();
+    assert_eq!(chain_height(empty).unwrap(), 121);
+    assert_eq!(miner.work().unwrap().height, 122);
+    let now = net.log();
+    assert!(now.starts_with(&log) && now.len() > log.len());
+    assert_eq!(audit_now(RULES, &now, empty).faults, [""; 0]);
+}
+
+/// A node that says nothing about its first sync, or is wrong about it, and is too low. The audit allows a
+/// job that is up to 100 blocks below the highest one.
+#[test]
+fn no_job_far_below_the_last_one() {
+    let place = Place::new("low");
+    let node = start_node(&place.0.join("node"));
+    for says in [None, Some(true)] {
+        let low = start_node(&place.0.join(format!("low-{says:?}")));
+        let fresh = Arc::new(Fresh {
+            node: Mutex::new(node),
+            first_sync_done: Mutex::new(says),
+        });
+        let directory = place.0.join(format!("pool-{says:?}"));
+        let pool = Pool::open(&directory, serve(fresh.clone()), RULES).unwrap();
+        pool.pay_first(&[1; 32]).unwrap();
+        while chain_height(node).unwrap() < 111 {
+            let params = json!({ "block": Hex(mine_alone(node).encode()) });
+            let _: Value = call(node, "submitblock", params).unwrap();
+        }
+        // For block 112.
+        pool.refresh().unwrap();
+        let log = || std::fs::read_to_string(directory.join(LOG_NAME)).unwrap();
+        let before = log();
+        *fresh.node.lock().unwrap() = low;
+        for height in 1..=11 {
+            // A job for block 11 or below is too low, one for block 12 is not.
+            let refused = pool.refresh().unwrap_err().to_string();
+            assert!(refused.contains("more than 100 blocks below"), "{refused}");
+            assert_eq!(log(), before);
+            let at: Value = call(node, "getblock", json!({ "height": height })).unwrap();
+            let params = json!({ "block": at["block"] });
+            let _: Value = call(low, "submitblock", params).unwrap();
+        }
+        pool.refresh().unwrap();
+        assert!(log().len() > before.len());
+        assert_eq!(audit_now(RULES, &log(), node).faults, [""; 0]);
+    }
 }
 
 /// A pool that can be stopped while its miners stay.
@@ -849,7 +961,7 @@ impl Service for FarAhead {
             // The chain stays as it is, so that the height does.
             "submitblock" => json!({ "status": "invalid" }),
             "getworkabove" => Value::Null,
-            other => return Err(RpcError::new(RpcError::INTERNAL, other.to_string())),
+            other => return Err(RpcError::new(RpcError::UNKNOWN_METHOD, other.to_owned())),
         })
     }
 }
@@ -2259,8 +2371,7 @@ impl Service for Busy {
                 }
             }
         }
-        call(self.node, method, params)
-            .map_err(|e| RpcError::new(RpcError::INTERNAL, e.to_string()))
+        pass_on(self.node, method, params)
     }
 }
 
@@ -2992,8 +3103,7 @@ impl Service for Troubled {
         if now && self.fails || self.dead.load(Ordering::SeqCst) {
             return Err(RpcError::new(RpcError::INTERNAL, "trouble"));
         }
-        let answer: Value = call(self.node, method, params.read::<Value>()?).unwrap();
-        result(&answer)
+        pass_on(self.node, method, params.read()?)
     }
 }
 
@@ -3534,7 +3644,7 @@ fn two_blocks_at_once_are_one_choice() {
         if params["prefer"] == true {
             count.fetch_add(1, Ordering::SeqCst);
         }
-        None
+        (method == "getnetworkinfo").then(|| json!({ "first_sync_done": true }))
     });
     let place = Place::new("at-once-pool");
     let pool = Pool::open(&place.0.join("pool"), slow, RULES).unwrap();

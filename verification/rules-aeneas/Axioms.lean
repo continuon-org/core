@@ -186,7 +186,7 @@ def models : List Name := [
   `HNeg.hNeg, `I128, `I128.ofInt, `I32.ofInt, `I64, `IScalar.hcast, `IScalarDecidableLE, `Isize, `Isize.ofInt,
   `Result, `Result.ok, `SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter,
   `Slice._sizeOf_inst, `Slice.index_usize, `Slice.len, `U128, `U128.checked_sub, `U128.ofNat, `U16, `U32,
-  `U32.ofNat, `U64, `U64.checked_add, `U64.checked_mul, `U64.checked_sub, `U64.ofNat, `U8, `U8.ofNat,
+  `U32.ofNat, `U64, `U64.checked_add, `U64.checked_sub, `U64.ofNat, `U8, `U8.ofNat,
   `UScalar._sizeOf_inst, `UScalar.casesOn, `UScalar.cast, `UScalar.decLt, `UScalar.hcast, `UScalarDecidableLE,
   `UScalarTy.numBits, `Usize, `Usize.ofNat, `alloc.slice.Slice.to_vec, `alloc.vec.CloneVec.clone,
   `alloc.vec.Vec._sizeOf_inst, `alloc.vec.Vec.deref, `alloc.vec.Vec.extend_from_slice, `alloc.vec.Vec.index,
