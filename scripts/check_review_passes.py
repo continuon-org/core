@@ -92,7 +92,7 @@ AEGIS_GATE_GLOBS = [
 ]
 
 # Paths that put a PR in the §1.7 multi-pass category, besides every G1-locked path except the ledger.
-# Consensus-rule changes in crates/ cannot be detected from paths; maintainers add the
+# Other consensus-rule changes in crates/ cannot be detected from paths; maintainers add the
 # `multi-pass-review` label.
 CATEGORY_GLOBS = [
     *AEGIS_GATE_GLOBS,
@@ -103,6 +103,9 @@ CATEGORY_GLOBS = [
     "scripts/review_package.py", "scripts/openrouter_review.py", "scripts/public_api.py",
     "scripts/aegis_inputs.py",
     "scripts/check_gradle_licences.py", "aegis/android/gradle-licences.json", "rfcs/*",
+    # The rules in Rust, and the node code that decides whether they are asked.
+    "crates/core-types/src/*", "crates/node/src/rules.rs", "crates/node/src/spending.rs",
+    "crates/node/src/header_rules.rs", "crates/node/src/signatures.rs",
     "*Spec.lean", "lean/*/Axiom*.lean",
     *(glob for glob in G1_GLOBS if glob != "LEDGER.json"),
 ]
@@ -539,6 +542,8 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
     files = [path for f in changes
              for path in (f["filename"], f.get("previous_filename")) if path]
     commits = gh.pages(f"/repos/{repo}/pulls/{number}/commits")
+    # GitHub lists at most 3,000 files and 250 commits, and a file or a disclosure after that is not seen.
+    cut_short = len(changes) < pr.get("changed_files", 0) or len(commits) < pr.get("commits", 0)
 
     in_category = CATEGORY_LABEL in labels or any(matches(f, CATEGORY_GLOBS) for f in files)
     touches_g1 = any(matches(f, G1_GLOBS) for f in files)
@@ -601,6 +606,10 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
     for p in passes:
         if p.sha != head:
             p.problems.append("Commit Reviewed is not the current head" if p.sha else "no Commit Reviewed SHA")
+    # The checks below read text that the author can edit after the review, so they decide only whether an
+    # approval counts. An objection blocks without them.
+    on_head = [p for p in passes if not p.problems]
+    for p in passes:
         if p.kind == "human" and (p.handle.lower() in authors or any(
                 re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln.lower()) for ln in co_author_lines)):
             p.problems.append("a PR author cannot give a human pass on their own change")
@@ -620,20 +629,22 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
 
     # A poster's later pass supersedes only that poster's earlier pass for the same
     # family (or their own human pass); nobody can overwrite someone else's verdict.
-    latest: dict[str, Pass] = {}
-    for p in sorted((p for p in passes if not p.problems), key=lambda p: p.at):
-        key = f"ai:{p.family}:{p.poster.lower()}" if p.kind == "ai" else f"human:{p.handle.lower()}"
-        latest[key] = p
-    standing = sorted(latest.values(), key=lambda p: p.at)
+    def latest(passes: list[Pass]) -> list[Pass]:
+        last = {}
+        for p in sorted(passes, key=lambda p: p.at):
+            last[f"ai:{p.family}:{p.poster.lower()}" if p.kind == "ai" else f"human:{p.handle.lower()}"] = p
+        return sorted(last.values(), key=lambda p: p.at)
+
+    standing = latest([p for p in on_head if not p.problems])
 
     # Every standing blocking verdict holds, whichever family or account gave it.
     # A dismissed GitHub review still blocks; it never counts as a positive pass.
     # A pass whose verdict cannot be read blocks too: it may be an objection.
-    blocking = [p for p in standing if p.verdict in ("REQUEST CHANGES", "")]
-    unreadable = [p for p in standing if not p.verdict]
+    blocking = [p for p in latest(on_head) if p.verdict in ("REQUEST CHANGES", "")]
+    unreadable = [p for p in blocking if not p.verdict]
     for p in unreadable:
         p.problems.append("no readable Verdict line, so it blocks until its account corrects it or posts a new pass")
-    if (head in codex_security_blocks and "openai" not in authoring_families
+    if (head in codex_security_blocks
             and not any(p.poster == CODEX_BOT for p in blocking)):
         blocking.append(Pass("", CODEX_BOT, "", "ai", CODEX_BOT, model="Codex security review",
                              family="openai", sha=head, verdict="REQUEST CHANGES"))
@@ -705,6 +716,9 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
             desc = f"No counted Codex or Gemini pass on head {head[:7]}"
     else:
         state, desc = "success", f"{len(counted)} independent passes on head {head[:7]}"
+
+    if cut_short:
+        state, desc = "failure", "GitHub does not list all files or commits of this PR, so nobody can count its passes"
 
     problem = learning_error(pr.get("body") or "", changes)
     if problem:

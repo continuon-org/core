@@ -264,6 +264,31 @@ class RequiredFamilyTests(unittest.TestCase):
                 self.assertEqual((result["state"], len(result["counted"])), ("success", 2))
         self.assertEqual(self.count(self.CLAUDE, ("deepseek",), codex_app=True)["state"], "success")
 
+    def test_an_edit_of_the_description_does_not_lift_an_objection(self) -> None:
+        # Two others approve. The author then makes the objection one that could not count as an approval.
+        edits = {"codex": ("codex-0a1b2c3d", "Assisted-by: Codex (GPT-6)", "Assisted-by: somebody"),
+                 "human": ("Co-Authored-By: R <r-human@example.org>", "Co-Authored-By: R <1+r-human@users.noreply.github.com>")}
+        for reviewer, lines in edits.items():
+            for line in ("", *lines):
+                for verdict, readable in (("REQUEST CHANGES", ""), ("Verdict: perhaps", " or have no readable")):
+                    with self.subTest(reviewer=reviewer, line=line, verdict=verdict):
+                        result = self.count(f"{self.CLAUDE}\n{line}", ("gemini", "deepseek", reviewer), verdict=verdict)
+                        self.assertEqual(result["state"], "failure")
+                        self.assertIn("1 pass(es) on head request changes" + readable, result["description"])
+                        self.assertEqual(self.count(self.CLAUDE, ("gemini", "deepseek", reviewer), verdict=verdict,
+                                                    sha="2" * 40)["state"], "success")
+
+    def test_lists_that_github_cuts_short(self) -> None:
+        for field, total in (("changed_files", 2), ("commits", 2)):
+            class Cut(_FakeGitHub):
+                def request(self, method, path, body=None):
+                    return super().request(method, path, body) | {"changed_files": 1, "commits": 1, field: total}
+
+            with self.subTest(field):
+                result = check_review_passes.evaluate(Cut(["README.md"]), "org/repo", 1)
+                self.assertEqual(result["state"], "failure")
+                self.assertIn("does not list all files or commits", result["description"])
+
     def test_other_families_and_humans_do_not_replace_it(self) -> None:
         for author, reviewers in ((self.CLAUDE, ("deepseek", "muse")), (self.CLAUDE, ("human", "human2")),
                                   (self.CLAUDE, ("deepseek", "muse", "human")),

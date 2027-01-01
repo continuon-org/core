@@ -17,4 +17,6 @@ The `main: merge queue` ruleset uses the squash method and requires every entry 
 - G1 accepts only a squashed entry, so one PR's `spec-lock-approved` label cannot cover another PR.
 - If failing entries could merge behind a passing one, a PR that fails G1 could reach `main`.
 
+`spec-lock-approved` covers the whole PR and not one commit: it stays on when the author pushes again. So look at the PR's current head before you queue it, and take the label off if a locked file changed after you approved it. This matters most for a PR that changes only `LEDGER.json`, which needs no review pass.
+
 G1 reads the label once, when it runs in the queue. To stop a PR after that, remove it from the queue.
