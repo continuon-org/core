@@ -865,6 +865,31 @@ pub fn ledger_signed_nonces(b: &[u8]) -> R<Vec<SignedNonce>> {
     Ok(list)
 }
 
+/// A payment on hold that ended because another one took its coins. The state
+/// forgets such a payment. This is kept for 30 days, so that the owner still
+/// hears of a payment that a lost phone made in its place (§6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedHold {
+    /// When the owner confirmed it.
+    pub confirmed_at: u64,
+    /// The payee addresses it paid.
+    pub scripts: Vec<Bytes>,
+}
+
+/// The ledger's list of [`EndedHold`]. It is written only when there is one.
+pub fn ledger_ended(b: &[u8]) -> R<Vec<EndedHold>> {
+    let v: Value = serde_json::from_slice(b).map_err(|e| format!("ledger: {e}"))?;
+    let o = obj(&v, "ledger")?;
+    if !o.contains_key("ended") {
+        return Ok(Vec::new());
+    }
+    let one = |x| {
+        let x = obj(x, "ended")?;
+        Ok(EndedHold { confirmed_at: u64_of(x, "confirmed_at")?, scripts: scripts_of(x, "scripts")? })
+    };
+    arr_of(o, "ended")?.iter().map(one).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn ledger_encode(
     approvals: &[ApprovalRecord],
@@ -874,6 +899,7 @@ pub fn ledger_encode(
     backup: Option<&BackupRecord>,
     public_keys: &[Bytes],
     signed_nonces: &[SignedNonce],
+    ended: &[EndedHold],
     timer: Option<&Timer>,
 ) -> Vec<u8> {
     let mut v = json!({
@@ -889,6 +915,9 @@ pub fn ledger_encode(
         "proven_keys": public_keys.iter().map(|s| hex(s)).collect::<Vec<_>>(),
         "signed_nonces": signed_nonces.iter().map(|n| hex(&[n.nonce, n.digest].concat())).collect::<Vec<_>>(),
     });
+    if !ended.is_empty() {
+        v["ended"] = ended.iter().map(|e| json!({"confirmed_at": e.confirmed_at, "scripts": e.scripts.iter().map(|s| hex(s)).collect::<Vec<_>>()})).collect();
+    }
     if let Some(t) = timer {
         v["timer"] = timer_json(t);
     }

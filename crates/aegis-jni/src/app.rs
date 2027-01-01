@@ -37,7 +37,7 @@ use aegis_check::rules::{
 use aegis_check::signed::{check_signed_with_history, unsigned_tx, Approved, SignedFinding, SignedNonce};
 use aegis_check::state::{
     ApprovalRecord, Confirmed, Error as StateError, External, Method, PayeeEntry, Setting, State, Status,
-    Store, REPLACED,
+    Store, RELEASE_CONFIRMATIONS, REPLACED,
 };
 use aegis_check::summary::{summarize, Role, Summary};
 use aegis_check::timer::Timer;
@@ -50,8 +50,8 @@ use std::borrow::Cow;
 use serde_json::{json, Value};
 
 use crate::codec::{
-    self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_public_keys, ledger_signed_nonces, ledger_timer, network_name,
-    txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainHead, ChainInput, Config, EnrollRecord, Extra, Recent, R,
+    self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_ended, ledger_public_keys, ledger_signed_nonces, ledger_timer, network_name,
+    txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainHead, ChainInput, Config, EndedHold, EnrollRecord, Extra, Recent, R,
 };
 use crate::describe::{self, Seen};
 
@@ -137,6 +137,8 @@ pub struct App {
     /// The nonce of every signature that passed the check (§5.4 step 6),
     /// oldest first and kept for good, also when another account is enrolled.
     pub signed_nonces: Vec<SignedNonce>,
+    /// Payments on hold that lost their coins in the last 30 days.
+    pub ended: Vec<EndedHold>,
     /// Which start of the phone this is ([`App::sync_age`]).
     boot: String,
     /// The account QR being scanned, for enrollment or the backup check, as
@@ -165,6 +167,7 @@ struct Commit<'a, S: Sink> {
     backup: Option<BackupRecord>,
     public_keys: &'a [Bytes],
     signed_nonces: &'a [SignedNonce],
+    ended: &'a [EndedHold],
     saved: &'a Config,
     saved_bytes: &'a [u8],
     /// The rules' clock of this write, `min(now, mtp)`; 0 for a write made
@@ -210,7 +213,7 @@ impl<S: Sink> Store for Commit<'_, S> {
             .filter(|e| s.approvals.iter().any(|a| a.txid == e.txid))
             .cloned()
             .collect();
-        let ledger = ledger_encode(&s.approvals, &s.spent, &s.given_out, &extras, self.backup.as_ref(), self.public_keys, self.signed_nonces, s.timer.as_ref());
+        let ledger = ledger_encode(&s.approvals, &s.spent, &s.given_out, &extras, self.backup.as_ref(), self.public_keys, self.signed_nonces, self.ended, s.timer.as_ref());
         if unchanged {
             self.sink.write(self.saved_bytes, false, &ledger)?;
         } else {
@@ -528,6 +531,7 @@ impl App {
         let backup = ledger.map(ledger_backup).transpose()?.flatten();
         let public_keys = ledger.map(ledger_public_keys).transpose()?.unwrap_or_default();
         let signed_nonces = ledger.map(ledger_signed_nonces).transpose()?.unwrap_or_default();
+        let ended = ledger.map(ledger_ended).transpose()?.unwrap_or_default();
         let enrollment = saved
             .enroll
             .as_ref()
@@ -549,6 +553,7 @@ impl App {
             backup,
             public_keys,
             signed_nonces,
+            ended,
             boot: String::new(),
             backup_scan: AccountScanner::new(),
             backup_text: BbqrDecoder::for_text(),
@@ -617,6 +622,7 @@ impl App {
             backup: self.backup,
             public_keys: &self.public_keys,
             signed_nonces: &self.signed_nonces,
+            ended: &self.ended,
             saved: &self.saved,
             saved_bytes: &self.saved_bytes,
             rule_now,
@@ -690,6 +696,10 @@ impl App {
         }
         let extras = self.extras.clone();
         let (clocks, clock) = (Clocks::new(now, chain.chain.mtp), now.min(chain.chain.mtp));
+        let ended = self.ended.clone();
+        self.ended.retain(|e| now < e.confirmed_at.saturating_add(30 * DAY));
+        let lost = |a: &&ApprovalRecord| a.status == Status::Held && State::replaced_on_chain(&chain.spends, &a.txid, &a.inputs).is_some_and(|n| n >= RELEASE_CONFIRMATIONS);
+        self.ended.extend(self.state.approvals.iter().filter(lost).map(|a| EndedHold { confirmed_at: a.confirmed_at, scripts: a.paid.iter().map(|p| p.script.clone()).collect() }));
         // One write for all, also when no spend is new to the state.
         let r = self.with_store(sink, clock, extras, |st, c| {
             st.observe_spends(c, &chain.spends, clocks)?;
@@ -700,6 +710,7 @@ impl App {
         });
         if r.is_err() {
             self.public_keys.truncate(had);
+            self.ended = ended;
         }
         r.map_err(|e| state_err(e, n))
     }
@@ -1416,7 +1427,7 @@ impl App {
                 || a.paid.iter().any(|q| (&q.script, q.amount) == (&script, intended.amount))
         });
         // And one from another phone or a computer, which has no approval here.
-        let back = seen::blocks(self.since(payee, None, now), now);
+        let back = seen::blocks(self.since(payee, now), now);
         let others = self.elsewhere(chain, back);
         let pays_this = |e: &&seen::Elsewhere| e.paid_to(payee) == intended.amount || e.tx.outputs.iter().any(|o| (&o.script, o.value) == (&script, intended.amount));
         let (others, more) = seen::newest(others.iter().filter(pays_this).collect());
@@ -1627,7 +1638,18 @@ impl App {
         chain: &ChainInput,
         now: u64,
     ) -> Value {
-        self.resume(sink, txid, chain, now, Action::Redisplay)
+        let mut v = self.resume(sink, txid, chain, now, Action::Redisplay);
+        if v["result"] != "show" {
+            return v;
+        }
+        // Another phone may have paid the same meanwhile: the owner sees that first.
+        let psbt = txid_parse(txid).ok().and_then(|id| self.extras.iter().find(|e| e.txid == id)).and_then(|e| decoded(&e.psbt).ok());
+        let noted = psbt.map(|p| self.with_earlier(json!({}), &self.state, &p, chain, now));
+        let elsewhere = |v: Value| v["earlier"].as_array().into_iter().flatten().filter(|e| e["confirmed_at"].is_null()).cloned().collect::<Vec<_>>();
+        if let Some(e) = noted.map(elsewhere).filter(|e| !e.is_empty()) {
+            v["earlier"] = json!(e);
+        }
+        v
     }
 
     /// What a Trezor may ask for while it signs the released payment `id`

@@ -297,13 +297,36 @@ private fun damaged() {
     wants(Aegis.receive().getString("result") == "ok") { "Receive does not work after a sync" }
 }
 
+/** A key that Android ended: it is still there, and no signature can begin with it. */
+class DeadKey : java.security.PrivateKey {
+    override fun getAlgorithm() = "EC"
+    override fun getFormat() = null
+    override fun getEncoded() = null
+}
+
+/** Java picks the provider by the key's class, so only this one is asked about a [DeadKey]. */
+class DeadKeys : java.security.Provider("DeadKeys", "1", "Keys that Android ended") {
+    init {
+        put("Signature.SHA256withECDSA", Ended::class.java.name)
+        put("Signature.SHA256withECDSA SupportedKeyClasses", DeadKey::class.java.name)
+    }
+
+    class Ended : java.security.SignatureSpi() {
+        override fun engineInitSign(k: java.security.PrivateKey) = throw android.security.keystore.KeyPermanentlyInvalidatedException()
+        override fun engineInitVerify(k: java.security.PublicKey) = throw java.security.InvalidKeyException()
+        override fun engineUpdate(b: Byte) = error("no key")
+        override fun engineUpdate(b: ByteArray, from: Int, n: Int) = error("no key")
+        override fun engineSign() = error("no key")
+        override fun engineVerify(s: ByteArray) = error("no key")
+        @Deprecated("") override fun engineSetParameter(k: String, v: Any) = error("no key")
+        @Deprecated("") override fun engineGetParameter(k: String) = error("no key")
+    }
+}
+
 /** The screen lock was removed: Android ended the key, or deleted it (issue 884, F-09). */
 private fun unlocked() {
-    val dead = object : java.security.PrivateKey {
-        override fun getAlgorithm(): String = throw android.security.keystore.KeyPermanentlyInvalidatedException()
-        override fun getFormat() = null
-        override fun getEncoded() = null
-    }
+    java.security.Security.addProvider(DeadKeys())
+    val dead = DeadKey()
     val alias = "aegis.config.v1"
     fun says() = runCatching { Aegis.signer() }.exceptionOrNull()
     val hold = Hold()

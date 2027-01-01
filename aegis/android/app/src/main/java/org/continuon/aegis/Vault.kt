@@ -332,17 +332,17 @@ class Vault(context: Context) {
         check(opened) { "Aegis could not read its records just now. Try again." }
         if (!unsaved()) keepsKey()
         configKey()
-        val s = Signature.getInstance(SIG_ALG)
-        try {
-            s.initSign(ks.getKey(CONFIG_ALIAS, null) as PrivateKey)
+        // A new object for each try: one that failed may not look for the key's provider again.
+        fun signer() = Signature.getInstance(SIG_ALG).apply { initSign(ks.getKey(CONFIG_ALIAS, null) as PrivateKey) }
+        return try {
+            signer()
         } catch (e: KeyPermanentlyInvalidatedException) {
             if (!unsaved()) throw KeyLost()
             // Only the server settings may be signed with it. The owner sets those again.
             ks.deleteEntry(CONFIG_ALIAS)
             configKey()
-            s.initSign(ks.getKey(CONFIG_ALIAS, null) as PrivateKey)
+            signer()
         }
-        return s
     }
 
     /** Nothing was ever saved, so no record needs the old key. */

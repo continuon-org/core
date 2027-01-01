@@ -5187,3 +5187,102 @@ fn the_reminders_of_a_hold_come_when_the_specification_says() {
     let (app, _, _, _) = one_approval(false);
     assert_eq!(app.view(NOW, NOW)["approvals"][0]["reminders"], json!([]));
 }
+
+/// Issue 884, F-01, a phone found after a day: another phone with the same wallet
+/// picked the same coin and paid Alice an hour after this one's Confirm. The sync
+/// ends this one's payment, so the owner can only make it anew.
+#[test]
+fn a_found_phone_names_the_payment_that_took_the_coin_of_its_own() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    for cap in [true, false] {
+        let (mut app, mut m) = enrolled();
+        if cap {
+            app.set_rule(&mut m, parse_setting(r#"{"kind": "payment_cap", "value": 10000}"#).unwrap(), NOW, NOW - 3600);
+        }
+        app.confirm(&mut m, &one_coin(0, 0, 150), &chain(NOW), NOW, None);
+        let paid = moving(OutPoint { txid: funding.txid(), vout: 0 }, Vec::new(), &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+        let t = NOW + 26 * 3600;
+        let mut c = snapshot(&funding, &[(&paid, 150)], &[]).1;
+        (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+        m.fail = true;
+        assert_eq!(app.observe_chain(&mut m, &c, t)["result"], "error");
+        assert!(app.ended.is_empty());
+        m.fail = false;
+        assert_eq!(app.observe_chain(&mut m, &c, t)["result"], "ok");
+        // Also after a restart.
+        let mut app = reopen(&m);
+        let r = app.build(&request(30_000, "2", false, false), &c, t);
+        assert_eq!(r["result"], "already", "held: {cap}");
+        assert_eq!(app.ended.len(), usize::from(cap));
+        let s = app.check(&one_coin(1, 0, 150), &c, t, None);
+        assert!(s["earlier"].to_string().contains("It is in a block"), "held: {cap}, {s}");
+        // For 30 days.
+        for (days, left) in [(29, usize::from(cap)), (30, 0)] {
+            assert_eq!(app.observe_chain(&mut m, &c, NOW + days * DAY)["result"], "ok");
+            assert_eq!(app.ended.len(), left);
+        }
+    }
+}
+
+/// What the screens say of a payment whose coins another one took.
+#[test]
+fn a_replaced_payment_is_marked_and_described_as_lost() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let coin = OutPoint { txid: funding.txid(), vout: 0 };
+    let other = moving(coin, Vec::new(), &[(59_000, R0.1)]);
+    let (mut app, mut m) = enrolled();
+    app.confirm(&mut m, &one_coin(0, 0, 150), &chain(NOW), NOW, None);
+    for (blocks, lost) in [(Vec::new(), false), (Vec::from([(&other, 3)]), true)] {
+        let c = snapshot(&funding, &blocks, &[]).1;
+        let r = app.build(&request(30_000, "2", false, false), &c, NOW);
+        assert_eq!((&r["payments"][0]["same"], &r["payments"][0]["replaced"]), (&json!(true), &json!(lost)), "{r}");
+        let s = app.check(&one_coin(1, 0, 150), &c, NOW, None);
+        let seen = s["earlier"][0]["seen"].as_str().unwrap_or("");
+        assert_eq!(seen.starts_with("It did not go through") && !seen.contains("both can go through."), lost, "{s}");
+    }
+}
+
+/// A payee counts as new for its own cooling-off and a day, on the clock and on the timer.
+#[test]
+fn a_payee_stays_new_for_its_own_wait_on_the_clock_and_the_timer() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let paid = moving(OutPoint { txid: funding.txid(), vout: 0 }, Vec::new(), &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    // Cooling-off, age on the clock, seconds on the timer, whether a payment of 3 days ago is named.
+    for (cooling, age, on, named) in [(DAY, 3 * DAY, 3 * DAY, false), (DAY, 3 * DAY, 2 * DAY - 9, true), (7 * DAY, 3 * DAY, 3 * DAY, true)] {
+        let mut m = Mem::authed();
+        let mut app = App::open(None, None).unwrap();
+        assert_eq!(app.enroll(&mut m, DESCRIPTOR, Network::Mainnet, NOW)["result"], "ok");
+        assert_eq!(app.add_payee(&mut m, "Alice", ALICE, Method::Scanned, cooling, NOW, NOW - 3600, UNUSED)["result"], "ok");
+        // Opened again on a phone that has just started: the count begins at 0.
+        let mut app = started(&m, 0);
+        app.tick(on);
+        let t = NOW + age;
+        let mut c = snapshot(&funding, &[], &[]).1;
+        let mut s: Value = serde_json::from_str(&snapshot(&funding, &[(&paid, 6)], &[]).0).unwrap();
+        s["tip"] = json!(1000);
+        s["wallet"]["heights"] = json!([500, 1001 - 432]);
+        let read = aegis_jni::codec::chain_parse(&s.to_string()).unwrap();
+        (c.chain.tip, c.chain.mtp, c.chain.synced_at) = (1000, t - 3600, t);
+        (c.txs, c.wallet, c.spends) = (read.txs, read.wallet, read.spends);
+        let r = app.build(&request(30_000, "2", false, false), &c, t);
+        assert_eq!(r["result"] == "already", named, "{cooling} {age} {on}: {r}");
+    }
+}
+
+/// Issue 884, F-01: a payment confirmed without a hold, and another phone paid the
+/// same from another coin. Showing the signing QR again names that payment.
+#[test]
+fn showing_the_signing_qr_again_names_a_payment_made_elsewhere_since() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    let r = app.confirm(&mut m, &one_coin(0, 0, 150), &chain(NOW), NOW, None);
+    let id = r["txid"].as_str().unwrap().to_string();
+    let paid = moving(OutPoint { txid: funding.txid(), vout: 1 }, Vec::new(), &[(30_000, ALICE_SCRIPT), (9_000, R0.1)]);
+    for (blocks, named) in [(Vec::new(), false), (Vec::from([(&paid, 150)]), true)] {
+        let t = NOW + 26 * 3600;
+        let mut c = snapshot(&funding, &blocks, &[]).1;
+        (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+        let r = app.redisplay(&mut m, &id, &c, t);
+        assert_eq!((&r["result"], r["earlier"][0]["sats"] == 30_000), (&json!("show"), named), "{r}");
+    }
+}

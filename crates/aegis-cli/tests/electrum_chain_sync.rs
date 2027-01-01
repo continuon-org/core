@@ -2721,6 +2721,9 @@ fn check_signed_compares_nonces_with_the_synced_history() {
 fn a_replaced_payment_typed_differently_is_still_refused() {
     let mut fx = load_one_fixture();
     fx.ctx_no_chain["rules"]["payment_cap"] = json!(1);
+    // Typed at Confirm, not in the context file.
+    let typed = fx.ctx_no_chain.as_object_mut().expect("object").remove("intended").expect("an instruction");
+    let typed = format!("{}:{}", typed["payee"].as_str().expect("payee"), typed["amount"]);
     let srv = LoopbackServer::start(seed_chain_with_funding(&fx));
     let tmp = TempDir::new("replaced_while_held");
     let ctx = tmp.write("ctx.json", fx.ctx_no_chain.to_string().as_bytes());
@@ -2736,11 +2739,13 @@ fn a_replaced_payment_typed_differently_is_still_refused() {
         (code, String::from_utf8_lossy(&out).into_owned() + &err)
     };
     let live = ["--electrum", srv.addr.as_str()];
-    assert_eq!(run("confirm", &live).0, 2);
+    assert_eq!(run("confirm", &[&live[..], &["--intended", &typed]].concat()).0, 2);
     let mut other = fx.unsigned_tx.clone();
     other.locktime ^= 1;
     srv.mine_block(fx.now as u32, Vec::from([other.serialize_no_witness()]));
     assert_eq!(run("check", &live).0, 3);
+    // Left out, it is no other instruction.
+    assert_eq!(run("confirm", &[]).0, 3);
     for cmd in ["check", "confirm", "release"] {
         let (code, text) = run(cmd, &["--intended", "recipient:1"]);
         assert_eq!(code, 4, "{cmd}: {text}");

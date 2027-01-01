@@ -952,7 +952,7 @@ class MainActivity : Activity() {
                 // What the last sync shows of it, until it is settled.
                 if (!p.isNull("seen")) text(p.getString("seen"), size = 13f)
                 button("Show signing QR again", p.getBoolean("signable")) { reshow(txid) }
-                button("Sign with a Trezor (USB)", p.getBoolean("signable")) { trezorSign(txid) }
+                button("Sign with a Trezor (USB)", p.getBoolean("signable")) { synced(Aegis.Need.CHECK, false) { signAgain(txid) { trezorSign(txid) } } }
                 button("Scan the signer's result", p.getBoolean("signable")) { go { scan(Purpose.Signed(txid)) } }
             }
         }
@@ -978,13 +978,24 @@ class MainActivity : Activity() {
     }
 
     /** Recheck a previously exposed approval against current rules and chain. */
-    internal fun reshow(txid: String) = synced(Aegis.Need.CHECK, false) { showAgain(txid) }
+    internal fun reshow(txid: String) = synced(Aegis.Need.CHECK, false) {
+        signAgain(txid) { r -> go { relay(txid, unhex(r.getString("relay_psbt"))) } }
+    }
 
-    private fun showAgain(txid: String) {
+    /** [sign] the released payment after the checks of now. If the last sync
+     * shows that its payee was paid since without this phone, say so first. */
+    private fun signAgain(txid: String, sign: (JSONObject) -> Unit) {
         val chain = Aegis.chainJson() ?: return toast("Sync the chain first.")
         val r = Aegis.ledger { h, s -> Native.appRedisplay(h, s, txid, chain, Aegis.now()) }
         when (r.optString("result")) {
-            "show" -> go { relay(txid, unhex(r.getString("relay_psbt"))) }
+            "show" -> if (!r.has("earlier")) sign(r) else go {
+                page {
+                    title("Was this paid already?")
+                    others(r)
+                    button("Sign it as well") { sign(r) }
+                    button("Back") { onBackPressedCompat() }
+                }
+            }
             else -> notShown(r)
         }
     }
