@@ -266,16 +266,107 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         error.contains("more than 100 times the lowest fee"),
         "{error}"
     );
+    // The atom cap covers the final fee, not the explicit fee argument. A remaining atom
+    // below the change threshold is absorbed into the fee. Use an isolated refusing RPC so
+    // an accepted signing boundary does not change the pool for the rest of this test.
+    let amount = coins_text(coins[0] - 20_001);
+    let amount = amount.strip_suffix(" CTN").unwrap();
+    let port = refusing.port().to_string();
+    for (cap, actual, allowed) in [
+        ("20000", "20001", false),
+        ("20001", "20001", true),
+        ("0", "20001", false),
+    ] {
+        let file = dir.file(&format!("cap-{cap}"));
+        let args = [
+            "send",
+            &restored,
+            &to,
+            amount,
+            "--fee",
+            "0.0002",
+            "--max-fee-atoms",
+            cap,
+            "--out",
+            &file,
+            "--yes",
+            "--port",
+            &port,
+        ];
+        let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
+        let mut output = Vec::new();
+        let error = wallet_online::run(&args, &mut &b""[..], &mut output).unwrap_err();
+        if allowed {
+            assert!(Path::new(&file).exists());
+            let output = String::from_utf8(output).unwrap();
+            assert!(output.contains("Fee      0.00020001 CTN"), "{output}");
+        } else {
+            assert!(output.is_empty());
+            assert!(!Path::new(&file).exists());
+            assert_eq!(
+                error,
+                format!("Not signed: total fee is {actual} atoms, above --max-fee-atoms {cap}")
+            );
+        }
+    }
+    // A malformed cap fails before reading the wallet or contacting the node.
+    for cap in ["-1", "1.0", "18446744073709551616"] {
+        let file = dir.file("bad-cap");
+        let args = [
+            "send",
+            "nonexistent-wallet",
+            &to,
+            "1",
+            "--max-fee-atoms",
+            cap,
+            "--out",
+            &file,
+            "--yes",
+        ];
+        let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
+        let mut output = Vec::new();
+        let error = wallet_online::run(&args, &mut &b""[..], &mut output).unwrap_err();
+        assert!(error.contains("--max-fee-atoms"), "{error}");
+        assert!(output.is_empty());
+        assert!(!Path::new(&file).exists());
+    }
     // The first try waits when the next one takes its place, and pays the default fee: 16,900 for
     // two inputs and two outputs. The next one pays for both.
     let early = dir.file("early");
-    let payment = ["send", &restored, &to, "10", "--out", &early, "--yes"];
+    let payment = [
+        "send",
+        &restored,
+        &to,
+        "10",
+        "--out",
+        &early,
+        "--yes",
+        "--max-fee-atoms",
+        "16900",
+    ];
     let sent = online(&payment);
     assert!(sent.contains("Fee      0.00016900 CTN"), "{sent}");
     let payment = ["send", &restored, &to, "10.5", "--out", &first];
+    let rejected = [
+        &payment[..],
+        &["--instead-of", &early, "--max-fee-atoms", "33799", "--yes"],
+    ]
+    .concat();
+    let error = at(node, &rejected, "").unwrap_err();
+    assert_eq!(
+        error,
+        "Not signed: total fee is 33800 atoms, above --max-fee-atoms 33799"
+    );
+    assert!(!Path::new(&first).exists());
+    let info: Value = call(node, "getchaininfo", json!({})).unwrap();
+    assert_eq!(info["pending_transactions"], 1);
     let sent = at(
         node,
-        &[&payment[..], &["--instead-of", &early]].concat(),
+        &[
+            &payment[..],
+            &["--instead-of", &early, "--max-fee-atoms", "33800"],
+        ]
+        .concat(),
         "yes\n",
     );
     let sent = sent.unwrap();
