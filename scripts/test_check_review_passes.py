@@ -1004,10 +1004,63 @@ class DisclosureTests(unittest.TestCase):
         for text in (f"- **Assisted-by:**\n\nAssisted-by: {claude}\n\n- **Payout:** `N/A`, not Gemini",
                      f"Assisted-by: {claude}\n\n- Gemini found this", f"Assisted-by: {claude}\r\n\r\nNot Gemini", f"Assisted-by: {claude}\n## Gemini's findings",
                      f"Assisted-by: {claude}\nReviewed-by: Gemini", f"The `Assisted-by: {claude}` line\nis not Gemini's", f"Assisted-by:\n- {claude}\n\nGemini found this",
-                     f"- **Assisted-by:**\n  - {claude}\n- **Reviewed by:** Gemini",
-                     "- **Assisted-by:**\n- **Issue:** Claude\n- **Reviewed by:** Gemini"):
+                     f"- **Assisted-by:**\n  - {claude}\n- **Reviewed by:** Gemini"):
             with self.subTest(text=text):
                 self.assertEqual(scan(text), ({"anthropic"}, []))
+
+    def test_an_empty_label_names_no_model(self) -> None:
+        """The next part of the text, if it named any model, passed for the value."""
+        for text in ("Assisted-by:", "Assisted-by:  \n\n", "- **Assisted-by:**\n- **Issue:** Claude\n- **Reviewed by:** Gemini",
+                     "Assisted-by:\n\nReviewed-by: Codex", "Assisted-by:\n## Found by Claude"):
+            with self.subTest(text=text):
+                self.assertEqual(self.ambiguous(text), [""])
+        # The model on the next line, or the template's empty line with a filled one below.
+        for text in ("Assisted-by:\nClaude Code (Claude Opus 5.6)", "Assisted-by:\n\nAssisted-by: Codex (GPT-6)", "Co-authored-by:"):
+            with self.subTest(text=text):
+                self.assertEqual(self.ambiguous(text), [])
+
+    def test_a_disclosure_is_read_as_the_page_shows_it(self) -> None:
+        scan = check_review_passes.scan_disclosures
+        for label in ("Assisted&#45;by", "Assisted&#x2d;by", "Assisted<!-- x -->-by", "Assi<!-- a\nb -->sted-by", "<b>Assisted</b>-by"):
+            with self.subTest(label=label):
+                self.assertEqual(scan(f"{label}: Codex (GPT-6)"), ({"openai"}, []))
+                self.assertEqual(scan(f"{label}: Antigravity"), (set(), ["Antigravity"]))
+        self.assertEqual(scan("Assisted-by: Antigravity <!-- Claude? -->"), ({"anthropic"}, ["Antigravity"]))
+        # What a comment hides counts too.
+        self.assertEqual(scan("<!-- Assisted-by: Codex (GPT-6) -->"), ({"openai"}, []))
+
+    def test_a_co_author_gives_no_human_pass(self) -> None:
+        class Reviewed(_FakeGitHub):
+            def __init__(self, line: str) -> None:
+                super().__init__(["AGENTS.md"])
+                self.line = line
+
+            def request(self, method, path, body=None):
+                got = super().request(method, path, body)
+                return got | {"body": got["body"] + "\n\n" + self.line} if path.endswith("/pulls/1") else got
+
+            def pages(self, path):
+                if path.endswith("/issues/1/comments"):
+                    return [{"user": {"login": "bob"}, "html_url": "u", "created_at": "2026-12-22T00:00:00Z",
+                             "body": f"Reviewer: @bob (human) — non-author\nCommit Reviewed: {HEAD_SHA}\nVerdict: APPROVE"}]
+                return super().pages(path)
+
+        bob = "Robert <1+bob@users.noreply.github.com>"
+        for line, problem in (
+            (f"Co-Authored-By: {bob}", "a PR author"), (f"- Co-Authored-By: {bob}", "a PR author"),
+            (f"> 1. **Co-Authored-By:** {bob}", "a PR author"), (f"Co&#45;Authored-By: {bob}", "a PR author"),
+            (f"Co-<!-- -->Authored-By: {bob}", "a PR author"),
+            ("Co-Authored-By: Robert <robert@example.org>", "no GitHub noreply address"),
+            ("* Co-Authored-By: Robert", "no GitHub noreply address"),
+            ("Co-Authored-By: Carol <2+carol@users.noreply.github.com>", ""),
+            ("Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>", ""),
+            ("Co-authored-by: Cursor <cursoragent@cursor.com>", ""),
+        ):
+            with self.subTest(line=line):
+                result = check_review_passes.evaluate(Reviewed(line), "o/r", 1)
+                self.assertEqual(len(result["counted"]), 0 if problem else 1)
+                if problem:
+                    self.assertIn(problem, result["not_counted"][0]["problems"][0])
 
     def test_no_comment_or_description_keeps_the_counter_busy(self) -> None:
         """65,000 line feeds after "Verdict:" took a minute (Opus on #684)."""

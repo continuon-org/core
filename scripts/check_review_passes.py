@@ -169,7 +169,7 @@ VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`+\-\d.)]*Verdict[*_`]*:[\s*_`]*(REQUES
 # The label's hyphens may be non-breaking ones, spaces or underscores.
 HYPHEN = r"[-\u2010\u2011 _]"
 LABEL = rf"(assisted{HYPHEN}by|co{HYPHEN}authored{HYPHEN}by)"
-DISCLOSURE = re.compile(rf"(?im){LABEL}[^:\n]*:\**\s*(.+)$")
+DISCLOSURE = re.compile(rf"(?im){LABEL}[^:\n]*:\**\s*(.+|\Z)$")
 LIST_ITEM = re.compile(r"([ \t>]*)(?:[-*+]|\d+[.)])[ \t]+(.+)")
 NO_DISCLOSURE = re.compile(r"(?i)^[`*\s]*(none|n/a|null)\b")
 # A harness-only line blocks AI passes only where it is the line's own field (after
@@ -180,7 +180,9 @@ DISCLOSURE_FIELD = re.compile(rf"(?i)^[\s>*#+\-|_\[\]xX\d.)]*{LABEL}")
 # What ends the lines that belong to a disclosure: a blank line, a heading or another field ("Name: ...").
 NEW_BLOCK = re.compile(r"[ \t>]*(?:$|#)")
 OTHER_FIELD = re.compile(r"[\s>*+\-|_`\d.)]*[A-Za-z][^:]*:")
-CO_AUTHOR = re.compile(rf"(?im)^[ \t]*co{HYPHEN}authored{HYPHEN}by:\s*(.+)$")
+CO_AUTHOR = re.compile(rf"(?im)^[ \t>*+\-#|_`\d.)]*co{HYPHEN}authored{HYPHEN}by[*_`]*:[ \t*_`]*(.+)$")
+# The address of a tool, such as <noreply@anthropic.com>, which is no person's.
+TOOL_ADDRESS = re.compile(r"(?i)<(?:no-?reply@|cursoragent@cursor\.com>)")
 NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*)@users\.noreply\.github\.com>")
 # GitHub App reviewers whose identity GitHub itself vouches for ("[bot]" logins
 # cannot be taken by user accounts). Their passes need no Reviewer: header.
@@ -193,6 +195,11 @@ def plain(text: str) -> str:
     """text without Markdown marks ("_" is a word character, so "_Gemini_" would hide a family from \\b),
     with plain hyphens."""
     return " ".join(re.sub(r"[`*_]", " ", re.sub(r"[\u2010\u2011]", "-", text)).split()).replace(" ,", ",")
+
+
+def rendered(text: str) -> str:
+    """text as a reader of the page sees it: without HTML comments and tags, and with "&#45;" as "-"."""
+    return html.unescape(re.sub(r"<!--.*?(?:-->|\Z)|</?[a-zA-Z][^<>@]*>", "", text, flags=re.S))
 
 
 def families_in(text: str) -> set[str]:
@@ -279,8 +286,29 @@ def lines_below(text: str, start: int, end: int) -> list[str]:
     return out
 
 
+def no_value(text: str, m: re.Match) -> bool:
+    """Whether a DISCLOSURE match has nothing after its label, so that its value is the next part of the text."""
+    if "\n" not in text[m.end(1):m.start(2)]:
+        return not m[2]
+    line = text[text.rfind("\n", 0, m.start(2)) + 1:m.end(2)]
+    field = OTHER_FIELD.match(line)
+    # Under a template's empty line, the same label may follow with its value.
+    return bool(NEW_BLOCK.match(line) or field and not families_in(field[0]) and not DISCLOSURE_FIELD.match(line))
+
+
 def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
-    """Return the model families disclosed in text, and its harness-only Assisted-by lines."""
+    """Return the model families disclosed in text, and its harness-only Assisted-by lines.
+
+    Read as written and as shown on the page: a comment may hold a disclosure, or split its label.
+    """
+    families, ambiguous = scan_text(text)
+    if (shown := rendered(text)) != text:
+        more, unclear = scan_text(shown)
+        families, ambiguous = families | more, list(dict.fromkeys(ambiguous + unclear))
+    return families, ambiguous
+
+
+def scan_text(text: str) -> tuple[set[str], list[str]]:
     families: set[str] = set()
     ambiguous: list[str] = []
     for m in DISCLOSURE.finditer(text):
@@ -294,6 +322,8 @@ def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
         # Lines below only add families: prose there must not make a clear disclosure unclear.
         families |= families_in(" ; ".join(lines_below(text, start, m.end())))
         if m.group(1).lower().startswith("assisted"):
+            if no_value(text, m):
+                values = [""]
             ambiguous += [v.strip() for v in values if not families_in(v) and not NO_DISCLOSURE.match(v)]
     return families, ambiguous
 
@@ -473,11 +503,15 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         authoring_text += "\n\n" + c["commit"]["message"]  # apart, or a subject would continue a trailer
     # Human co-authors: GitHub noreply addresses name the login; otherwise the
     # whole trailer is kept so a handle appearing in it is excluded too.
-    co_author_lines = [m.group(1).lower() for m in CO_AUTHOR.finditer(authoring_text)]
+    co_author_lines = list(dict.fromkeys(
+        line.lower() for text in (authoring_text, rendered(authoring_text)) for line in CO_AUTHOR.findall(text)))
+    unknown_co_authors = []
     for line in co_author_lines:
         login = NOREPLY_LOGIN.search(line)
         if login:
             authors.add(login.group(1).lower())
+        elif not TOOL_ADDRESS.search(line):
+            unknown_co_authors.append(line)
     authors -= NON_AUTHOR_ACCOUNTS
     authoring_families, ambiguous_disclosures = scan_disclosures(authoring_text)
 
@@ -526,6 +560,9 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         if p.kind == "human" and (p.handle.lower() in authors or any(
                 re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln) for ln in co_author_lines)):
             p.problems.append("a PR author cannot give a human pass on their own change")
+        if p.kind == "human" and unknown_co_authors:
+            p.problems.append(f"a co-author has no GitHub noreply address ({unknown_co_authors[0][:60]!r}), so nobody "
+                              "can tell that the reviewer is somebody else")
         if p.kind == "ai":
             if ambiguous_disclosures:
                 p.problems.append(f"Assisted-by names no model family ({ambiguous_disclosures[0][:60]!r}); "
