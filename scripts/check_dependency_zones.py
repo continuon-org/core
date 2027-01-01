@@ -286,8 +286,8 @@ class LockGraph:
 # --- Manifests -----------------------------------------------------------------------------------
 
 
-def direct_dependencies(rel: str, manifest: dict, workspace_deps: dict) -> list[tuple[str, str, str]]:
-    """Return `(section, alias, real package name)` for every dependency in the manifest."""
+def dependency_specs(rel: str, manifest: dict, workspace_deps: dict) -> list[tuple[str, str, object]]:
+    """Return `(section, alias, what the manifest says)` for every dependency in the manifest."""
     tables = [(key, manifest.get(key, {})) for key in DEP_TABLE_KEYS]
     for cfg, cfg_table in manifest.get("target", {}).items():
         require_known_keys(f"{rel}: [target.{cfg}]", cfg_table, frozenset(DEP_TABLE_KEYS))
@@ -302,9 +302,14 @@ def direct_dependencies(rel: str, manifest: dict, workspace_deps: dict) -> list[
                         f"{rel}: [{section}].{alias} is not in root [workspace.dependencies]"
                     )
                 spec = workspace_deps[alias]
-            package = spec.get("package", alias) if isinstance(spec, dict) else alias
-            deps.append((section, alias, package))
+            deps.append((section, alias, spec))
     return deps
+
+
+def direct_dependencies(rel: str, manifest: dict, workspace_deps: dict) -> list[tuple[str, str, str]]:
+    """Return `(section, alias, real package name)` for every dependency in the manifest."""
+    return [(section, alias, spec.get("package", alias) if isinstance(spec, dict) else alias)
+            for section, alias, spec in dependency_specs(rel, manifest, workspace_deps)]
 
 
 def check_patches(root: Path, manifest: dict) -> None:
@@ -445,6 +450,33 @@ def check_zone2(
     return len(closure)
 
 
+def check_one_copy_of_the_rules(root: Path, members: list[str], workspace_deps: dict, lock: LockGraph) -> None:
+    """Every crate uses the rules in ZONE1_DIR, which the proofs and the rule tests read, and no copy of them."""
+    names = set()
+    for rel_dir in members:
+        rel = f"{rel_dir}/Cargo.toml"
+        manifest = load_toml(root, rel)
+        name = manifest["package"]["name"]
+        names.add(name)
+        # The name in `use` is the library's, whatever the package is called.
+        if rel_dir != ZONE1_DIR and same_crate(manifest.get("lib", {}).get("name", name), ZONE1_NAME):
+            raise FirewallError(f"{rel} is a second crate with the name {show(ZONE1_NAME)}")
+        for section, alias, spec in dependency_specs(rel, manifest, workspace_deps):
+            package = spec.get("package", alias) if isinstance(spec, dict) else alias
+            if not same_crate(alias, ZONE1_NAME) and not same_crate(package, ZONE1_NAME):
+                continue
+            base = root if spec is workspace_deps.get(alias) else root / rel_dir
+            if (alias != ZONE1_NAME or not isinstance(spec, dict) or "package" in spec or "path" not in spec
+                    or (base / spec["path"]).resolve() != root / ZONE1_DIR):
+                raise FirewallError(
+                    f"{rel} [{section}].{alias} must be the crate in {ZONE1_DIR}: a path to it and no `package`"
+                )
+    # Cargo makes a member of every crate in this folder that a path names, also if the list leaves it out.
+    unlisted = sorted(p.name for p in lock.packages if p.source is None and p.name not in names)
+    if unlisted:
+        raise FirewallError(f"Cargo.toml: [workspace].members does not list the crate {show(unlisted[0])}")
+
+
 def check_repository(repo_root: Path) -> list[tuple[str, int]]:
     """Check both zones and return `[(Zone 2 directory, transitive dependency count), ...]`."""
     root = repo_root.resolve()
@@ -469,6 +501,7 @@ def check_repository(repo_root: Path) -> list[tuple[str, int]]:
         used = lock.closure(lock.workspace_package(name))
         if any(p.name in NODE_NAMES and p.source is None for p in used):
             counts.append((rel_dir, check_zone2(root, rel_dir, name, members, workspace_deps, lock)))
+    check_one_copy_of_the_rules(root, members, workspace_deps, lock)
     return counts
 
 
