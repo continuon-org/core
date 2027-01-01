@@ -1,6 +1,5 @@
 """Run opt-in Continuon experiments with synthetic inputs only."""
 import argparse
-import importlib
 import json
 from pathlib import Path
 import sys
@@ -13,15 +12,27 @@ MODES = {"all": tuple(MODULES), "offline": ("delegation", "continuity"),
          **{key: (key,) for key in MODULES}}
 
 
+def run_trial(name):
+    """Keep each optional trial lazy and its imports statically inspectable."""
+    if not (HERE / (MODULES[name] + ".py")).is_file():
+        raise RuntimeError(f"{name} trial files missing; install the companion experiment")
+    if name == "delegation":
+        from delegation import demo
+    elif name == "continuity":
+        from continuity import demo
+    elif name == "evidence":
+        from evidence_market import demo
+    else:
+        raise ValueError(f"unsupported trial: {name}")
+    return demo()
+
+
 def collect(mode, node_port=None):
     report = {"schema": "continuon-lab/1", "synthetic": True, "mode": mode,
               "results": {}, "ok": True}
     for name in MODES[mode]:
         try:
-            module_path = HERE / (MODULES[name] + ".py")
-            if not module_path.exists():
-                raise RuntimeError(f"{name} trial files missing; install the companion experiment")
-            data = importlib.import_module(MODULES[name]).demo()
+            data = run_trial(name)
             if not isinstance(data, dict) or not data:
                 raise ValueError("expected a nonempty result")
             json.dumps(data, allow_nan=False)
