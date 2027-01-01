@@ -19,6 +19,7 @@ on:
       - '.cargo/**'
       - 'scripts/repro_build.sh'
       - 'scripts/release-toolchain.env'
+      - '**/.gitattributes'  # git archive follows it
       - '.github/workflows/wallet-release-repro.yml'
   workflow_dispatch:
 

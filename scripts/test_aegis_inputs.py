@@ -68,6 +68,11 @@ checksum = "cc"
 """
 
 
+def path_filters(workflow: str) -> list[str]:
+    text = (WORKFLOWS / f"{workflow}.yml").read_text(encoding="utf-8")
+    return re.findall(r"(?m)^      - '([^']+)'$", text.split("\njobs:", 1)[0])
+
+
 def step(workflow: str, marker: str) -> str:
     """The `run:` script that follows a line of a workflow."""
     text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
@@ -204,17 +209,31 @@ class AegisInputs(Repo):
 
     def test_every_path_that_starts_an_aegis_workflow_is_covered(self) -> None:
         for name in CALLERS:
-            text = (WORKFLOWS / f"{name}.yml").read_text(encoding="utf-8")
-            paths = re.findall(r"(?m)^      - '([^']+)'$", text.split("\njobs:", 1)[0])
+            paths = path_filters(name)
             # The script can say run=true only if a workflow starts.
             self.assertLessEqual(aegis_inputs.MANIFESTS | {".cargo", ".cargo/**", "**/.gitattributes", "rust-toolchain.toml",
                                                            ".github/workflows/aegis-inputs.yml"}, set(paths), name)
             for path in set(paths) - aegis_inputs.MANIFESTS:
                 self.assertIsNotNone(aegis_inputs.AEGIS.match(path), f"{name}: {path}")
 
-    def test_a_nearer_workspace_starts_the_emulators(self) -> None:
-        text = (WORKFLOWS / "aegis-trezor-emulator.yml").read_text(encoding="utf-8")
-        self.assertIn("      - 'crates/Cargo.toml'\n", text.split("\njobs:", 1)[0])
+    def test_each_aegis_workflow_keeps_its_own_path_filters(self) -> None:
+        # Without this, removing one of them passed every test (Gemini on #718).
+        app = {"aegis/android/**", "crates/aegis-*/**", "scripts/check_gradle_licences.py", "deny.toml"}
+        own = {
+            "aegis-android": app,
+            "aegis-android-restart": app,
+            "aegis-release-gate": app | {
+                "scripts/aegis_apk_surface.py", "scripts/aegis_release_gate.py", "scripts/aegis_sbom.py",
+                "scripts/verify_aegis_apk.py", ".github/workflows/aegis-android-release.yml"},
+            # A nearer workspace also starts the emulators.
+            "aegis-trezor-emulator": {"crates/aegis-trezor/**", "crates/aegis-trezor-emulator/**", "crates/aegis-check/**",
+                                      "crates/Cargo.toml"},
+            "aegis-payment-proof": {"aegis/payments/pilot/**"},
+        }
+        self.assertLessEqual(set(CALLERS), set(own))
+        for name, expected in own.items():
+            with self.subTest(name):
+                self.assertLessEqual(expected | {f".github/workflows/{name}.yml"}, set(path_filters(name)))
 
     def test_every_job_waits_for_the_answer(self) -> None:
         # A job that needs no other job must need `inputs`. The rest follow one of these.
