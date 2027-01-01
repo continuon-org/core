@@ -36,6 +36,8 @@ use serde_json::{json, Map, Value};
 
 pub type R<T> = Result<T, String>;
 
+const NEWER: &str = "another version of Aegis wrote these records. Install that version again, without uninstalling this one.";
+
 // ---------------------------------------------------------------- Primitives
 
 pub fn hex(b: &[u8]) -> String {
@@ -173,7 +175,7 @@ fn txs_of(o: &Map<String, Value>, k: &str) -> R<Vec<Tx>> {
 
 fn version(o: &Map<String, Value>) -> R<()> {
     if u64_of(o, "v")? != 1 {
-        return Err("unsupported document version".into());
+        return Err(NEWER.into());
     }
     Ok(())
 }
@@ -942,7 +944,7 @@ pub fn ledger_decode(b: &[u8]) -> R<Ledger> {
     let o = obj(&v, "ledger")?;
     let ver = u64_of(o, "v")?;
     if !(1..=LEDGER_VERSION).contains(&ver) {
-        return Err("unsupported document version".into());
+        return Err(NEWER.into());
     }
     let records = arr_of(o, "approvals")?;
     let mut extras = arr_of(o, "extras")?

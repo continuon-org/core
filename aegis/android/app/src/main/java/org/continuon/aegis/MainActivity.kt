@@ -348,8 +348,7 @@ class MainActivity : Activity() {
         val signer = try {
             Aegis.signer()
         } catch (e: Exception) {
-            toast("Set a screen lock first: ${e.message}")
-            return
+            return noSigner(e)
         }
         authenticate(title, signer) { s ->
             if (s == null) toast("Authentication did not unlock the key.") else done(op(s))
@@ -374,8 +373,9 @@ class MainActivity : Activity() {
         val now = Aegis.now()
         title(if (debugBuild) "Aegis (debug build)" else "Aegis")
         text("This build is for test networks. Not for real funds.", color = Ui.AMBER)
-        if (!Aegis.ready()) {
+        if (Aegis.frozen()) {
             text("HOLD. No signing QR can be released. Recovery requires the latest intact ledger, a chain sync made now and owner authentication.", color = Ui.RED)
+            text("Aegis makes no copy of its file aegis.sealed. If you have none, clear Aegis's storage in Android's settings and set it up again. That erases its payees, rules and record of payments, not your coins. $FIRST_CANCEL")
             button("Sync the chain") { go { chain() } }
             button("Authenticate recovery") {
                 runCatching {
@@ -384,7 +384,7 @@ class MainActivity : Activity() {
                             .onSuccess { resetHome() }
                             .onFailure { toast(it.message ?: "Recovery refused.") }
                     }
-                }.onFailure { toast("Recovery unavailable.") }
+                }.onFailure(::noSigner)
             }
             return@page
         }
@@ -1231,6 +1231,11 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Why the key that approves changes cannot be used. */
+    private fun noSigner(e: Throwable) {
+        if (e is KeyLost) dialog("The approval key is gone", e.message + "\n\n" + FIRST_CANCEL) else toast("Set a screen lock first: ${e.message}")
+    }
+
     private fun ask(title: String, message: String, yes: String, ok: () -> Unit) {
         dialog(title, message, yes, "Cancel", ok = ok)
     }
@@ -1239,7 +1244,7 @@ class MainActivity : Activity() {
         val signer = try {
             Aegis.signer()
         } catch (e: Exception) {
-            return toast("Set a screen lock first: ${e.message}")
+            return noSigner(e)
         }
         authenticate("Set the Electrum server", signer) { a ->
             if (a == null) return@authenticate toast("Authentication did not unlock the key.")
@@ -1260,6 +1265,8 @@ class MainActivity : Activity() {
 
         /** What the caps count (§5.2). */
         internal const val LIMITS_COUNT = "Payments made on another phone or a computer count once a sync finds them in a block. The 24 hours and 30 days are time this phone was on, so a payment approved here counts for longer if it was off."
+        /** Before the owner clears the app's storage. */
+        private const val FIRST_CANCEL = "Aegis then no longer knows what you approved. Do not approve a payment again that you already signed."
         internal const val TAMPERING = "Do not approve this payment on the signer. Treat the computer as compromised."
         /** The wallet-wide caps of the Rules screen: setting and label. */
         internal val CAPS = listOf(

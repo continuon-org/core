@@ -152,6 +152,9 @@ pub struct App {
     /// phone may send ([`App::to_send`]). Not stored: after a restart the
     /// signer's result is checked again first.
     sendable: Option<(Txid, Vec<u8>)>,
+    /// Something still waited by the count that is saved: its end must be saved
+    /// too, or a restart of the phone takes it back.
+    owed: bool,
 }
 
 /// The [`Store`] the state methods commit through.
@@ -444,6 +447,11 @@ enum Action<'a> {
     Redisplay,
 }
 
+/// Whether anything in `s` still waits or counts on the timer.
+fn counts(s: &State) -> bool {
+    s.waiting() || s.counting()
+}
+
 impl App {
     /// Open from the two documents as last written, or a fresh install.
     pub fn open(config: Option<&[u8]>, ledger: Option<&[u8]>) -> R<App> {
@@ -495,6 +503,7 @@ impl App {
             saved,
             saved_bytes,
             sendable: None,
+            owed: false,
         })
     }
 
@@ -505,6 +514,7 @@ impl App {
     pub fn open_at(config: Option<&[u8]>, ledger: Option<&[u8]>, uptime: u64, boot: &str) -> R<App> {
         let mut app = App::open(config, ledger)?;
         app.boot = boot.into();
+        app.owed = app.state.timer.is_some() && counts(&app.state);
         app.state.timer.get_or_insert_with(|| Timer::new(uptime)).advance(uptime);
         Ok(app)
     }
@@ -519,9 +529,10 @@ impl App {
     }
 
     /// Save the timer's count, so that a restart loses little of a wait. Every
-    /// other write saves it too. Writes nothing while nothing needs the count.
+    /// other write saves it too. Writes nothing while nothing needs the count and
+    /// the end of every wait is saved.
     pub fn save_timer<S: Sink>(&mut self, sink: &mut S) -> Value {
-        let needed = self.state.timer.is_some() && (self.state.waiting() || self.state.counting());
+        let needed = self.state.timer.is_some() && (counts(&self.state) || self.owed);
         if needed {
             if let Err(e) = self.rewrite(sink, self.extras.clone()) {
                 return json!({"result": "error", "error": format!("Not saved: {e:?}")});
@@ -564,6 +575,7 @@ impl App {
         let (wrote, ok) = (c.wrote.take(), c.ok);
         // `st` changes only when a commit succeeds; so do the stored extras.
         if ok {
+            self.owed = counts(&st);
             self.extras = extras
                 .into_iter()
                 .filter(|e| st.approvals.iter().any(|a| a.txid == e.txid))
@@ -2109,8 +2121,9 @@ impl App {
                 v
             }),
             // Whether the timer's count is to be saved now and then: soon while
-            // a wait of a day or so runs, else while a payment counts this month.
-            "timer": if st.waiting() { json!("wait") } else if st.counting() { json!("month") } else { Value::Null },
+            // a wait of a day or so runs or its end is not saved yet, else while a
+            // payment counts this month.
+            "timer": if st.waiting() || self.owed && !st.counting() { json!("wait") } else if st.counting() { json!("month") } else { Value::Null },
             "rules": codec::rules_json(&st.rules),
             "window": {"external": st.window.external, "internal": st.window.internal},
             "window_bounds": {

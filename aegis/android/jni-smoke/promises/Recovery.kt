@@ -10,6 +10,7 @@ import com.google.zxing.MultiFormatReader
 import org.continuon.aegis.Aegis
 import org.continuon.aegis.CameraScanner
 import org.continuon.aegis.HoldReceiver
+import org.continuon.aegis.KeyLost
 import org.continuon.aegis.Reminders
 import java.io.File
 import java.security.Key
@@ -139,6 +140,8 @@ private fun restarted() {
             hold.again(); Phone.reboot()
             receive(Intent(Intent.ACTION_BOOT_COMPLETED), true, kind, n)
             val failed = Disk.hit
+            // The restart took the reminder away (issue 884, F-21).
+            wants(failed || notes().singleOrNull()?.button() != null) { "no reminder with Cancel after a restart of the phone" }
             goesOn("after a restart of the phone that failed at step $n ($kind)")
             Disk.calm()
             Clock.real += HOUR
@@ -281,6 +284,47 @@ private fun late() {
     wants(notes().isEmpty()) { "a second press after a cancel says: ${notes().map { it.title }}" }
 }
 
+/** Receive does not take a damaged snapshot for a wallet without payments (issue 884, F-20). */
+private fun damaged() {
+    val m = Machine(emptySet())
+    m.sync()
+    check(Aegis.receive().getString("result") == "ok")
+    File(Phone.dir, "chain.sealed").run { writeBytes(readBytes().also { it[it.size - 1] = (it.last() + 1).toByte() }) }
+    Phone.stop(); check(Phone.start())
+    val r = Aegis.receive()
+    wants("Sync again" in r.optString("error") && !r.has("address")) { "Receive with a damaged snapshot: $r" }
+    m.sync()
+    wants(Aegis.receive().getString("result") == "ok") { "Receive does not work after a sync" }
+}
+
+/** The screen lock was removed: Android ended the key, or deleted it (issue 884, F-09). */
+private fun unlocked() {
+    val dead = object : java.security.PrivateKey {
+        override fun getAlgorithm(): String = throw android.security.keystore.KeyPermanentlyInvalidatedException()
+        override fun getFormat() = null
+        override fun getEncoded() = null
+    }
+    val alias = "aegis.config.v1"
+    fun says() = runCatching { Aegis.signer() }.exceptionOrNull()
+    val hold = Hold()
+    for (gone in listOf(false, true)) {
+        hold.again()
+        val cert = Keys.certs.getValue(alias)
+        if (gone) { Keys.keys.remove(alias); Keys.certs.remove(alias) } else Keys.keys[alias] = dead
+        wants(says() is KeyLost) { "a dead key (deleted $gone): ${says()}" }
+        wants(Aegis.ready() && alias in Keys.keys != gone) { "a new key took its place, or the app stopped" }
+        Phone.stop()
+        wants(Phone.start() != gone) { "a start of the app (deleted $gone): ${Aegis.openError}" }
+        if (gone) wants("screen lock" in Aegis.openError!!) { "it does not say why: ${Aegis.openError}" }
+        Keys.certs[alias] = cert
+    }
+    // Before anything was saved, a new key does no harm.
+    Phone.new()
+    Aegis.signer()
+    Keys.keys[alias] = dead
+    wants(says() == null && Keys.keys[alias] !== dead) { "a phone without records: ${says()}" }
+}
+
 // ---------------------------------------------------------------- The camera
 
 private class Scan {
@@ -381,7 +425,7 @@ private fun camera() {
 
 fun recovery(): Boolean {
     var ok = true
-    val all = listOf("hourly alarm" to ::hourly, "after a restart of the phone" to ::restarted, "the hourly alarm comes each hour" to ::steady, "the hourly alarm ends" to ::ends, "reminder" to ::reminder, "cancel from the notification" to ::cancel, "cancel in the app" to ::cancelInApp, "a cancel without records" to ::gone, "a frozen phone" to ::frozen, "a late cancel" to ::late, "camera" to ::camera)
+    val all = listOf("hourly alarm" to ::hourly, "after a restart of the phone" to ::restarted, "the hourly alarm comes each hour" to ::steady, "the hourly alarm ends" to ::ends, "reminder" to ::reminder, "cancel from the notification" to ::cancel, "cancel in the app" to ::cancelInApp, "a cancel without records" to ::gone, "a frozen phone" to ::frozen, "a late cancel" to ::late, "a damaged snapshot" to ::damaged, "the screen lock removed" to ::unlocked, "camera" to ::camera)
     for ((name, test) in all) {
         val began = System.nanoTime()
         val e = try { test(); null } catch (e: Throwable) { e }

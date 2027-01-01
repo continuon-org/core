@@ -4741,9 +4741,38 @@ fn a_limit_counts_a_payment_for_its_whole_period() {
         app.tick(40 * DAY + period);
         let s = app.check(&next, &chain(t), t, None);
         assert_eq!(s["decision"], "MATCH", "{kind}: {s}");
-        let timer = if period == DAY { json!("month") } else { Value::Null };
-        assert_eq!(app.view(t, t)["timer"], timer);
+        // Its end is saved as well, and then nothing more of a month that is over.
+        let timer = if period == DAY { ["month", "month"] } else { ["wait", ""] };
+        assert_eq!(app.view(t, t)["timer"], timer[0]);
+        assert_eq!(app.save_timer(&mut m)["saved"], true);
+        assert_eq!(app.view(t, t)["timer"].as_str().unwrap_or_default(), timer[1]);
+        assert_eq!(app.save_timer(&mut m)["saved"], period == DAY);
     }
+}
+
+/// Issue 884, F-08: the hourly alarm finds a wait over that was not when it last
+/// saved. Without that last save a restart put the owner's new rule back to waiting.
+#[test]
+fn a_wait_that_is_over_stays_over_after_a_restart() {
+    let (mut app, mut m) = phone();
+    let looser = setting(r#"{"kind": "fee_rate_cap", "value": 80}"#);
+    assert_eq!(app.set_rule(&mut m, looser, NOW, NOW)["result"], "ok");
+    let t = NOW + 3 * DAY;
+    app.tick(40 * DAY + DAY - 100);
+    assert_eq!(app.save_timer(&mut m)["saved"], true);
+    app.tick(40 * DAY + DAY + 3500);
+    let v = app.view(t, t);
+    assert_eq!((&v["rules"]["fee_rate_cap"], &v["timer"]), (&json!(80), &json!("wait")));
+    // A save that fails leaves it owed.
+    assert_eq!(app.save_timer(&mut Mem { fail: true, ..Mem::default() })["result"], "error");
+    assert_eq!(app.view(t, t)["timer"], "wait");
+    m.auth = false;
+    assert_eq!(app.save_timer(&mut m)["saved"], true);
+    assert_eq!(app.view(t, t)["timer"], Value::Null);
+    assert_eq!(app.save_timer(&mut m)["saved"], false);
+    let app = started(&m, 5);
+    let v = app.view(t, t);
+    assert_eq!((&v["rules"]["fee_rate_cap"], &v["timer"]), (&json!(80), &Value::Null));
 }
 
 /// The same trick with a loosened rule. One that has not waited holds back a
@@ -4883,6 +4912,7 @@ fn a_cancelled_payments_month_is_counted() {
     app.tick(43 * DAY);
     assert_eq!(app.save_timer(&mut m)["saved"], true);
     app.tick(70 * DAY);
+    assert_eq!(app.save_timer(&mut m)["saved"], true, "its end");
     assert_eq!(app.save_timer(&mut m)["saved"], false);
 }
 

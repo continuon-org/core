@@ -202,7 +202,7 @@ pub fn move_error(e: &MoveError) -> String {
         MoveError::NothingWorthMoving { committed: 0 } => "No confirmed coin here is worth moving at this fee rate: the fee would use it up. Coins that are not confirmed yet cannot move.".into(),
         MoveError::NothingWorthMoving { committed } => format!("Nothing here can move at this fee rate without coins that are held back: {committed} sats are for payments you approved earlier."),
         MoveError::OverFeeOrSizeLimit => "These coins cannot move within your fee cap and the size a signer can take. Try a lower fee rate.".into(),
-        MoveError::NoFreshReceive => "The phone has no new receive address to move the coins to. Every one in reach is used, reserved or was given out before. If you do not expect that, the server may be wrong: use another one, then sync again.".into(),
+        MoveError::NoFreshReceive => "The phone has no new receive address to move the coins to. Each of the next addresses is used, reserved or was given out before. If you gave them out, sync again after a payment to one of them confirms. If you do not expect that, the server may be wrong: use another one, then sync again.".into(),
     }
 }
 

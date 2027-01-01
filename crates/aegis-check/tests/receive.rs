@@ -128,17 +128,18 @@ fn an_empty_account_offers_0_to_19_once_each_then_the_oldest_again() {
 
 #[test]
 fn the_window_and_the_20_address_limit_both_hold() {
-    // Gaps are filled first; 3 + 20 = 23 is the last.
+    // 3 + 20 = 23 is the last. The gap at 2 stays: its address may be on an unpaid
+    // invoice from another wallet or an earlier phone (issue 884, F-05).
     let (got, _) = drain(20, Some(3), &[0, 1, 3]);
-    assert_eq!(got, [vec![2], (4..=23).collect()].concat());
+    assert_eq!(got, (4..=23).collect::<Vec<_>>());
     // A raised window never goes further.
     assert_eq!(drain(1000, Some(3), &[0, 1, 3]).0, got);
     assert_eq!(drain(21, None, &[]).0, (0..20).collect::<Vec<_>>());
     // A narrower one stops earlier.
-    assert_eq!(drain(2, Some(3), &[0, 1, 3]).0, [2, 4, 5]);
-    assert_eq!(drain(0, Some(3), &[0, 1, 3]).0, [2]);
+    assert_eq!(drain(2, Some(3), &[0, 1, 3]).0, [4, 5]);
+    assert_eq!(drain(0, Some(3), &[0, 1, 3]).0, []);
     // An unconfirmed payment (to 4) skips an address and moves no limit.
-    assert_eq!(drain(2, Some(3), &[0, 1, 3, 4]).0, [2, 5]);
+    assert_eq!(drain(2, Some(3), &[0, 1, 3, 4]).0, [5]);
 }
 
 #[test]
