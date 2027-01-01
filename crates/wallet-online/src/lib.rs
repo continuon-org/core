@@ -48,6 +48,8 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
 
 Every command takes --port <n>, the node's port (19332 if absent). The first three take --gap <n>,
 the number of unused addresses to search after the last used one (20 if absent, and never fewer).
+Instead of --gap, --search-farther searches across up to 100 consecutive unused addresses.
+Use the same search option on later commands; it is not saved as wallet policy.
 The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
@@ -58,6 +60,9 @@ const DEFAULT_PORT: u16 = 19332;
 
 /// Blocks within which a payment should be mined.
 const BLOCKS: u32 = 3;
+
+/// A convenient, bounded wider search; not a guarantee of finding every payment.
+const FARTHER_GAP: u32 = 100;
 
 /// The highest rate that is taken from the node without asking. A faulty or lying node must not
 /// make the wallet pay whatever it likes, above all with `--yes`.
@@ -259,17 +264,53 @@ fn find(
 }
 
 fn gap(args: &mut Args) -> Result<u32> {
-    let gap = args.number("--gap", GAP)?;
+    let farther = args.flag("--search-farther");
+    let explicit = args.option("--gap")?;
+    let gap = match (farther, explicit) {
+        (true, Some(_)) => return Err("use either --search-farther or --gap, not both".into()),
+        (true, None) => FARTHER_GAP,
+        (false, None) => GAP,
+        (false, Some(value)) => value
+            .parse()
+            .map_err(|_| "--gap needs a number below 4,294,967,296")?,
+    };
     if gap < GAP {
         return Err(format!("--gap needs a number from {GAP}"));
     }
     Ok(gap)
 }
 
+/// Diagnostics go to stderr so the existing machine-readable stdout stays the same.
+fn search_scope(gap: u32, empty: bool) {
+    let mut diagnostic = std::io::stderr().lock();
+    if empty {
+        let kind = if gap == GAP { "standard" } else { "wider" };
+        let _ = writeln!(diagnostic, "No funds found in the {kind} search.");
+    }
+    let _ = writeln!(
+        diagnostic,
+        "Search stops after {gap} consecutive unused addresses on each receive and change branch of each scheme. Later addresses may still hold funds."
+    );
+    if gap == GAP {
+        let _ = writeln!(
+            diagnostic,
+            "Search farther: repeat balance with --search-farther (gap {FARTHER_GAP})."
+        );
+    } else if gap == FARTHER_GAP {
+        let _ = writeln!(diagnostic, "Repeat --search-farther on later balance, receive and send commands; a default search may miss these funds again. Repeating it does not increase the gap of {FARTHER_GAP}. For a larger gap use --gap <n>.");
+    } else {
+        let _ = writeln!(
+            diagnostic,
+            "Repeat --gap {gap} on later balance, receive and send commands."
+        );
+    }
+}
+
 fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
     let gap = gap(args)?;
     let [path] = args.files(["the wallet file"])?;
     let found = find(node, gap, &path, &read_wallet(&path)?, None)?;
+    search_scope(gap, found.coins.is_empty());
     let next = found.height.saturating_add(1);
     let total = |wanted: &dyn Fn(&Coin) -> bool| {
         let coins = found.coins.iter().filter(|coin| wanted(coin));
@@ -292,9 +333,12 @@ fn receive(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<
     let (scheme, gap) = (args.scheme()?, gap(args)?);
     let [path] = args.files(["the wallet file"])?;
     let wallet = read_wallet(&path)?;
-    let path = find(node, gap, &path, &wallet, None)?
-        .unused
-        .next(scheme, Branch::Receive);
+    let found = find(node, gap, &path, &wallet, None)?;
+    if gap > GAP {
+        search_scope(gap, false);
+    }
+    // New addresses remain reachable with the standard search even when recovery goes farther.
+    let path = found.unused.next(scheme, Branch::Receive);
     print(output, &format!("{}\n", address_of(&wallet, &path)))
 }
 
@@ -323,6 +367,9 @@ fn send(
 
     let old = old.as_ref().map(|old| &old.spend);
     let found = find(node, gap, &path, &wallet, old)?;
+    if gap > GAP || found.coins.is_empty() {
+        search_scope(gap, found.coins.is_empty());
+    }
     let fee = match fee {
         Some(fee) => Fee::Atoms(fee),
         None => Fee::Rate(fee_rate(node, within)?),

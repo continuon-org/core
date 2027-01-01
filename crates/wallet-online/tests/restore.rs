@@ -452,6 +452,14 @@ fn wrong_arguments_are_refused() {
         ),
         (&["balance"], "exactly: the wallet file"),
         (&["balance", &wallet, "--gap", "19"], "--gap needs"),
+        (
+            &["balance", &wallet, "--gap", "21", "--search-farther"],
+            "not both",
+        ),
+        (
+            &["receive", &wallet, "--search-farther", "--search-farther"],
+            "there twice",
+        ),
         (&["send", &wallet, regtest, "1"], "--out is missing"),
         (
             &["send", &wallet, regtest, "1", "--out", "x", "--within", "0"],
@@ -769,8 +777,14 @@ fn fresh_restore_spends_the_payment_after_twenty_unused_addresses() {
     let genesis = to_hex(&GENESIS_ID);
     let offline = |args: &[&str], input: &str| run(wallet::cli::run, args, input).unwrap();
     let online = |args: &[&str]| {
-        let args = [args, &["--port", &port]].concat();
-        run(wallet_online::run, &args, "").unwrap()
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args(args)
+            .args(["--port", &port])
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{diagnostic}");
+        (String::from_utf8(result.stdout).unwrap(), diagnostic)
     };
     let new = |path: &str| {
         offline(
@@ -804,10 +818,16 @@ fn fresh_restore_spends_the_payment_after_twenty_unused_addresses() {
     for _ in 1..720 {
         mine(node, STRANGER);
     }
-    let send = |from: &str, to: &str, amount: &str, file: &str, gap: &str| {
-        online(&[
-            "send", from, to, amount, "--gap", gap, "--fee", "0.0002", "--out", file, "--yes",
-        ]);
+    let send = |from: &str, to: &str, amount: &str, file: &str, options: &[&str]| {
+        online(
+            &[
+                &[
+                    "send", from, to, amount, "--fee", "0.0002", "--out", file, "--yes",
+                ][..],
+                options,
+            ]
+            .concat(),
+        );
     };
     let confirm = |height: u64| {
         mine(node, STRANGER);
@@ -822,7 +842,7 @@ fn fresh_restore_spends_the_payment_after_twenty_unused_addresses() {
         };
         (txid(&tagged_sha3, payment.base()), spend.clone())
     };
-    send(&payer, destination, "3", &dir.file("fund"), "20");
+    send(&payer, destination, "3", &dir.file("fund"), &[]);
     let (id, funding) = confirm(721);
     // Exhaust all 32 issued labels against the mined outputs, without the wallet scanner.
     let mut hits = Vec::new();
@@ -848,14 +868,37 @@ fn fresh_restore_spends_the_payment_after_twenty_unused_addresses() {
         std::fs::create_dir(dir.0.join(name)).unwrap();
         let wallet = dir.file(&format!("{name}/wallet"));
         offline(&["restore", &wallet, "--genesis", &genesis], &backup);
-        let balance = online(&[&["balance", &wallet][..], options].concat());
+        let (balance, diagnostic) = online(&[&["balance", &wallet][..], options].concat());
         let ready = format!("Ready    {} in {count} coin(s)", coins_text(atoms));
         assert_eq!(balance.lines().nth(1), Some(ready.as_str()));
-        wallet
+        assert_eq!(balance.lines().count(), 4, "{balance}");
+        (wallet, diagnostic)
     };
-    restore("default", &[], 0, 0);
-    let recovered = restore("wide", &["--gap", "21"], 300_000_000, 1);
-    send(&recovered, recipient.trim(), "2", &dir.file("return"), "21");
+    let (_, standard) = restore("default", &[], 0, 0);
+    assert!(standard.contains("No funds found in the standard search."));
+    assert!(standard.contains("20 consecutive unused addresses"));
+    assert!(standard.contains("Later addresses may still hold funds."));
+    assert!(standard.contains("--search-farther"));
+    let (_, explicit) = restore("explicit", &["--gap", "21"], 300_000_000, 1);
+    assert!(explicit.contains("21 consecutive unused addresses"));
+    let (recovered, wide) = restore("wide", &["--search-farther"], 300_000_000, 1);
+    assert!(wide.contains("100 consecutive unused addresses"));
+    assert!(wide.contains("Repeat --search-farther on later balance, receive and send"));
+    assert!(!wide.contains("No funds found"));
+    // The policy deliberately does not persist in the cache. A narrow repeat warns again.
+    let (narrow, warning) = online(&["balance", &recovered]);
+    assert!(narrow.contains("Ready    0.00000000 CTN in 0 coin(s)"));
+    assert!(warning.contains("No funds found in the standard search."));
+    let (address, warning) = online(&["receive", &recovered, "--search-farther"]);
+    assert_eq!(address.trim(), addresses.lines().next().unwrap());
+    assert!(warning.contains("100 consecutive unused addresses"));
+    send(
+        &recovered,
+        recipient.trim(),
+        "2",
+        &dir.file("return"),
+        &["--search-farther"],
+    );
     let (_, payment) = confirm(722);
     assert_eq!(payment.inputs.as_slice().len(), 1);
     assert_eq!(payment.inputs.as_slice()[0].prevout, expected);
