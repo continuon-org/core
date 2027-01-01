@@ -225,6 +225,37 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         let payment = ["send", &restored, &to, amount, "--fee", "0.0002"];
         at(node, &[&payment[..], options].concat(), "yes\n")
     };
+    // A missing or invalid estimate must not turn into a minimum-fee payment, even with --yes.
+    let unquoted = dir.file("unquoted");
+    let payment = ["send", &restored, &to, "10", "--out", &unquoted, "--yes"];
+    for answer in [
+        Err((-32000, "estimate unavailable")),
+        Ok(json!({})),
+        Ok(json!({ "rate": 999 })),
+    ] {
+        let faults = vec![("getfeerate", answer), REFUSES];
+        let unavailable = serve(Arc::new(Faulty(service.clone(), faults)));
+        let error = at(unavailable, &payment, "").unwrap_err();
+        assert!(
+            error.contains("Not signed") && error.contains("--fee"),
+            "{error}"
+        );
+        assert!(!Path::new(&unquoted).exists());
+    }
+    // Choosing the fee explicitly still reaches review. Decline the payment.
+    let faults = vec![
+        ("getfeerate", Err((-32000, "estimate unavailable"))),
+        REFUSES,
+    ];
+    let unavailable = serve(Arc::new(Faulty(service.clone(), faults)));
+    let manual = [
+        "send", &restored, &to, "10", "--out", &unquoted, "--fee", "0.0002",
+    ];
+    assert_eq!(
+        at(unavailable, &manual, "no\n").unwrap_err(),
+        "nothing was signed"
+    );
+    assert!(!Path::new(&unquoted).exists());
     // A node that asks for 5,000 gets five times the lowest fee, and more than 100 times nothing.
     let asks = |rate: u64| {
         let faults = vec![("getfeerate", Ok(json!({ "rate": rate }))), REFUSES];

@@ -38,10 +38,13 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
        [--fee <amount> | --within <blocks>] [--scheme shake|sha2] [--yes]
       Shows the payment, asks, signs it, writes it to the file and gives it to the node.
       --instead-of names an older payment that is in no block yet. The new one spends all of its
-      coins, so that they cannot both go through. --scheme is for the key of the change. The fee
-      is the least that gets the payment into one of the next 3 blocks, or as many as --within
-      says, if nothing better comes. With --instead-of it is at least the older payment's fee and
-      the lowest one, and no less for its weight than the older one. --fee names another.
+      coins, so that they cannot both go through. --scheme is for the key of the change.
+      The node estimates a fee rate for the next 3 blocks. --within changes this target.
+      It is not a deadline. Miners may see other payments or receive better offers.
+      If the estimate is unavailable, the wallet stops, even with --yes. Use --fee to
+      give an amount in CTN instead of asking for an estimate.
+      With --instead-of the automatic fee covers the older payment's fee plus the minimum
+      for the new payment, and the rate is at least the older payment's rate.
   submit <file>
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
@@ -333,14 +336,24 @@ fn send(
     submit_file(node, &out, old, output)
 }
 
-/// The rate at which a payment is mined within so many blocks, if nothing better comes.
+/// Estimate for one input and two outputs, not a promise of inclusion.
 fn fee_rate(node: SocketAddr, blocks: u32) -> Result<u64> {
     #[derive(Deserialize)]
     struct Answer {
         rate: u64,
     }
     let blocks = json!({ "blocks": blocks });
-    let answer: Answer = call(node, "getfeerate", blocks).map_err(|e| e.to_string())?;
+    let unavailable = |reason: &str| {
+        format!(
+            "Not signed: no usable fee estimate. Retry or choose a fee in CTN with --fee. \
+             Node: {reason}"
+        )
+    };
+    let answer: Answer =
+        call(node, "getfeerate", blocks).map_err(|e| unavailable(&e.to_string()))?;
+    if answer.rate < MIN_RATE {
+        return Err(unavailable("rate below the minimum"));
+    }
     if answer.rate > MAX_RATE {
         return Err(format!(
             "The node asks for more than {} times the lowest fee. If you want to pay that, name \
