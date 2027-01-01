@@ -300,6 +300,10 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     let id = known["txid"].as_str().unwrap();
     let waiting = sent.lines().last().unwrap();
     assert_eq!(waiting, format!("Waiting for a block: {id}"));
+    let observed = online(&["status", &first]);
+    assert!(observed.contains("Pending at local node"), "{observed}");
+    assert!(observed.contains("Do not pay anew"), "{observed}");
+    assert_eq!(info["pending_transactions"], 1);
     // Submitting it again is harmless.
     assert_eq!(online(&["submit", &first]).trim(), waiting);
 
@@ -312,6 +316,14 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     ] {
         assert!(error.contains(part), "{error}");
     }
+    let unseen = online(&["status", &never]);
+    assert!(
+        unseen.contains("Unknown: not seen at local node"),
+        "{unseen}"
+    );
+    assert!(unseen.contains("Do not pay anew"), "{unseen}");
+    let count: Value = call(node, "getchaininfo", json!({})).unwrap();
+    assert_eq!(count["pending_transactions"], 1);
     // Faults of the node are not refusals, and nothing it says is taken for a proof.
     let other_id = json!({ "txid": to_hex(&STRANGER), "fee_atoms": 7 });
     let damaged = json!({ "id": to_hex(&GENESIS_ID), "block": "00" });
@@ -374,6 +386,17 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     assert_eq!(
         online(&["balance", &other, "--gap", "21"]),
         balance(724, [&[1_050_000_000, 1_100_000_000], &[far], &[]])
+    );
+    let observed = online(&["status", &first]);
+    assert!(observed.contains("Included in block 724"), "{observed}");
+    let observed = online(&["status", &never]);
+    assert!(observed.contains("Conflict in block 724:"), "{observed}");
+    assert!(observed.contains(second_id), "{observed}");
+    let offline_status = run(wallet_online::run, &["status", &never, "--port", "1"], "").unwrap();
+    assert!(offline_status.contains("Unknown:"), "{offline_status}");
+    assert!(
+        offline_status.contains("Do not pay anew"),
+        "{offline_status}"
     );
     // The node refuses a payment that is in a block. For the wallet it is paid.
     for _ in 0..2 {

@@ -7,7 +7,9 @@
 
 mod saved;
 
-use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, Wire};
+use core_types::codec::{
+    block_id, single_sig_locking_digest, txid, BaseTx, Block, Spend, Transaction, Wire,
+};
 use core_types::weight::W_MAX;
 use core_types::Hash32;
 use node_rpc::client::{call, CallError};
@@ -42,6 +44,8 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       is the least that gets the payment into one of the next 3 blocks, or as many as --within
       says, if nothing better comes. With --instead-of it is at least the older payment's fee and
       the lowest one, and no less for its weight than the older one. --fee names another.
+  status <file>
+      Reads the local node's observations without submitting. Never proves cancellation.
   submit <file>
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
@@ -79,6 +83,7 @@ pub fn run(args: &[String], input: &mut dyn BufRead, output: &mut dyn Write) -> 
         "balance" => balance(node, &mut args, output),
         "receive" => receive(node, &mut args, output),
         "send" => send(node, &mut args, input, output),
+        "status" => status(node, &mut args, output),
         "submit" => submit(node, &mut args, output),
         "help" | "--help" | "-h" => print(output, USAGE),
         _ => Err(format!("there is no command {command}\n\n{USAGE}")),
@@ -125,6 +130,10 @@ const MAX_PAGES: u32 = 200;
 
 /// The transactions that wait for a block, parents before their children.
 fn waiting(node: SocketAddr) -> Result<Vec<Transaction>> {
+    waiting_at(node).map(|(transactions, _)| transactions)
+}
+
+fn waiting_at(node: SocketAddr) -> Result<(Vec<Transaction>, Hash32)> {
     let mut found = Vec::new();
     let mut after = None;
     let mut tip = None;
@@ -143,7 +152,7 @@ fn waiting(node: SocketAddr) -> Result<Vec<Transaction>> {
         found.extend(txs.map_err(|_| "a waiting transaction from the node is damaged")?);
         pages += 1;
         match page.next {
-            None => return Ok(found),
+            None => return Ok((found, page.tip.0)),
             _ if pages >= MAX_PAGES => {
                 return Err("the node lists too many waiting transactions".into())
             }
@@ -354,6 +363,86 @@ fn fee_rate(node: SocketAddr, blocks: u32) -> Result<u64> {
 fn submit(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
     let [path] = args.files(["the transaction file"])?;
     submit_file(node, &path, None, output)
+}
+
+/// A status observation is only about the chosen local node, not global settlement.
+#[derive(Deserialize)]
+struct StatusTip {
+    height: u64,
+    tip: Hex<Hash32>,
+    genesis_id: Hex<Hash32>,
+}
+
+fn status(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
+    let [path] = args.files(["the transaction file"])?;
+    let payment = Payment::read(&path)?;
+    let observation = observe(node, &payment).unwrap_or_else(|e| format!("Unknown: {e}"));
+    print(
+        output,
+        &format!(
+            "Payment: {}\n{observation}\nLocal node only; a signed payment may still circulate. Do not pay anew on this information alone.\n",
+            to_hex(&payment.txid)
+        ),
+    )
+}
+
+fn observe(node: SocketAddr, payment: &Payment) -> Result<String> {
+    let before: StatusTip = call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())?;
+    let chain = fate(&payment.spend, |height| {
+        if height > before.height {
+            return Ok(None);
+        }
+        let block: Option<BlockAt> =
+            call(node, "getblock", json!({ "height": height })).map_err(|e| e.to_string())?;
+        let bytes = block.ok_or("Missing block")?.block.0;
+        if height == 0 || height == before.height {
+            let block = Block::decode(&bytes).map_err(|_| "Damaged block")?;
+            let id = block_id(&tagged_sha3, &block.header);
+            if (height == 0 && id != before.genesis_id.0)
+                || (height == before.height && id != before.tip.0)
+            {
+                return Err("Chain changed, try again".to_owned());
+            }
+        }
+        Ok(Some(bytes))
+    })
+    .map_err(|e| e.to_string())?;
+    let (pending, pending_tip) = waiting_at(node)?;
+    let after: StatusTip = call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())?;
+    if before.tip.0 != after.tip.0
+        || before.genesis_id.0 != after.genesis_id.0
+        || before.height != after.height
+        || pending_tip != before.tip.0
+    {
+        return Err("Chain changed, try again".into());
+    }
+    let label = match chain {
+        Fate::Paid { height } => format!("Included in block {height}"),
+        Fate::Replaced { height, by } => {
+            format!("Conflict in block {height}: {}", to_hex(&by))
+        }
+        Fate::Open
+            if pending
+                .iter()
+                .any(|tx| matches!(tx.base(), BaseTx::Spend(spend) if spend == &payment.spend)) =>
+        {
+            "Pending at local node".into()
+        }
+        Fate::Open => {
+            let competing = rivals(&pending, &payment.spend, None);
+            if competing.is_empty() {
+                "Unknown: not seen at local node".into()
+            } else {
+                format!("Pending conflict at local node: {}", competing.join(", "))
+            }
+        }
+    };
+    Ok(format!(
+        "{label}\nObserved genesis: {}\nObserved tip at height {}: {}",
+        to_hex(&before.genesis_id.0),
+        before.height,
+        to_hex(&before.tip.0)
+    ))
 }
 
 /// A signed payment from a file.
@@ -594,6 +683,79 @@ mod tests {
             let error = read(pages).unwrap_err();
             assert_eq!(error, "the node lists too many waiting transactions");
         }
+    }
+
+    #[test]
+    fn status_only_reads_and_rejects_an_inconsistent_tip() {
+        struct ReadOnly {
+            genesis: String,
+            pending: Vec<String>,
+            wrong_tip: bool,
+        }
+
+        impl Service for ReadOnly {
+            fn call(
+                &self,
+                method: &str,
+                _: Params<'_>,
+            ) -> std::result::Result<Box<RawValue>, RpcError> {
+                let id = to_hex(&devnet::genesis::GENESIS_ID);
+                result(&match method {
+                    "getchaininfo" => json!({"height": 0, "tip": id, "genesis_id": id}),
+                    "getblock" => json!({"block": self.genesis}),
+                    "getpending" => {
+                        let tip = if self.wrong_tip { to_hex(&[9; 32]) } else { id };
+                        json!({"tip": tip, "transactions": self.pending, "next": null})
+                    }
+                    _ => panic!("status called a method other than its read-only set"),
+                })
+            }
+        }
+
+        let coin = OutPoint {
+            txid: [7; 32],
+            vout: 0,
+        };
+        let tx = payment(coin, OURS, 9_000);
+        let rival = payment(coin, OURS, 8_000);
+        let text = to_hex(&tx.encode());
+        let dir = std::env::temp_dir().join(format!("ctn-status-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("payment");
+        std::fs::write(&path, &text).unwrap();
+        for (pending, wrong_tip, label) in [
+            (vec![text.clone()], false, "Pending at local node"),
+            (
+                vec![to_hex(&rival.encode())],
+                false,
+                "Pending conflict at local node",
+            ),
+            (vec![], false, "Unknown: not seen at local node"),
+            (vec![text.clone()], true, "Unknown: Chain changed"),
+        ] {
+            let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+            let node = server.address().unwrap();
+            let service = Arc::new(ReadOnly {
+                genesis: to_hex(&devnet::genesis::genesis_block().unwrap()),
+                pending,
+                wrong_tip,
+            });
+            std::thread::spawn(move || server.serve(service));
+            let args = [
+                "status".into(),
+                path.to_str().unwrap().into(),
+                "--port".into(),
+                node.port().to_string(),
+            ];
+            let mut out = Vec::new();
+            run(&args, &mut &b""[..], &mut out).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert!(out.contains(label), "{out}");
+            assert!(out.contains("Do not pay anew"), "{out}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]
