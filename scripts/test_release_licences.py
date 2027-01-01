@@ -54,6 +54,13 @@ class Licences(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "bare 1.0.0 comes without a licence file"):
             r.licences([self.package("bare", "README.md")], self.root)
 
+    def test_a_link_as_a_licence_file_stops_it(self) -> None:
+        part = self.package("linked", "LICENSE-MIT")
+        (self.root / "private").write_text("text of this machine")
+        (self.root / "linked/COPYING").symlink_to(self.root / "private")
+        with self.assertRaisesRegex(SystemExit, "a licence file of linked 1.0.0 is a link"):
+            r.licences([part], self.root)
+
 
 if __name__ == "__main__":
     unittest.main()

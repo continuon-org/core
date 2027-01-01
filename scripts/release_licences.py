@@ -56,6 +56,8 @@ def licences(parts: list[dict], root: Path) -> str:
             continue
         folder = Path(part["manifest_path"]).parent
         files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.upper().startswith(NAMES))
+        if any(f.is_symlink() for f in files):  # it could show a file of this machine
+            raise SystemExit(f"error: a licence file of {part['name']} {part['version']} is a link")
         if not files:
             raise SystemExit(f"error: {part['name']} {part['version']} comes without a licence file")
         out.append((f"{part['name']} {part['version']}", part["license"], files))
