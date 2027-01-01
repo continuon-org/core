@@ -92,15 +92,19 @@ private fun MainActivity.already(ask: JSONObject, r: JSONObject): Unit = page {
     val payments = r.getJSONArray("payments")
     val all = (0 until payments.length()).map { payments.getJSONObject(it) }
     val same = all.any { it.getBoolean("same") }
-    val seen = all.any { it.getBoolean("same") && !it.isNull("seen") }
+    val sent = all.any { it.getBoolean("same") && !it.isNull("seen") && !it.getBoolean("replaced") }
+    // Another payment took the coins of every one that is this payment.
+    val lost = same && all.all { !it.getBoolean("same") || it.getBoolean("replaced") }
     title((if (all.all { it.isNull("confirmed_at") }) "Your wallet already sent" else "You already approved") + if (same) " this payment" else " a payment like this one")
     val then = when {
-        seen -> "Do not pay it again, unless you mean to pay twice."
+        sent -> "Do not pay it again, unless you mean to pay twice."
+        lost -> "It did not go through: another payment took its coins. This one pays a second time only if the block with that other payment is undone."
         same -> "If it never reached the network, continue with it instead of paying twice."
         else -> "If that payment reached the network, this one pays a second time."
     }
     text("${r.getString("shown")}, ${Ui.sats(ask.getString("sats"))}. $then", color = Ui.AMBER)
     earlier(payments)
+    more(r.getInt("more"))
     for (i in 0 until payments.length()) {
         val p = payments.getJSONObject(i)
         // Any other payment stays under Payments and holds, which shows it.
@@ -150,4 +154,5 @@ internal fun Ui.conflicts(s: JSONObject) {
     if (c.length() == 0) return
     text("This payment spends the same coins as an earlier one. Only one of them can go through:", bold = true, color = Ui.AMBER)
     earlier(c)
+    more(s.optInt("conflicts_more"))
 }

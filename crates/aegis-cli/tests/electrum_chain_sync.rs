@@ -2665,3 +2665,35 @@ fn check_signed_compares_nonces_with_the_synced_history() {
         json!({ "compared": 0, "unverified": 1 })
     );
 }
+
+/// A payment on hold here whose coins another one took. An instruction that differs
+/// from the one recorded at Confirm is still refused.
+#[test]
+fn a_replaced_payment_typed_differently_is_still_refused() {
+    let mut fx = load_one_fixture();
+    fx.ctx_no_chain["rules"]["payment_cap"] = json!(1);
+    let srv = LoopbackServer::start(seed_chain_with_funding(&fx));
+    let tmp = TempDir::new("replaced_while_held");
+    let ctx = tmp.write("ctx.json", fx.ctx_no_chain.to_string().as_bytes());
+    let psbt = tmp.write("p.b64", base64_encode(&fx.psbt_witness_utxo_only).as_bytes());
+    let (state, cache) = (tmp.path.join("state.json"), tmp.path.join("chain.bin"));
+    let run = |cmd: &str, more: &[&str]| {
+        let mut args = Vec::from([cmd]);
+        for (flag, path) in [("--context", &ctx), ("--psbt", &psbt), ("--state", &state), ("--chain-cache", &cache)] {
+            args.extend([flag, path.to_str().expect("path")]);
+        }
+        args.extend(more);
+        let (code, out, err) = run_bin(&args, None);
+        (code, String::from_utf8_lossy(&out).into_owned() + &err)
+    };
+    let live = ["--electrum", srv.addr.as_str()];
+    assert_eq!(run("confirm", &live).0, 2);
+    let mut other = fx.unsigned_tx.clone();
+    other.locktime ^= 1;
+    srv.mine_block(fx.now as u32, Vec::from([other.serialize_no_witness()]));
+    assert_eq!(run("check", &live).0, 3);
+    for cmd in ["check", "confirm", "release"] {
+        let (code, text) = run(cmd, &["--intended", "recipient:1"]);
+        assert_eq!(code, 4, "{cmd}: {text}");
+    }
+}

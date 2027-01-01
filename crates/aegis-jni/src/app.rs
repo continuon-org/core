@@ -1001,7 +1001,11 @@ impl App {
         let left = |ctx: &aegis_check::rules::Context, s: &Summary| {
             let mut v = summary_json(s, None);
             v["left_behind"] = self.left_behind(chain, ctx, &p);
-            v["conflicts"] = json!(self.conflicts(chain, &p));
+            let (conflicts, more) = self.conflicts(chain, &p);
+            v["conflicts"] = json!(conflicts);
+            if more > 0 {
+                v["conflicts_more"] = json!(more);
+            }
             let far = self.far_change(chain, ctx, &p, s);
             v["findings"].as_array_mut().into_iter().for_each(|f| f.extend(far.iter().map(|t| json!(t))));
             v
@@ -1180,12 +1184,13 @@ impl App {
     /// Approvals in force, other than `p`'s own, and recent payments that this
     /// phone did not approve, that spend a coin `p` spends: only one of them and `p` can confirm. Information only, as the checker
     /// decides on `p` alone.
-    fn conflicts(&self, chain: &ChainInput, p: &Psbt) -> Vec<Value> {
+    fn conflicts(&self, chain: &ChainInput, p: &Psbt) -> (Vec<Value>, usize) {
         let coins: BTreeSet<_> = p.inputs.iter().map(|i| i.prevout).collect();
         let mut c = self.in_force(chain, |a| a.txid != p.txid && a.inputs.iter().any(|i| coins.contains(i)));
-        let others = self.elsewhere(chain);
-        c.extend(others.iter().filter(|e| e.txid != p.txid && e.tx.inputs.iter().any(|i| coins.contains(&i.prevout))).map(|e| e.json(self)));
-        c
+        let others = self.elsewhere(chain, seen::RECENT_BLOCKS);
+        let (others, more) = seen::newest(others.iter().filter(|e| e.txid != p.txid && e.tx.inputs.iter().any(|i| coins.contains(&i.prevout))).collect());
+        c.extend(others.iter().map(|e| e.json(self)));
+        (c, more)
     }
 
     /// The held and released approvals that `which` picks, as the app lists them.
@@ -1204,6 +1209,7 @@ impl App {
                     "confirmed_at": a.confirmed_at,
                     "signable": self.signable(a, x, seen),
                     "seen": seen.map(describe::seen),
+                    "replaced": matches!(seen, Some(describe::Seen::Replaced(_))),
                     "brief": x.map(|x| brief_json(&x.brief)).unwrap_or_default(),
                     // A transfer to yourself records no debit, so its fee is not known here.
                     "fee": (paid > 0).then(|| a.debit.saturating_sub(paid)),
@@ -1265,8 +1271,10 @@ impl App {
     /// if the owner sets `use_committed`.
     ///
     /// A payment that the last sync shows and that this phone did not approve
-    /// counts as one in force for a day: its `status` is `elsewhere` and its
-    /// `confirmed_at` null. `seen` is what a sync showed of each, or null.
+    /// counts as one in force for a day (`App::since`): its `status` is
+    /// `elsewhere` and its `confirmed_at` null. `more` is how many of those the
+    /// list leaves out. `seen` is what a sync showed of each, or null, and
+    /// `replaced` is true if another payment took its coins.
     ///
     /// A request with `move` is for a move (§4.6), see [`App::build_move`].
     pub fn build(&self, request: &str, chain: &ChainInput, now: u64) -> Value {
@@ -1301,16 +1309,18 @@ impl App {
                 || a.paid.iter().any(|q| (&q.script, q.amount) == (&script, intended.amount))
         });
         // And one from another phone or a computer, which has no approval here.
-        let others = self.elsewhere(chain);
+        let back = seen::blocks(self.since(payee, None, now), now);
+        let others = self.elsewhere(chain, back);
         let pays_this = |e: &&seen::Elsewhere| e.paid_to(payee) == intended.amount || e.tx.outputs.iter().any(|o| (&o.script, o.value) == (&script, intended.amount));
-        already.extend(others.iter().filter(pays_this).map(|e| e.json(self)));
+        let (others, more) = seen::newest(others.iter().filter(pays_this).collect());
+        already.extend(others.iter().map(|e| e.json(self)));
         if !already.is_empty() && !again {
             // It is this payment only if it pays this address this amount and
             // nobody else: the owner may have given up the payee's other one.
             for p in &mut already {
                 p["same"] = json!(p["brief"] == json!(brief_json(&this)));
             }
-            return json!({"result": "already", "shown": shown(&intended.payee), "payments": already});
+            return json!({"result": "already", "shown": shown(&intended.payee), "payments": already, "more": more});
         }
         let (snapshot, account, st) = match self.for_builder(chain, now) {
             Ok(x) => x,

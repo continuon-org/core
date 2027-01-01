@@ -2657,6 +2657,101 @@ fn snapshot(funding: &Tx, blocks: &[(&Tx, u64)], pending: &[&Tx]) -> (String, ae
     (v, c)
 }
 
+/// Issue 884, F-01, a mislaid phone: its payment to Alice went on hold, another
+/// phone paid her an hour later, and this one is found a day after that.
+#[test]
+fn a_held_payment_names_one_made_without_this_phone_since_its_confirm() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    app.set_rule(&mut m, parse_setting(r#"{"kind": "payment_cap", "value": 10000}"#).unwrap(), NOW, NOW - 3600);
+    let held = app.confirm(&mut m, &one_coin(0, 0, 150), &chain(NOW), NOW, None);
+    let paid = moving(OutPoint { txid: funding.txid(), vout: 1 }, Vec::new(), &[(30_000, ALICE_SCRIPT), (9_000, R0.1)]);
+    let t = NOW + 26 * 3600;
+    let mut c = snapshot(&funding, &[(&paid, 150)], &[]).1;
+    (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+    let s = app.review(held["txid"].as_str().unwrap(), &c, t);
+    assert_eq!((&s["decision"], &s["releasable"]), (&json!("MATCH"), &json!(true)), "{s}");
+    assert_eq!(s["earlier"][0]["name"], "Alice", "{s}");
+}
+
+/// Issue 884, F-01, a replaced phone: the lost one's payment got into a block at
+/// NOW, the new one is set up an hour later. Once the
+/// cooling-off is over on both clocks, it can pay Alice at once.
+#[test]
+fn a_new_phone_names_an_earlier_payment_once_its_payee_is_ready() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = (App::open(None, None).unwrap(), Mem::authed());
+    let t0 = NOW + 3600;
+    assert_eq!(app.enroll(&mut m, DESCRIPTOR, Network::Mainnet, t0)["result"], "ok");
+    assert_eq!(app.add_payee(&mut m, "Alice", ALICE, Method::Scanned, DAY, t0, t0 - 3600, UNUSED)["result"], "ok");
+    let paid = moving(OutPoint { txid: funding.txid(), vout: 0 }, Vec::new(), &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    let t = NOW + 26 * 3600;
+    let mut c = snapshot(&funding, &[(&paid, 156)], &[]).1;
+    (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+    let b = app.build(&request(30_000, "2", false, true), &c, t);
+    let s = app.check(&psbt_of(&b), &c, t, None);
+    assert_eq!(s["decision"], "MATCH", "{s}");
+    assert_eq!(s["earlier"][0]["name"], "Alice", "{s}");
+    assert_eq!(app.build(&request(30_000, "2", false, false), &c, t)["result"], "already");
+}
+
+/// A payment that would only have to wait is held too once another one took its coin.
+#[test]
+fn a_replaced_payment_over_a_cap_is_held() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let other = moving(OutPoint { txid: funding.txid(), vout: 0 }, vec![], &[(59_000, R0.1)]);
+    let (mut app, mut m) = enrolled();
+    app.set_rule(&mut m, parse_setting(r#"{"kind": "payment_cap", "value": 10000}"#).unwrap(), NOW, NOW - 3600);
+    for (blocks, want) in [(vec![], "WAIT"), (vec![(&other, 1)], "HOLD")] {
+        let s = app.check(&one_coin(0, 1, 150), &snapshot(&funding, &blocks, &[]).1, NOW, None);
+        assert_eq!(s["decision"], want, "{s}");
+    }
+}
+
+/// A server can make up any number of unconfirmed payments. The summary names
+/// ten, the one in a block first, and counts the rest.
+#[test]
+fn made_up_payments_cannot_fill_the_summary() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let coin = OutPoint { txid: funding.txid(), vout: 0 };
+    let real = moving(coin, vec![], &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    let fake: Vec<Tx> = (0..200).map(|i| moving(coin, vec![], &[(30_000, ALICE_SCRIPT), (28_000 - i, R0.1)])).collect();
+    let (app, _) = enrolled();
+    let c = snapshot(&funding, &[(&real, 3)], &fake.iter().collect::<Vec<_>>()).1;
+    let s = app.check(&one_coin(1, 1, 150), &c, NOW, None);
+    assert_eq!((s["earlier"].as_array().unwrap().len(), &s["earlier_more"]), (10, &json!(191)), "{s}");
+    assert!(s["earlier"][0]["seen"].as_str().unwrap().contains("in a block, with 3 of 6"), "{s}");
+    let r = app.build(&request(30_000, "2", false, false), &c, NOW);
+    assert_eq!((r["payments"].as_array().unwrap().len(), &r["more"]), (10, &json!(191)), "{r}");
+    let c = snapshot(&funding, &[], &fake.iter().collect::<Vec<_>>()).1;
+    let s = app.check(&one_coin(0, 1, 151), &c, NOW, None);
+    assert_eq!((s["conflicts"].as_array().unwrap().len(), &s["conflicts_more"]), (10, &json!(190)), "{s}");
+}
+
+/// The day to look back from does not grow with the age of a payee.
+#[test]
+fn an_old_payee_names_only_the_last_day() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let paid = moving(OutPoint { txid: funding.txid(), vout: 0 }, vec![], &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    // Added at NOW with a day of cooling-off: named for that day and one more. By
+    // hand, 2 days less a second are 345 blocks of 500 seconds, and 144 before.
+    for (age, depth, named) in [(2 * DAY - 1, 489, true), (2 * DAY - 1, 490, false), (2 * DAY, 144, true), (2 * DAY, 145, false)] {
+        let (mut app, mut m) = (App::open(None, None).unwrap(), Mem::authed());
+        assert_eq!(app.enroll(&mut m, DESCRIPTOR, Network::Mainnet, NOW)["result"], "ok");
+        assert_eq!(app.add_payee(&mut m, "Alice", ALICE, Method::Scanned, DAY, NOW, NOW - 3600, UNUSED)["result"], "ok");
+        let t = NOW + age;
+        let mut c = snapshot(&funding, &[], &[]).1;
+        let mut s: Value = serde_json::from_str(&snapshot(&funding, &[(&paid, 6)], &[]).0).unwrap();
+        s["tip"] = json!(1000);
+        s["wallet"]["heights"] = json!([990, 1001 - depth]);
+        let read = aegis_jni::codec::chain_parse(&s.to_string()).unwrap();
+        (c.chain.tip, c.chain.mtp, c.chain.synced_at) = (1000, t - 3600, t);
+        (c.txs, c.wallet, c.spends) = (read.txs, read.wallet, read.spends);
+        let r = app.build(&request(30_000, "2", false, false), &c, t);
+        assert_eq!(r["result"] == "already", named, "{age} {depth}: {r}");
+    }
+}
+
 /// Issue 884, F-01 and F-17: the answer to a send can get lost. After a sync the
 /// phone says whether the payment arrived, and it signs or sends nothing that
 /// is already in a block or whose coins another payment took.
@@ -2757,7 +2852,8 @@ fn a_payment_made_without_this_phone_is_named_before_it_is_made_again() {
         // and so does that of one a computer built.
         let b = app.build(&request(20_000, "2", false, false), &c, NOW);
         assert_eq!(b["result"], "ok", "{b}");
-        let line = seen.map_or(json!([]), |s| json!([{"name": "Alice", "sats": 30_000, "confirmed_at": null, "seen": s}]));
+        let other = |s| if s == waiting { "Your server says it has that payment. No block holds it yet. This is another payment: both can go through." } else { "It is in a block, with 6 of 6 confirmations. This is another payment, and pays on top of it." };
+        let line = seen.map_or(json!([]), |s| json!([{"name": "Alice", "sats": 30_000, "confirmed_at": null, "seen": other(s)}]));
         for psbt in [psbt_of(&b), one_coin(1, 1, 150)] {
             let s = app.check(&psbt, &c, NOW, None);
             assert_eq!((&s["decision"], &s["earlier"], &s["conflicts"]), (&json!("MATCH"), &line, &json!([])), "{s}");

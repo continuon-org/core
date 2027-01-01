@@ -466,7 +466,8 @@ impl State {
         self.timer.as_ref().map_or(u64::MAX, |t| t.approval(txid))
     }
 
-    fn address_waited(&self, a: &PayeeAddress) -> u64 {
+    /// Seconds the timer has measured since the address was added.
+    pub fn address_waited(&self, a: &PayeeAddress) -> u64 {
         self.timer.as_ref().map_or(u64::MAX, |t| t.payee(&a.script))
     }
 

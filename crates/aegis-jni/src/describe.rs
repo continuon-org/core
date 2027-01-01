@@ -245,6 +245,17 @@ pub fn seen(s: Seen) -> String {
     }
 }
 
+/// The same of another payment, on the summary of the one the owner is about to
+/// make, and whether both can go through.
+pub fn other(s: Seen) -> String {
+    let blocks = |n: u64| format!("{n} of {RELEASE_CONFIRMATIONS} confirmations", n = n.min(RELEASE_CONFIRMATIONS));
+    match s {
+        Seen::Pending => "Your server says it has that payment. No block holds it yet. This is another payment: both can go through.".into(),
+        Seen::InBlock(n) => format!("It is in a block, with {}. This is another payment, and pays on top of it.", blocks(n)),
+        Seen::Replaced(n) => format!("It did not go through: a payment that spends the same coins is in a block, with {}. Only if that block is undone can both still go through.", blocks(n)),
+    }
+}
+
 pub const IN_BLOCK: &str = "This payment is already in a block.";
 
 /// Next to the amount a payment leaves on an address it spends from (§4.6).
