@@ -754,3 +754,100 @@ fn a_saved_scan_changes_only_the_speed() {
     );
     assert_eq!(read, 8);
 }
+
+/// Check what is already on disk when the first submission arrives, then refuse it.
+#[test]
+fn send_saves_before_submission_and_submit_retries_the_same_bytes() {
+    use std::fs;
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    struct RefuseFirst {
+        node: TestNode,
+        file: String,
+        attempts: Mutex<Vec<(Value, Option<String>)>>,
+    }
+
+    impl Service for RefuseFirst {
+        fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+            if method == "sendtransaction" {
+                let request: Value = params.read()?;
+                let mut attempts = self.attempts.lock().unwrap();
+                attempts.push((
+                    request["transaction"].clone(),
+                    fs::read_to_string(&self.file).ok(),
+                ));
+                if attempts.len() == 1 {
+                    return Err(RpcError::new(RpcError::TRANSACTION_REFUSED, "not today"));
+                }
+            }
+            self.node.call(method, params)
+        }
+    }
+
+    let name = format!("pqr-save-retry-{}", std::process::id());
+    let dir = Dir(std::env::temp_dir().join(name));
+    fs::create_dir(&dir.0).unwrap();
+    let [me, other, file] = ["me", "other", "payment"].map(|name| dir.file(name));
+    let service = Arc::new(RefuseFirst {
+        node: new_node(&dir.0.join("node")),
+        file: file.clone(),
+        attempts: Mutex::new(Vec::new()),
+    });
+    let node = serve(service.clone());
+    let attempts = || service.attempts.lock().unwrap().clone();
+    let genesis = to_hex(&GENESIS_ID);
+    let [from, to] = [&me, &other].map(|wallet| {
+        run(
+            wallet::cli::run,
+            &["new", wallet, "--network", "regtest", "--genesis", &genesis],
+            "",
+        )
+        .unwrap();
+        run(wallet::cli::run, &["address", wallet], "").unwrap()
+    });
+    mine(node, from.trim().parse::<Address>().unwrap().locking_digest);
+    for _ in 2..=720 {
+        mine(node, STRANGER);
+    }
+    let online = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args(args)
+            .arg("--port")
+            .arg(node.port().to_string())
+            .output()
+            .unwrap()
+    };
+    let send = || online(&["send", &me, to.trim(), "1", "--out", &file, "--yes"]);
+    let pending = || call::<Value>(node, "getpending", json!({})).unwrap()["transactions"].clone();
+
+    // A failed create must not overwrite a file or even attempt a submission.
+    fs::write(&file, "occupied").unwrap();
+    let failed = send();
+    let error = String::from_utf8(failed.stderr).unwrap();
+    assert!(!failed.status.success() && error.contains(&file), "{error}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), "occupied");
+    assert!(attempts().is_empty());
+    assert_eq!(pending(), json!([]));
+
+    fs::remove_file(&file).unwrap();
+    let refused = send();
+    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(
+        !refused.status.success() && error.contains("not today"),
+        "{error}"
+    );
+    assert!(error.contains("Submit that file again."), "{error}");
+    let saved = fs::read_to_string(&file).unwrap();
+    let expected = (json!(saved.trim()), Some(saved.clone()));
+    assert_eq!(attempts(), std::slice::from_ref(&expected));
+    assert_eq!(pending(), json!([]));
+
+    // A fresh process has the signed file but no signing wallet.
+    fs::remove_file(&me).unwrap();
+    let retry = online(&["submit", &file]);
+    assert!(retry.status.success(), "{retry:?}");
+    assert_eq!(attempts(), [expected.clone(), expected]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), saved);
+    assert_eq!(pending(), json!([saved.trim()]));
+}
