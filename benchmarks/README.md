@@ -109,3 +109,18 @@ For a quick smoke check rather than the full benchmark, set
 several minutes because each cold/deleted scan derives real keys. Run in
 isolation for comparable timing; filesystem and OS caches are not flushed, and
 these are loopback measurements, not remote peer or large-history benchmarks.
+
+To isolate the scan and saved-history costs from expensive address derivation,
+run a separate 50-sample benchmark:
+
+```bash
+cargo test --release --locked -p wallet-online --test restore \
+  benchmark_prederived_scan -- --ignored --nocapture
+```
+
+This calls the wallet's actual `resume` function against the same-size real
+regtest chain. It derives the normal-gap keys once outside timing, uses them
+as a lookup table, and roundtrips the real saved history in memory rather
+than through a file. All three arms must produce identical complete `Found`
+values, with exactly 66, 2, and 66 block requests. This isolates scan work;
+do not compare its timings directly to those of the full command benchmark.

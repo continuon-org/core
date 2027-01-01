@@ -906,19 +906,31 @@ fn benchmark_prederived_scan() {
         genesis_id: GENESIS_ID,
         seed: Seed::from_bytes(&[42; 32]),
     };
-    let mut paths = Vec::new();
-    for scheme in [SchemeId::Sha2_128s, SchemeId::Shake128s] {
-        for branch in [Branch::Receive, Branch::Change] {
-            for index in 0..=GAP {
-                let path = KeyPath {
-                    scheme,
-                    branch,
-                    index,
-                };
-                paths.push((path, wallet.key(&path).locking_digest()));
+    // History derives a GAP-sized cushion beyond the requested GAP. Index this
+    // whole fixture range in advance; any unexpected request fails the test.
+    let paths: Vec<_> = std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for scheme in [SchemeId::Sha2_128s, SchemeId::Shake128s] {
+            for branch in [Branch::Receive, Branch::Change] {
+                let wallet = &wallet;
+                jobs.push(scope.spawn(move || {
+                    (0..=2 * GAP)
+                        .map(|index| {
+                            let path = KeyPath {
+                                scheme,
+                                branch,
+                                index,
+                            };
+                            (path, wallet.key(&path).locking_digest())
+                        })
+                        .collect::<Vec<_>>()
+                }));
             }
         }
-    }
+        jobs.into_iter()
+            .flat_map(|job| job.join().unwrap())
+            .collect()
+    });
     let digest = |path: &KeyPath| paths.iter().find(|(p, _)| p == path).unwrap().1;
     let owned = digest(&KeyPath {
         scheme: SchemeId::Sha2_128s,
