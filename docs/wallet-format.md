@@ -117,12 +117,15 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 
 | Command | What it does |
 | --- | --- |
+| `watch <address> --genesis <id>` | Shows the total and count of confirmed unspent outputs at one public address, at a named block, without a wallet file |
 | `balance` | Says how much can be spent in the next block, how much was mined less than 720 blocks ago, and how much comes from payments that wait for a block |
 | `receive` | Prints the first receive address that was never used. This keeps the rule of section 5 |
 | `send` | Shows the payment as `continuon-wallet sign` does, asks, signs, writes the transaction to a file and gives it to the node |
 | `send … --instead-of <file>` | The same, but the new payment spends all coins of the one in the file, so that they cannot both go through |
 | `submit` | Gives such a file to the node, or says in which block the payment already is, or that a block spent its coins in another payment. Refuses if another payment that waits spends the same coin, because the node could drop that one |
 
+- **Watching one address.** Keep the wallet offline. Copy just a receive address and the network's genesis ID to the node computer. Run `continuon-wallet-online watch "$address" --genesis "$genesis"` there. Use a verified genesis ID for the intended network, not just the address prefix. The command checks the prefix and genesis, reads the whole chain through the starting tip and checks that the blocks reach that tip. It never sends the address to the node or writes a scan file. The command line and shell history may reveal the address locally. Run again for a new snapshot. A stale node or later reorganization can change the answer.
+- **What watch excludes.** This is not a wallet total or a spendable balance. It includes immature mining rewards and ignores both pending receipts and pending spends. It does not discover other addresses, including change. Zero means no confirmed unspent outputs at that address as of that block, assuming the node is honest.
 - **Only what the chain says is stored.** `balance`, `receive` and `send` save what they have read of the chain in a file next to the wallet file, and the next one reads only the new blocks ([section 8](#8-the-saved-scan)). `submit` has no wallet file. If the node refuses the payment, it reads the whole chain.
 - **Payments that wait** for a block count as if they were in the next one. The wallet does not choose their coins again, and does not spend their change before they are in a block.
 - **A payment that does not arrive** may be lost, for example because the node keeps waiting payments in memory only. Submit its file again. If the node refuses it because of a low fee, raise the fee as in the next point.

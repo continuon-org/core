@@ -197,8 +197,40 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     }
 
     // A clean machine knows the recovery text, the genesis ID and the node, and nothing else.
+    let first_address = address(&lost, &["--index", "38", "--scheme", "sha2"]);
     let text = offline(&["backup", &lost], "");
     std::fs::remove_file(&lost).unwrap();
+    // No wallet file: even an address past the gap can be watched. Never infer a wallet total.
+    let watch = |addr| online(&["watch", addr, "--genesis", &genesis]);
+    let seen = watch(&first_address);
+    assert!(seen.contains(&format!("Unspent  {} in 1 confirmed", coins_text(coins[0]))));
+    assert!(seen.contains("This address only."));
+    assert!(at(
+        node,
+        &["watch", &first_address, "--genesis", &to_hex(&STRANGER)],
+        ""
+    )
+    .is_err());
+    let mut wrong: Address = first_address.parse().unwrap();
+    wrong.network = wallet::keys::Network::Testnet;
+    assert!(at(
+        node,
+        &["watch", &wrong.to_string(), "--genesis", &genesis],
+        ""
+    )
+    .is_err());
+    let stale = serve(Arc::new(Faulty(
+        service.clone(),
+        vec![(
+            "getchaininfo",
+            Ok(json!({"height": 0, "tip": Hex(STRANGER)})),
+        )],
+    )));
+    assert!(
+        at(stale, &["watch", &first_address, "--genesis", &genesis], "")
+            .unwrap_err()
+            .contains("chain kept changing")
+    );
     offline(&["restore", &restored, "--genesis", &genesis], &text);
     let balance = |height: u32, [ready, mined, coming]: [&[u64]; 3]| {
         let total = |coins: &[u64]| {
@@ -370,7 +402,10 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         balance(723, [&[], &coins[4..], &changes])
     );
 
+    assert!(watch(&to).contains("Unspent  0.00000000 CTN in 0 confirmed"));
     mine(node, STRANGER);
+    assert!(watch(&to).contains("Unspent  21.50000000 CTN in 2 confirmed"));
+    assert!(watch(&first_address).contains("Unspent  0.00000000 CTN in 0 confirmed"));
     assert_eq!(
         online(&["balance", &other, "--gap", "21"]),
         balance(724, [&[1_050_000_000, 1_100_000_000], &[far], &[]])
