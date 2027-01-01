@@ -389,7 +389,10 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     );
     let observed = online(&["status", &first]);
     assert!(observed.contains("Included in block 724"), "{observed}");
+    assert!(observed.contains("Active chain depth: 1 ("), "{observed}");
+    assert!(!observed.contains("Cumulative work"));
     let observed = online(&["status", &never]);
+    assert!(!observed.contains("Active chain depth"));
     assert!(observed.contains("Conflict in block 724:"), "{observed}");
     assert!(observed.contains(second_id), "{observed}");
     let offline_status = run(wallet_online::run, &["status", &never, "--port", "1"], "").unwrap();
@@ -404,6 +407,39 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         assert_eq!(online(&["submit", &first]), paid);
         mine(node, STRANGER);
     }
+    let observed = online(&["status", &first, "--work"]);
+    assert!(observed.contains("Active chain depth: 3 ("), "{observed}");
+    let tip: Value = call(node, "getchaininfo", json!({})).unwrap();
+    let work = tip["chain_work"].as_str().unwrap();
+    assert_eq!(work.len(), 96);
+    assert!(observed.contains(&format!("not work since payment): {work}")));
+
+    // An independent local node shares the prefix, but never saw this payment.
+    let fork = serve(Arc::new(new_node(&dir.0.join("fork"))));
+    for height in 1..=723 {
+        let block: Value = call(node, "getblock", json!({ "height": height })).unwrap();
+        let _: Value = call(fork, "submitblock", json!({ "block": block["block"] })).unwrap();
+    }
+    for height in 724..=726 {
+        mine(fork, STRANGER);
+        let absent = at(fork, &["status", &first], "").unwrap();
+        assert!(
+            absent.contains(&format!("Observed tip at height {height}:")),
+            "{absent}"
+        );
+        assert!(absent.contains("Unknown: not seen"), "{absent}");
+        assert!(!absent.contains("Active chain depth"));
+    }
+    assert_eq!(
+        at(fork, &["submit", &first], "").unwrap().trim(),
+        format!("Waiting for a block: {id}")
+    );
+    mine(fork, STRANGER);
+    let again = at(fork, &["status", &first], "").unwrap();
+    assert!(
+        again.contains("Included in block 727\nActive chain depth: 1 ("),
+        "{again}"
+    );
     // So it cannot be replaced any more.
     let replace = ["--out", &last, "--instead-of", &first];
     let error = send(node, "9", &replace).unwrap_err();

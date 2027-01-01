@@ -44,7 +44,8 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       is the least that gets the payment into one of the next 3 blocks, or as many as --within
       says, if nothing better comes. With --instead-of it is at least the older payment's fee and
       the lowest one, and no less for its weight than the older one. --fee names another.
-  status <file>
+  status <file> [--work]
+      --work adds cumulative chain work at the observed tip, not work since payment.
       Reads the local node's observations without submitting. Never proves cancellation.
   submit <file>
       Gives a signed payment to the node again, or for the first time. If it is already in a
@@ -368,15 +369,17 @@ fn submit(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<(
 /// A status observation is only about the chosen local node, not global settlement.
 #[derive(Deserialize)]
 struct StatusTip {
+    chain_work: Option<Hex<[u8; 48]>>,
     height: u64,
     tip: Hex<Hash32>,
     genesis_id: Hex<Hash32>,
 }
 
 fn status(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
+    let work = args.flag("--work");
     let [path] = args.files(["the transaction file"])?;
     let payment = Payment::read(&path)?;
-    let observation = observe(node, &payment).unwrap_or_else(|e| format!("Unknown: {e}"));
+    let observation = observe(node, &payment, work).unwrap_or_else(|e| format!("Unknown: {e}"));
     print(
         output,
         &format!(
@@ -386,7 +389,7 @@ fn status(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<(
     )
 }
 
-fn observe(node: SocketAddr, payment: &Payment) -> Result<String> {
+fn observe(node: SocketAddr, payment: &Payment, work: bool) -> Result<String> {
     let before: StatusTip = call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())?;
     let chain = fate(&payment.spend, |height| {
         if height > before.height {
@@ -416,8 +419,22 @@ fn observe(node: SocketAddr, payment: &Payment) -> Result<String> {
     {
         return Err("Chain changed, try again".into());
     }
+    let extra = if work {
+        match (before.chain_work, after.chain_work) {
+            (Some(a), Some(b)) if a.0 == b.0 => format!(
+                "\nCumulative work at tip (hex, not work since payment): {}",
+                to_hex(&a.0)
+            ),
+            _ => "\nCumulative work at tip unavailable".to_owned(),
+        }
+    } else {
+        String::new()
+    };
     let label = match chain {
-        Fate::Paid { height } => format!("Included in block {height}"),
+        Fate::Paid { height } => {
+            let depth = u128::from(before.height) + 1 - u128::from(height);
+            format!("Included in block {height}\nActive chain depth: {depth} (including that block; not final)")
+        }
         Fate::Replaced { height, by } => {
             format!("Conflict in block {height}: {}", to_hex(&by))
         }
@@ -438,7 +455,7 @@ fn observe(node: SocketAddr, payment: &Payment) -> Result<String> {
         }
     };
     Ok(format!(
-        "{label}\nObserved genesis: {}\nObserved tip at height {}: {}",
+        "{label}\nObserved genesis: {}\nObserved tip at height {}: {}{extra}",
         to_hex(&before.genesis_id.0),
         before.height,
         to_hex(&before.tip.0)
