@@ -33,7 +33,12 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("pqr-restore-{}", std::process::id()));
+        static ID: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "pqr-restore-{}-{}",
+            std::process::id(),
+            ID.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::create_dir(&dir).unwrap();
         Dir(dir)
     }
@@ -281,6 +286,23 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     let sent = sent.unwrap();
     let info: Value = call(node, "getchaininfo", json!({})).unwrap();
     assert_eq!(info["pending_transactions"], 1);
+    #[cfg(unix)]
+    {
+        // The pending payment to index zero skips zero but must not unlock index twenty.
+        let copy = dir.file("pending");
+        std::fs::copy(&other, &copy).unwrap();
+        let reserve = ["receive", &copy, "--reserve"];
+        assert_eq!(
+            online(&reserve),
+            offline(&["address", &copy, "--index", "1"], "")
+        );
+        for i in 2..20 {
+            std::fs::write(format!("{copy}.receive/shake-{i}"), []).unwrap();
+        }
+        assert!(at(node, &reserve, "")
+            .unwrap_err()
+            .contains("default search"));
+    }
     // It spends the two largest coins, which are the oldest ones.
     let change = coins[0] + coins[1] - 1_050_033_800;
     for line in [
@@ -753,4 +775,92 @@ fn a_saved_scan_changes_only_the_speed() {
         "{empty}"
     );
     assert_eq!(read, 8);
+}
+
+#[cfg(unix)]
+#[test]
+fn reserve_survives_restart_and_stops_at_the_default_gap() {
+    use std::collections::BTreeSet;
+    use std::io::{Error, Write};
+    use std::process::Command;
+
+    let dir = Dir::new();
+    let node = serve(Arc::new(new_node(&dir.0.join("node"))));
+    let path = dir.file("payer");
+    let port = node.port().to_string();
+    run(
+        wallet::cli::run,
+        &[
+            "new",
+            &path,
+            "--network",
+            "regtest",
+            "--genesis",
+            &to_hex(&GENESIS_ID),
+        ],
+        "",
+    )
+    .unwrap();
+    let expected = |i: u32| {
+        run(
+            wallet::cli::run,
+            &["address", &path, "--index", &i.to_string()],
+            "",
+        )
+        .unwrap()
+    };
+    let launch = |extra: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args(["receive", &path, "--port", &port])
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    let reserve = || {
+        let out = launch(&["--reserve"]);
+        assert!(
+            out.status.success(),
+            "{:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+
+    let actual: BTreeSet<_> = std::thread::scope(|scope| {
+        let jobs: Vec<_> = (0..10).map(|_| scope.spawn(reserve)).collect();
+        jobs.into_iter().map(|job| job.join().unwrap()).collect()
+    });
+    assert_eq!(actual, (0..10).map(expected).collect());
+    let plain = launch(&[]);
+    assert!(!plain.status.success() && plain.stdout.is_empty());
+
+    // A failed display after commit must consume index ten.
+    struct Broken;
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(Error::other("display closed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let args = ["receive", &path, "--port", &port, "--reserve"].map(String::from);
+    let err = wallet_online::run(&args, &mut std::io::empty(), &mut Broken).unwrap_err();
+    assert!(err.contains("display closed"), "{err}");
+    for i in 11..20 {
+        assert_eq!(reserve(), expected(i));
+    }
+    let full = launch(&["--reserve", "--gap", "100"]);
+    assert!(!full.status.success() && full.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&full.stderr).contains("default search"));
+    assert!(launch(&["--reserve", "--scheme", "sha2"]).status.success());
+    mine(
+        node,
+        expected(0)
+            .trim()
+            .parse::<Address>()
+            .unwrap()
+            .locking_digest,
+    );
+    assert_eq!(reserve(), expected(20));
 }

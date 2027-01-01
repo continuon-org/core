@@ -5,6 +5,7 @@
 //! the same wallet file, and every payment goes through the same review and signer.
 #![forbid(unsafe_code)]
 
+mod reserve;
 mod saved;
 
 use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, Wire};
@@ -32,8 +33,11 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
 
   balance <wallet>
       Says what the wallet holds.
-  receive <wallet> [--scheme shake|sha2]
-      Prints the first address that has never been used.
+  receive <wallet> [--scheme shake|sha2] [--reserve]
+      Prints the next address. Without --reserve, unpaid addresses can repeat.
+      --reserve (Unix) records each issue before display. Use from the first request and keep
+      <wallet>.receive beside the wallet. One local wallet only; do not mix with other issuers.
+      Once enabled, keep using --reserve. Stops at the default discovery limit even with --gap.
   send <wallet> <address> <amount> --out <file> [--instead-of <file>]
        [--fee <amount> | --within <blocks>] [--scheme shake|sha2] [--yes]
       Shows the payment, asks, signs it, writes it to the file and gives it to the node.
@@ -224,7 +228,17 @@ fn find(
     wallet: &Wallet,
     old: Option<&Spend>,
 ) -> Result<Found> {
-    let mut waiting = waiting(node)?;
+    find_in(node, gap, path, wallet, old, waiting(node)?)
+}
+
+fn find_in(
+    node: SocketAddr,
+    gap: u32,
+    path: &str,
+    wallet: &Wallet,
+    old: Option<&Spend>,
+    mut waiting: Vec<Transaction>,
+) -> Result<Found> {
     let replaced = old.map(|old| take_replaced(&mut waiting, old));
     let digest = |path: &KeyPath| wallet.key(path).locking_digest();
     let file = SavedScan::of(path);
@@ -290,8 +304,16 @@ fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<
 
 fn receive(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
     let (scheme, gap) = (args.scheme()?, gap(args)?);
+    let reserve = args.flag("--reserve");
     let [path] = args.files(["the wallet file"])?;
     let wallet = read_wallet(&path)?;
+    let dir = format!("{path}.receive");
+    if reserve {
+        return reserve::issue(node, &path, &wallet, scheme, &dir, output);
+    }
+    if std::fs::exists(&dir).map_err(|e| e.to_string())? {
+        return Err("This wallet keeps reservations. Use receive --reserve.".into());
+    }
     let path = find(node, gap, &path, &wallet, None)?
         .unused
         .next(scheme, Branch::Receive);
