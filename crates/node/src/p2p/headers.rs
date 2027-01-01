@@ -392,26 +392,27 @@ impl HeaderTree {
     }
 
     /// Stores headers that passed the rules and follow each other. One that is stored already or has
-    /// no stored parent is left out. Then applies G21: `syncs` are the last stored headers of the other
-    /// syncs in progress, and `in_sync` tells whether these headers belong to one too. If not, G21 can
-    /// end their own branch, but only by the work of all of them together. Halfway they could count as
-    /// the branch with the least work, although the last of them makes it the best one.
+    /// no stored parent is left out. Then applies G21, which leaves the branches alone that end in `keep`,
+    /// such as the last stored headers of the other syncs in progress. `keep_own` tells whether these
+    /// headers belong to one of them too. If not, G21 can end their own branch, but only by the work of
+    /// all of them together. Halfway they could count as the branch with the least work, although the
+    /// last of them makes it the best one.
     pub fn store(
         &mut self,
         headers: Vec<NewHeader>,
-        syncs: &[Hash32],
-        in_sync: bool,
+        keep: &[Hash32],
+        keep_own: bool,
         rules: &impl HeaderRules,
     ) {
         let gone = self.change(|t, state| {
-            let own = headers.last().filter(|_| in_sync).map(|(id, _, _)| *id);
+            let last = headers.last().map(|(id, _, _)| *id);
             for header in headers {
                 insert(t, state, header, rules)?;
             }
             let mut gone = Vec::new();
-            if state.beside > state.limit {
+            if last.is_some() && state.beside > state.limit {
                 let mut tips = HashSet::new();
-                for id in syncs.iter().chain(&own) {
+                for id in keep.iter().chain(last.iter().filter(|_| keep_own)) {
                     tips.extend(t.number(id)?);
                 }
                 gone = trim(t, state, tips)?;
@@ -923,11 +924,11 @@ fn ends(t: &Write<'_>) -> Result<Vec<u64>, StoreError> {
     Ok(ends)
 }
 
-/// The headers beside the chains, without those of the syncs in progress.
+/// The headers beside the chains, without those that G21 leaves alone, such as in a sync.
 struct Side {
     /// The latest first, so each one after its children.
     rows: Vec<SideHeader>,
-    /// How many belong to syncs.
+    /// How many it leaves alone.
     in_sync: usize,
 }
 
@@ -939,14 +940,14 @@ struct SideHeader {
 }
 
 impl Side {
-    /// `tips` are the last headers of the syncs, and `most` is how many rows there can be.
+    /// `tips` are the last ones of the branches to leave alone, and `most` is how many rows there can be.
     fn read(t: &Write<'_>, tips: HashSet<u64>, most: usize) -> Result<Self, StoreError> {
         let mut side = Side {
             // A list that grows would take three times this at its peak.
             rows: Vec::with_capacity(most),
             in_sync: 0,
         };
-        // Headers of syncs, and headers with children, that are still to come.
+        // Headers to leave alone, and headers with children, that are still to come.
         let (mut owned, mut parents) = (tips, HashMap::new());
         for row in t.side()? {
             let (number, parent) = row?;
@@ -977,7 +978,7 @@ impl Side {
     }
 }
 
-/// Applies G21. `tips` are the last stored headers of the syncs in progress. Returns the numbers of
+/// Applies G21. `tips` are the last stored headers of the branches to leave alone. Returns the numbers of
 /// the headers that had to go.
 fn trim(t: &mut Write<'_>, state: &mut State, tips: HashSet<u64>) -> Result<Vec<u64>, StoreError> {
     settle(t, state)?;

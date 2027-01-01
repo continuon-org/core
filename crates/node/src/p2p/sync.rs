@@ -316,7 +316,7 @@ impl<R: HeaderRules> HeaderSync<R> {
             end.insert(parent).push(link(id, &header), work);
             new.push((id, work, header));
         }
-        self.store(new, in_sync);
+        self.store(new, &[], in_sync);
         ids.iter().for_each(|id| self.tree.set_block(id));
         ids.last().is_none_or(|id| self.tree.contains(id))
     }
@@ -794,7 +794,7 @@ impl<R: HeaderRules> HeaderSync<R> {
         };
         let checked = self.check(base, headers, now)?;
         if self.is_enough(checked.work()) {
-            self.store(checked.ok, false);
+            self.store(checked.ok, &checked.future, false);
             self.defer(id, checked.future);
         }
         Some(Verdict::Keep)
@@ -838,7 +838,7 @@ impl<R: HeaderRules> HeaderSync<R> {
         let is_lost = !enough && !self.has_place(id) && !self.tree.contains(&last);
         let mut useless = is_lost || self.tree.is_older(&last, asked_at);
         if enough {
-            self.store(checked.ok, more && self.has_place(id));
+            self.store(checked.ok, &checked.future, more && self.has_place(id));
             useless &= !self.defer(id, checked.future);
             // Its last header may be from the future, and then only the ones before it count.
             self.shown(id, last);
@@ -952,7 +952,7 @@ impl<R: HeaderRules> HeaderSync<R> {
             Pass::Store => {}
         }
         sync.end = Some(checked.end);
-        self.store(checked.ok, true);
+        self.store(checked.ok, &checked.future, true);
         sync.stored = last;
         match sync.pass {
             Pass::Second(done, at_end) if done == sync.kept.len() => {
@@ -1025,13 +1025,42 @@ impl<R: HeaderRules> HeaderSync<R> {
     }
 
     /// Stores headers that follow each other. `in_sync` tells whether they belong to a sync that is
-    /// not in the list during this call. If not, G21 can end their own branch.
-    fn store(&mut self, headers: Vec<(Hash32, ChainWork, BlockHeader)>, in_sync: bool) {
-        let syncs: Vec<_> = self.syncs.iter().map(|s| s.stored).collect();
-        self.tree.store(headers, &syncs, in_sync, &self.rules);
+    /// not in the list during this call. If not, G21 can end their own branch, unless `future`, the
+    /// headers from the future that come after them, will make it the best one.
+    fn store(
+        &mut self,
+        headers: Vec<(Hash32, ChainWork, BlockHeader)>,
+        future: &[(BlockHeader, ChainEnd)],
+        in_sync: bool,
+    ) {
+        let will_be_best = future
+            .last()
+            .is_some_and(|(_, end)| self.is_better_than_best(end));
+        let syncs = self.syncs.iter().map(|s| s.stored);
+        let keep: Vec<_> = syncs.chain(self.awaited()).collect();
+        let keep_own = in_sync || will_be_best;
+        self.tree.store(headers, &keep, keep_own, &self.rules);
     }
 
     // ------------------------------------------------------------ headers from the future
+
+    fn is_better_than_best(&self, end: &ChainEnd) -> bool {
+        self.rules.outworks(&end.work, &self.tree.best_end().work)
+    }
+
+    /// The headers that deferred ones follow, where these will make theirs the best chain. If G21 took
+    /// the stored part of it, they would have no parent when their time comes. A chain that will not be
+    /// the best one gets no such favour, because many cheap ones could wait.
+    fn awaited(&self) -> HashSet<Hash32> {
+        let mut awaited = HashSet::new();
+        // Children never come before their parents in the list.
+        for Deferred { header, end, .. } in self.deferred.values().rev() {
+            if awaited.remove(&end.tip().id) || self.is_better_than_best(end) {
+                awaited.insert(header.prev_hash);
+            }
+        }
+        awaited
+    }
 
     /// Returns whether one of them stays that is new, or that this peer had not sent before.
     fn defer(&mut self, from: PeerId, headers: Vec<(BlockHeader, ChainEnd)>) -> bool {
@@ -1079,7 +1108,9 @@ impl<R: HeaderRules> HeaderSync<R> {
             if !self.is_enough(&end.work) && !self.is_enough(&self.work_after(id, end.work)) {
                 continue;
             }
-            self.store(vec![(id, end.work, header)], false);
+            self.store(vec![(id, end.work, header)], &[], false);
+            // G21 left the headers before it alone, as far as they waited for this one.
+            self.tree.recount();
             for peer in &from {
                 self.validated(*peer, id);
                 self.shown(*peer, id);

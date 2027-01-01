@@ -1782,6 +1782,45 @@ fn full_side_branches_do_not_keep_out_a_better_chain() {
     }
 }
 
+/// The same if the last headers of the better chain are from the near future. Until their time comes,
+/// the stored ones before them have the least work of all, and they must stay.
+#[test]
+fn full_side_branches_do_not_keep_out_a_better_chain_from_the_future() {
+    // The three stored ones weigh less than the branches beside the best chain, and all five more than it.
+    assert!(4 * HARD_WORK < 4_950 * EASY_WORK && 5 * HARD_WORK > 5_000 * EASY_WORK);
+    let early = |mut chain: Chain, count: u64| {
+        for n in 0..count {
+            chain.add(START + YEAR + 1_000 + n, HARD, 1);
+        }
+        chain
+    };
+    let better = early(chain().grow(3, HARD, 1), 2);
+    // Four hard ones are not enough, so G21 takes the three stored ones of this chain.
+    let weak = early(chain().grow(3, HARD, 9), 1);
+    for (next, room, wins) in [(&better, 0, true), (&better, 1, true), (&better, 2, true)]
+        .into_iter()
+        .chain([(&better, 3, true), (&weak, 0, false), (&weak, 3, false)])
+    {
+        let main = chain().grow(5_000, EASY, 2);
+        let mut node = Node::with(&main);
+        let count = MAX_SIDE_HEADERS - room;
+        for n in 0..count.div_ceil(3_900) {
+            let length = (count - n * 3_900).min(3_900);
+            let side = main.clone().cut(1_050).grow(length, EASY, 3 + n as u8);
+            assert!(node.sync.add_own_chain(side.headers));
+        }
+        node.connect(1, true, ip(1));
+        node.serve(1, next);
+        // Another branch comes while they wait, with more work than those.
+        let other = main.clone().cut(4_990).grow(1, EASY, 99);
+        assert!(node.sync.add_own_chain(other.headers));
+        assert_eq!(node.sync.tree().contains(&next.ids[3]), wins, "{room}");
+        node.until(200);
+        let best = if wins { next } else { &main };
+        assert_eq!(node.best(), best.tip(), "with room for {room}");
+    }
+}
+
 /// Headers that leave the best or the active chain count, and those that join one do not any more.
 #[test]
 fn headers_that_change_sides() {

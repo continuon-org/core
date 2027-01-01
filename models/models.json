@@ -9,7 +9,7 @@
       "sections": {
         "docs/p2p-wire.md ## 7. Headers": "d80cc61c7612d489b4e012f410409aad0a21c37c9118c1ad31ebc5bf398435fb",
         "docs/p2p-wire.md ### 8.3 Choices of our node": "a66060c4e1873b02210c502e364cf07ee05d259b717cd02114dd4eb94d2b298e",
-        "docs/p2p-wire.md ### 7.3 Choices of our node": "1c66b7350e361cb58ebef99fd15fb5d90b648f326bf3b2fe8d66601aad739303"
+        "docs/p2p-wire.md ### 7.3 Choices of our node": "96f07060de9f63d8885896ee040a2fa551ac6f643bd9e52eaa02b1f0163a10a6"
       },
       "claims": [
         "all_learn"
