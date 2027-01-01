@@ -34,6 +34,7 @@ fn the_snapshot_text_is_as_worked_by_hand_and_stops_at_the_limit() {
         // Found in this order: confirmed ones go first.
         used: vec![used(Chain::External, 3, &c, false), used(Chain::External, 0, &a, true), used(Chain::Internal, 2, &b, true)],
         txs: vec![found(&arriving, None), found(&paid, Some(5)), found(&spent, Some(7))],
+        times: [(5, 65), (7, 67)].into(),
     };
     let origin = ChainOrigin { account: "me".into(), window: s.window };
     let state = s.chain_state(s.window, Vec::new());
@@ -47,7 +48,7 @@ fn the_snapshot_text_is_as_worked_by_hand_and_stops_at_the_limit() {
         format!(r#""spends":[{{"by":"{q}","n":4,"txid":"{p}","vout":0}}],"synced_at":88,"tip":10,"#),
         format!(r#""txs":["{}","{}"],"unconfirmed":["{}"],"used":["aaaa","bbbb"],"#, raw(&paid), raw(&spent), "cc".repeat(70)),
         format!(r#""utxos":[{{"script":"aaaa","txid":"{p}","value":1000,"vout":0}},{{"script":"bbbb","txid":"{q}","value":900,"vout":0}}],"#),
-        format!(r#""wallet":{{"heights":[5,7],"paths":[[0,0],[1,2],[0,3]],"pending":["{}"]}}}}"#, raw(&arriving)),
+        format!(r#""wallet":{{"heights":[5,7],"paths":[[0,0],[1,2],[0,3]],"pending":["{}"],"times":[65,67]}}}}"#, raw(&arriving)),
     ]
     .concat();
     assert_eq!(write(want.len()).unwrap(), want);

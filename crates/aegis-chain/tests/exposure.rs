@@ -73,6 +73,7 @@ fn make_snapshot(used: Vec<UsedScript>, txs: Vec<WalletTx>) -> Snapshot {
         },
         used,
         txs,
+        times: Default::default(),
     }
 }
 

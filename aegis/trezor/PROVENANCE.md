@@ -123,6 +123,10 @@ A new session on 26 December 2026 (Claude Code, Claude Opus 5.6). It wrote neith
 
 What entry 1 says about training data applies here too.
 
+### 7. One test line for payments made elsewhere (`crates/aegis-trezor`)
+
+On 1 January 2027, Claude Code (Claude Opus 5.6), session `session_012Ev8jv21bAeFkyAwzWGYhx`. `aegis_check::state::External` has a new field, the wallet's payments that a sync found in blocks, and `tests/support/mod.rs` of `aegis-trezor` leaves it empty. Nothing about a Trezor changes, and the library does not. The session did not open Trezor's source, `.proto` files, `trezorlib` or the emulator's notes.
+
 ## Third-party crates considered
 
 | Crate | Licence | Decision |

@@ -300,7 +300,8 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         val hurt = calm()
         // Also when only a step after storing the new data failed.
         if (r.ok || Aegis.chainJson().let { it != null && it != before }) noted()
-        if (r.ok && !hurt && w.lies.honest) model = model.known(w)
+        // Nothing is kept of a payment made without the phone, so a server can hide it again (promise 3, limits).
+        if (r.ok) model = if (!hurt && w.lies.honest) model.known(w) else model.copy(elsewhere = emptyList())
         if (look) agree(listOf(model), "after a sync")
         return r.ok && !hurt
     }

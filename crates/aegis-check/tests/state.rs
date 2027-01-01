@@ -90,6 +90,7 @@ impl Base {
             now,
             account: self.ctx.account.clone(),
             chain,
+            outgoing: vec![],
             intended: None,
         }
     }

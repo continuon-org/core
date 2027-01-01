@@ -1785,6 +1785,25 @@ fn spends_and_prev_txs_report_only_confirmed_owner_spends() {
     assert_eq!(spends_a[0].2, 4);
     let t_spend_txid = spends_a[0].1;
 
+    // For the limits: 100,000 went in and 39,000 came back. Ten headers end at
+    // height 9, and the sixth of their times in order is that of height 5.
+    let gone = s_a.outgoing();
+    assert_eq!(gone.len(), 1);
+    assert_eq!((gone[0].txid, gone[0].debit), (t_spend_txid, 61_000));
+    assert_eq!(gone[0].time, 1_765_003_000);
+    assert_eq!(gone[0].outputs.len(), 1);
+    assert_eq!(gone[0].outputs[0].value, 60_000);
+    // A stored state dates it alike.
+    let kept = ChainSource::decode(
+        &cs.encode(),
+        Network::Regtest,
+        Checkpoint::default_for(Network::Regtest),
+        enrollment(&f),
+        config(&f),
+    )
+    .unwrap();
+    assert_eq!(kept.snapshot(), &s_a);
+
     let prevs_a = s_a.prev_txs();
     assert_eq!(prevs_a.len(), s_a.txs.len());
     assert!(prevs_a.iter().any(|tx| tx.txid() == e0_outpoint.txid));
@@ -1819,6 +1838,7 @@ fn spends_and_prev_txs_report_only_confirmed_owner_spends() {
     .unwrap();
     let s_unconf = cs_unconf.sync(&mut e_demoted, now(&f, "A")).unwrap();
     assert!(s_unconf.spends().is_empty());
+    assert!(s_unconf.outgoing().is_empty());
 }
 
 // ------------------------------------------------------------ narrowed window (Codex on #305)

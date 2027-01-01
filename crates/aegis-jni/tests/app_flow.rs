@@ -2623,7 +2623,7 @@ fn a_payment_is_sent_only_under_its_own_name() {
 }
 
 /// The JSON of a snapshot as the app stores it, and as [`App::chain`] reads it.
-/// `blocks` are transactions with the confirmations of each.
+/// `blocks` are transactions with the confirmations of each, one block in ten minutes.
 fn snapshot(funding: &Tx, blocks: &[(&Tx, u64)], pending: &[&Tx]) -> (String, aegis_jni::codec::ChainInput) {
     let spends: Vec<_> = blocks
         .iter()
@@ -2648,6 +2648,7 @@ fn snapshot(funding: &Tx, blocks: &[(&Tx, u64)], pending: &[&Tx]) -> (String, ae
             "paths": [[0, 0], [0, 1]],
             "heights": all().map(|(_, n)| 201 - n).collect::<Vec<_>>(),
             "pending": pending.iter().map(|t| hex(&t.serialize())).collect::<Vec<_>>(),
+            "times": all().map(|(_, n)| NOW - 3600 - 600 * (n - 1)).collect::<Vec<_>>(),
         },
     })
     .to_string();
@@ -2870,6 +2871,84 @@ fn a_payment_made_without_this_phone_is_named_before_it_is_made_again() {
     let gift = moving(OutPoint { txid: [7; 32], vout: 0 }, vec![], &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
     let c = snapshot(&funding, &[(&gift, 1)], &[]).1;
     assert_eq!(app.build(&request(30_000, "2", false, false), &c, NOW)["result"], "ok");
+}
+
+/// Promise 3 and issue 884, F-03: a payment from a computer, another phone or the
+/// phone before this one uses up the limits. By hand: `paid` takes 60,000 and
+/// returns 29,000, so 31,000 leave the wallet, 30,000 of them to Alice. The
+/// payment checked takes 40,000 and returns 8,500: 31,500 and 30,000.
+#[test]
+fn a_payment_made_without_this_phone_counts_in_the_limits() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let coin = |vout| OutPoint { txid: funding.txid(), vout };
+    let paid = moving(coin(0), vec![], &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    let home = moving(coin(0), vec![], &[(59_000, R0.1)]);
+    let gift = moving(OutPoint { txid: [7; 32], vout: 0 }, vec![], &[(30_000, ALICE_SCRIPT), (29_000, R0.1)]);
+    let limits = |day: u64, month: u64, alice: u64| {
+        let (mut app, mut m) = enrolled();
+        for s in [
+            json!({"kind": "day_cap", "value": day}),
+            json!({"kind": "month_cap", "value": month}),
+            json!({"kind": "payee_day_cap", "payee": "Alice", "value": alice}),
+        ] {
+            let r = app.set_rule(&mut m, parse_setting(&s.to_string()).unwrap(), NOW, NOW - 3600);
+            assert_eq!(r["result"], "ok", "{r}");
+        }
+        app
+    };
+    let found = |app: &App, blocks: &[(&Tx, u64)], pending: &[&Tx]| {
+        let s = app.check(&one_coin(1, 1, 150), &snapshot(&funding, blocks, pending).1, NOW, None);
+        (s["decision"].as_str().unwrap().to_string(), s["findings"].as_array().unwrap().iter().map(|f| f.as_str().unwrap().to_string()).collect::<Vec<_>>())
+    };
+    let fits = || ("MATCH".to_string(), Vec::<String>::new());
+    let off = "Time while this phone was off is not counted, so an earlier payment can count for longer than that.";
+
+    assert_eq!(found(&limits(62_500, 62_500, 60_000), &[(&paid, 1)], &[]), fits());
+    let tight = limits(62_499, 62_499, 59_999);
+    let day = format!("This payment brings the last 24 hours to 62500 sats, above your daily cap. {off}");
+    let month = format!("This payment brings the last 30 days to 62500 sats, above your 30-day cap. {off}");
+    let alice = format!("Payments to Alice in the last 24 hours are above that payee's daily cap. {off}");
+    for depth in [1, 144] {
+        let (d, mut f) = found(&tight, &[(&paid, depth)], &[]);
+        f.sort();
+        assert_eq!((d.as_str(), f), ("WAIT", vec![alice.clone(), day.clone(), month.clone()]), "{depth}");
+    }
+    // A day after its block only the 30 days are left.
+    assert_eq!(found(&tight, &[(&paid, 145)], &[]), ("WAIT".into(), vec![month]));
+    // Not yet in a block, to the wallet itself, or with somebody else's coins.
+    assert_eq!(found(&tight, &[], &[&paid]), fits());
+    assert_eq!(found(&tight, &[(&home, 1)], &[]), fits());
+    assert_eq!(found(&tight, &[(&gift, 1)], &[]), fits());
+    // Without the time of its blocks a snapshot of this app is not used.
+    let (text, _) = snapshot(&funding, &[(&paid, 1)], &[]);
+    let mut v: Value = serde_json::from_str(&text).unwrap();
+    v["origin"] = json!({"account": "x", "window": {"external": 20, "internal": 20}});
+    let synced = |v: &Value| (aegis_jni::codec::chain_parse_origin(&v.to_string()).unwrap().0.chain.synced_at, ChainHead::parse(&ChainHead::text(&v.to_string()).unwrap()).unwrap().synced_at);
+    assert_eq!(synced(&v), (NOW, NOW));
+    v["wallet"].as_object_mut().unwrap().remove("times");
+    assert_eq!(synced(&v), (0, 0));
+}
+
+/// A payment that this phone approved counts once, not again from its block,
+/// and one that was cancelled here counts from the sync that shows it.
+#[test]
+fn an_approved_payment_found_in_a_block_counts_once() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let first = one_coin(0, 1, 150);
+    let DecodeResult::Ok(p) = decode(&first) else { panic!() };
+    let tx = aegis_check::signed::unsigned_tx(&p);
+    let (mut app, mut m) = enrolled();
+    let none = snapshot(&funding, &[], &[]).1;
+    assert_eq!(app.confirm(&mut m, &first, &none, NOW, None)["result"], "show");
+    // 31,500 each: 63,000 together.
+    for (cap, decision) in [(63_000u64, "MATCH"), (62_999, "WAIT")] {
+        let s = json!({"kind": "day_cap", "value": cap}).to_string();
+        assert_eq!(app.set_rule(&mut m, parse_setting(&s).unwrap(), NOW, NOW - 3600)["result"], "ok");
+        for c in [&none, &snapshot(&funding, &[(&tx, 1)], &[]).1] {
+            let s = app.check(&one_coin(1, 2, 151), c, NOW, None);
+            assert_eq!(s["decision"], decision, "{cap}: {s}");
+        }
+    }
 }
 
 /// Two payments in one sitting, before any sync shows the first.

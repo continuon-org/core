@@ -212,6 +212,7 @@ impl World {
             window: self.state.window,
             used,
             txs: self.txs.clone(),
+            times: Default::default(),
         }
     }
 
@@ -233,6 +234,7 @@ impl World {
             now: NOW,
             account: self.account(&snap),
             chain: snap.chain_state(self.state.window, Vec::new()),
+            outgoing: vec![],
             intended: Some(Intended {
                 payee: "Alice".into(),
                 amount,
@@ -1084,6 +1086,7 @@ impl World {
             now: NOW,
             account: self.account(&snap),
             chain: snap.chain_state(self.state.window, Vec::new()),
+            outgoing: vec![],
             intended: None,
         }
     }

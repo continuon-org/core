@@ -35,6 +35,7 @@ internal fun MainActivity.payeeLimits(name: String): Unit = page {
     val shown = e.getString("shown")
     text(shown, bold = true)
     text("These count only what $shown is paid. The caps on the Rules screen count every payment, fees included, and apply as well. A payment above any of them can only start a hold of at least 24 hours.", size = 13f)
+    text(MainActivity.LIMITS_COUNT, size = 13f)
     text("Setting or lowering a limit applies at once, also to payments on hold. Raising or removing one needs a chain sync from the last hour and takes effect after 24 hours.", size = 13f)
     for ((kind, key, label) in PAYEE_CAPS) {
         text("$label (sats)", bold = true)

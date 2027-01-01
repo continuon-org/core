@@ -62,16 +62,25 @@ data class Payment(
     val names: Set<String>,
 )
 
+/** A payment in a block that this phone did not confirm, at the time of its block. */
+data class Elsewhere(val time: Long, val debit: Long, val paid: Map<String, Long>)
+
 data class Model(
     val payees: Map<String, Payee> = emptyMap(),
     val payments: Map<String, Payment> = emptyMap(),
     val rules: Map<String, Rule> = emptyMap(),
+    /** What the last sync showed of payments made without this phone. */
+    val elsewhere: List<Elsewhere> = emptyList(),
 ) {
     /** What left the wallet for [scripts], or for anyone, in the last [period], counting only what must count.
      * The phone cannot know of a cancelled payment in a block before a sync shows it. */
     fun counted(w: World, period: Long, scripts: Set<String>? = null) = payments.values
         .filter { it.confirmed > Clock.real - period && it.at != At.CANCELLED && !gone(w, it.tx, 1) }
-        .sumOf { p -> if (scripts == null) p.debit else p.paid.filterKeys { it in scripts }.values.sum() }
+        .sumOf { p -> of(p.debit, p.paid, scripts) } +
+        elsewhere.filter { it.time > Clock.real - period }.sumOf { of(it.debit, it.paid, scripts) }
+
+    private fun of(debit: Long, paid: Map<String, Long>, scripts: Set<String>?) =
+        if (scripts == null) debit else paid.filterKeys { it in scripts }.values.sum()
 
     companion object {
         /** Another transaction spent a coin of [t], [deep] blocks ago. */
@@ -150,6 +159,11 @@ data class Model(
     /** This state after a sync that hid nothing: the phone knows of every payment in a block, also a waiting or cancelled one. */
     fun known(w: World) = copy(payments = payments.mapValues { (id, p) ->
         if (p.at in listOf(At.HELD, At.CANCELLED) && w.confirmations(id) > 0 && Clock.real <= p.confirmed + 30 * DAY) p.copy(at = At.SETTLED) else p
+    }, elsewhere = w.txs.values.mapNotNull { (t, at) ->
+        val spent = t.ins.filter { i -> w.output(i.coin)?.let { Account.find(it.hex) } != null }.sumOf { w.output(it.coin)!!.sats }
+        val (own, others) = t.outs.partition { Account.find(it.hex) != null }
+        if (at == null || spent == 0L || others.isEmpty() || t.txid in payments) null
+        else Elsewhere(w.mtp(at), spent - own.sumOf { it.sats }, others.groupBy { it.hex }.mapValues { (_, l) -> l.sumOf { it.sats } })
     })
 }
 

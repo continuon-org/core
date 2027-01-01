@@ -236,6 +236,14 @@ impl HeaderChain {
         median_time_past(self, self.tip_height()).unwrap_or(0)
     }
 
+    /// When the block at `h` was made: its median time past, which moves with
+    /// the chain's own clock. Near the lowest header held, where too few lie
+    /// below it, the block's own time, which is later.
+    pub fn time_at(&self, h: u64) -> Option<u64> {
+        let own = self.header_at(h)?.time;
+        Some(median_time_past(self, h).unwrap_or(own).into())
+    }
+
     /// Extend the store down to `height`, accepting headers by hash link to
     /// the lowest one held (needed for proofs of transactions older than the
     /// store). Chunks are fetched top down and each must link before the next

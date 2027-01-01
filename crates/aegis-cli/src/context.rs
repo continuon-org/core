@@ -6,7 +6,7 @@ use aegis_check::rules::{
     Account, Approval, CapKind, Chain, ChainState, Context, DerivedKey, HoldRecord, Intended,
     KeyOrigin, OutPoint, Paid, Payee, PerChain, Rules, ScriptKind, TxOut,
 };
-use aegis_check::state::{PayeeEntry, CHANGE_WINDOW, MAX_WINDOW};
+use aegis_check::state::{Outgoing, PayeeEntry, CHANGE_WINDOW, MAX_WINDOW};
 use aegis_check::tx::{self, Tx};
 use aegis_qr::account::{
     AccountProgress, AccountScanner, AccountScript, CoinNetwork, EnrolledAccount,
@@ -100,6 +100,8 @@ pub struct LoadedContext {
     /// so `--state` commands resolve enrollment against `state.json`'s payee
     /// book rather than `context.json`'s `payees`.
     pub bip21_intended: Option<Bip21Intended>,
+    /// The wallet's payments that the chain source found in blocks (§5.2).
+    pub outgoing: Vec<Outgoing>,
 }
 
 fn req_field<'a>(obj: &'a Value, key: &str) -> Result<&'a Value, CliError> {
@@ -1189,6 +1191,7 @@ fn parse_context_json_inner(
         prev_txs,
         enrollment,
         bip21_intended,
+        outgoing: Vec::new(),
     })
 }
 

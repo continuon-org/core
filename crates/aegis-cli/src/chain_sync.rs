@@ -367,6 +367,7 @@ fn overlay_snapshot(
     loaded.ctx.account = snapshot.account(enrollment, ctx_window);
     loaded.ctx.chain = snapshot.chain_state(required_window, reserved);
     loaded.prev_txs = snapshot.prev_txs();
+    loaded.outgoing = snapshot.outgoing();
     verify_payees_not_owner(&loaded.ctx.account, &loaded.ctx.payees)
 }
 

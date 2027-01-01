@@ -210,6 +210,7 @@ pub struct aegis_jni::codec::WalletPart
 pub aegis_jni::codec::WalletPart::heights: alloc::vec::Vec<u64>
 pub aegis_jni::codec::WalletPart::paths: alloc::vec::Vec<(aegis_check::rules::Chain, u32)>
 pub aegis_jni::codec::WalletPart::pending: alloc::vec::Vec<aegis_check::tx::Tx>
+pub aegis_jni::codec::WalletPart::times: alloc::vec::Vec<u64>
 impl core::clone::Clone for aegis_jni::codec::WalletPart
 pub fn aegis_jni::codec::WalletPart::clone(&self) -> Self
 impl core::cmp::Eq for aegis_jni::codec::WalletPart

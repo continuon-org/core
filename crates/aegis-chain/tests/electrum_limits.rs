@@ -1017,6 +1017,7 @@ fn snapshot_chain_state_omits_zero_confirmation_entries_even_if_utxo_present() {
                 proof: None,
             },
         ],
+        times: Default::default(),
     };
 
     assert_eq!(snap.confirmations(&txid1), Some(1));

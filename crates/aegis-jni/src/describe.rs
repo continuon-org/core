@@ -33,6 +33,9 @@ pub const NO_RECEIVE_ADDRESS: &str = "There is no receive address to show. For e
 
 pub const NO_RECEIVE_WINDOW: &str = "There is no receive address to show, because the receive window is 0.";
 
+/// What the 24 hours and 30 days of a limit are (§5.2).
+const PHONE_ON: &str = "Time while this phone was off is not counted, so an earlier payment can count for longer than that.";
+
 /// Also for an address still on screen a day after its sync.
 pub const DAY_OLD_SYNC: &str = "The last sync was more than 24 hours ago, or before the phone last started. This address may already have been used.";
 
@@ -107,8 +110,8 @@ pub fn finding(f: &Finding, n: Network) -> String {
         FeeOverCap { fee, cap } => format!("The fee of {fee} sats is above your cap of {cap} sats."),
         PayeeCapExceeded(p) => format!("The amount to {} is above that payee's per-payment cap.", shown(p)),
         PaymentCapExceeded(a) => format!("The total of {a} sats is above your per-payment cap."),
-        DayCapExceeded(a) => format!("This payment brings the last 24 hours to {a} sats, above your daily cap."),
-        MonthCapExceeded(a) => format!("This payment brings the last 30 days to {a} sats, above your 30-day cap."),
+        DayCapExceeded(a) => format!("This payment brings the last 24 hours to {a} sats, above your daily cap. {PHONE_ON}"),
+        MonthCapExceeded(a) => format!("This payment brings the last 30 days to {a} sats, above your 30-day cap. {PHONE_ON}"),
         VersionNotTwo => "The transaction version is not 2.".into(),
         LocktimeNotAllowed => "The locktime is outside the allowed range.".into(),
         RelativeTimelock(o) => format!("Input {} carries a time-based or unmatured relative timelock.", op(o)),
@@ -117,8 +120,8 @@ pub fn finding(f: &Finding, n: Network) -> String {
         DustOutput(s) => format!("Output {} is below the dust limit.", addr(n, s)),
         IntendedAmountMismatch(p) => format!("The amount to {} is not the amount you entered.", shown(p)),
         UnintendedPayee(s) => format!("Output {} is not the payee you entered.", addr(n, s)),
-        PayeeDayCapExceeded(p) => format!("Payments to {} in the last 24 hours are above that payee's daily cap.", shown(p)),
-        PayeeMonthCapExceeded(p) => format!("Payments to {} in the last 30 days are above that payee's 30-day cap.", shown(p)),
+        PayeeDayCapExceeded(p) => format!("Payments to {} in the last 24 hours are above that payee's daily cap. {PHONE_ON}", shown(p)),
+        PayeeMonthCapExceeded(p) => format!("Payments to {} in the last 30 days are above that payee's 30-day cap. {PHONE_ON}", shown(p)),
     }
 }
 

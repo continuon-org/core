@@ -15,6 +15,7 @@ refused payments and the chain snapshots with the app's Kotlin code (#725).
 | `6-sync-age` | 26 December 2026 | The age of a sync on the phone's own clock (#717): `began` in the snapshot |
 | `7-cancelled` | 26 December 2026 | The record of a cancelled payment, and one in a block that the phone never showed (#702) |
 | `8-no-latest-time` | 27 December 2026 | No `latest_seen` any more, and the change window as `change` (#631, #696) |
+| `9-block-times` | 1 January 2027 | The times of the blocks in the snapshot (`times`), for payments made without the phone (#884) |
 
 | File | What it is |
 | --- | --- |

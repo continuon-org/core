@@ -789,6 +789,7 @@ impl App {
             now,
             account,
             chain: chain.chain.clone(),
+            outgoing: self.snapshot(chain).map(|s| s.outgoing()).unwrap_or_default(),
             intended,
         })
     }

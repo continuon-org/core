@@ -1086,6 +1086,7 @@ class MainActivity : Activity() {
         val r = v.getJSONObject("rules")
         title("Rules")
         text("Tightening applies at once. Loosening needs a chain sync from the last hour and takes effect after 24 hours. $PHONE_OFF", size = 13f)
+        text(LIMITS_COUNT, size = 13f)
         for ((k, label) in CAPS) {
             text(label, bold = true)
             val e = edit(label, r.getString(k), number = true)
@@ -1253,6 +1254,9 @@ class MainActivity : Activity() {
         private var shown: MainActivity? = null
         /** Every wait also runs on the time since the phone started (§3.1). */
         internal const val PHONE_OFF = "Time while the phone is switched off does not count."
+
+        /** What the caps count (§5.2). */
+        internal const val LIMITS_COUNT = "Payments made on another phone or a computer count once a sync finds them in a block. The 24 hours and 30 days are time this phone was on, so a payment approved here counts for longer if it was off."
         internal const val TAMPERING = "Do not approve this payment on the signer. Treat the computer as compromised."
         /** The wallet-wide caps of the Rules screen: setting and label. */
         internal val CAPS = listOf(

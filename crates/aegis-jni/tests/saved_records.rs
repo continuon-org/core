@@ -206,6 +206,7 @@ fn snapshot(app: &App) -> String {
         window,
         used: vec![used(0, R0.1), used(1, R1.1)],
         txs: vec![WalletTx { txid: f.txid(), raw: f.serialize(), tx: f, height: Some(190), proof: None }],
+        times: [(190, NOW - 4 * HOUR)].into(),
     };
     let origin = ChainOrigin { account: account_tag(app.enroll.as_ref().unwrap()), window };
     let s = chain_encode(&s, &s.chain_state(window, Vec::new()), &s.spends(), &origin, NOW - HOUR, 1 << 20).unwrap();
@@ -216,7 +217,7 @@ fn snapshot(app: &App) -> String {
 }
 
 /// The sets of files, oldest first (data/saved/README.md).
-const SETS: [&str; 8] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e", "6-sync-age", "7-cancelled", "8-no-latest-time"];
+const SETS: [&str; 9] = ["1-9b20d26", "2-7e05eee", "3-d755b24", "4-f7ffee3", "5-ab3d09e", "6-sync-age", "7-cancelled", "8-no-latest-time", "9-block-times"];
 
 fn dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/saved")
@@ -383,9 +384,11 @@ fn every_older_versions_snapshot_opens() {
         let s = set(name);
         let (mut app, mut m, up) = open(&s);
         // Since #717 the age of a sync counts only while the phone stays on.
-        // Without that, it may be over a day old: only a new sync helps.
-        let aged = serde_json::from_str::<Value>(&s.chain).unwrap().get("began").is_some();
-        if aged {
+        // Without that, it may be over a day old: only a new sync helps. So it
+        // is without the times of the blocks, for the limits (#884, F-03).
+        let chain: Value = serde_json::from_str(&s.chain).unwrap();
+        let timed = chain["wallet"].get("times").is_some();
+        if chain.get("began").is_some() {
             app = App::open_at(Some(&s.config), Some(&s.ledger), 100 + 30 * DAY, "boot").unwrap();
         } else {
             app.tick(up + DAY); // the payees' own wait is not what this is about
@@ -401,16 +404,16 @@ fn every_older_versions_snapshot_opens() {
         ok(name, &app.observe_chain(&mut m, &c, NOW), "ok");
         let r = app.check(&payment(8, ALICE.1, 15_000).0, &c, NOW, None);
         let old = json!(["Chain data is older than 24 hours. Sync and scan again."]);
-        let want = if aged { (json!("MATCH"), json!([])) } else { (json!("HOLD"), old) };
+        let want = if timed { (json!("MATCH"), json!([])) } else { (json!("HOLD"), old) };
         assert_eq!((&r["decision"], &r["findings"]), (&want.0, &want.1), "{name}");
         ok(name, &app.receive(&mut m, app.receive_chain(&s.chain, NOW).unwrap().as_ref(), NOW), "ok");
-        // The history came with the third version. Without it nothing is built, and the reason is said.
+        // Without them nothing is built either, and the reason is said.
         let b = json!({"payee": "Alice", "script": ALICE.1, "sats": 20_000, "fee_rate": "2", "use_committed": false, "again": true}).to_string();
         let r = app.build(&b, &c, NOW);
-        if name == SETS[1] {
-            assert!(r["error"].as_str().unwrap().contains("Sync"), "{name}: {r}");
-        } else {
+        if timed {
             ok(name, &r, "ok");
+        } else {
+            assert!(r["error"].as_str().unwrap().contains("Sync"), "{name}: {r}");
         }
         assert!(app.exposure(&c, NOW).is_object(), "{name}");
     }

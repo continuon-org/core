@@ -31,7 +31,7 @@ use crate::payee::{shown, PayeeName};
 use crate::rules::{
     cap_limit, findings, locate, script_kind, tally, verdict, Account, Approval, Bytes, CapKind,
     Chain, ChainState, Context, Decision, Finding, HoldRecord, Intended, OutPoint, Paid, Payee,
-    PerChain, Psbt, Rules, Txid, DAY,
+    PerChain, Psbt, Rules, TxOut, Txid, DAY,
 };
 use crate::time::{ClockAhead, Clocks, RuleTime};
 use crate::timer::Timer;
@@ -351,6 +351,20 @@ pub trait Store {
     fn commit(&mut self, state: &State) -> Result<(), Self::Error>;
 }
 
+/// A payment of the owner's coins that a sync found in a block
+/// ([`External::outgoing`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    pub txid: Txid,
+    /// When it was made, read from the verified headers and never from the
+    /// server's word or the phone clock.
+    pub time: u64,
+    /// What left the wallet, fee included; 0 for a transfer to the owner alone.
+    pub debit: u64,
+    /// The outputs that are not the owner's.
+    pub outputs: Vec<TxOut>,
+}
+
 /// What the caller supplies for a check: the clock, the account keys with the
 /// used indices it last synced, the chain state, and an amount the owner
 /// entered on the phone. The account's windows and the chain's reservations
@@ -362,6 +376,10 @@ pub struct External {
     pub now: u64,
     pub account: Account,
     pub chain: ChainState,
+    /// The wallet's payments in blocks. Those without a counted approval here,
+    /// made on another phone or a computer, count in the limits too
+    /// ([`State::context`]). Empty if the chain source gave no history.
+    pub outgoing: Vec<Outgoing>,
     pub intended: Option<Intended>,
 }
 
@@ -950,6 +968,11 @@ impl State {
     /// and the hold record for `p`'s txid. The dates in it are those from which
     /// the rules count ([`RuleTime::since`]), so the rules need no timer of
     /// their own: they are later than the stored ones while the timer is behind.
+    ///
+    /// A payment made without this phone counts from its block's time. The timer
+    /// has no part in that: blocks date it, not the phone clock. Nothing is
+    /// saved for it either, as the next sync shows it again. One that replaced
+    /// an approval counts next to it until that approval is voided.
     pub fn context(&self, ext: External, p: &Psbt) -> Context {
         let (clocks, clock) = (ext.clocks(), ext.clocks().rule());
         let st = self.settled(clocks);
@@ -985,6 +1008,12 @@ impl State {
                     voided: !a.status.counted(),
                     paid: a.paid.clone(),
                 })
+                .chain(
+                    ext.outgoing
+                        .iter()
+                        .filter(|o| st.without_phone(o, clock))
+                        .map(|o| st.approval_of(o)),
+                )
                 .collect(),
             chain,
             intended: match st.approval(&p.txid) {
@@ -998,6 +1027,34 @@ impl State {
                     let confirmed_at = st.approval_from(a, clock);
                     a.hold.clone().map(|h| HoldRecord { confirmed_at, ..h })
                 }),
+        }
+    }
+
+    /// Whether `o` still counts in a limit and no approval here counts it.
+    fn without_phone(&self, o: &Outgoing, clock: RuleTime) -> bool {
+        let here = self.approval(&o.txid).is_some_and(|a| a.status.counted());
+        !here
+            && !self.spent.contains(&o.txid)
+            && !clock.reached(u128::from(o.time) + u128::from(MONTH))
+    }
+
+    /// `o` as the limits count it: for each payee in the book, what it paid to
+    /// one of that payee's addresses.
+    fn approval_of(&self, o: &Outgoing) -> Approval {
+        let payee = |t: &TxOut| {
+            let has = |e: &&PayeeEntry| e.addresses.iter().any(|a| a.script == t.script);
+            self.payees.iter().find(has).map(|e| Paid {
+                payee: e.name.clone(),
+                script: t.script.clone(),
+                amount: t.value,
+            })
+        };
+        Approval {
+            txid: o.txid,
+            time: o.time,
+            debit: o.debit,
+            voided: false,
+            paid: o.outputs.iter().filter_map(payee).collect(),
         }
     }
 

@@ -383,6 +383,21 @@ enum class Break(val promise: Int, val says: String?, val history: Machine.() ->
         must(8, pay(ALICE, 61_000)?.optString("result") == "show") { "a payment of yesterday still counts" }
         must(8, pay(bob, 10_000)?.optString("result") == "show") { "a payee of yesterday still waits" }
         rest()
+    }),
+
+    /** #884, F-03: a payment made on a computer, or on the phone before this one, used up no limit. */
+    ELSEWHERE(3, null, {
+        payee()
+        limit("day_cap", 200_000)
+        val (coin, out, own) = w.coins().maxBy { it.second.sats }
+        w.send(Signer.sign(w, Tx(listOf(In(coin)), listOf(Out(150_000, ALICE), Out(out.sats - 151_000, own.script)))))
+        w.pass(HOUR)
+        sync()
+        must(3, pay(ALICE, 60_000)?.optString("result") == "held") { "a payment made without the phone does not count in the day's limit" }
+        w.pass(25 * HOUR)
+        sync()
+        must(8, pay(ALICE, 61_000)?.optString("result") == "show") { "a payment made elsewhere counts for over a day" }
+        rest()
     });
 
     companion object {
