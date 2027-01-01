@@ -2834,9 +2834,9 @@ CODE_SUFFIXES = (
     *PYTHON_SUFFIXES, ".c", ".cl", ".gradle", ".h", ".java", ".js", ".json", ".kt", ".kts", ".lean", ".rs", ".sh",
     ".sv", ".toml", ".ts", ".v", ".yaml", ".yml",
 )
-# The letters and digits beside ASCII that code may hold: accented Latin ones, and those that the proofs and
-# formulas use. Any other one, such as a Cyrillic ie, can look like a Latin letter.
-CODE_LETTERS = frozenset(map(chr, range(0xC0, 0x100))) | frozenset("\u00b5\u0394\u03a3\u03b1\u03b2\u03b3\u03bb\u03c0\u03c1\u03c3\u207f\u2098\u2113")
+# The characters beside ASCII that may stand in a name and that code may hold: accented Latin ones, and those that the proofs and
+# formulas use. Any other one, such as a Cyrillic ie or a dot above an i, can make two names look the same.
+CODE_LETTERS = frozenset(map(chr, range(0xC0, 0x100))) | frozenset("\u00b5\u00b7\u0394\u03a3\u03b1\u03b2\u03b3\u03bb\u03c0\u03c1\u03c3\u207f\u2098\u2113")
 # These compare such letters or test with them.
 LOOK_ALIKE_FILES = frozenset({
     "crates/aegis-check/src/payee.rs", "crates/aegis-check/tests/payee.rs", "crates/aegis-jni/tests/app_flow.rs",
@@ -2874,9 +2874,10 @@ def _hidden_characters(text: str) -> dict[str, int]:
 
 
 def _foreign_letters(text: str) -> list[str]:
-    """The letters and digits in text that are neither ASCII nor in CODE_LETTERS."""
+    """The characters in text that may stand in a name and are neither ASCII nor in CODE_LETTERS."""
     return sorted(c for c in set(text) - CODE_LETTERS
-                  if not c.isascii() and unicodedata.category(c) in ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl", "Nd"))
+                  if not c.isascii() and not INVISIBLE_RE.match(c) and (
+                      f"a{c}".isidentifier() or unicodedata.category(c) in ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl", "Nd")))
 
 
 def _is_python(rel: str, text: str) -> bool:

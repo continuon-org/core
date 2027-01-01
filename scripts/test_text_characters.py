@@ -78,8 +78,8 @@ class TextCharacters(unittest.TestCase):
 
     def test_look_alike_letters_in_code(self) -> None:
         # Cyrillic ie and es, Greek omicron and capital alpha, dotless i, Armenian, Cherokee, wide and bold a,
-        # small capital o and c, Roman i and c, script e and o, Planck's h, a Gurmukhi zero.
-        for letter in "\u1d0f\u1d04\u2170\u217d\u212f\u2134\u210e\u0a66\u0435\u0441\u03bf\u0391\u0131\u0585\u13aa\uff41\U0001d41a":
+        # small capital o and c, Roman i and c, script e and o, Planck's h, a Gurmukhi zero, a wide underscore, a dot above.
+        for letter in "\u1d0f\u1d04\u2170\u217d\u212f\u2134\u210e\u0a66\uff3f\u0307\u0435\u0441\u03bf\u0391\u0131\u0585\u13aa\uff41\U0001d41a":
             with self.subTest(ascii(letter)):
                 text = f"one\nfn rul{letter}s_ok() {{}}\n".encode()
                 for name in ("a.rs", "a.py", "A.lean", "a.sh", "a.yml"):
