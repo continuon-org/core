@@ -983,16 +983,18 @@ class MainActivity : Activity() {
     }
 
     /** [sign] the released payment after the checks of now. If the last sync
-     * shows that its payee was paid since without this phone, say so first. */
-    private fun signAgain(txid: String, sign: (JSONObject) -> Unit) {
+     * shows that its payee was paid since without this phone, say so first,
+     * unless the owner has just [read] the same. */
+    private fun signAgain(txid: String, read: String? = null, sign: (JSONObject) -> Unit) {
         val chain = Aegis.chainJson() ?: return toast("Sync the chain first.")
         val r = Aegis.ledger { h, s -> Native.appRedisplay(h, s, txid, chain, Aegis.now()) }
         when (r.optString("result")) {
-            "show" -> if (!r.has("earlier")) sign(r) else go {
+            "show" -> if (!r.has("earlier") || r.get("earlier").toString() == read) sign(r) else go {
                 page {
                     title("Was this paid already?")
                     others(r)
-                    button("Sign it as well") { sign(r) }
+                    // The page may have been open for long: check anew.
+                    button("Sign it as well") { synced(Aegis.Need.CHECK, false) { signAgain(txid, r.get("earlier").toString(), sign) } }
                     button("Back") { onBackPressedCompat() }
                 }
             }
