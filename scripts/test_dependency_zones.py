@@ -143,6 +143,9 @@ class RealRepositoryTests(unittest.TestCase):
         counts = dict(dz.check_repository(REPO_ROOT))
         self.assertIn("crates/crypto-diff", counts)
         self.assertGreaterEqual(counts["crates/crypto-diff"], 11)
+        # Every program for a node, a pool, a miner or a wallet.
+        programs = {"node-cli", "mining-pool", "mine", "gpu-miner", "wallet", "wallet-online"}
+        self.assertLessEqual({f"crates/{name}" for name in programs}, set(counts))
 
     def test_script_uses_stdlib_only_and_never_imports_subprocess(self) -> None:
         src = (REPO_ROOT / "scripts/check_dependency_zones.py").read_text(encoding="utf-8")
@@ -369,6 +372,39 @@ class Zone1FirewallTests(DependencyZoneFixtureCase):
 
 
 class Zone2AndFailClosedTests(DependencyZoneFixtureCase):
+    def test_zone2_includes_every_crate_that_uses_the_node(self) -> None:
+        # `new-tool` uses the node only through `helper`, and no list in the script names either.
+        def crate(name: str, *uses: str) -> None:
+            self.files["Cargo.toml"] = self.files["Cargo.toml"].replace(
+                '    "crates/crypto-diff",\n', f'    "crates/crypto-diff",\n    "crates/{name}",\n')
+            self.files[f"crates/{name}/Cargo.toml"] = f'[package]\nname = "{name}"\n\n[dependencies]\n' + "".join(
+                f'{use} = {{ path = "../{use}" }}\n' for use in uses)
+            self.files["Cargo.lock"] += f'\n[[package]]\nname = "{name}"\nversion = "0.1.0"\ndependencies = [\n' + "".join(
+                f' "{use}",\n' for use in uses) + "]\n"
+
+        crate("node", "core-types")
+        crate("helper", "node")
+        crate("new-tool", "helper")
+        crate("apart", "core-types")
+        out = self.assert_passes()
+        self.assertIn("Zone 2 (crates/helper): 2 transitive", out)
+        self.assertIn("Zone 2 (crates/new-tool): 3 transitive", out)
+        self.assertNotIn("crates/apart", out)
+
+        crate("mcp-server")
+        for name, refused in ("apart", False), ("new-tool", True):
+            with self.subTest(name):
+                before = dict(self.files)
+                self.files[f"crates/{name}/Cargo.toml"] += 'mcp-server = { path = "../mcp-server" }\n'
+                self.files["Cargo.lock"] = self.files["Cargo.lock"].replace(
+                    f'name = "{name}"\nversion = "0.1.0"\ndependencies = [\n',
+                    f'name = "{name}"\nversion = "0.1.0"\ndependencies = [\n "mcp-server",\n')
+                if refused:
+                    self.assert_fails('depends on banned crate "mcp-server"')
+                else:
+                    self.assert_passes()
+                self.files = before
+
     def test_zone2_checks_crates_node_automatically_when_present(self) -> None:
         # Adding a clean `crates/node` checks it and prints both Zone 2 counts.
         # Hand arithmetic for `node`: `node` -> `core-types` (1 transitive dependency).
