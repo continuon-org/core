@@ -791,7 +791,7 @@ class CheckReviewPassesCategoryTests(unittest.TestCase):
         # of these imports is tested in test_g2_required.py.
         for command in re.findall(r"(?m)^[^#\n]*?\b(python.*)", g2):
             self.assertRegex(command, r"^python3 -I scripts/\w+\.py\b")
-        for path in (*ran, "scripts/lean_export.lean"):  # lean_check.py runs the last one
+        for path in (*ran, "scripts/lean_export.lean", "scripts/lean_judge.lean"):  # lean_check.py runs the last two
             self.assertIn(path, check_review_passes.G1_GLOBS)
 
     def test_aegis_checker_spec_requires_g1_maintainer_review(self) -> None:
