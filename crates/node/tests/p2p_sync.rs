@@ -1821,6 +1821,43 @@ fn full_side_branches_do_not_keep_out_a_better_chain_from_the_future() {
     }
 }
 
+/// Many chains can wait at once for headers from the near future that would make each of them the best
+/// one. G21 leaves only one of them alone, and that only as long as it waits.
+#[test]
+fn chains_that_wait_for_the_future_have_a_limit_too() {
+    let main = chain().grow(20_000, EASY, 1);
+    for is_overtaken in [true, false] {
+        let mut node = Node::with(&main);
+        for n in 10..22 {
+            let mut other = chain().grow(19_999, EASY, n as u8);
+            other.add(START + YEAR + 7_000, EASY, 1);
+            other.add(START + YEAR + 7_001, EASY, 1);
+            node.connect(n, false, ip(n));
+            node.receive(n, 0, &other.headers[20_000..20_001]);
+            node.serve_all(n, &other);
+            node.close(n);
+            // The best chain, what G21 allows beside it, the chain that waits and the last one.
+            let most = 20_001 + MAX_SIDE_HEADERS + 2 * 19_999;
+            assert!(node.sync.tree().count() <= most);
+        }
+        if !is_overtaken {
+            // A header counts from 15 minutes before its time.
+            node.until(6_101);
+            assert_eq!(node.sync.tree().best_height(), 20_001);
+        }
+        // Neither the chain that has lost nor the one that has won keeps the limit high.
+        let most = 20_004 + MAX_SIDE_HEADERS;
+        assert!(node.sync.tree().count() > most || !is_overtaken);
+        let more = main.clone().grow(3, EASY, 1);
+        assert!(node
+            .sync
+            .add_own_chain(more.headers[20_001..20_003].to_vec()));
+        assert_eq!(node.best(), more.ids[20_002]);
+        assert!(node.sync.add_own(more.headers[20_003].clone()));
+        assert!(node.sync.tree().count() <= most);
+    }
+}
+
 /// Headers that leave the best or the active chain count, and those that join one do not any more.
 #[test]
 fn headers_that_change_sides() {
