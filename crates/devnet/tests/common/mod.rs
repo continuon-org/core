@@ -181,6 +181,21 @@ pub struct Twist {
 
 /// Spends `coins` with a fee of `fee` and `parts` equal outputs to the same key, and a burn.
 pub fn spend(coins: &[Coin], fee: u64, parts: u64, twist: Twist) -> Transaction {
+    spend_with_recipient(coins, fee, parts, twist, None)
+}
+
+/// Split a test coin into a recipient output and an owner change output.
+pub fn payment_with_change(coin: Coin, fee: u64, recipient: Hash32) -> Transaction {
+    spend_with_recipient(&[coin], fee, 2, Twist::default(), Some(recipient))
+}
+
+fn spend_with_recipient(
+    coins: &[Coin],
+    fee: u64,
+    parts: u64,
+    twist: Twist,
+    recipient: Option<Hash32>,
+) -> Transaction {
     let total: u64 = coins.iter().map(|coin| coin.atoms).sum();
     let left = if twist.too_much {
         total + 1
@@ -193,6 +208,10 @@ pub fn spend(coins: &[Coin], fee: u64, parts: u64, twist: Twist) -> Transaction 
     };
     let mut outputs: Vec<_> = (1..parts).map(|_| output(left / parts)).collect();
     outputs.push(output(left - left / parts * (parts - 1)));
+    if let Some(recipient) = recipient {
+        assert!(parts > 1);
+        outputs[0].locking_digest = recipient;
+    }
     let mut outputs: Vec<_> = outputs.into_iter().map(TxOut::Spendable).collect();
     let burn = TxOut::BurnData(Burn {
         amount: BurnAmount::new(0).unwrap(),

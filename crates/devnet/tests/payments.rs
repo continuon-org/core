@@ -112,6 +112,17 @@ impl Time {
 impl Peer {
     /// A node that has these blocks already.
     fn new(time: &Time, name: &str, blocks: &[Vec<u8>], seeds: &[SocketAddr]) -> Self {
+        Self::with_sync(time, name, blocks, seeds, true)
+    }
+
+    /// A replacement starts in first sync, not with a presumed synced chain.
+    fn with_sync(
+        time: &Time,
+        name: &str,
+        blocks: &[Vec<u8>],
+        seeds: &[SocketAddr],
+        first_sync_done: bool,
+    ) -> Self {
         let dir = std::env::temp_dir().join(format!("pqr-payments-{name}-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let fs = DirFs::open(&dir).unwrap();
@@ -121,6 +132,11 @@ impl Peer {
             ChainStore::open(fs, 1 << 24, index, quick_rules(), GENESIS_ID, &genesis).unwrap();
         for block in blocks {
             store.add_block(block).unwrap();
+        }
+        if !first_sync_done {
+            assert!(blocks.is_empty());
+            assert_eq!(store.height(), 0);
+            assert_eq!(store.tip(), GENESIS_ID);
         }
         let clock = Clock::Manual(time.0.clone());
         let now = Now::read(&clock);
@@ -159,7 +175,9 @@ impl Peer {
             wants_transactions: true,
         };
         let service = Service::start(config, finder, headers, Some(storage), sha3, clock).unwrap();
-        service.first_sync_done();
+        if first_sync_done {
+            service.first_sync_done();
+        }
         service.listen(listener).unwrap();
         Peer {
             service,
@@ -846,3 +864,6 @@ fn a_lost_file_costs_no_payment() {
     let saved: Vec<_> = saved.into_iter().map(|(tx, _)| tx).collect();
     assert_eq!(saved, [tx, more]);
 }
+
+#[path = "payments/full_turnover.rs"]
+mod full_turnover;
