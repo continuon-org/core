@@ -108,10 +108,19 @@ class Packages(unittest.TestCase):
         self.assertFalse(target.exists())
 
     def test_rust_package_leaves_out_files_that_git_does_not_list(self):
-        with mock.patch.object(build_packages, "git", return_value="crates/core-types/src/lib.rs"), \
+        real = build_packages.git
+        listed = lambda *args: real(*args) if "-z" in args else "crates/core-types/src/lib.rs"  # noqa: E731
+        with mock.patch.object(build_packages, "git", side_effect=listed), \
                 mock.patch.object(build_packages, "files_read", return_value=[]):
             build_packages.build(self.out / "listed", "c0ffee")
         self.assertEqual([p.name for p in (self.out / "listed/rust/src").iterdir()], ["lib.rs"])
+
+    def test_no_file_from_outside_the_repository_gets_into_a_package(self):
+        for number, name in enumerate((".git/config", "../.ssh/id_ed25519", "scripts/../../secret", "/etc/hostname",
+                                       ".claude/skills/verify-before-pr")):
+            with self.subTest(name), mock.patch.object(build_packages, "files_read", return_value=[name]):
+                with self.assertRaises(ValueError):
+                    build_packages.build(self.out / f"outside{number}", "c0ffee")
 
     def test_rust_package_is_the_core_types_source_without_dependencies(self):
         source = ROOT / "crates/core-types/src"
