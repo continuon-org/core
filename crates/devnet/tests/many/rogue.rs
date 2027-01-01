@@ -78,6 +78,8 @@ pub struct Rogue {
     listens: SocketAddr,
     shelf: Mutex<Shelf>,
     peers: Mutex<Vec<TcpStream>>,
+    /// Connections that only the node may end, because [`Self::offend`] counts each end as the node's.
+    offenders: Mutex<Vec<TcpStream>>,
     stopped: AtomicBool,
     /// Connections on which it said nothing or sent a broken frame, and how many of these the nodes
     /// have ended.
@@ -125,6 +127,7 @@ impl Rogue {
             listens,
             shelf: Mutex::default(),
             peers: Mutex::default(),
+            offenders: Mutex::default(),
             stopped: AtomicBool::new(false),
             offences: AtomicUsize::new(0),
             thrown_out: AtomicUsize::new(0),
@@ -150,8 +153,10 @@ impl Rogue {
     pub fn stop(&self, wires: &Wires) {
         self.stopped.store(true, Ordering::SeqCst);
         wires.is_on(self.id, None);
-        for peer in self.peers.lock().unwrap().drain(..) {
-            let _ = peer.shutdown(std::net::Shutdown::Both);
+        for list in [&self.peers, &self.offenders] {
+            for peer in list.lock().unwrap().drain(..) {
+                let _ = peer.shutdown(std::net::Shutdown::Both);
+            }
         }
         // Wakes the thread that waits for somebody to connect.
         drop(TcpStream::connect(self.listens));
@@ -167,9 +172,12 @@ impl Rogue {
         if self.kind == Kind::Flooder && random.below(2) == 0 {
             // It never says a word, but keeps the place.
             if let Ok(copy) = socket.try_clone() {
-                self.keep(copy);
+                self.keep(copy, true);
                 let it = self.clone();
-                spawn(move || it.offend(&socket));
+                spawn(move || {
+                    it.offend(&socket);
+                    let _ = socket.shutdown(std::net::Shutdown::Both);
+                });
             }
             return;
         }
@@ -184,13 +192,20 @@ impl Rogue {
         self.thrown_out.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn keep(&self, socket: TcpStream) {
-        let mut peers = self.peers.lock().unwrap();
+    fn keep(&self, socket: TcpStream, offends: bool) {
+        let list = if offends {
+            &self.offenders
+        } else {
+            &self.peers
+        };
+        let mut peers = list.lock().unwrap();
         if self.stopped.load(Ordering::SeqCst) {
             let _ = socket.shutdown(std::net::Shutdown::Both);
         }
         peers.push(socket);
-        if peers.len() > 200 {
+        if offends {
+            peers.retain(|peer| peer.peer_addr().is_ok());
+        } else if peers.len() > 200 {
             let old = peers.remove(0);
             let _ = old.shutdown(std::net::Shutdown::Both);
         }
@@ -224,7 +239,7 @@ impl Rogue {
         };
         send(&socket, &hello(self.id, sha3_number(self.id, nonce)));
         send(&socket, &Message::Ready);
-        self.keep(copy);
+        self.keep(copy, self.kind == Kind::Garbler);
         let mut handled = 0;
         while let Some(message) = next(&socket) {
             handled += 1;

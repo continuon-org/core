@@ -149,7 +149,7 @@ struct Sim {
 #[derive(Debug, Default)]
 struct Seen {
     splits: usize,
-    /// Splits with blocks on both sides, which one side had to give up.
+    /// Splits whose sides had different tips at the end. One side may have found no block meanwhile.
     chains_given_up: usize,
     restarts: usize,
     slowest_agreement: u64,
@@ -819,6 +819,7 @@ impl Sim {
         }
         // A slow line may still carry a block that somebody else was faster with.
         self.run(5 * MINUTE);
+        assert!(self.agreed(0).is_some(), "a late block divides the nodes");
         self.check();
         self.check_payments();
         // A node may be getting headers at this moment, but each gives its memory back at some time.
