@@ -280,13 +280,13 @@ class RustRuleCoverageTests(unittest.TestCase):
 
     def test_the_code_around_the_methods_is_unproved(self):
         for row in ("| `rules.rs` | `sha3`, `blake3` | — |",
-                             "| `mark_invalid`, `first_invalid` | — |"):
+                             "| `mark_invalid`, `first_invalid`, `first_invalid_before` | — |"):
             with self.subTest(row=row):
                 self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`expand_matches`")))
                 self.assertIn("empty or missing cell", self.edited(DOC, row, row.replace("—", "")))
         self.assertIn("chain.rs has move_towards, which the page does not name", self.edited(DOC, "`activate_best`, `move_towards`", "`activate_best`"))
-        self.assertIn("is not a function of the store", self.edited(DOC, "| `mark_invalid`, `first_invalid` |", "| `mark_valid`, `first_invalid` |"))
-        [row] = [r for r in self.files[DOC].splitlines(keepends=True) if "| `mark_invalid`, `first_invalid` |" in r]
+        self.assertIn("is not a function of the store", self.edited(DOC, "| `mark_invalid`, `first_invalid`, `first_invalid_before` |", "| `mark_valid`, `first_invalid`, `first_invalid_before` |"))
+        [row] = [r for r in self.files[DOC].splitlines(keepends=True) if "| `mark_invalid`, `first_invalid`, `first_invalid_before` |" in r]
         self.assertIn("chain.rs has mark_invalid", self.edited(DOC, row, ""))
         self.assertIn("chain.rs has X::height", self.edited(NODE + "chain.rs", "\nimpl Coins<'_> {\n", "\nimpl X {\n    pub(super) fn height() {}\n}\n\nimpl Coins<'_> {\n"))
 
