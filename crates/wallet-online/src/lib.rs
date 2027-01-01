@@ -448,7 +448,7 @@ fn submit_file(
         }
         Err(e) => e.to_string(),
     };
-    Err(format!("{error}\n{again}"))
+    Err(format!("{error}\nPayment status unknown: {id}\n{again}"))
 }
 
 #[cfg(test)]

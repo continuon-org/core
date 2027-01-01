@@ -565,6 +565,19 @@ fn paying_anew_leaves_other_payments_alone() {
     assert!(waiting() != to_bob);
 }
 
+/// Accept the real payment but withhold the transaction ID from the caller.
+struct MissingReceipt(Arc<TestNode>);
+
+impl Service for MissingReceipt {
+    fn call(&self, method: &str, params: Params<'_>) -> Result<Box<RawValue>, RpcError> {
+        let answer = self.0.call(method, params)?;
+        if method == "sendtransaction" {
+            return result(&json!({}));
+        }
+        Ok(answer)
+    }
+}
+
 /// A replacement can spend more coins than the payment before it. If a block takes one of those, the
 /// replacement is dead but the first payment is not, so the program must not send the user to a new
 /// payment yet.
@@ -575,6 +588,7 @@ fn a_lost_replacement_leads_back_to_the_first_payment() {
     std::fs::create_dir(&dir.0).unwrap();
     let service = Arc::new(new_node(&dir.0.join("node")));
     let refusing = serve(Arc::new(Faulty(service.clone(), Vec::from([REFUSES]))));
+    let missing = serve(Arc::new(MissingReceipt(service.clone())));
     let node = serve(service);
     let offline = |args: &[&str]| run(wallet::cli::run, args, "").unwrap();
     let genesis = to_hex(&GENESIS_ID);
@@ -621,8 +635,27 @@ fn a_lost_replacement_leads_back_to_the_first_payment() {
         "if this one was sent instead of an older one, that one may still go through. Submit it";
     assert!(error.contains(advice), "{error}");
     // The advice is right: the first payment still goes through, and Alice is paid once.
+    let saved = std::fs::read_to_string(&first).unwrap();
+    std::fs::remove_file(&me).unwrap();
+    let error = run(
+        wallet_online::run,
+        &["submit", &first, "--port", &missing.port().to_string()],
+        "",
+    )
+    .unwrap_err();
+    let info: Value = call(node, "getchaininfo", json!({})).unwrap();
+    assert_eq!(info["pending_transactions"], 1);
     let answer = submit(&first).unwrap();
-    assert!(answer.starts_with("Waiting for a block: "), "{answer}");
+    let id = answer.trim().strip_prefix("Waiting for a block: ").unwrap();
+    assert_eq!(id.len(), 64);
+    assert!(
+        error.contains(&format!("Payment status unknown: {id}")),
+        "{error}"
+    );
+    assert!(error.contains("Submit that file again."), "{error}");
+    assert_eq!(std::fs::read_to_string(&first).unwrap(), saved);
+    let info: Value = call(node, "getchaininfo", json!({})).unwrap();
+    assert_eq!(info["pending_transactions"], 1);
     mine(node, STRANGER);
     let balance = run(
         wallet_online::run,
