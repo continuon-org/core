@@ -2078,8 +2078,10 @@ class Breaks(unittest.TestCase):
         self.record(self.root, name="Max")
         (self.root / self.TEST).write_text(self.CODE + "const A: u32 = u32::MAX;\nfn b() -> u32 { 1.max(2) }\n", encoding="utf-8")
         self.assertEqual(self.lint(), [])
-        (self.root / self.TEST).write_text(self.CODE + "// found by Max\n", encoding="utf-8")
-        self.assert_refused("belongs in the record only")
+        for text in ("// found by Max", "// found by:Max", "/* thanks.max */", 'const B: &str = "by:Max";', "fn max() {}"):
+            with self.subTest(text=text):
+                (self.root / self.TEST).write_text(f"{self.CODE}{text}\n", encoding="utf-8")
+                self.assert_refused("belongs in the record only")
 
     def test_the_rules_are_a_regular_file(self):
         (self.root / "breaks/README.md").unlink()

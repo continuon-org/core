@@ -32,11 +32,11 @@ This folder has one numbered record per flaw: what was wrong, where it was repor
 
 A record names the finder in its `name` field, and only if they asked for it. `null` means that the record names nobody. The test, its file name and our commit messages say "break 1" instead.
 
-Credit is separate. An entry in [`LEDGER.json`](../LEDGER.json) shows the finder's GitHub name, and so does [`LEADERBOARD.md`](../LEADERBOARD.md), which is made from it. Since December 28, 2026 we ask before we make such an entry for somebody who did not ask to be named. Breaks 1 and 2 are older: their records name nobody, but the ledger and [`ARCHITECTURE.md`](../ARCHITECTURE.md) name the finder.
+Credit is separate. An entry in [`LEDGER.json`](../LEDGER.json) shows the finder's GitHub name, and so does [`LEADERBOARD.md`](../LEADERBOARD.md), which is made from it. Since December 28, 2026 we ask before we make such an entry for somebody who did not ask to be named. Breaks 1 and 2 are older: their records name nobody, but the ledger, [`ARCHITECTURE.md`](../ARCHITECTURE.md) and the commit messages of the fix name the finder.
 
-Anyone can have their name changed or removed without giving a reason: open an Issue, or use the [private link](https://github.com/continuon-org/core/security/advisories/new). We then change `name`, or set it to `null`. Say so if you also want your GitHub name out of the ledger, the leaderboard and our documents. We then take it out there. The record, the test, the ledger entry and its points stay.
+Anyone can have their name changed or removed without giving a reason: open an Issue, or use the [private link](https://github.com/continuon-org/core/security/advisories/new). We then change `name`, or set it to `null`. Say so if you also want your GitHub name out of the ledger, the leaderboard and our documents. We then take it out there, which for the ledger means that `contributor_github` becomes `null`. The record, the test, the ledger entry and its points stay.
 
-**What we cannot remove:** the public history of this repository, older releases, copies that other people have, and your own posts and pull requests on GitHub. A pull request that you open yourself carries your GitHub name for good.
+**What we cannot remove:** the public history of this repository, older releases, copies that other people have, and your own posts and pull requests on GitHub. A pull request that you open yourself carries your GitHub name for good. A record and a ledger entry still give the number of the Issue or pull request where the flaw was reported or fixed, and GitHub shows there who opened it.
 
 ## Adding a record
 
