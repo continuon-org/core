@@ -61,8 +61,16 @@ def main : IO UInt32 := do
   let env ← importModules #[{ module := `Fips205Agree }] {} 0
   let mut errors : List String := []
   for c in claims do errors := errors ++ (← checkClaim env c)
+  -- Read each module by itself: when two modules have the same theorem, `env` keeps only one proof.
   for (mod, data) in env.header.moduleNames.zip env.header.moduleData do
-    unless [`Init, `Std, `Lean].contains mod.getRoot || checked.contains mod || data.constants.isEmpty do
+    if [`Init, `Std, `Lean].contains mod.getRoot then continue
+    unless checked.contains mod || data.constants.isEmpty do
       errors := s!"{mod} may not declare anything" :: errors
+    -- Every statement must be proved, and nothing in either text or the proof may be assumed.
+    for info in data.constants do
+      if info matches .axiomInfo _ then errors := s!"{info.name} in {mod} is an axiom" :: errors
+      if info.getUsedConstantsAsSet.contains ``sorryAx then errors := s!"{info.name} in {mod} uses sorry" :: errors
+      if mod == `Fips205Agree.Statements && info.name.toString.endsWith "Stmt" && !claims.any (·.stmt == info.name) then
+        errors := s!"{info.name} is not in the list of claims" :: errors
   for e in errors do IO.eprintln s!"error: {e}"
   return if errors.isEmpty then 0 else 1

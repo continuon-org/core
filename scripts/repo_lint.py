@@ -2479,30 +2479,40 @@ def _toml_table(value: object) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+# Lean files under verification/ that L005 leaves out, as patterns for the whole path.
+L005_VERIFICATION_EXEMPT = (
+    # The audit programs name what they refuse, such as sorryAx. No proof imports them.
+    re.compile(r"verification/[^/]+/Axioms\.lean"),
+    # Copies of somebody else's files, which must stay as they are. Axioms.lean there checks them compiled.
+    re.compile(r"verification/fips205-agree/rust-pq/Spec/[^/]+\.lean"),
+)
+
+
 def check_lean_rules(files_root: Path) -> list[LintFinding]:
     root_resolved = files_root.resolve()
     findings: list[LintFinding] = []
     lean_root = root_resolved / "lean"
-    ok, dir_findings = _validate_contained_dir(root_resolved, lean_root, "L005")
-    findings.extend(dir_findings)
-    if not ok:
+    for top in (lean_root, root_resolved / "verification"):
+        ok, dir_findings = _validate_contained_dir(root_resolved, top, "L005")
+        findings.extend(dir_findings)
+        if not ok:
+            continue
+        lean_files, walk_findings = _walk_contained_files(
+            root_resolved, top, "L005", suffix=".lean", prune_dirs={".lake"}
+        )
+        findings.extend(walk_findings)
+        for lean_file in lean_files:
+            rel = lean_file.relative_to(root_resolved).as_posix()
+            if rel.startswith("lean/open-challenges/") or any(p.fullmatch(rel) for p in L005_VERIFICATION_EXEMPT):
+                continue
+            raw, read_finding = _read_contained_regular_text(root_resolved, lean_file, "L005")
+            if read_finding is not None:
+                findings.append(read_finding)
+                continue
+            if raw is not None:
+                findings.extend(run_rule_on_text("L005", rel, raw))
+    if not _validate_contained_dir(root_resolved, lean_root, "L005")[0]:
         return findings
-
-    lean_files, walk_findings = _walk_contained_files(
-        root_resolved, lean_root, "L005", suffix=".lean", prune_dirs={".lake"}
-    )
-    findings.extend(walk_findings)
-    for lean_file in lean_files:
-        rel_parts = lean_file.relative_to(lean_root).parts
-        if rel_parts and rel_parts[0] == "open-challenges":
-            continue
-        rel = lean_file.relative_to(root_resolved).as_posix()
-        raw, read_finding = _read_contained_regular_text(root_resolved, lean_file, "L005")
-        if read_finding is not None:
-            findings.append(read_finding)
-            continue
-        if raw is not None:
-            findings.extend(run_rule_on_text("L005", rel, raw))
 
     pinned_toolchains: list[tuple[str, str]] = []
     for child in sorted(lean_root.iterdir()):

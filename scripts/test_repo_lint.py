@@ -1009,6 +1009,19 @@ class RepoLintTests(unittest.TestCase):
             (oc / "Open.lean").write_text("theorem challenge : False := by sorry\n", encoding="utf-8")
             self.assertEqual(repo_lint.run_lints(root, skip_leaderboard=True, code_root=root), [])
 
+            # verification/ is read too, except the audit programs and the copies of rust-pq.
+            bad = "axiom evil : False\n"
+            for rel, count in (("rules/Rules/Proofs.lean", 1), ("rules/Axioms.lean", 0), ("rules/Rules/Axioms.lean", 1),
+                               ("fips205-agree/rust-pq/Spec/Sha256.lean", 0), ("fips205-agree/Proofs.lean", 1),
+                               ("rules/.lake/Built.lean", 0)):
+                with self.subTest(rel=rel):
+                    path = root / "verification" / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(bad, encoding="utf-8")
+                    found = repo_lint.check_lean_rules(root)
+                    path.unlink()
+                    self.assertEqual([(f.rule, f.path) for f in found], [("L005", f"verification/{rel}")] * count)
+
             (root / "lean" / "verified-pkg" / "Bad.lean").write_text(
                 "def q : Char := '\"'\n"
                 "def t : String := s!\"{'\"'}\"\n"
