@@ -71,7 +71,7 @@ private fun MainActivity.amount(to: Pay): Unit = page {
         if (n == null || n <= 0) return@button toast("Enter a whole, positive amount in sats.")
         build(
             JSONObject().put("payee", to.payee).put("script", to.script).put("sats", n)
-                .put("fee_rate", rate.text.toString().trim()).put("use_committed", false).put("again", false)
+                .put("fee_rate", plainDigits(rate.text.toString().trim())).put("use_committed", false).put("again", false)
         )
     }
 }

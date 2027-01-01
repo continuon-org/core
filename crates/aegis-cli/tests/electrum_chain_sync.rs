@@ -1289,6 +1289,55 @@ fn live_observe_spends_reconciles_5_vs_6_confirmations_across_sync_chain_confirm
         "6 confirmations of conflicting spend must void Payment 1"
     );
 
+    // `conflict_tx` was made without Aegis and counts in the limits (promise 3):
+    // all of its coin left the wallet, next to Payment 2 with its fee of 500.
+    let spent = fx.unsigned_tx.inputs[0].prevout;
+    let coin = tx::parse_tx(&fx.funding_raw, true)
+        .expect("funding")
+        .outputs[spent.vout as usize]
+        .value;
+    let total = coin + pay_amount + 500;
+    for (cap, found) in [(total, json!([])), (total - 1, json!("day_cap_exceeded"))] {
+        let capped = tmp.write("capped.json", &fs::read(&state_path).expect("state"));
+        let capped = capped.to_str().expect("path");
+        let value = cap.to_string();
+        let set = [
+            "set-rule",
+            "--context",
+            ctx_s,
+            "--state",
+            capped,
+            "--chain-cache",
+            cache_s,
+            "--rule",
+            "day_cap",
+            "--value",
+            &value,
+        ];
+        let (code, _, err) = run_bin(&set, None);
+        assert_eq!(code, 0, "{err}");
+        let (_, out, err) = run_bin(
+            &[
+                "check",
+                "--context",
+                ctx_s,
+                "--state",
+                capped,
+                "--chain-cache",
+                cache_s,
+                "--psbt",
+                p2_s,
+                "--json",
+            ],
+            None,
+        );
+        let rep: Value = serde_json::from_slice(&out).expect("json");
+        match found.as_str() {
+            Some(f) => assert!(rep["findings"].to_string().contains(f), "{rep} {err}"),
+            None => assert_eq!(rep["findings"], found, "{rep} {err}"),
+        }
+    }
+
     // And Payment 2 (reusing `change_idx`) can now be confirmed immediately (`MATCH`)!
     let (cf2_code, cf2_out, cf2_err) = run_bin(
         &[
@@ -2672,6 +2721,9 @@ fn check_signed_compares_nonces_with_the_synced_history() {
 fn a_replaced_payment_typed_differently_is_still_refused() {
     let mut fx = load_one_fixture();
     fx.ctx_no_chain["rules"]["payment_cap"] = json!(1);
+    // Typed at Confirm, not in the context file.
+    let typed = fx.ctx_no_chain.as_object_mut().expect("object").remove("intended").expect("an instruction");
+    let typed = format!("{}:{}", typed["payee"].as_str().expect("payee"), typed["amount"]);
     let srv = LoopbackServer::start(seed_chain_with_funding(&fx));
     let tmp = TempDir::new("replaced_while_held");
     let ctx = tmp.write("ctx.json", fx.ctx_no_chain.to_string().as_bytes());
@@ -2687,11 +2739,13 @@ fn a_replaced_payment_typed_differently_is_still_refused() {
         (code, String::from_utf8_lossy(&out).into_owned() + &err)
     };
     let live = ["--electrum", srv.addr.as_str()];
-    assert_eq!(run("confirm", &live).0, 2);
+    assert_eq!(run("confirm", &[&live[..], &["--intended", &typed]].concat()).0, 2);
     let mut other = fx.unsigned_tx.clone();
     other.locktime ^= 1;
     srv.mine_block(fx.now as u32, Vec::from([other.serialize_no_witness()]));
     assert_eq!(run("check", &live).0, 3);
+    // Left out, it is no other instruction.
+    assert_eq!(run("confirm", &[]).0, 3);
     for cmd in ["check", "confirm", "release"] {
         let (code, text) = run(cmd, &["--intended", "recipient:1"]);
         assert_eq!(code, 4, "{cmd}: {text}");

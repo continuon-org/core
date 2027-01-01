@@ -51,14 +51,7 @@ internal fun Ui.paid(s: JSONObject) {
 
 /** What the payment does to other payments and coins, and its inputs. */
 internal fun Ui.details(s: JSONObject) {
-    val earlier = s.optJSONArray("earlier") ?: JSONArray()
-    for (i in 0 until earlier.length()) {
-        val e = earlier.getJSONObject(i)
-        val to = "${e.getString("sats")} sats to ${e.getString("name")}"
-        val then = if (e.isNull("seen")) "This is another payment: both can go through." else e.getString("seen")
-        text((if (e.isNull("confirmed_at")) "Your wallet already sent $to, without an approval on this phone. " else "You already approved $to on ${Ui.time(e.getLong("confirmed_at"))}. ") + then, color = Ui.AMBER)
-    }
-    more(s.optInt("earlier_more"))
+    others(s)
     conflicts(s)
     leftBehind(s)
     if (!s.isNull("relay_error")) text(s.getString("relay_error"), color = Ui.RED)
@@ -69,6 +62,18 @@ internal fun Ui.details(s: JSONObject) {
         text("${n.getString("outpoint")} · " + if (n.isNull("sats")) "amount unknown" else "${n.getString("sats")} sats" + if (claimed(n)) " (not checked)" else "", mono = true, size = 11f)
     }
     text("txid ${s.getString("txid")}", mono = true, size = 11f)
+}
+
+/** Other payments to a payee of this one. */
+internal fun Ui.others(s: JSONObject) {
+    val earlier = s.optJSONArray("earlier") ?: JSONArray()
+    for (i in 0 until earlier.length()) {
+        val e = earlier.getJSONObject(i)
+        val to = "${e.getString("sats")} sats to ${e.getString("name")}"
+        val then = if (e.isNull("seen")) "This is another payment: both can go through." else e.getString("seen")
+        text((if (e.isNull("confirmed_at")) "Your wallet already sent $to, without an approval on this phone. " else "You already approved $to on ${Ui.time(e.getLong("confirmed_at"))}. ") + then, color = Ui.AMBER)
+    }
+    more(s.optInt("earlier_more"))
 }
 
 internal fun reason(name: String) = when (name.substringAfter('-').substringBefore('.')) {

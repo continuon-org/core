@@ -102,14 +102,17 @@ impl Elsewhere {
 
 impl App {
     /// From when on a payment to `payee` may be the one the owner now makes. That
-    /// is now, or the start of the wait that kept this phone from making it: the
-    /// Confirm of the payment on hold, at `held`, or the day the payee was added,
-    /// until a day after its cooling-off. A lost phone may have paid just before,
-    /// and a mislaid one is found with its payment still on hold.
-    pub(super) fn since(&self, payee: &PayeeEntry, held: Option<u64>, now: u64) -> u64 {
+    /// is now, or earlier: the day the payee was added, until a day after its
+    /// cooling-off, and the Confirm of a payment to it that is on hold, was
+    /// released or lost its coins. A lost phone may have paid just before, and a
+    /// mislaid one is found with its own payment unfinished, or ended because the
+    /// other phone picked the same coins.
+    pub(super) fn since(&self, payee: &PayeeEntry, now: u64) -> u64 {
         let wait = payee.cooling_off.max(DAY).saturating_add(DAY);
         let new = payee.addresses.iter().filter(|a| now < a.added_at.saturating_add(wait) || self.state.address_waited(a) < wait);
-        new.map(|a| a.added_at).chain(held).fold(now, u64::min)
+        let open = |a: &&ApprovalRecord| matches!(a.status, Status::Held | Status::Released | Status::Voided) && a.paid_to(payee) > 0;
+        let lost = self.ended.iter().filter(|e| e.scripts.iter().any(|s| payee.addresses.iter().any(|a| a.script == *s)));
+        new.map(|a| a.added_at).chain(self.state.approvals.iter().filter(open).map(|a| a.confirmed_at)).chain(lost.map(|e| e.confirmed_at)).fold(now, u64::min)
     }
 
     /// The wallet's payments in the last `blocks`, and those that wait for a
@@ -158,8 +161,7 @@ impl App {
         let payees: Vec<_> = st.payees.iter().filter(pays).collect();
         let apart = |txid: &Txid, mut inputs: Box<dyn Iterator<Item = &OutPoint> + '_>| *txid != p.txid && !inputs.any(|i| p.inputs.iter().any(|j| j.prevout == *i));
         let recent = &Recent::of(chain);
-        let held = st.approval(&p.txid).filter(|a| a.status == Status::Held).map(|a| a.confirmed_at);
-        let back = |e: &PayeeEntry| blocks(self.since(e, held, now), now);
+        let back = |e: &PayeeEntry| blocks(self.since(e, now), now);
         let approved = st
             .approvals
             .iter()

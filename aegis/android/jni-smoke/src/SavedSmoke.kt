@@ -77,10 +77,11 @@ fun savedSmoke(dir: File) {
         File(store, "chain.sealed").writeBytes(first)
         check(c.get() == chain, "${set.name}: the first one still does")
         // Before #717 it did not hold how long the phone had been on, so it may be over a day old.
+        // Before #884 it did not hold the times of the blocks, which the limits need.
         val app = Native.appOpen(File(set, "config.json").readBytes(), File(set, "ledger.json").readBytes(), Aegis.uptime(), Aegis.boot())
         val age = JSONObject(Native.appChainStatus(app, c.head()!!, 1_800_000_000, Aegis.uptime()))
         Native.appFree(app)
-        val aged = i >= 5
+        val aged = i >= 8
         check(age.getBoolean("date") == aged && !age.getBoolean("check"), "${set.name}: and has its age: $age")
         check(age.getString("summary") == (if (aged) "Tip 200, synced 60 min ago" else "Chain data out of date. Sync again."), "${set.name}: and says it")
         // What the app adds when it stores a sync is in the newest set too.

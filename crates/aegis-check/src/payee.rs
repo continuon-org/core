@@ -228,6 +228,10 @@ fn allowed(c: char) -> bool {
         '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{17B4}' | '\u{17B5}' | '\u{034F}' => false,
         // Letters that draw a bar or a colon, and phonetic small capitals.
         '\u{01C0}'..='\u{01C3}' | '\u{02D0}' | '\u{1D00}'..='\u{1DBF}' => false,
+        '\u{0262}' | '\u{026A}' | '\u{0274}' | '\u{0276}' | '\u{0280}' | '\u{028F}' => false,
+        '\u{0299}' | '\u{029C}' | '\u{029F}' | '\u{A730}' | '\u{A731}' | '\u{A7AE}' => false,
+        // An l turned on its head, and the long I of old inscriptions.
+        '\u{A780}' | '\u{A781}' | '\u{A7FE}' => false,
         // Accents, and the vowel and tone marks of Hebrew, Arabic, the scripts
         // of India, Thai, Lao, Burmese, Khmer and Japanese.
         '\u{0300}'..='\u{036F}'
@@ -273,7 +277,7 @@ fn shape(c: char) -> impl Iterator<Item = char> {
     c.to_lowercase()
         .filter(|c| c.is_alphanumeric())
         .map(|c| match c {
-            'i' | '1' | 'ı' | 'і' | 'ι' | 'ӏ' => 'l',
+            'i' | '1' | 'ı' | 'і' | 'ι' | 'ӏ' | 'ɩ' => 'l',
             '0' | 'о' | 'ο' => 'o',
             'а' | 'α' | 'ɑ' => 'a',
             'в' | 'β' => 'b',

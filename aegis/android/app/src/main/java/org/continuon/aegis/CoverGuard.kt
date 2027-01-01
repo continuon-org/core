@@ -46,6 +46,6 @@ internal class CoverGuard(private val refused: () -> Unit) {
 
     companion object {
         const val MESSAGE =
-            "Another app is showing something on top of Aegis, so taps are ignored. Close it, or turn off \"Display over other apps\" for it in the phone's settings."
+            "Another app is showing something on top of Aegis, so taps are ignored. Close it, also if it is a small floating video or call, or turn off \"Display over other apps\" for it in the phone's settings."
     }
 }

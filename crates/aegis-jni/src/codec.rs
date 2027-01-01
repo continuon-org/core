@@ -36,6 +36,8 @@ use serde_json::{json, Map, Value};
 
 pub type R<T> = Result<T, String>;
 
+const NEWER: &str = "another version of Aegis wrote these records. Install that version again, without uninstalling this one.";
+
 // ---------------------------------------------------------------- Primitives
 
 pub fn hex(b: &[u8]) -> String {
@@ -173,7 +175,7 @@ fn txs_of(o: &Map<String, Value>, k: &str) -> R<Vec<Tx>> {
 
 fn version(o: &Map<String, Value>) -> R<()> {
     if u64_of(o, "v")? != 1 {
-        return Err("unsupported document version".into());
+        return Err(NEWER.into());
     }
     Ok(())
 }
@@ -863,6 +865,31 @@ pub fn ledger_signed_nonces(b: &[u8]) -> R<Vec<SignedNonce>> {
     Ok(list)
 }
 
+/// A payment on hold that ended because another one took its coins. The state
+/// forgets such a payment. This is kept for 30 days, so that the owner still
+/// hears of a payment that a lost phone made in its place (§6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedHold {
+    /// When the owner confirmed it.
+    pub confirmed_at: u64,
+    /// The payee addresses it paid.
+    pub scripts: Vec<Bytes>,
+}
+
+/// The ledger's list of [`EndedHold`]. It is written only when there is one.
+pub fn ledger_ended(b: &[u8]) -> R<Vec<EndedHold>> {
+    let v: Value = serde_json::from_slice(b).map_err(|e| format!("ledger: {e}"))?;
+    let o = obj(&v, "ledger")?;
+    if !o.contains_key("ended") {
+        return Ok(Vec::new());
+    }
+    let one = |x| {
+        let x = obj(x, "ended")?;
+        Ok(EndedHold { confirmed_at: u64_of(x, "confirmed_at")?, scripts: scripts_of(x, "scripts")? })
+    };
+    arr_of(o, "ended")?.iter().map(one).collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn ledger_encode(
     approvals: &[ApprovalRecord],
@@ -872,6 +899,7 @@ pub fn ledger_encode(
     backup: Option<&BackupRecord>,
     public_keys: &[Bytes],
     signed_nonces: &[SignedNonce],
+    ended: &[EndedHold],
     timer: Option<&Timer>,
 ) -> Vec<u8> {
     let mut v = json!({
@@ -887,6 +915,9 @@ pub fn ledger_encode(
         "proven_keys": public_keys.iter().map(|s| hex(s)).collect::<Vec<_>>(),
         "signed_nonces": signed_nonces.iter().map(|n| hex(&[n.nonce, n.digest].concat())).collect::<Vec<_>>(),
     });
+    if !ended.is_empty() {
+        v["ended"] = ended.iter().map(|e| json!({"confirmed_at": e.confirmed_at, "scripts": e.scripts.iter().map(|s| hex(s)).collect::<Vec<_>>()})).collect();
+    }
     if let Some(t) = timer {
         v["timer"] = timer_json(t);
     }
@@ -942,7 +973,7 @@ pub fn ledger_decode(b: &[u8]) -> R<Ledger> {
     let o = obj(&v, "ledger")?;
     let ver = u64_of(o, "v")?;
     if !(1..=LEDGER_VERSION).contains(&ver) {
-        return Err("unsupported document version".into());
+        return Err(NEWER.into());
     }
     let records = arr_of(o, "approvals")?;
     let mut extras = arr_of(o, "extras")?
@@ -1047,9 +1078,16 @@ pub struct WalletPart {
     pub paths: Vec<(Chain, u32)>,
     /// The block height of each transaction in `txs`.
     pub heights: Vec<u64>,
+    /// When each was confirmed, for the limits; empty in an import without it
+    /// and in a snapshot of an older build.
+    pub times: Vec<u64>,
     /// Unconfirmed transactions, which are the server's word alone. Never
     /// funding evidence.
     pub pending: Vec<Tx>,
+}
+
+fn numbers_of(o: &Map<String, Value>, k: &str) -> R<Vec<u64>> {
+    arr_of(o, k)?.iter().map(|n| n.as_u64().ok_or_else(|| format!("{k}: not a number"))).collect()
 }
 
 impl WalletPart {
@@ -1070,10 +1108,8 @@ impl WalletPart {
                     }
                 })
                 .collect::<R<_>>()?,
-            heights: arr_of(o, "heights")?
-                .iter()
-                .map(|h| h.as_u64().ok_or_else(|| "heights: not a number".to_string()))
-                .collect::<R<_>>()?,
+            heights: numbers_of(o, "heights")?,
+            times: if o.contains_key("times") { numbers_of(o, "times")? } else { Vec::new() },
             pending: txs_of(o, "pending")?,
         })
     }
@@ -1111,6 +1147,7 @@ impl ChainInput {
                 .map(|(t, h)| tx(t, Some(*h)))
                 .chain(w.pending.iter().map(|t| tx(t, None)))
                 .collect(),
+            times: w.heights.iter().copied().zip(w.times.iter().copied()).collect(),
         })
     }
 }
@@ -1236,13 +1273,17 @@ fn chain_write(
     })?;
     w.write_str(r#","pending":"#)?;
     list(w, txs(false), |w, t| hex_text(w, &t.raw))?;
+    w.write_str(r#","times":"#)?;
+    // One for each height: the sync dates every block it has checked.
+    list(w, txs(true).filter_map(|t| t.height), |w, h| write!(w, "{}", s.times.get(&h).unwrap_or(&s.mtp)))?;
     w.write_str("}}")
 }
 
 /// Parse chain JSON and, if the app's chain source made it, its origin. The
-/// chain source always writes `unconfirmed`, so a snapshot of its own without
-/// the field is from an older build that did not record such payments. It
-/// reads as never synced, or §4.4 could offer an address with a pending one.
+/// chain source always writes `unconfirmed` and, in `wallet`, `times`. So a
+/// snapshot of its own without one of them is from an older build. It reads as
+/// never synced, or §4.4 could offer an address with a pending payment, and the
+/// limits would miss what was paid without this phone.
 pub fn chain_parse_origin(b: &str) -> R<(ChainInput, Option<ChainOrigin>)> {
     let v: Value = serde_json::from_str(b).map_err(|e| format!("chain: {e}"))?;
     let origin = origin_parse(&v)?;
@@ -1268,10 +1309,11 @@ fn origin_parse(v: &Value) -> R<Option<ChainOrigin>> {
     }))
 }
 
-/// Whether an older build synced this without recording unconfirmed payments:
-/// it then reads as never synced.
+/// Whether an older build synced this without recording unconfirmed payments or
+/// the times of confirmed ones: it then reads as never synced.
 fn unrecorded(v: &Value, origin: &Option<ChainOrigin>) -> bool {
-    origin.is_some() && v.get("unconfirmed").is_none()
+    let undated = v.get("wallet").is_some_and(|w| w.get("times").is_none());
+    origin.is_some() && (v.get("unconfirmed").is_none() || undated)
 }
 
 fn began_parse(o: &Map<String, Value>) -> R<Option<(String, u64)>> {
@@ -1359,7 +1401,7 @@ impl ChainHead {
                 head.insert(k.into(), x.clone());
             }
         }
-        if v.get("unconfirmed").is_some() {
+        if !unrecorded(&v, &origin_parse(&v)?) {
             head.insert("unconfirmed".into(), json!([]));
         }
         head.insert("recent".into(), Recent::text(&v));
@@ -1445,7 +1487,8 @@ fn chain_value(v: &Value) -> R<ChainInput> {
         },
     };
     if let Some(w) = &c.wallet {
-        if w.paths.len() != c.chain.used.len() + c.unconfirmed.len() || w.heights.len() != c.txs.len() {
+        let timed = w.times.is_empty() || w.times.len() == c.txs.len();
+        if w.paths.len() != c.chain.used.len() + c.unconfirmed.len() || w.heights.len() != c.txs.len() || !timed {
             return Err("wallet: does not match the chain data".into());
         }
     }

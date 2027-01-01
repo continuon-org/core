@@ -235,8 +235,9 @@ impl HdKey {
                             (None, None) => return Err(AccountError::MissingParentFingerprint),
                         }
                     } else {
-                        self.parent_fingerprint
-                            .ok_or(AccountError::MissingParentFingerprint)?
+                        // Optional in the format, and no address depends on it. Zeros,
+                        // as wallets write an unknown one.
+                        self.parent_fingerprint.unwrap_or_default()
                     };
                     (d, pfp, last)
                 }

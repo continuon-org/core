@@ -1017,6 +1017,7 @@ fn snapshot_chain_state_omits_zero_confirmation_entries_even_if_utxo_present() {
                 proof: None,
             },
         ],
+        times: Default::default(),
     };
 
     assert_eq!(snap.confirmations(&txid1), Some(1));
@@ -1071,8 +1072,8 @@ fn set_window_resets_synced_at_only_when_either_chain_widens() {
             cfg10,
         )
         .unwrap();
-        cs.sync(&mut s, 10_000).unwrap();
-        assert_eq!(cs.snapshot().synced_at, 10_000);
+        cs.sync(&mut s, 1_300_000_000).unwrap();
+        assert_eq!(cs.snapshot().synced_at, 1_300_000_000);
         cs
     };
 
@@ -1085,7 +1086,7 @@ fn set_window_resets_synced_at_only_when_either_chain_widens() {
         .unwrap();
         assert_eq!(
             cs.snapshot().synced_at,
-            10_000,
+            1_300_000_000,
             "narrowing or keeping window ({ext}, {int}) must keep synced_at"
         );
     }
@@ -1152,7 +1153,7 @@ fn scan_and_usage_stop_strictly_below_bound_and_handle_unusable_enrollment() {
         cfg1,
     )
     .unwrap();
-    cs.sync(&mut src, 2_000).unwrap();
+    cs.sync(&mut src, 1_300_000_000).unwrap();
     assert_eq!(
         src.queried_histories,
         vec![ext0, int0],
@@ -1273,7 +1274,7 @@ fn scan_and_usage_stop_strictly_below_bound_and_handle_unusable_enrollment() {
         cfg1,
     )
     .unwrap();
-    cs_bad.sync(&mut src_bad, 4_000).unwrap();
+    cs_bad.sync(&mut src_bad, 1_300_000_000).unwrap();
     assert!(src_bad.queried_histories.is_empty());
 }
 
@@ -1319,7 +1320,7 @@ fn scan_max_history_and_max_tx_bytes_limits_at_n_minus_1_n_and_n_plus_1() {
         )
         .unwrap();
         assert!(
-            cs.sync(&mut src, 5_000).is_ok(),
+            cs.sync(&mut src, 1_300_000_000).is_ok(),
             "history of {ok_entries} entries must pass when max_history = 3"
         );
     }
@@ -1346,7 +1347,7 @@ fn scan_max_history_and_max_tx_bytes_limits_at_n_minus_1_n_and_n_plus_1() {
         )
         .unwrap();
         assert_eq!(
-            cs.sync(&mut src, 5_000),
+            cs.sync(&mut src, 1_300_000_000),
             Err(Error::HistoryTooLong),
             "history of {bad_entries} entries must fail with HistoryTooLong"
         );

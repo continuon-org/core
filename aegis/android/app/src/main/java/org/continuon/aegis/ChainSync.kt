@@ -106,7 +106,10 @@ class ServerStore(context: Context, private val vault: Vault) {
  * its age makes checks HOLD.
  */
 object ChainSync {
-    class Result(val ok: Boolean, val message: String)
+    /** [stuck]: the server disagrees with the stored blocks, and there is no
+     * snapshot that came with them. So a start over or a first sync broke off,
+     * and the next one begins at the checkpoint again. */
+    class Result(val ok: Boolean, val message: String, internal val stuck: Boolean = false)
 
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "aegis-sync").apply { isDaemon = true } }
 
@@ -143,7 +146,7 @@ object ChainSync {
                 when {
                     stops.get() != at -> Result(false, CANCELLED)
                     !startOver && need != null && Aegis.chainFits(need) -> Result(true, "Up to date.")
-                    else -> run(at, startOver)
+                    else -> run(at, startOver).let { if (it.stuck && stops.get() == at) run(at, true) else it }
                 }
             } catch (e: Exception) {
                 Result(false, e.message ?: e.javaClass.simpleName)
@@ -191,7 +194,8 @@ object ChainSync {
         }
         if (r.optString("result") != "ok") {
             val more = why?.takeIf { r.optString("code") == "network" }?.let { " $it" } ?: ""
-            return Result(false, r.optString("error", "Sync failed.") + more)
+            val stuck = r.optString("code") == "server" && job.headers != null && Aegis.neverSynced()
+            return Result(false, r.optString("error", "Sync failed.") + more, stuck)
         }
         fresh?.let { if (!Aegis.saveHeaders(it)) return Result(false, "The synced headers could not be saved on this phone.") }
         Aegis.importChain(r.getJSONObject("chain").toString(), began)?.let { return Result(false, it) }

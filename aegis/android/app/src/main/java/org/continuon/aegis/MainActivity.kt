@@ -87,7 +87,14 @@ class MainActivity : Activity() {
     /** Unlike the saved state, this is also asked for when the phone was
      * turned while the app was in the background. */
     @Deprecated("The replacement, ViewModel, needs androidx.")
-    override fun onRetainNonConfigurationInstance(): Any? = kept
+    override fun onRetainNonConfigurationInstance(): Any? {
+        val purpose = scanning.takeIf { scanner != 0L } ?: return kept
+        // The parts of a series that were read so far go along.
+        val parts = scanner
+        scanner = 0L
+        val turned: MainActivity.() -> Unit = { scan(purpose, parts) }
+        return turned
+    }
 
     /** Open the stored state and show home, or say why it cannot open. */
     private fun start() {
@@ -107,8 +114,10 @@ class MainActivity : Activity() {
         inFront = false
         camera?.stop()
         // Never resume a cached QR. Showing it again requires a fresh check.
-        // A turned phone draws its screen anew by itself.
-        if (qr != null && !isChangingConfigurations) resetHome()
+        // A turned phone draws its screen anew by itself. So does a page that is
+        // kept, and its check runs again then.
+        if (qr == null || isChangingConfigurations) return
+        if (kept == null) resetHome() else qr?.stop()
     }
 
     override fun onResume() {
@@ -118,8 +127,8 @@ class MainActivity : Activity() {
         if (epoch == homeEpoch) syncHome()
         // The address's sync may have become a day old meanwhile.
         if (kept != null) show(stack.last())
-        // The owner may have just turned notifications on in the settings.
-        else if (warned && Reminders.on(this)) show(stack.last())
+        // The owner may have just turned notifications on or off in the settings.
+        else if (reminded != null && reminded != Reminders.on(this)) show(stack.last())
     }
 
     override fun onDestroy() {
@@ -171,7 +180,8 @@ class MainActivity : Activity() {
     private fun show(screen: () -> Unit) {
         stopMedia()
         kept = null
-        warned = false
+        scanning = null
+        reminded = null
         epoch++
         screen()
     }
@@ -228,13 +238,14 @@ class MainActivity : Activity() {
         d.show()
     }
 
-    /** Whether this screen shows the warning of [remindersOff]. */
-    private var warned = false
+    /** Whether notifications were on when this screen was drawn, if it says so. */
+    private var reminded: Boolean? = null
 
     /** On the screens of held payments: without notifications no reminder appears. */
     internal fun remindersOff(ui: Ui) {
-        if (Reminders.on(this)) return
-        warned = true
+        val on = Reminders.on(this)
+        reminded = on
+        if (on) return
         ui.text("Notifications are off for Aegis, so this phone will not remind you of payments on hold. The hold itself still works. Open Payments and holds to check it or cancel.", color = Ui.RED)
         ui.button("Turn on notifications") {
             startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
@@ -348,8 +359,7 @@ class MainActivity : Activity() {
         val signer = try {
             Aegis.signer()
         } catch (e: Exception) {
-            toast("Set a screen lock first: ${e.message}")
-            return
+            return noSigner(e)
         }
         authenticate(title, signer) { s ->
             if (s == null) toast("Authentication did not unlock the key.") else done(op(s))
@@ -374,8 +384,9 @@ class MainActivity : Activity() {
         val now = Aegis.now()
         title(if (debugBuild) "Aegis (debug build)" else "Aegis")
         text("This build is for test networks. Not for real funds.", color = Ui.AMBER)
-        if (!Aegis.ready()) {
+        if (Aegis.frozen()) {
             text("HOLD. No signing QR can be released. Recovery requires the latest intact ledger, a chain sync made now and owner authentication.", color = Ui.RED)
+            text("Aegis makes no copy of its file aegis.sealed. If you have none, clear Aegis's storage in Android's settings and set it up again. That erases its payees, rules and record of payments, not your coins. $FIRST_CANCEL")
             button("Sync the chain") { go { chain() } }
             button("Authenticate recovery") {
                 runCatching {
@@ -384,7 +395,7 @@ class MainActivity : Activity() {
                             .onSuccess { resetHome() }
                             .onFailure { toast(it.message ?: "Recovery refused.") }
                     }
-                }.onFailure { toast("Recovery unavailable.") }
+                }.onFailure(::noSigner)
             }
             return@page
         }
@@ -501,7 +512,11 @@ class MainActivity : Activity() {
         class Text(val got: (String) -> Unit) : Purpose()
     }
 
-    internal fun scan(purpose: Purpose) {
+    /** What the camera looks for, while a PSBT or a signer's result is scanned. */
+    private var scanning: Purpose? = null
+
+    /** [parts] is the Rust scanner of this scan from before the phone was turned. */
+    internal fun scan(purpose: Purpose, parts: Long = 0L) {
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             pendingScan = purpose
             requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
@@ -523,7 +538,10 @@ class MainActivity : Activity() {
         val tex = TextureView(this)
         ui.add(tex, ui.dp(420))
         when (purpose) {
-            is Purpose.Psbt, is Purpose.Signed -> scanner = Native.scannerNew()
+            is Purpose.Psbt, is Purpose.Signed -> {
+                scanner = if (parts != 0L) parts else Native.scannerNew()
+                scanning = purpose
+            }
             is Purpose.Account, is Purpose.Backup -> Aegis.accountScanReset()
             is Purpose.Text -> {}
         }
@@ -537,7 +555,7 @@ class MainActivity : Activity() {
             camera?.start()
             status.text = "Point the camera at the QR code."
         }
-        setContentView(ui.root)
+        setContentView(ui.scroll())
         val failed = { status.text = "The camera stopped. Another app may be using it, or it may be switched off for all apps. Tap Start again." }
         camera = CameraScanner(this, tex, mainExecutor, failed) { frame ->
             if (purpose is Purpose.Text) {
@@ -577,7 +595,7 @@ class MainActivity : Activity() {
                     when (purpose) {
                         is Purpose.Psbt -> if (r.getString("kind") == "psbt") {
                             stack.removeLast()
-                            synced(Aegis.Need.CHECK, false) { go { summary(bytes, "") } }
+                            checkNew(bytes)
                         } else {
                             status.text = "That is not a PSBT. Scan the unsigned PSBT from the wallet."
                         }
@@ -619,7 +637,7 @@ class MainActivity : Activity() {
             Native.scannerFree(s)
             if (r.optString("state") == "complete" && r.getString("kind") == "psbt") {
                 val psbt = unhex(r.getString("hex"))
-                synced(Aegis.Need.CHECK, false) { go { summary(psbt, "") } }
+                checkNew(psbt)
             } else {
                 toast("Not a PSBT: ${r.optString("error", r.optString("state"))}")
             }
@@ -657,7 +675,7 @@ class MainActivity : Activity() {
                     isDestroyed || epoch != at -> {}
                     got.isFailure -> toast("Cannot read that file.")
                     bytes == null || (code == REQ_OPEN_PSBT && PickedFile.tooLarge(bytes)) -> toast("That file is too large.")
-                    code == REQ_OPEN_PSBT -> if (psbt == null) toast("Not a PSBT file.") else synced(Aegis.Need.CHECK, false) { go { summary(psbt, "") } }
+                    code == REQ_OPEN_PSBT -> if (psbt == null) toast("Not a PSBT file.") else checkNew(psbt)
                     code == REQ_OPEN_CHAIN && regtestImport() -> {
                         val err = Aegis.importChain(String(bytes))
                         toast(err ?: "Chain state imported.")
@@ -669,6 +687,13 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------ Summary (§6)
+
+    /** Check a PSBT that just came in. When only a newer block is missing, sync
+     * once more first (§5.2): Rust says when. */
+    private fun checkNew(psbt: ByteArray): Unit = synced(Aegis.Need.CHECK, false) {
+        val open = { go { summary(psbt, "") } }
+        if (Aegis.check(psbt, "").optBoolean("refresh")) synced(Aegis.Need.RELEASE, false) { open() } else open()
+    }
 
     internal fun summary(psbt: ByteArray, intended: String): Unit = page {
         val s = Aegis.check(psbt, intended)
@@ -721,7 +746,8 @@ class MainActivity : Activity() {
             button("Scan the payment request instead") { scanRequest(psbt) }
         }
         gap()
-        val canConfirm = (decision == "MATCH" || decision == "WAIT") && s.isNull("relay_error")
+        if (!s.isNull("not_now")) text(s.getString("not_now"), color = Ui.RED)
+        val canConfirm = (decision == "MATCH" || decision == "WAIT") && s.isNull("relay_error") && s.isNull("not_now")
         button(if (decision == "WAIT") "Confirm and start the hold" else "Confirm", canConfirm) {
             // Confirm only what this summary checked: an edited intent is
             // checked first, never dropped or confirmed unseen.
@@ -839,6 +865,7 @@ class MainActivity : Activity() {
         // A transfer to yourself records no debit.
         approval?.getString("debit")?.takeIf { it != "0" }?.let { ui.text("Total leaving the wallet, with the fee: ${Ui.sats(it)}") }
         val img = ImageView(this)
+        img.keepScreenOn = true
         ui.add(img, ui.dp(360))
         val d = QrDisplay(img)
         qr = d
@@ -869,12 +896,15 @@ class MainActivity : Activity() {
             reportOffer(this@MainActivity, r)
             return@page
         }
+        // A call or a locked phone must not cost the owner the scan.
+        kept = { signedResult(txid, returned) }
         text(r.getString("history_note"), color = if (r.getBoolean("history_gap")) Ui.AMBER else Color.BLACK)
         val tx = r.getString("tx")
         if (r.optBoolean("built")) sendOffer(this, txid, returned)
         else text("Aegis sends only payments it created. Hand the transaction back to your wallet to send it.")
         text(tx, mono = true, size = 10f)
         val img = ImageView(this@MainActivity)
+        img.keepScreenOn = true
         add(img, dp(360))
         qr = QrDisplay(img).also { it.showBbqr(unhex(tx), false) }
         button("Copy hex") {
@@ -922,7 +952,7 @@ class MainActivity : Activity() {
                 // What the last sync shows of it, until it is settled.
                 if (!p.isNull("seen")) text(p.getString("seen"), size = 13f)
                 button("Show signing QR again", p.getBoolean("signable")) { reshow(txid) }
-                button("Sign with a Trezor (USB)", p.getBoolean("signable")) { trezorSign(txid) }
+                button("Sign with a Trezor (USB)", p.getBoolean("signable")) { synced(Aegis.Need.CHECK, false) { signAgain(txid) { trezorSign(txid) } } }
                 button("Scan the signer's result", p.getBoolean("signable")) { go { scan(Purpose.Signed(txid)) } }
             }
         }
@@ -948,13 +978,24 @@ class MainActivity : Activity() {
     }
 
     /** Recheck a previously exposed approval against current rules and chain. */
-    internal fun reshow(txid: String) = synced(Aegis.Need.CHECK, false) { showAgain(txid) }
+    internal fun reshow(txid: String) = synced(Aegis.Need.CHECK, false) {
+        signAgain(txid) { r -> go { relay(txid, unhex(r.getString("relay_psbt"))) } }
+    }
 
-    private fun showAgain(txid: String) {
+    /** [sign] the released payment after the checks of now. If the last sync
+     * shows that its payee was paid since without this phone, say so first. */
+    private fun signAgain(txid: String, sign: (JSONObject) -> Unit) {
         val chain = Aegis.chainJson() ?: return toast("Sync the chain first.")
         val r = Aegis.ledger { h, s -> Native.appRedisplay(h, s, txid, chain, Aegis.now()) }
         when (r.optString("result")) {
-            "show" -> go { relay(txid, unhex(r.getString("relay_psbt"))) }
+            "show" -> if (!r.has("earlier")) sign(r) else go {
+                page {
+                    title("Was this paid already?")
+                    others(r)
+                    button("Sign it as well") { sign(r) }
+                    button("Back") { onBackPressedCompat() }
+                }
+            }
             else -> notShown(r)
         }
     }
@@ -1031,7 +1072,7 @@ class MainActivity : Activity() {
 
     private fun typePayee(typed: Typed): Unit = page {
         title("New payee")
-        val addr = edit("Address", typed.text)
+        val addr = edit("Address", typed.text, lines = 3)
         button("Read this address") {
             typed.text = addr.text.toString()
             val r = Aegis.readPayee(typed.text, "typed")
@@ -1065,7 +1106,7 @@ class MainActivity : Activity() {
             val n = name.text.toString()
             // Comparing the address with the payee can take longer than an hour.
             synced(Aegis.Need.DATE, true) {
-                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, hours.text.toString()) }) { r ->
+                unlocked("Add payee", { s -> Aegis.addPayee(s, n, to.getString("address"), method, plainDigits(hours.text.toString())) }) { r ->
                     if (r.optString("result") == "ok") {
                         Reminders.scheduleAll(this)
                         reset { payees() }
@@ -1086,6 +1127,7 @@ class MainActivity : Activity() {
         val r = v.getJSONObject("rules")
         title("Rules")
         text("Tightening applies at once. Loosening needs a chain sync from the last hour and takes effect after 24 hours. $PHONE_OFF", size = 13f)
+        text(LIMITS_COUNT, size = 13f)
         for ((k, label) in CAPS) {
             text(label, bold = true)
             val e = edit(label, r.getString(k), number = true)
@@ -1193,6 +1235,8 @@ class MainActivity : Activity() {
         button("Connect and save (needs unlock)") {
             val e = Endpoint.parse(addr.text.toString())
                 ?: return@button toast("Give the server as ssl://host:port or tcp://host:port.")
+            // The same server keeps the certificate that the owner accepted for it.
+            val pin = old?.endpoint?.takeIf { it.copy(pin = null) == e }?.pin
             val c = cp.text.toString().trim().lowercase().ifEmpty { null }
             if (c != null && !CHECKPOINT.matches(c)) return@button toast("The checkpoint must be a height, a colon and a 64-character block hash.")
             val b = birth.text.toString().trim()
@@ -1207,6 +1251,7 @@ class MainActivity : Activity() {
                 r.onSuccess { unknown ->
                     fun save(x: Endpoint) = saveServer(Server(x, net, c, height))
                     when {
+                        unknown != null && unknown == pin -> save(e.copy(pin = pin))
                         unknown != null -> ask(
                             "Is this your server's certificate?",
                             "This phone cannot tell whether it reached ${e.host}: no authority it knows vouches for this certificate and this name. That is normal only for a server you run with a certificate you made.\n\n" +
@@ -1227,6 +1272,11 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Why the key that approves changes cannot be used. */
+    private fun noSigner(e: Throwable) {
+        if (e is KeyLost) dialog("The approval key is gone", e.message + "\n\n" + FIRST_CANCEL) else toast("Set a screen lock first: ${e.message}")
+    }
+
     private fun ask(title: String, message: String, yes: String, ok: () -> Unit) {
         dialog(title, message, yes, "Cancel", ok = ok)
     }
@@ -1235,7 +1285,7 @@ class MainActivity : Activity() {
         val signer = try {
             Aegis.signer()
         } catch (e: Exception) {
-            return toast("Set a screen lock first: ${e.message}")
+            return noSigner(e)
         }
         authenticate("Set the Electrum server", signer) { a ->
             if (a == null) return@authenticate toast("Authentication did not unlock the key.")
@@ -1253,6 +1303,11 @@ class MainActivity : Activity() {
         private var shown: MainActivity? = null
         /** Every wait also runs on the time since the phone started (§3.1). */
         internal const val PHONE_OFF = "Time while the phone is switched off does not count."
+
+        /** What the caps count (§5.2). */
+        internal const val LIMITS_COUNT = "Payments made on another phone or a computer count once a sync finds them in a block. The 24 hours and 30 days are time this phone was on, so a payment approved here counts for longer if it was off."
+        /** Before the owner clears the app's storage. */
+        private const val FIRST_CANCEL = "Aegis then no longer knows what you approved. Do not approve a payment again that you already signed."
         internal const val TAMPERING = "Do not approve this payment on the signer. Treat the computer as compromised."
         /** The wallet-wide caps of the Rules screen: setting and label. */
         internal val CAPS = listOf(

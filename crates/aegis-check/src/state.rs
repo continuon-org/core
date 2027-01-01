@@ -31,7 +31,7 @@ use crate::payee::{shown, PayeeName};
 use crate::rules::{
     cap_limit, findings, locate, script_kind, tally, verdict, Account, Approval, Bytes, CapKind,
     Chain, ChainState, Context, Decision, Finding, HoldRecord, Intended, OutPoint, Paid, Payee,
-    PerChain, Psbt, Rules, Txid, DAY,
+    PerChain, Psbt, Rules, TxOut, Txid, DAY,
 };
 use crate::time::{ClockAhead, Clocks, RuleTime};
 use crate::timer::Timer;
@@ -351,6 +351,20 @@ pub trait Store {
     fn commit(&mut self, state: &State) -> Result<(), Self::Error>;
 }
 
+/// A payment of the owner's coins that a sync found in a block
+/// ([`External::outgoing`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    pub txid: Txid,
+    /// When it was made, read from the verified headers and never from the
+    /// server's word or the phone clock.
+    pub time: u64,
+    /// What left the wallet, fee included; 0 for a transfer to the owner alone.
+    pub debit: u64,
+    /// The outputs that are not the owner's.
+    pub outputs: Vec<TxOut>,
+}
+
 /// What the caller supplies for a check: the clock, the account keys with the
 /// used indices it last synced, the chain state, and an amount the owner
 /// entered on the phone. The account's windows and the chain's reservations
@@ -362,6 +376,10 @@ pub struct External {
     pub now: u64,
     pub account: Account,
     pub chain: ChainState,
+    /// The wallet's payments in blocks. Those without a counted approval here,
+    /// made on another phone or a computer, count in the limits too
+    /// ([`State::context`]). Empty if the chain source gave no history.
+    pub outgoing: Vec<Outgoing>,
     pub intended: Option<Intended>,
 }
 
@@ -950,9 +968,27 @@ impl State {
     /// and the hold record for `p`'s txid. The dates in it are those from which
     /// the rules count ([`RuleTime::since`]), so the rules need no timer of
     /// their own: they are later than the stored ones while the timer is behind.
+    ///
+    /// A payment made without this phone counts from its block's time. The timer
+    /// has no part in that: blocks date it, not the phone clock. Nothing is
+    /// saved for it either, as the next sync shows it again. One that replaced
+    /// an approval counts next to it until that approval is voided.
+    ///
+    /// A payment whose signing QR was shown is judged by what its Confirm
+    /// allowed: what was approved or paid after it is checked with this one
+    /// counted from its Confirm, not here, and its locktime was not too old then. Its signature may
+    /// exist already, so refusing to show the QR again would protect nothing
+    /// (§5.6).
     pub fn context(&self, ext: External, p: &Psbt) -> Context {
         let (clocks, clock) = (ext.clocks(), ext.clocks().rule());
         let st = self.settled(clocks);
+        let shown = st
+            .approvals
+            .iter()
+            .position(|a| a.txid == p.txid && a.status == Status::Released);
+        let shown_at = shown
+            .and_then(|n| st.approvals.get(n))
+            .map_or(u64::MAX, |a| a.confirmed_at);
         let mut account = ext.account;
         account.window = st.window;
         let mut chain = ext.chain;
@@ -978,6 +1014,7 @@ impl State {
             history: st
                 .approvals
                 .iter()
+                .take(shown.map_or(usize::MAX, |n| n + 1))
                 .map(|a| Approval {
                     txid: a.txid,
                     time: st.approval_from(a, clock),
@@ -985,6 +1022,12 @@ impl State {
                     voided: !a.status.counted(),
                     paid: a.paid.clone(),
                 })
+                .chain(
+                    ext.outgoing
+                        .iter()
+                        .filter(|o| o.time <= shown_at && st.without_phone(o, clock))
+                        .map(|o| st.approval_of(o)),
+                )
                 .collect(),
             chain,
             intended: match st.approval(&p.txid) {
@@ -996,8 +1039,46 @@ impl State {
                 .filter(|a| !a.status.settled())
                 .and_then(|a| {
                     let confirmed_at = st.approval_from(a, clock);
-                    a.hold.clone().map(|h| HoldRecord { confirmed_at, ..h })
+                    let shown = shown.filter(|_| (1..500_000_000).contains(&p.locktime));
+                    let at_confirm = shown.map(|_| HoldRecord {
+                        txid: p.txid,
+                        confirmed_at,
+                        tip_at_confirm: p.locktime.into(),
+                        caps: Vec::new(),
+                    });
+                    a.hold
+                        .clone()
+                        .map(|h| HoldRecord { confirmed_at, ..h })
+                        .or(at_confirm)
                 }),
+        }
+    }
+
+    /// Whether `o` still counts in a limit and no approval here counts it.
+    fn without_phone(&self, o: &Outgoing, clock: RuleTime) -> bool {
+        let here = self.approval(&o.txid).is_some_and(|a| a.status.counted());
+        !here
+            && !self.spent.contains(&o.txid)
+            && !clock.reached(u128::from(o.time) + u128::from(MONTH))
+    }
+
+    /// `o` as the limits count it: for each payee in the book, what it paid to
+    /// one of that payee's addresses.
+    fn approval_of(&self, o: &Outgoing) -> Approval {
+        let payee = |t: &TxOut| {
+            let has = |e: &&PayeeEntry| e.addresses.iter().any(|a| a.script == t.script);
+            self.payees.iter().find(has).map(|e| Paid {
+                payee: e.name.clone(),
+                script: t.script.clone(),
+                amount: t.value,
+            })
+        };
+        Approval {
+            txid: o.txid,
+            time: o.time,
+            debit: o.debit,
+            voided: false,
+            paid: o.outputs.iter().filter_map(payee).collect(),
         }
     }
 

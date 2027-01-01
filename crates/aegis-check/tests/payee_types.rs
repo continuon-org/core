@@ -344,6 +344,7 @@ fn non_standard_check_precedes_own_script_and_in_use_and_rules_reject_stored_bc1
         now: NOW,
         account: ctx.account.clone(),
         chain: ctx.chain.clone(),
+        outgoing: vec![],
         intended: None,
     };
     let fs = findings(&state.context(ext.clone(), &psbt), &psbt);

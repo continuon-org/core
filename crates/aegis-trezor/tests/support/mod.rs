@@ -482,6 +482,7 @@ impl Payment {
                 confirmations: prevouts.map(|o| (o, 6)).collect(),
                 mtp: NOW - 3600,
             },
+            outgoing: vec![],
             intended: None,
         };
         let permit = match st.confirm(&mut Mem, ext.clone(), &p) {

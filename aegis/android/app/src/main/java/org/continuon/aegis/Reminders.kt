@@ -66,6 +66,16 @@ object Reminders {
         }
     }
 
+    /** After a restart of the phone or an update of the app, which take the notifications away. */
+    fun started(context: Context) {
+        // First: a restart of the phone has ended every alarm, and nothing that fails here may end them.
+        scheduleCount(context, true)
+        scheduleAll(context)
+        val view = read(context) ?: return
+        val approvals = view.getJSONArray("approvals")
+        for (i in 0 until approvals.length()) post(context, view, approvals.getJSONObject(i).getString("txid"))
+    }
+
     /** The state as the screens see it, or null if it cannot be read now. */
     private fun read(context: Context): JSONObject? =
         if (Aegis.init(context)) Aegis.view().takeIf { it.has("approvals") } else null
@@ -214,11 +224,7 @@ class HoldReceiver : BroadcastReceiver() {
                 Reminders.scheduleAll(context)
             }
             Reminders.ACTION_CANCEL -> if (txid != null) Reminders.cancel(context, txid)
-            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
-                // First, as above: a restart of the phone has ended every alarm.
-                Reminders.scheduleCount(context, true)
-                Reminders.scheduleAll(context)
-            }
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> Reminders.started(context)
         }
     }
 }

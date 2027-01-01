@@ -6,6 +6,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.cert.CertificateException
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
@@ -93,8 +95,11 @@ class ElectrumLink private constructor(
         val all = InetAddress.getAllByName(e.host)
         if (closed) throw IOException("closed")
         for ((i, a) in all.withIndex()) {
+            // An even share of the time left, so an address that never answers, such as
+            // an IPv6 one on a network without IPv6, leaves time for the next.
+            val share = (end - System.nanoTime()) / 1_000_000 / (all.size - i)
             try {
-                raw.connect(InetSocketAddress(a, e.port), requestMs.toInt())
+                raw.connect(InetSocketAddress(a, e.port), share.coerceAtLeast(1).toInt())
                 break
             } catch (x: IOException) {
                 if (closed || i == all.lastIndex) throw x
@@ -164,7 +169,8 @@ class ElectrumLink private constructor(
 
     companion object {
         const val REQUEST_MS = 15_000L
-        const val TOTAL_MS = 10 * 60_000L
+        /** A long history over a slow network takes a while. Each request has its own limit, and the owner can stop a sync. */
+        const val TOTAL_MS = 30 * 60_000L
 
         /**
          * Connect and, for TLS, authenticate the server before any request.
@@ -223,6 +229,8 @@ class ElectrumLink private constructor(
                 open(e.copy(pin = null), context, requestMs, started = started) { false }.close()
                 return null
             } catch (x: SSLException) {
+                // Accepting the certificate by hand would hide a wrong clock.
+                if (wrongDate(x)) throw x
                 var seen: String? = null
                 // Records the certificate and refuses it, so nothing follows.
                 val refuse = tls(OneCertificate { seen = sha256(it); false })
@@ -242,10 +250,16 @@ class ElectrumLink private constructor(
         /** Why [x] happened, for the owner. A TLS error's own message can quote
          * the names in the server's certificate, which are whatever the server
          * wrote there, so it is never shown. */
+        private fun causes(x: Throwable) = generateSequence(x) { it.cause }.take(10).toList()
+
+        /** Whether the certificate was refused only for its dates. */
+        private fun wrongDate(x: Throwable) = causes(x).any { it is CertificateExpiredException || it is CertificateNotYetValidException }
+
         private fun reason(x: Exception): String {
             if (x !is SSLException) return x.message ?: x.javaClass.simpleName
-            val causes = generateSequence<Throwable>(x) { it.cause }.take(10).toList()
+            val causes = causes(x)
             return when {
+                wrongDate(x) -> "The server's certificate is not valid on this phone's date. Check the phone's date and time first. If they are right, the server needs a new certificate."
                 causes.any { it is NotAccepted } -> "The server's certificate is not the one you accepted."
                 causes.any { it is CertificateException || it is SSLPeerUnverifiedException } ->
                     "No authority this phone knows vouches for the server's certificate and name."

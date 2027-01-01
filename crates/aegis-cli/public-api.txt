@@ -75,6 +75,7 @@ pub aegis_cli::context::LoadedContext::chain_network: core::option::Option<aegis
 pub aegis_cli::context::LoadedContext::ctx: aegis_check::rules::Context
 pub aegis_cli::context::LoadedContext::enrollment: core::option::Option<aegis_check::bip32::Enrollment>
 pub aegis_cli::context::LoadedContext::network: aegis_check::address::Network
+pub aegis_cli::context::LoadedContext::outgoing: alloc::vec::Vec<aegis_check::state::Outgoing>
 pub aegis_cli::context::LoadedContext::prev_txs: alloc::vec::Vec<aegis_check::tx::Tx>
 impl core::clone::Clone for aegis_cli::context::LoadedContext
 pub fn aegis_cli::context::LoadedContext::clone(&self) -> Self

@@ -365,6 +365,7 @@ fn stateful_external(
         now: loaded.ctx.now,
         account,
         chain: loaded.ctx.chain.clone(),
+        outgoing: loaded.outgoing.clone(),
         intended,
     })
 }

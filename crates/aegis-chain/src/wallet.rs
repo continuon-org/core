@@ -9,10 +9,11 @@ use alloc::vec::Vec;
 use aegis_check::bip32::{Enrollment, MAX_ACCOUNT_KEYS};
 use aegis_check::rules::{Account, Bytes, Chain, ChainState, OutPoint, PerChain, TxOut, Txid};
 use aegis_check::signed::EarlierTx;
+use aegis_check::state::Outgoing;
 use aegis_check::tx::{parse_tx, Tx, TxIn};
 use sha2::{Digest, Sha256};
 
-use crate::chain::{Checkpoint, HeaderChain};
+use crate::chain::{Checkpoint, HeaderChain, MAX_NEW_HEADERS};
 use crate::exposure::unproven_key;
 use crate::header::{Header, Network};
 use crate::merkle::merkle_root;
@@ -161,6 +162,8 @@ pub struct Snapshot {
     pub window: PerChain<u32>,
     pub used: Vec<UsedScript>,
     pub txs: Vec<WalletTx>,
+    /// When the block at each height in `txs` was made ([`HeaderChain::time_at`]).
+    pub times: BTreeMap<u64, u64>,
 }
 
 const ZERO: PerChain<u32> = PerChain {
@@ -183,6 +186,7 @@ impl Snapshot {
             window: ZERO,
             used: Vec::new(),
             txs: Vec::new(),
+            times: BTreeMap::new(),
         }
     }
 
@@ -324,6 +328,46 @@ impl Snapshot {
         out
     }
 
+    /// The confirmed transactions that spend a coin of the owner, as the limits
+    /// count them (§5.2, `aegis_check::state::External::outgoing`). One without
+    /// a time is left out.
+    pub fn outgoing(&self) -> Vec<Outgoing> {
+        let own: BTreeSet<&[u8]> = self.used.iter().map(|u| u.script.as_slice()).collect();
+        let coins: BTreeMap<OutPoint, u64> = self
+            .funding_outputs()
+            .into_iter()
+            .map(|(o, t)| (o, t.value))
+            .collect();
+        let sum = |v: &mut dyn Iterator<Item = u64>| v.fold(0, u64::saturating_add);
+        self.txs
+            .iter()
+            .filter_map(|t| {
+                let time = *self.times.get(&t.height?)?;
+                let spent: Vec<u64> =
+                    t.tx.inputs
+                        .iter()
+                        .filter_map(|i| coins.get(&i.prevout).copied())
+                        .collect();
+                if spent.is_empty() {
+                    return None;
+                }
+                let (back, outputs): (Vec<TxOut>, Vec<TxOut>) =
+                    (t.tx.outputs.iter().cloned()).partition(|o| own.contains(o.script.as_slice()));
+                let back = sum(&mut back.iter().map(|o| o.value));
+                Some(Outgoing {
+                    txid: t.txid,
+                    time,
+                    debit: if outputs.is_empty() {
+                        0
+                    } else {
+                        sum(&mut spent.into_iter()).saturating_sub(back)
+                    },
+                    outputs,
+                })
+            })
+            .collect()
+    }
+
     /// The transactions that spend a known coin of the owner, for the
     /// comparison of signature nonces (§5.4 step 6,
     /// `aegis_check::signed::check_signed_with_history`). Unconfirmed ones are
@@ -366,6 +410,12 @@ impl Snapshot {
     pub fn prev_txs(&self) -> Vec<Tx> {
         self.txs.iter().map(|t| t.tx.clone()).collect()
     }
+}
+
+fn times(chain: &HeaderChain, txs: &[WalletTx]) -> BTreeMap<u64, u64> {
+    txs.iter()
+        .filter_map(|t| t.height.and_then(|h| Some((h, chain.time_at(h)?))))
+        .collect()
 }
 
 /// Which derived scripts the found transactions pay, walking each chain from
@@ -596,6 +646,22 @@ impl ChainSource {
         self.chain.backfill(src, height)
     }
 
+    /// Take headers from a server that is too far ahead for one sync
+    /// (`Error::TooManyHeaders`), at most `chain::MAX_NEW_HEADERS` per call, and
+    /// keep them. The wallet was not looked at in those blocks, so the snapshot
+    /// reads as never synced until a sync succeeds. Returns false if nothing was
+    /// added: then the store lacks older headers ([`ChainSource::backfill`]).
+    pub fn catch_up<S: Source>(&mut self, src: &mut S, now: u64) -> Result<bool, Error> {
+        let more = self.chain.extend_at_most(src, now, MAX_NEW_HEADERS)?;
+        if self.chain.tip_hash() != self.snapshot.tip_hash {
+            self.snapshot.tip_height = self.chain.tip_height();
+            self.snapshot.tip_hash = self.chain.tip_hash();
+            self.snapshot.mtp = self.chain.tip_mtp() as u64;
+            self.snapshot.synced_at = 0;
+        }
+        Ok(more)
+    }
+
     /// Change the scan window. Widening it on either chain marks the snapshot
     /// as never synced, since the new indices have not been looked at.
     /// Narrowing it keeps scanning every index already found used.
@@ -681,6 +747,7 @@ impl ChainSource {
             highest_used,
             window: self.cfg.window,
             used,
+            times: times(&chain, &txs),
             txs,
         };
         self.chain = chain;
@@ -805,11 +872,24 @@ impl ChainSource {
                             return Err(Invalid::HeightAboveTip(item.txid).into());
                         }
                         chain.backfill(src, ht)?;
-                        let p = src.merkle(&item.txid, ht)?;
                         let hdr = chain
                             .header_at(ht)
                             .ok_or(Invalid::HeightAboveTip(item.txid))?;
-                        check_proof(&item.txid, hdr, &p)?;
+                        // A stored proof that still leads to this block's header is
+                        // as good as a new one.
+                        let held = cache
+                            .get(&item.txid)
+                            .filter(|w| w.height == Some(ht))
+                            .and_then(|w| w.proof.clone())
+                            .filter(|p| check_proof(&item.txid, hdr, p).is_ok());
+                        let p = match held {
+                            Some(p) => p,
+                            None => {
+                                let p = src.merkle(&item.txid, ht)?;
+                                check_proof(&item.txid, hdr, &p)?;
+                                p
+                            }
+                        };
                         (Some(ht), Some(p))
                     } else {
                         (None, None)
@@ -1024,6 +1104,7 @@ impl ChainSource {
             highest_used,
             window,
             used,
+            times: times(&chain, &txs),
             txs,
         };
         Ok(ChainSource {

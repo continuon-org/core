@@ -34,7 +34,9 @@ impl State {
     /// The external keys within the limits of [`State::give_out`] whose address
     /// is neither in `paid` nor reserved, given out before or not.
     fn receivable<'a>(&self, account: &'a Account, paid: &[Bytes]) -> Vec<&'a DerivedKey> {
-        // The first index past the limit: 0 to 19 in an account with no history.
+        // Past the highest paid index: 0 to 19 in an account with no history. An unpaid
+        // one below it was most likely given to a payer, by another wallet or by the
+        // phone before this one, and a payment to it would not move the limit on.
         let first = account
             .highest_used
             .external
@@ -50,7 +52,8 @@ impl State {
         account
             .keys
             .iter()
-            .filter(|k| k.chain == Chain::External && u64::from(k.index) < end)
+            .filter(|k| k.chain == Chain::External)
+            .filter(|k| (first..end).contains(&u64::from(k.index)))
             .filter(|k| !taken.contains(k.script.as_slice()))
             .collect()
     }
@@ -73,9 +76,10 @@ impl State {
     }
 
     /// The address to show for the next incoming payment: the lowest external
-    /// one with no known payment, no reservation by a counted approval (§5.3)
-    /// and not given out before, inside the receive window in force and within
-    /// [`MAX_RECEIVE_GAP`] of the highest index with a confirmed payment. If
+    /// one above the highest index with a confirmed payment that has no known
+    /// payment, no reservation by a counted approval (§5.3) and was not given out
+    /// before, inside the receive window in force and within
+    /// [`MAX_RECEIVE_GAP`] of that index. If
     /// none is left, the oldest given-out one within the same limits that is
     /// neither paid nor reserved, or [`Error::NoReceiveAddress`].
     ///

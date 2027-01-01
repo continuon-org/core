@@ -95,6 +95,7 @@ impl Base {
             now,
             account: self.ctx.account.clone(),
             chain,
+            outgoing: vec![],
             intended: None,
         }
     }
@@ -1207,5 +1208,77 @@ fn malformed_bytes_scripts_and_non_approvable_psbts_are_refused_without_writes()
     for (id, change, sats) in [(0x62, 0, 294), (0x63, 1, 295)] {
         let ok = b.payment(id, change, &b.payee_script(), sats);
         assert_eq!(shown(b.state.confirm(&mut store, b.ext(NOW), &ok)), ok.txid);
+    }
+}
+
+/// Promise 3: a payment the chain source found in a block counts, unless an
+/// approval here counts it already, for 30 days of both clocks. It pays the
+/// payees in the book now, by address.
+#[test]
+fn a_payment_made_without_the_phone_counts_from_its_block_for_thirty_days() {
+    let mut b = base();
+    let t0 = b.ctx.now;
+    let (p, paid) = (b.payment(0x11, 0, &b.payee_script(), 50_000), [0x22; 32]);
+    let theirs = vec![0x51];
+    let made = |txid, time| Outgoing {
+        txid,
+        time,
+        debit: 70_000,
+        outputs: vec![
+            TxOut {
+                value: 40_000,
+                script: b.payee_script(),
+            },
+            TxOut {
+                value: 29_000,
+                script: theirs.clone(),
+            },
+        ],
+    };
+    let (new, old) = (made(paid, t0), made(paid, t0 - 30 * DAY));
+    let counted = |b: &Base, now: u64, mtp: u64, o: &Outgoing| {
+        let mut ext = b.ext(now);
+        ext.chain.mtp = mtp;
+        ext.outgoing = vec![o.clone()];
+        b.state.context(ext, &p).history
+    };
+    let got = counted(&b, t0, t0, &new);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].txid, got[0].time, got[0].debit), (paid, t0, 70_000));
+    assert!(!got[0].voided);
+    let to = |q: &Paid| (q.payee.clone(), q.script.clone(), q.amount);
+    let want = (b.ctx.payees[0].name.clone(), b.payee_script(), 40_000);
+    assert_eq!(got[0].paid.iter().map(to).collect::<Vec<_>>(), [want]);
+    // Thirty days must have passed on the phone clock and on the chain.
+    assert!(counted(&b, t0, t0, &old).is_empty());
+    assert_eq!(counted(&b, t0 - 1, t0, &old).len(), 1);
+    assert_eq!(counted(&b, t0, t0 - 1, &old).len(), 1);
+    // The state has forgotten it as settled: its days are over.
+    b.state.spent.push(paid);
+    assert!(counted(&b, t0, t0, &new).is_empty());
+    b.state.spent.clear();
+    // With a record here it counts once, or again if that one does not count.
+    for status in [
+        Status::Held,
+        Status::Released,
+        Status::Mined,
+        Status::OnChain,
+        Status::Cancelled,
+        Status::Voided,
+    ] {
+        b.state.approvals = vec![ApprovalRecord {
+            txid: paid,
+            confirmed_at: t0,
+            debit: 70_000,
+            paid: vec![],
+            reserved: vec![],
+            inputs: vec![],
+            status,
+            hold: None,
+            release_at: 0,
+            intended: None,
+        }];
+        let all = counted(&b, t0, t0, &new);
+        assert_eq!(all.iter().filter(|a| !a.voided).count(), 1, "{status:?}");
     }
 }

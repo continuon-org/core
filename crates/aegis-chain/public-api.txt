@@ -25,12 +25,14 @@ pub fn aegis_chain::chain::HeaderChain::base(&self) -> u64
 pub fn aegis_chain::chain::HeaderChain::checkpoint(&self) -> aegis_chain::chain::Checkpoint
 pub fn aegis_chain::chain::HeaderChain::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<aegis_chain::chain::HeaderChain, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::encode(&self) -> alloc::vec::Vec<u8>
+pub fn aegis_chain::chain::HeaderChain::extend_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::hash_at(&self, u64) -> core::option::Option<aegis_chain::Hash>
 pub fn aegis_chain::chain::HeaderChain::header_at(&self, u64) -> core::option::Option<&aegis_chain::header::Header>
 pub fn aegis_chain::chain::HeaderChain::init<S: aegis_chain::source::Source>(&mut S, aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<Self, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::network(&self) -> aegis_chain::header::Network
 pub fn aegis_chain::chain::HeaderChain::sync<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::sync_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
+pub fn aegis_chain::chain::HeaderChain::time_at(&self, u64) -> core::option::Option<u64>
 pub fn aegis_chain::chain::HeaderChain::tip(&self) -> &aegis_chain::header::Header
 pub fn aegis_chain::chain::HeaderChain::tip_hash(&self) -> aegis_chain::Hash
 pub fn aegis_chain::chain::HeaderChain::tip_height(&self) -> u64
@@ -428,6 +430,7 @@ pub struct aegis_chain::wallet::ChainSource
 impl aegis_chain::wallet::ChainSource
 pub fn aegis_chain::wallet::ChainSource::backfill<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<(), aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::cached_transactions(&self) -> usize
+pub fn aegis_chain::wallet::ChainSource::catch_up<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::chain(&self) -> &aegis_chain::chain::HeaderChain
 pub fn aegis_chain::wallet::ChainSource::config(&self) -> &aegis_chain::wallet::Config
 pub fn aegis_chain::wallet::ChainSource::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint, aegis_check::bip32::Enrollment, aegis_chain::wallet::Config) -> core::result::Result<aegis_chain::wallet::ChainSource, aegis_chain::source::Error>
@@ -470,6 +473,7 @@ pub aegis_chain::wallet::Snapshot::highest_used: aegis_check::rules::PerChain<co
 pub aegis_chain::wallet::Snapshot::mtp: u64
 pub aegis_chain::wallet::Snapshot::network: aegis_chain::header::Network
 pub aegis_chain::wallet::Snapshot::synced_at: u64
+pub aegis_chain::wallet::Snapshot::times: alloc::collections::btree::map::BTreeMap<u64, u64>
 pub aegis_chain::wallet::Snapshot::tip_hash: aegis_chain::Hash
 pub aegis_chain::wallet::Snapshot::tip_height: u64
 pub aegis_chain::wallet::Snapshot::txs: alloc::vec::Vec<aegis_chain::wallet::WalletTx>
@@ -484,6 +488,7 @@ pub fn aegis_chain::wallet::Snapshot::earlier_spends(&self) -> alloc::vec::Vec<a
 pub fn aegis_chain::wallet::Snapshot::fresh(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::fresh_for_locks(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::funding_outputs(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::TxOut)>
+pub fn aegis_chain::wallet::Snapshot::outgoing(&self) -> alloc::vec::Vec<aegis_check::state::Outgoing>
 pub fn aegis_chain::wallet::Snapshot::prev_txs(&self) -> alloc::vec::Vec<aegis_check::tx::Tx>
 pub fn aegis_chain::wallet::Snapshot::spends(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)>
 impl core::clone::Clone for aegis_chain::wallet::Snapshot
@@ -589,6 +594,7 @@ pub struct aegis_chain::ChainSource
 impl aegis_chain::wallet::ChainSource
 pub fn aegis_chain::wallet::ChainSource::backfill<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<(), aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::cached_transactions(&self) -> usize
+pub fn aegis_chain::wallet::ChainSource::catch_up<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::chain(&self) -> &aegis_chain::chain::HeaderChain
 pub fn aegis_chain::wallet::ChainSource::config(&self) -> &aegis_chain::wallet::Config
 pub fn aegis_chain::wallet::ChainSource::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint, aegis_check::bip32::Enrollment, aegis_chain::wallet::Config) -> core::result::Result<aegis_chain::wallet::ChainSource, aegis_chain::source::Error>
@@ -685,12 +691,14 @@ pub fn aegis_chain::chain::HeaderChain::base(&self) -> u64
 pub fn aegis_chain::chain::HeaderChain::checkpoint(&self) -> aegis_chain::chain::Checkpoint
 pub fn aegis_chain::chain::HeaderChain::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<aegis_chain::chain::HeaderChain, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::encode(&self) -> alloc::vec::Vec<u8>
+pub fn aegis_chain::chain::HeaderChain::extend_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::hash_at(&self, u64) -> core::option::Option<aegis_chain::Hash>
 pub fn aegis_chain::chain::HeaderChain::header_at(&self, u64) -> core::option::Option<&aegis_chain::header::Header>
 pub fn aegis_chain::chain::HeaderChain::init<S: aegis_chain::source::Source>(&mut S, aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<Self, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::network(&self) -> aegis_chain::header::Network
 pub fn aegis_chain::chain::HeaderChain::sync<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::sync_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
+pub fn aegis_chain::chain::HeaderChain::time_at(&self, u64) -> core::option::Option<u64>
 pub fn aegis_chain::chain::HeaderChain::tip(&self) -> &aegis_chain::header::Header
 pub fn aegis_chain::chain::HeaderChain::tip_hash(&self) -> aegis_chain::Hash
 pub fn aegis_chain::chain::HeaderChain::tip_height(&self) -> u64
@@ -710,6 +718,7 @@ pub aegis_chain::Snapshot::highest_used: aegis_check::rules::PerChain<core::opti
 pub aegis_chain::Snapshot::mtp: u64
 pub aegis_chain::Snapshot::network: aegis_chain::header::Network
 pub aegis_chain::Snapshot::synced_at: u64
+pub aegis_chain::Snapshot::times: alloc::collections::btree::map::BTreeMap<u64, u64>
 pub aegis_chain::Snapshot::tip_hash: aegis_chain::Hash
 pub aegis_chain::Snapshot::tip_height: u64
 pub aegis_chain::Snapshot::txs: alloc::vec::Vec<aegis_chain::wallet::WalletTx>
@@ -724,6 +733,7 @@ pub fn aegis_chain::wallet::Snapshot::earlier_spends(&self) -> alloc::vec::Vec<a
 pub fn aegis_chain::wallet::Snapshot::fresh(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::fresh_for_locks(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::funding_outputs(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::TxOut)>
+pub fn aegis_chain::wallet::Snapshot::outgoing(&self) -> alloc::vec::Vec<aegis_check::state::Outgoing>
 pub fn aegis_chain::wallet::Snapshot::prev_txs(&self) -> alloc::vec::Vec<aegis_check::tx::Tx>
 pub fn aegis_chain::wallet::Snapshot::spends(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)>
 impl core::clone::Clone for aegis_chain::wallet::Snapshot
@@ -784,12 +794,14 @@ pub fn aegis_chain::chain::HeaderChain::base(&self) -> u64
 pub fn aegis_chain::chain::HeaderChain::checkpoint(&self) -> aegis_chain::chain::Checkpoint
 pub fn aegis_chain::chain::HeaderChain::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<aegis_chain::chain::HeaderChain, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::encode(&self) -> alloc::vec::Vec<u8>
+pub fn aegis_chain::chain::HeaderChain::extend_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::hash_at(&self, u64) -> core::option::Option<aegis_chain::Hash>
 pub fn aegis_chain::chain::HeaderChain::header_at(&self, u64) -> core::option::Option<&aegis_chain::header::Header>
 pub fn aegis_chain::chain::HeaderChain::init<S: aegis_chain::source::Source>(&mut S, aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<Self, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::network(&self) -> aegis_chain::header::Network
 pub fn aegis_chain::chain::HeaderChain::sync<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::sync_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
+pub fn aegis_chain::chain::HeaderChain::time_at(&self, u64) -> core::option::Option<u64>
 pub fn aegis_chain::chain::HeaderChain::tip(&self) -> &aegis_chain::header::Header
 pub fn aegis_chain::chain::HeaderChain::tip_hash(&self) -> aegis_chain::Hash
 pub fn aegis_chain::chain::HeaderChain::tip_height(&self) -> u64
@@ -1187,6 +1199,7 @@ pub struct aegis_chain::wallet::ChainSource
 impl aegis_chain::wallet::ChainSource
 pub fn aegis_chain::wallet::ChainSource::backfill<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<(), aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::cached_transactions(&self) -> usize
+pub fn aegis_chain::wallet::ChainSource::catch_up<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::chain(&self) -> &aegis_chain::chain::HeaderChain
 pub fn aegis_chain::wallet::ChainSource::config(&self) -> &aegis_chain::wallet::Config
 pub fn aegis_chain::wallet::ChainSource::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint, aegis_check::bip32::Enrollment, aegis_chain::wallet::Config) -> core::result::Result<aegis_chain::wallet::ChainSource, aegis_chain::source::Error>
@@ -1229,6 +1242,7 @@ pub aegis_chain::wallet::Snapshot::highest_used: aegis_check::rules::PerChain<co
 pub aegis_chain::wallet::Snapshot::mtp: u64
 pub aegis_chain::wallet::Snapshot::network: aegis_chain::header::Network
 pub aegis_chain::wallet::Snapshot::synced_at: u64
+pub aegis_chain::wallet::Snapshot::times: alloc::collections::btree::map::BTreeMap<u64, u64>
 pub aegis_chain::wallet::Snapshot::tip_hash: aegis_chain::Hash
 pub aegis_chain::wallet::Snapshot::tip_height: u64
 pub aegis_chain::wallet::Snapshot::txs: alloc::vec::Vec<aegis_chain::wallet::WalletTx>
@@ -1243,6 +1257,7 @@ pub fn aegis_chain::wallet::Snapshot::earlier_spends(&self) -> alloc::vec::Vec<a
 pub fn aegis_chain::wallet::Snapshot::fresh(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::fresh_for_locks(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::funding_outputs(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::TxOut)>
+pub fn aegis_chain::wallet::Snapshot::outgoing(&self) -> alloc::vec::Vec<aegis_check::state::Outgoing>
 pub fn aegis_chain::wallet::Snapshot::prev_txs(&self) -> alloc::vec::Vec<aegis_check::tx::Tx>
 pub fn aegis_chain::wallet::Snapshot::spends(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)>
 impl core::clone::Clone for aegis_chain::wallet::Snapshot
@@ -1348,6 +1363,7 @@ pub struct aegis_chain::ChainSource
 impl aegis_chain::wallet::ChainSource
 pub fn aegis_chain::wallet::ChainSource::backfill<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<(), aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::cached_transactions(&self) -> usize
+pub fn aegis_chain::wallet::ChainSource::catch_up<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::chain(&self) -> &aegis_chain::chain::HeaderChain
 pub fn aegis_chain::wallet::ChainSource::config(&self) -> &aegis_chain::wallet::Config
 pub fn aegis_chain::wallet::ChainSource::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint, aegis_check::bip32::Enrollment, aegis_chain::wallet::Config) -> core::result::Result<aegis_chain::wallet::ChainSource, aegis_chain::source::Error>
@@ -1444,12 +1460,14 @@ pub fn aegis_chain::chain::HeaderChain::base(&self) -> u64
 pub fn aegis_chain::chain::HeaderChain::checkpoint(&self) -> aegis_chain::chain::Checkpoint
 pub fn aegis_chain::chain::HeaderChain::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<aegis_chain::chain::HeaderChain, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::encode(&self) -> alloc::vec::Vec<u8>
+pub fn aegis_chain::chain::HeaderChain::extend_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::hash_at(&self, u64) -> core::option::Option<aegis_chain::Hash>
 pub fn aegis_chain::chain::HeaderChain::header_at(&self, u64) -> core::option::Option<&aegis_chain::header::Header>
 pub fn aegis_chain::chain::HeaderChain::init<S: aegis_chain::source::Source>(&mut S, aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<Self, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::network(&self) -> aegis_chain::header::Network
 pub fn aegis_chain::chain::HeaderChain::sync<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::sync_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
+pub fn aegis_chain::chain::HeaderChain::time_at(&self, u64) -> core::option::Option<u64>
 pub fn aegis_chain::chain::HeaderChain::tip(&self) -> &aegis_chain::header::Header
 pub fn aegis_chain::chain::HeaderChain::tip_hash(&self) -> aegis_chain::Hash
 pub fn aegis_chain::chain::HeaderChain::tip_height(&self) -> u64
@@ -1469,6 +1487,7 @@ pub aegis_chain::Snapshot::highest_used: aegis_check::rules::PerChain<core::opti
 pub aegis_chain::Snapshot::mtp: u64
 pub aegis_chain::Snapshot::network: aegis_chain::header::Network
 pub aegis_chain::Snapshot::synced_at: u64
+pub aegis_chain::Snapshot::times: alloc::collections::btree::map::BTreeMap<u64, u64>
 pub aegis_chain::Snapshot::tip_hash: aegis_chain::Hash
 pub aegis_chain::Snapshot::tip_height: u64
 pub aegis_chain::Snapshot::txs: alloc::vec::Vec<aegis_chain::wallet::WalletTx>
@@ -1483,6 +1502,7 @@ pub fn aegis_chain::wallet::Snapshot::earlier_spends(&self) -> alloc::vec::Vec<a
 pub fn aegis_chain::wallet::Snapshot::fresh(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::fresh_for_locks(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::funding_outputs(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::TxOut)>
+pub fn aegis_chain::wallet::Snapshot::outgoing(&self) -> alloc::vec::Vec<aegis_check::state::Outgoing>
 pub fn aegis_chain::wallet::Snapshot::prev_txs(&self) -> alloc::vec::Vec<aegis_check::tx::Tx>
 pub fn aegis_chain::wallet::Snapshot::spends(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)>
 impl core::clone::Clone for aegis_chain::wallet::Snapshot
@@ -1543,12 +1563,14 @@ pub fn aegis_chain::chain::HeaderChain::base(&self) -> u64
 pub fn aegis_chain::chain::HeaderChain::checkpoint(&self) -> aegis_chain::chain::Checkpoint
 pub fn aegis_chain::chain::HeaderChain::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<aegis_chain::chain::HeaderChain, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::encode(&self) -> alloc::vec::Vec<u8>
+pub fn aegis_chain::chain::HeaderChain::extend_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::hash_at(&self, u64) -> core::option::Option<aegis_chain::Hash>
 pub fn aegis_chain::chain::HeaderChain::header_at(&self, u64) -> core::option::Option<&aegis_chain::header::Header>
 pub fn aegis_chain::chain::HeaderChain::init<S: aegis_chain::source::Source>(&mut S, aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<Self, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::network(&self) -> aegis_chain::header::Network
 pub fn aegis_chain::chain::HeaderChain::sync<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::sync_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
+pub fn aegis_chain::chain::HeaderChain::time_at(&self, u64) -> core::option::Option<u64>
 pub fn aegis_chain::chain::HeaderChain::tip(&self) -> &aegis_chain::header::Header
 pub fn aegis_chain::chain::HeaderChain::tip_hash(&self) -> aegis_chain::Hash
 pub fn aegis_chain::chain::HeaderChain::tip_height(&self) -> u64
@@ -1929,6 +1951,7 @@ pub struct aegis_chain::wallet::ChainSource
 impl aegis_chain::wallet::ChainSource
 pub fn aegis_chain::wallet::ChainSource::backfill<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<(), aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::cached_transactions(&self) -> usize
+pub fn aegis_chain::wallet::ChainSource::catch_up<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::chain(&self) -> &aegis_chain::chain::HeaderChain
 pub fn aegis_chain::wallet::ChainSource::config(&self) -> &aegis_chain::wallet::Config
 pub fn aegis_chain::wallet::ChainSource::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint, aegis_check::bip32::Enrollment, aegis_chain::wallet::Config) -> core::result::Result<aegis_chain::wallet::ChainSource, aegis_chain::source::Error>
@@ -1971,6 +1994,7 @@ pub aegis_chain::wallet::Snapshot::highest_used: aegis_check::rules::PerChain<co
 pub aegis_chain::wallet::Snapshot::mtp: u64
 pub aegis_chain::wallet::Snapshot::network: aegis_chain::header::Network
 pub aegis_chain::wallet::Snapshot::synced_at: u64
+pub aegis_chain::wallet::Snapshot::times: alloc::collections::btree::map::BTreeMap<u64, u64>
 pub aegis_chain::wallet::Snapshot::tip_hash: aegis_chain::Hash
 pub aegis_chain::wallet::Snapshot::tip_height: u64
 pub aegis_chain::wallet::Snapshot::txs: alloc::vec::Vec<aegis_chain::wallet::WalletTx>
@@ -1985,6 +2009,7 @@ pub fn aegis_chain::wallet::Snapshot::earlier_spends(&self) -> alloc::vec::Vec<a
 pub fn aegis_chain::wallet::Snapshot::fresh(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::fresh_for_locks(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::funding_outputs(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::TxOut)>
+pub fn aegis_chain::wallet::Snapshot::outgoing(&self) -> alloc::vec::Vec<aegis_check::state::Outgoing>
 pub fn aegis_chain::wallet::Snapshot::prev_txs(&self) -> alloc::vec::Vec<aegis_check::tx::Tx>
 pub fn aegis_chain::wallet::Snapshot::spends(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)>
 impl core::clone::Clone for aegis_chain::wallet::Snapshot
@@ -2090,6 +2115,7 @@ pub struct aegis_chain::ChainSource
 impl aegis_chain::wallet::ChainSource
 pub fn aegis_chain::wallet::ChainSource::backfill<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<(), aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::cached_transactions(&self) -> usize
+pub fn aegis_chain::wallet::ChainSource::catch_up<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::wallet::ChainSource::chain(&self) -> &aegis_chain::chain::HeaderChain
 pub fn aegis_chain::wallet::ChainSource::config(&self) -> &aegis_chain::wallet::Config
 pub fn aegis_chain::wallet::ChainSource::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint, aegis_check::bip32::Enrollment, aegis_chain::wallet::Config) -> core::result::Result<aegis_chain::wallet::ChainSource, aegis_chain::source::Error>
@@ -2186,12 +2212,14 @@ pub fn aegis_chain::chain::HeaderChain::base(&self) -> u64
 pub fn aegis_chain::chain::HeaderChain::checkpoint(&self) -> aegis_chain::chain::Checkpoint
 pub fn aegis_chain::chain::HeaderChain::decode(&[u8], aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<aegis_chain::chain::HeaderChain, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::encode(&self) -> alloc::vec::Vec<u8>
+pub fn aegis_chain::chain::HeaderChain::extend_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<bool, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::hash_at(&self, u64) -> core::option::Option<aegis_chain::Hash>
 pub fn aegis_chain::chain::HeaderChain::header_at(&self, u64) -> core::option::Option<&aegis_chain::header::Header>
 pub fn aegis_chain::chain::HeaderChain::init<S: aegis_chain::source::Source>(&mut S, aegis_chain::header::Network, aegis_chain::chain::Checkpoint) -> core::result::Result<Self, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::network(&self) -> aegis_chain::header::Network
 pub fn aegis_chain::chain::HeaderChain::sync<S: aegis_chain::source::Source>(&mut self, &mut S, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
 pub fn aegis_chain::chain::HeaderChain::sync_at_most<S: aegis_chain::source::Source>(&mut self, &mut S, u64, u64) -> core::result::Result<aegis_chain::header::Header, aegis_chain::source::Error>
+pub fn aegis_chain::chain::HeaderChain::time_at(&self, u64) -> core::option::Option<u64>
 pub fn aegis_chain::chain::HeaderChain::tip(&self) -> &aegis_chain::header::Header
 pub fn aegis_chain::chain::HeaderChain::tip_hash(&self) -> aegis_chain::Hash
 pub fn aegis_chain::chain::HeaderChain::tip_height(&self) -> u64
@@ -2211,6 +2239,7 @@ pub aegis_chain::Snapshot::highest_used: aegis_check::rules::PerChain<core::opti
 pub aegis_chain::Snapshot::mtp: u64
 pub aegis_chain::Snapshot::network: aegis_chain::header::Network
 pub aegis_chain::Snapshot::synced_at: u64
+pub aegis_chain::Snapshot::times: alloc::collections::btree::map::BTreeMap<u64, u64>
 pub aegis_chain::Snapshot::tip_hash: aegis_chain::Hash
 pub aegis_chain::Snapshot::tip_height: u64
 pub aegis_chain::Snapshot::txs: alloc::vec::Vec<aegis_chain::wallet::WalletTx>
@@ -2225,6 +2254,7 @@ pub fn aegis_chain::wallet::Snapshot::earlier_spends(&self) -> alloc::vec::Vec<a
 pub fn aegis_chain::wallet::Snapshot::fresh(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::fresh_for_locks(&self, u64) -> bool
 pub fn aegis_chain::wallet::Snapshot::funding_outputs(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::TxOut)>
+pub fn aegis_chain::wallet::Snapshot::outgoing(&self) -> alloc::vec::Vec<aegis_check::state::Outgoing>
 pub fn aegis_chain::wallet::Snapshot::prev_txs(&self) -> alloc::vec::Vec<aegis_check::tx::Tx>
 pub fn aegis_chain::wallet::Snapshot::spends(&self) -> alloc::vec::Vec<(aegis_check::rules::OutPoint, aegis_check::rules::Txid, u64)>
 impl core::clone::Clone for aegis_chain::wallet::Snapshot

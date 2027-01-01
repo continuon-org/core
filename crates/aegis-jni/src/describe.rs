@@ -8,7 +8,7 @@ use aegis_check::backup::{path_text, Difference};
 use aegis_check::bip32::Enrollment;
 use aegis_check::payee::{shown, AddressError, NameError, PayeeName, MAX_NAME};
 use aegis_check::psbt::Malformed;
-use aegis_check::rules::{Decision, Finding, OutPoint, ScriptKind, DAY};
+use aegis_check::rules::{Chain, Decision, Finding, OutPoint, ScriptKind, DAY};
 use aegis_check::signed::{Earlier, SignedFinding};
 use aegis_check::state::RELEASE_CONFIRMATIONS;
 
@@ -33,6 +33,9 @@ pub const NO_RECEIVE_ADDRESS: &str = "There is no receive address to show. For e
 
 pub const NO_RECEIVE_WINDOW: &str = "There is no receive address to show, because the receive window is 0.";
 
+/// What the 24 hours and 30 days of a limit are (§5.2).
+const PHONE_ON: &str = "Time while this phone was off is not counted, so an earlier payment can count for longer than that.";
+
 /// Also for an address still on screen a day after its sync.
 pub const DAY_OLD_SYNC: &str = "The last sync was more than 24 hours ago, or before the phone last started. This address may already have been used.";
 
@@ -48,7 +51,7 @@ pub fn receive_sync_note(synced_at: Option<u64>, now: u64) -> Option<&'static st
 }
 
 pub fn receive_signer_note(index: u32, path: &str) -> String {
-    format!("Not checked on the signer. On the signer, show receive address {index} of this account ({path}) and compare the whole address with this screen.")
+    format!("Not checked on the signer. On the signer, show receive address {index} of this account ({path}) and compare the whole address with this screen. A Trezor cannot show it with this app: use it with its own software for that.")
 }
 
 fn op(o: &OutPoint) -> String {
@@ -107,8 +110,8 @@ pub fn finding(f: &Finding, n: Network) -> String {
         FeeOverCap { fee, cap } => format!("The fee of {fee} sats is above your cap of {cap} sats."),
         PayeeCapExceeded(p) => format!("The amount to {} is above that payee's per-payment cap.", shown(p)),
         PaymentCapExceeded(a) => format!("The total of {a} sats is above your per-payment cap."),
-        DayCapExceeded(a) => format!("This payment brings the last 24 hours to {a} sats, above your daily cap."),
-        MonthCapExceeded(a) => format!("This payment brings the last 30 days to {a} sats, above your 30-day cap."),
+        DayCapExceeded(a) => format!("This payment brings the last 24 hours to {a} sats, above your daily cap. {PHONE_ON}"),
+        MonthCapExceeded(a) => format!("This payment brings the last 30 days to {a} sats, above your 30-day cap. {PHONE_ON}"),
         VersionNotTwo => "The transaction version is not 2.".into(),
         LocktimeNotAllowed => "The locktime is outside the allowed range.".into(),
         RelativeTimelock(o) => format!("Input {} carries a time-based or unmatured relative timelock.", op(o)),
@@ -117,8 +120,8 @@ pub fn finding(f: &Finding, n: Network) -> String {
         DustOutput(s) => format!("Output {} is below the dust limit.", addr(n, s)),
         IntendedAmountMismatch(p) => format!("The amount to {} is not the amount you entered.", shown(p)),
         UnintendedPayee(s) => format!("Output {} is not the payee you entered.", addr(n, s)),
-        PayeeDayCapExceeded(p) => format!("Payments to {} in the last 24 hours are above that payee's daily cap.", shown(p)),
-        PayeeMonthCapExceeded(p) => format!("Payments to {} in the last 30 days are above that payee's 30-day cap.", shown(p)),
+        PayeeDayCapExceeded(p) => format!("Payments to {} in the last 24 hours are above that payee's daily cap. {PHONE_ON}", shown(p)),
+        PayeeMonthCapExceeded(p) => format!("Payments to {} in the last 30 days are above that payee's 30-day cap. {PHONE_ON}", shown(p)),
     }
 }
 
@@ -199,7 +202,7 @@ pub fn move_error(e: &MoveError) -> String {
         MoveError::NothingWorthMoving { committed: 0 } => "No confirmed coin here is worth moving at this fee rate: the fee would use it up. Coins that are not confirmed yet cannot move.".into(),
         MoveError::NothingWorthMoving { committed } => format!("Nothing here can move at this fee rate without coins that are held back: {committed} sats are for payments you approved earlier."),
         MoveError::OverFeeOrSizeLimit => "These coins cannot move within your fee cap and the size a signer can take. Try a lower fee rate.".into(),
-        MoveError::NoFreshReceive => "The phone has no new receive address to move the coins to. Every one in reach is used, reserved or was given out before. If you do not expect that, the server may be wrong: use another one, then sync again.".into(),
+        MoveError::NoFreshReceive => "The phone has no new receive address to move the coins to. Each of the next addresses is used, reserved or was given out before. If you gave them out, sync again after a payment to one of them confirms. If you do not expect that, the server may be wrong: use another one, then sync again.".into(),
     }
 }
 
@@ -224,6 +227,33 @@ pub fn far_change(n: Network, script: &[u8], index: u32, window: u32) -> String 
         addr(n, script)
     )
 }
+
+/// Next to the finding on an input that spends the owner's address `index`, past
+/// the window of its chain (§5.3). A window of `window` reaches it.
+pub fn far_input(o: &OutPoint, chain: Chain, index: u32, window: u32) -> String {
+    let (kind, branch) = match chain {
+        Chain::External => ("receive", 0),
+        Chain::Internal => ("change", 1),
+    };
+    format!(
+        "Input {} is yours after all: it is at your own {kind} address {branch}/{index}, further ahead than Aegis looks now. \
+         To spend it, set the {kind} window to {window} or more: Rules, then Address windows. Sync when the change is in force, then check this payment again.",
+        op(o)
+    )
+}
+
+/// The phone clock against the median time of the last 11 blocks (§3.1).
+pub const CLOCK_AHEAD: &str = "The phone clock is more than two hours ahead of the chain, so nothing new can be dated now. Check the phone's date and time first. If they are right, blocks are coming slowly: wait for a few more, usually about an hour, then sync and try again.";
+
+/// Why another account cannot be enrolled while approvals are left.
+pub const ACCOUNT_IN_USE: &str = "This phone still keeps payments of the enrolled account, under Payments and holds. Cancel those on hold. One that the signer was shown stays for 30 days, and until it, or another payment that spends one of its coins, is 6 blocks deep. To use another account before that, clear Aegis's storage in Android's settings. That also erases your payees, rules and records.";
+
+/// A lock that counts blocks, checked against an older block than the wallet knew (§5.2).
+pub const OLD_TIP: &str = "This payment has a lock that counts blocks, and the newest block may have come after this phone's last sync. Sync the chain, then check the payment again.";
+
+/// The signer's result belongs to another payment than the one it was scanned for.
+pub const OTHER_PAYMENT: &str = "This is the signer's result for another payment that you approved, not for this one.";
+pub const OTHER_PAYMENT_ADVICE: &str = "Nothing is wrong. Open that payment under Payments and holds and scan the result there.";
 
 /// What the last sync shows of a payment that is not final yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

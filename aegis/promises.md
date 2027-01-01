@@ -37,7 +37,8 @@ How to use this page:
 
 - Goes further than the specification: what was approved to an address keeps counting after the payee is removed, renamed or added again.
 - Limit: transfers to yourself do not count. Only the fee cap applies to them.
-- Limit: a payment signed without the phone counts only once the phone sees it on chain.
+- Limit: a payment signed without the phone, on a computer or on another phone, counts only once the phone sees it on chain.
+- Limit: the 24 hours and 30 days of a limit are time that the phone was on. What you approved counts for longer if the phone was switched off in between. A payment made without this phone counts by the time of its block.
 
 ### 4. Change comes home
 

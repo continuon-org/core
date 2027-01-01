@@ -212,6 +212,7 @@ impl World {
             window: self.state.window,
             used,
             txs: self.txs.clone(),
+            times: Default::default(),
         }
     }
 
@@ -233,6 +234,7 @@ impl World {
             now: NOW,
             account: self.account(&snap),
             chain: snap.chain_state(self.state.window, Vec::new()),
+            outgoing: vec![],
             intended: Some(Intended {
                 payee: "Alice".into(),
                 amount,
@@ -1084,6 +1086,7 @@ impl World {
             now: NOW,
             account: self.account(&snap),
             chain: snap.chain_state(self.state.window, Vec::new()),
+            outgoing: vec![],
             intended: None,
         }
     }
@@ -1153,9 +1156,9 @@ fn a_move_empties_one_exposed_address() {
         assert_eq!(sorted(m.inputs), sorted(vec![a, b]));
         // 708 weight units, 177 vB.
         assert_eq!((m.fee, m.value), (1_770, 28_908));
-        // 0/0 to 0/2 are used in the first wallet, 0/1 and 0/2 in the second.
-        let fresh = if c == E { 3 } else { 0 };
-        assert_eq!(m.to, w.script(E, fresh));
+        // The highest paid address is 0/2. In the second wallet 0/0 is not used, but
+        // it comes before that one (issue 884, F-05).
+        assert_eq!(m.to, w.script(E, 3));
         assert_eq!(m.left, 677 + 7_000 + 9_000);
     }
 }

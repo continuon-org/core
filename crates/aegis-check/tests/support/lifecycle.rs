@@ -261,6 +261,7 @@ impl Tables {
             now: u(&op["now"]),
             account: self.accounts[u(&op["account"]) as usize].clone(),
             chain: chain_state(&op["chain"]),
+            outgoing: vec![],
             intended: opt(&op["intended"], intended),
         }
     }
@@ -428,6 +429,7 @@ fn check_reservations(t: &Tables, st: &State, step: &Value, at: &str) {
             confirmations: vec![],
             mtp: NOW,
         },
+        outgoing: vec![],
         intended: None,
     };
     assert_eq!(

@@ -925,6 +925,37 @@ fn sync_and_backfill_limits_tip_mismatch_and_nonzero_base_reorg() {
         assert_eq!(c.tip_height(), 205);
     }
 
+    // The same from a server too far ahead, in parts of 2: 202, 204, then 205. A part
+    // is checked like the rest, and the announced tip once it is reached.
+    let mut parts = init_200();
+    let mut src = ChainVec::new(branch_a[..=205].to_vec());
+    for (tip, more) in [(202, true), (204, true), (205, true), (205, false)] {
+        assert_eq!(parts.extend_at_most(&mut src, now, 2), Ok(more));
+        assert_eq!(parts.tip_height(), tip);
+        assert_eq!(parts.hash_at(tip), Some(branch_a[tip as usize].hash()));
+    }
+    let mut lying = ChainVec::new(branch_a[..=205].to_vec());
+    lying.tip_override = Some((205, branch_a[204]));
+    let mut c = init_200();
+    assert_eq!(c.extend_at_most(&mut lying, now, 4), Ok(true));
+    let before = c.clone();
+    assert_eq!(
+        c.extend_at_most(&mut lying, now, 4),
+        Err(Error::Invalid(Invalid::TipMismatch))
+    );
+    assert_eq!(c, before);
+    // The held tip 205 was orphaned: two headers of the other branch weigh no more than
+    // the two they replace, three do.
+    let other = fork_regtest(&branch_a, 203, 210, 0x77);
+    let mut src = ChainVec::new(other.clone());
+    let mut c = parts;
+    assert_eq!(
+        c.extend_at_most(&mut src, now, 2),
+        Err(Error::Invalid(Invalid::NotMoreWork))
+    );
+    assert_eq!(c.extend_at_most(&mut src, now, 3), Ok(true));
+    assert_eq!((c.tip_height(), c.tip_hash()), (206, other[206].hash()));
+
     // 3. Server height below checkpoint (cp - 1 = 199) -> NotMoreWork;
     //    server on held chain (srv_height <= tip, new is empty) with honest tip -> Ok;
     //    server on held chain (new is empty) whose announced tip header disagrees with

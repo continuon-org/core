@@ -6,7 +6,8 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use crate::header::{
-    check_header, header_work, median_time_past, Ancestors, Header, Network, HEADER_LEN, MTP_SPAN,
+    check_header, header_work, median_time_past, Ancestors, Header, HeaderError, Network,
+    HEADER_LEN, MAX_FUTURE_BLOCK_TIME, MTP_SPAN,
 };
 use crate::source::{Error, Invalid, Source};
 use crate::u256::U256;
@@ -236,6 +237,14 @@ impl HeaderChain {
         median_time_past(self, self.tip_height()).unwrap_or(0)
     }
 
+    /// When the block at `h` was made: its median time past, which moves with
+    /// the chain's own clock. Near the lowest header held, where too few lie
+    /// below it, the block's own time, which is later.
+    pub fn time_at(&self, h: u64) -> Option<u64> {
+        let own = self.header_at(h)?.time;
+        Some(median_time_past(self, h).unwrap_or(own).into())
+    }
+
     /// Extend the store down to `height`, accepting headers by hash link to
     /// the lowest one held (needed for proofs of transactions older than the
     /// store). Chunks are fetched top down and each must link before the next
@@ -341,12 +350,38 @@ impl HeaderChain {
         now: u64,
         max: u64,
     ) -> Result<Header, Error> {
+        self.take(src, now, max, false)
+    }
+
+    /// Like [`HeaderChain::sync_at_most`], but of a server that is further
+    /// ahead it takes the first `max` headers and stops there, so a retry
+    /// continues. They pass the same checks and must have more work than those
+    /// they replace; that they lead to the announced tip is only known at the
+    /// end. Returns whether the tip is higher than before.
+    pub fn extend_at_most<S: Source>(
+        &mut self,
+        src: &mut S,
+        now: u64,
+        max: u64,
+    ) -> Result<bool, Error> {
+        let before = self.tip_height();
+        self.take(src, now, max, true)?;
+        Ok(self.tip_height() > before)
+    }
+
+    fn take<S: Source>(
+        &mut self,
+        src: &mut S,
+        now: u64,
+        max: u64,
+        part: bool,
+    ) -> Result<Header, Error> {
         let (srv_height, srv_tip) = src.tip()?;
         let cp = self.checkpoint.height;
         if srv_height < cp {
             return Err(Invalid::NotMoreWork.into());
         }
-        if srv_height - self.tip_height().min(srv_height) > max {
+        if !part && srv_height - self.tip_height().min(srv_height) > max {
             return Err(Error::TooManyHeaders);
         }
         // The highest height where the server's header equals ours: step
@@ -387,10 +422,11 @@ impl HeaderChain {
             }
             fork = lo;
         }
-        let end = srv_height
-            .checked_add(1)
-            .filter(|e| e - (fork + 1) <= max)
-            .ok_or(Error::TooManyHeaders)?;
+        let all = srv_height.checked_add(1).ok_or(Error::TooManyHeaders)?;
+        let end = all.min((fork + 1).saturating_add(max));
+        if end < all && !part {
+            return Err(Error::TooManyHeaders);
+        }
         // Fetch and check chunk by chunk, so junk stops at its first chunk.
         let p = self.network.params();
         let mut new: Vec<Header> = Vec::new();
@@ -420,7 +456,9 @@ impl HeaderChain {
         }
         let announced = srv_tip.hash();
         match new.last() {
-            Some(last) if last.hash() != announced => return Err(Invalid::TipMismatch.into()),
+            Some(last) if end == all && last.hash() != announced => {
+                return Err(Invalid::TipMismatch.into())
+            }
             None if self.hash_at(srv_height) != Some(announced) => {
                 return Err(Invalid::TipMismatch.into())
             }
@@ -429,6 +467,10 @@ impl HeaderChain {
         // A server on the held chain but behind it (new is empty) is
         // truthful: nothing changes here, and the caller judges its tip's age.
         if new.is_empty() {
+            // Held since the clock was right. It may have been set back meanwhile.
+            if u64::from(srv_tip.time) > now.saturating_add(MAX_FUTURE_BLOCK_TIME) {
+                return Err(Invalid::Header(srv_height, HeaderError::TimeTooNew).into());
+            }
             return Ok(srv_tip);
         }
         if fork < self.tip_height() {

@@ -232,6 +232,20 @@ fun startOverSmoke() {
     check(!sync(false).ok, "a server with less work is refused")
     check(sync(true).let { it.ok && it.message == "Synced to block 165." }, "a start over takes it")
 
+    // Issue 884, F-19: one that broke off left the 170 blocks and no snapshot. The next
+    // ordinary sync goes on with it. A snapshot that is there but does not open is no such sign.
+    val shorter = JSONObject().put("headers", JSONArray(headers.take(166))).put("history", JSONObject())
+    use(checkpoint, good)
+    check(sync(false).ok, "the 170 blocks again")
+    val snapshot = File(dir, "chain.sealed")
+    snapshot.writeBytes(ByteArray(40))
+    use(checkpoint, electrum(shorter, AtomicInteger()))
+    check(!sync(false).ok, "an altered snapshot does not start over")
+    use(checkpoint, electrum(shorter, AtomicInteger(), drop = "blockchain.headers.subscribe"))
+    check(!sync(true).ok && held(), "a start over that broke off")
+    use(checkpoint, electrum(shorter, AtomicInteger()))
+    check(sync(false).let { it.ok && it.message == "Synced to block 165." } && !held(), "the next sync goes on with it")
+
     // The age counts from before the first request: here the server answers an hour later.
     var boot = 0L
     Aegis.uptime = { boot }

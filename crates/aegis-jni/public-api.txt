@@ -17,6 +17,7 @@ impl core::marker::Copy for aegis_jni::app::Need
 impl core::marker::StructuralPartialEq for aegis_jni::app::Need
 pub struct aegis_jni::app::App
 pub aegis_jni::app::App::backup: core::option::Option<aegis_jni::codec::BackupRecord>
+pub aegis_jni::app::App::ended: alloc::vec::Vec<aegis_jni::codec::EndedHold>
 pub aegis_jni::app::App::enroll: core::option::Option<aegis_jni::codec::EnrollRecord>
 pub aegis_jni::app::App::extras: alloc::vec::Vec<aegis_jni::codec::Extra>
 pub aegis_jni::app::App::public_keys: alloc::vec::Vec<aegis_check::rules::Bytes>
@@ -168,6 +169,17 @@ pub fn aegis_jni::codec::Config::eq(&self, &Self) -> bool
 impl core::fmt::Debug for aegis_jni::codec::Config
 pub fn aegis_jni::codec::Config::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for aegis_jni::codec::Config
+pub struct aegis_jni::codec::EndedHold
+pub aegis_jni::codec::EndedHold::confirmed_at: u64
+pub aegis_jni::codec::EndedHold::scripts: alloc::vec::Vec<aegis_check::rules::Bytes>
+impl core::clone::Clone for aegis_jni::codec::EndedHold
+pub fn aegis_jni::codec::EndedHold::clone(&self) -> Self
+impl core::cmp::Eq for aegis_jni::codec::EndedHold
+impl core::cmp::PartialEq for aegis_jni::codec::EndedHold
+pub fn aegis_jni::codec::EndedHold::eq(&self, &Self) -> bool
+impl core::fmt::Debug for aegis_jni::codec::EndedHold
+pub fn aegis_jni::codec::EndedHold::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::marker::StructuralPartialEq for aegis_jni::codec::EndedHold
 pub struct aegis_jni::codec::EnrollRecord
 pub aegis_jni::codec::EnrollRecord::descriptor: alloc::string::String
 pub aegis_jni::codec::EnrollRecord::network: aegis_check::address::Network
@@ -210,6 +222,7 @@ pub struct aegis_jni::codec::WalletPart
 pub aegis_jni::codec::WalletPart::heights: alloc::vec::Vec<u64>
 pub aegis_jni::codec::WalletPart::paths: alloc::vec::Vec<(aegis_check::rules::Chain, u32)>
 pub aegis_jni::codec::WalletPart::pending: alloc::vec::Vec<aegis_check::tx::Tx>
+pub aegis_jni::codec::WalletPart::times: alloc::vec::Vec<u64>
 impl core::clone::Clone for aegis_jni::codec::WalletPart
 pub fn aegis_jni::codec::WalletPart::clone(&self) -> Self
 impl core::cmp::Eq for aegis_jni::codec::WalletPart
@@ -232,7 +245,8 @@ pub fn aegis_jni::codec::config_encode(&aegis_jni::codec::Config) -> alloc::vec:
 pub fn aegis_jni::codec::hex(&[u8]) -> alloc::string::String
 pub fn aegis_jni::codec::ledger_backup(&[u8]) -> aegis_jni::codec::R<core::option::Option<aegis_jni::codec::BackupRecord>>
 pub fn aegis_jni::codec::ledger_decode(&[u8]) -> aegis_jni::codec::R<aegis_jni::codec::Ledger>
-pub fn aegis_jni::codec::ledger_encode(&[aegis_check::state::ApprovalRecord], &[aegis_check::rules::Txid], &[aegis_check::rules::Bytes], &[aegis_jni::codec::Extra], core::option::Option<&aegis_jni::codec::BackupRecord>, &[aegis_check::rules::Bytes], &[aegis_check::signed::SignedNonce], core::option::Option<&aegis_check::timer::Timer>) -> alloc::vec::Vec<u8>
+pub fn aegis_jni::codec::ledger_encode(&[aegis_check::state::ApprovalRecord], &[aegis_check::rules::Txid], &[aegis_check::rules::Bytes], &[aegis_jni::codec::Extra], core::option::Option<&aegis_jni::codec::BackupRecord>, &[aegis_check::rules::Bytes], &[aegis_check::signed::SignedNonce], &[aegis_jni::codec::EndedHold], core::option::Option<&aegis_check::timer::Timer>) -> alloc::vec::Vec<u8>
+pub fn aegis_jni::codec::ledger_ended(&[u8]) -> aegis_jni::codec::R<alloc::vec::Vec<aegis_jni::codec::EndedHold>>
 pub fn aegis_jni::codec::ledger_public_keys(&[u8]) -> aegis_jni::codec::R<alloc::vec::Vec<aegis_check::rules::Bytes>>
 pub fn aegis_jni::codec::ledger_signed_nonces(&[u8]) -> aegis_jni::codec::R<alloc::vec::Vec<aegis_check::signed::SignedNonce>>
 pub fn aegis_jni::codec::ledger_timer(&[u8]) -> aegis_jni::codec::R<core::option::Option<aegis_check::timer::Timer>>
@@ -264,6 +278,8 @@ impl core::fmt::Debug for aegis_jni::describe::Seen
 pub fn aegis_jni::describe::Seen::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for aegis_jni::describe::Seen
 impl core::marker::StructuralPartialEq for aegis_jni::describe::Seen
+pub const aegis_jni::describe::ACCOUNT_IN_USE: &str
+pub const aegis_jni::describe::CLOCK_AHEAD: &str
 pub const aegis_jni::describe::DAY_OLD_SYNC: &str
 pub const aegis_jni::describe::EXPOSURE_LIMITS: &str
 pub const aegis_jni::describe::GIVEN_BEFORE_NOTE: &str
@@ -274,6 +290,9 @@ pub const aegis_jni::describe::NOT_A_MOVE: &str
 pub const aegis_jni::describe::NO_HISTORY: &str
 pub const aegis_jni::describe::NO_RECEIVE_ADDRESS: &str
 pub const aegis_jni::describe::NO_RECEIVE_WINDOW: &str
+pub const aegis_jni::describe::OLD_TIP: &str
+pub const aegis_jni::describe::OTHER_PAYMENT: &str
+pub const aegis_jni::describe::OTHER_PAYMENT_ADVICE: &str
 pub const aegis_jni::describe::RECEIVE_COPY_NOTE: &str
 pub const aegis_jni::describe::SIGNATURE_NOT_RECORDED: &str
 pub const aegis_jni::describe::SIGNATURE_NOT_RECORDED_ADVICE: &str
@@ -285,6 +304,7 @@ pub fn aegis_jni::describe::decision_name(aegis_check::rules::Decision) -> &'sta
 pub fn aegis_jni::describe::earlier(core::option::Option<aegis_check::signed::Earlier>, bool) -> alloc::string::String
 pub fn aegis_jni::describe::exposure(aegis_check::rules::ScriptKind) -> &'static str
 pub fn aegis_jni::describe::far_change(aegis_check::address::Network, &[u8], u32, u32) -> alloc::string::String
+pub fn aegis_jni::describe::far_input(&aegis_check::rules::OutPoint, aegis_check::rules::Chain, u32, u32) -> alloc::string::String
 pub fn aegis_jni::describe::finding(&aegis_check::rules::Finding, aegis_check::address::Network) -> alloc::string::String
 pub fn aegis_jni::describe::left_behind(core::option::Option<aegis_check::rules::ScriptKind>) -> &'static str
 pub fn aegis_jni::describe::malformed(&aegis_check::psbt::Malformed) -> alloc::string::String

@@ -368,13 +368,14 @@ fn receive_skips_paid_addresses_and_a_lying_server_can_only_withhold_them() {
     assert_eq!(lying.highest_used.external, Some(6), "invented payments move no limit");
     let mut next = |c| a.receive(&mut Yes, Some(c), t);
     assert_eq!(next(&lying)["error"], "NoReceiveAddress");
-    let got: Vec<u64> = (0..7).map(|_| next(&honest)["index"].as_u64().unwrap()).collect();
-    assert_eq!(got, [1, 4, 5, 7, 8, 9, 10]);
+    let got: Vec<u64> = (0..4).map(|_| next(&honest)["index"].as_u64().unwrap()).collect();
+    // 1, 4 and 5 come before a paid one, so a payer may have them (issue 884, F-05).
+    assert_eq!(got, [7, 8, 9, 10]);
     let r = next(&lying);
     assert_eq!(r["error"], "NoReceiveAddress", "{r}");
     assert!(r["message"].as_str().unwrap().contains("use another one") && r.get("address").is_none());
     let r = next(&honest);
-    assert_eq!((&r["index"], &r["given_before"]), (&json!(1), &json!(true)));
+    assert_eq!((&r["index"], &r["given_before"]), (&json!(7), &json!(true)));
 }
 
 /// §4.6 over a real sync, worked by hand from gen_regtest.py's history of
@@ -528,7 +529,7 @@ fn keys_in_an_invented_transaction_block_nothing_after_an_honest_sync() {
     // Another server, with the store the first one left behind.
     let r = sync(&mut Fake::new(&f, "A"), &plan(&a), &settings(), l.saved.last().map(|s| &s[..]), t + 60);
     let [address, payment] = usable(&mut a, &r, t + 60);
-    assert_eq!((&address["result"], &address["index"]), (&json!("ok"), &json!(1)), "{address}");
+    assert_eq!((&address["result"], &address["index"]), (&json!("ok"), &json!(14)), "{address}");
     assert_eq!(payment["result"], "ok", "{payment}");
     // A move of the 200,000 on external 2, once its key is on record.
     a.public_keys.push(receive(2));
@@ -565,7 +566,7 @@ fn keys_in_an_altered_witness_do_not_outlive_the_server() {
     let mut honest = Fake::new(&f, "A");
     let r = sync(&mut honest, &plan(&a), &settings(), l.saved.last().map(|s| &s[..]), t + 60);
     let [address, payment] = usable(&mut a, &r, t + 60);
-    assert_eq!((&address["result"], &address["index"]), (&json!("ok"), &json!(1)), "{address}");
+    assert_eq!((&address["result"], &address["index"]), (&json!("ok"), &json!(14)), "{address}");
     assert_eq!(payment["result"], "ok", "{payment}");
     // Only that transaction was downloaded again. The others came from the store.
     let again: Vec<_> = honest.server.calls.iter().filter(|c| c.0 == "blockchain.transaction.get").map(|c| c.1[0].clone()).collect();
@@ -840,6 +841,26 @@ fn an_old_wallet_gets_its_older_blocks_and_a_refused_server_its_reason() {
     let r = sync(&mut Fake::new(&f, "C"), &p, &settings(), Some(&store), now(&f));
     let why = r["error"].as_str().unwrap();
     assert!(why.contains("dishonest") && why.contains("Start over from the checkpoint"), "{r}");
+}
+
+/// Issue 884, F-07: after more than two years without a sync, the server is further
+/// ahead than one part. Nothing is asked of the owner, and each part is saved.
+#[test]
+fn a_server_years_ahead_is_followed_in_parts() {
+    let f = fixture();
+    let p = plan(&app(Network::Regtest));
+    let tip = aegis_chain::chain::MAX_NEW_HEADERS as u32 + 5;
+    let (mut l, _) = mined(&f, tip, &[]);
+    let r = sync(&mut l, &p, &settings(), None, now(&f));
+    assert_eq!((&r["result"], &r["tip"]), (&json!("ok"), &json!(tip)), "{r}");
+    assert_eq!(l.saved.len(), 2);
+    // Cut off after the first part, the next sync goes on from it.
+    let part = l.saved.swap_remove(0);
+    l.server.calls.clear();
+    let r = sync(&mut l, &p, &settings(), Some(&part), now(&f));
+    assert_eq!(r["tip"], json!(tip), "{r}");
+    let asked = l.server.calls.iter().filter(|(m, _)| m == "blockchain.block.headers").map(|(_, q)| q[0].as_u64().unwrap()).min();
+    assert_eq!(asked, Some(aegis_chain::chain::MAX_NEW_HEADERS));
 }
 
 #[test]

@@ -2,6 +2,7 @@ package org.continuon.aegis
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.system.Os
@@ -195,8 +196,8 @@ class Vault(context: Context) {
     }
 
     /** Makes the names of the app's own files last through a power cut. */
-    internal fun syncFolder() {
-        val dir = Os.open(file.baseFile.parent!!, OsConstants.O_RDONLY, 0)
+    internal fun syncFolder(folder: File = file.baseFile.parentFile!!) {
+        val dir = Os.open(folder.path, OsConstants.O_RDONLY, 0)
         try {
             Os.fsync(dir)
         } finally {
@@ -217,6 +218,7 @@ class Vault(context: Context) {
         val config = Base64.decode(doc.getString("config"), Base64.NO_WRAP)
         val sig = Base64.decode(doc.getString("sig"), Base64.NO_WRAP)
         val ledger = Base64.decode(doc.getString("ledger"), Base64.NO_WRAP)
+        keepsKey()
         val v = Signature.getInstance(SIG_ALG)
         v.initVerify(ks.getCertificate(CONFIG_ALIAS).publicKey)
         v.update(config)
@@ -327,10 +329,29 @@ class Vault(context: Context) {
 
     /** A Signature for the config key, to be unlocked by a BiometricPrompt. */
     fun configSigner(): Signature {
+        check(opened) { "Aegis could not read its records just now. Try again." }
+        if (!unsaved()) keepsKey()
         configKey()
-        val s = Signature.getInstance(SIG_ALG)
-        s.initSign(ks.getKey(CONFIG_ALIAS, null) as PrivateKey)
-        return s
+        // A new object for each try: one that failed may not look for the key's provider again.
+        fun signer() = Signature.getInstance(SIG_ALG).apply { initSign(ks.getKey(CONFIG_ALIAS, null) as PrivateKey) }
+        return try {
+            signer()
+        } catch (e: KeyPermanentlyInvalidatedException) {
+            if (!unsaved()) throw KeyLost()
+            // Only the server settings may be signed with it. The owner sets those again.
+            ks.deleteEntry(CONFIG_ALIAS)
+            configKey()
+            signer()
+        }
+    }
+
+    /** Nothing was ever saved, so no record needs the old key. */
+    private fun unsaved() = marker == null && !file.baseFile.exists() && aliases().none { it.startsWith(PREFIX) || it.startsWith(PENDING) || it == FROZEN }
+
+    /** Android deletes a key like this one, or ends its use, with the screen lock. Never
+     * replace it while records are signed with it: they would not open again. */
+    private fun keepsKey() {
+        if (CONFIG_ALIAS !in aliases()) throw KeyLost()
     }
 
     private fun sealKey(): SecretKey {
@@ -394,3 +415,10 @@ class Vault(context: Context) {
         private const val IV_LEN = 12
     }
 }
+
+/** The config key cannot sign any more, and never will. */
+class KeyLost : Exception(
+    "The phone's screen lock was removed or reset. With it, Android ended the key that approves changes in Aegis, for good. " +
+        "Setting a screen lock again does not bring it back, and Aegis can save no change until you set it up again. " +
+        "Write down your payees and rules if you can see them, then clear Aegis's storage in Android's settings. Your coins are not affected."
+)

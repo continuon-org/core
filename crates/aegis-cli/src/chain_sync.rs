@@ -367,6 +367,7 @@ fn overlay_snapshot(
     loaded.ctx.account = snapshot.account(enrollment, ctx_window);
     loaded.ctx.chain = snapshot.chain_state(required_window, reserved);
     loaded.prev_txs = snapshot.prev_txs();
+    loaded.outgoing = snapshot.outgoing();
     verify_payees_not_owner(&loaded.ctx.account, &loaded.ctx.payees)
 }
 
@@ -431,8 +432,20 @@ fn sync_live(params: LiveSyncParams<'_>) -> Result<ChainSource, LiveSyncError> {
             }
         }
     }
-    cs.sync(&mut electrum, params.now)
-        .map_err(LiveSyncError::Chain)?;
+    // A server more than about two years ahead is followed in parts.
+    loop {
+        let e = match cs.sync(&mut electrum, params.now) {
+            Ok(_) => break,
+            Err(e) => e,
+        };
+        let more = e == aegis_chain::Error::TooManyHeaders
+            && cs
+                .catch_up(&mut electrum, params.now)
+                .map_err(LiveSyncError::Chain)?;
+        if !more {
+            return Err(LiveSyncError::Chain(e));
+        }
+    }
     Ok(cs)
 }
 

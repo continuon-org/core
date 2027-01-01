@@ -82,6 +82,12 @@ fn backfill_links_top_down() {
     };
     let mut c = HeaderChain::init(&mut src, Network::Regtest, cp).unwrap();
     assert_eq!(c.base(), 4320);
+    // Headers are 600 seconds apart, so the middle one of eleven is an hour
+    // older than the last. Without ten below it a block has its own time.
+    let own = |h: u64| 1_700_000_000 + 600 * h;
+    assert_eq!(c.time_at(4330), Some(own(4325)));
+    assert_eq!(c.time_at(4329), Some(own(4329)));
+    assert_eq!((c.time_at(4319), c.time_at(4401)), (None, None));
     src.calls = 0;
     c.backfill(&mut src, 1).unwrap();
     assert_eq!(c.base(), 1);

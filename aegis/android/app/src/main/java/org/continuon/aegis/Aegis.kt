@@ -117,6 +117,10 @@ object Aegis {
     @Synchronized
     fun chainJson(): String? = chain.get()
 
+    /** No snapshot is stored, not even one that cannot be read. */
+    @Synchronized
+    fun neverSynced(): Boolean = !chain.exists()
+
     /** The snapshot's tip and age, for the owner. */
     @Synchronized
     fun chainSummary(): String = when {
@@ -203,6 +207,7 @@ object Aegis {
     private fun hold(reason: String) = JSONObject().put("decision", "HOLD").put("result", "refused")
         .put("error", reason).put("findings", org.json.JSONArray().put(reason))
 
+    private const val UNREADABLE = "Chain state unreadable or altered. Sync again on the Chain screen."
     private const val RECOVERY = "HOLD: restore the latest sealed file, restart and authenticate with fresh chain data."
 
     /** Why [ready] said no. Only a frozen phone needs its file restored. */
@@ -229,6 +234,10 @@ object Aegis {
         ready()
         return handle
     }
+
+    /** The phone is known to be frozen: only [recover] goes on. */
+    @Synchronized
+    fun frozen(): Boolean = ::vault.isInitialized && vault.frozen
 
     @Synchronized
     fun generation(): Long = vault.currentGeneration()
@@ -289,7 +298,7 @@ object Aegis {
     fun check(psbt: ByteArray, intended: String): JSONObject {
         if (!ready()) return hold(unready())
         val c = chain.get() ?: return JSONObject().put("decision", "HOLD").put("findings", org.json.JSONArray().put(
-            if (chain.unreadable) "Chain state unreadable or altered. Sync again on the Chain screen."
+            if (chain.unreadable) UNREADABLE
             else "No chain state yet. Sync it on the Chain screen."))
         return decided(Native.appCheck(handle, psbt, c, now(), intended))
     }
@@ -310,7 +319,12 @@ object Aegis {
     /** A receive address (§4.4), recorded as given out before it is returned.
      * Each call may use one up: call it only when the owner asks. */
     @Synchronized
-    fun receive(): JSONObject = ledger { h, s -> Native.appReceive(h, s, chain.get() ?: "", now()) }
+    fun receive(): JSONObject {
+        val c = chain.get()
+        // Without the history, an address that was paid would look new.
+        if (c == null && chain.unreadable) return JSONObject().put("result", "error").put("error", UNREADABLE)
+        return ledger { h, s -> Native.appReceive(h, s, c ?: "", now()) }
+    }
 
     /** The coins behind already public keys (§4.6). */
     @Synchronized
@@ -395,12 +409,19 @@ object Aegis {
         val out = f.startWrite()
         try {
             out.write(vault.sealFile(EVIDENCE, o.put("time", now).toString().toByteArray(Charsets.UTF_8)))
+            // AtomicFile only logs it when this fails.
+            out.fd.sync()
             f.finishWrite(out)
         } catch (e: Exception) {
             f.failWrite(out)
             throw e
         }
+        vault.syncFolder(evidence)
+        for (old in records().drop(MAX_RECORDS)) File(evidence, old).delete()
     }
+
+    /** How many records of refused payments are kept: as many as the screen lists. */
+    const val MAX_RECORDS = 50
 
     /** The names of the kept records, `<time>-<why>.…`, newest first. */
     @Synchronized

@@ -10,7 +10,7 @@ use aegis_check::psbt::{decode, DecodeResult};
 use aegis_check::rules::OutPoint;
 use serde_json::{json, Value};
 
-use super::{decimal, is_built, parse_intended, Action, App, Sink, MAX_SIGNER_BYTES, R};
+use super::{fee_rate, is_built, parse_intended, Action, App, Sink, FEE_RATE, MAX_SIGNER_BYTES, R};
 use crate::codec::{hex, unhex, ChainInput};
 use crate::describe;
 
@@ -40,10 +40,10 @@ impl App {
     pub fn build_move(&self, request: &str, chain: &ChainInput, now: u64) -> Value {
         let read = || -> R<Move> {
             let v: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
-            let rate = v.get("fee_rate").and_then(Value::as_str).and_then(|r| decimal(r, 3)).filter(|r| *r > 0);
+            let rate = v.get("fee_rate").and_then(Value::as_str).and_then(fee_rate);
             Ok(Move {
                 script: unhex(v.get("move").and_then(Value::as_str).ok_or("move: not a script")?)?,
-                sat_per_kvb: rate.ok_or("Enter a fee rate in sat/vB, with at most three decimals.")?,
+                sat_per_kvb: rate.ok_or(FEE_RATE)?,
                 use_committed: v.get("use_committed").and_then(Value::as_bool).ok_or("use_committed: not a boolean")?,
                 max_signer_bytes: MAX_SIGNER_BYTES,
             })

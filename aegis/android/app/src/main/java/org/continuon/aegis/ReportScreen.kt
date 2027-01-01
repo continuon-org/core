@@ -70,14 +70,11 @@ internal fun MainActivity.saveReport(to: Uri) {
 /** The kept records, newest first (§7 step 4). */
 internal fun MainActivity.refusals(): Unit = page {
     title("Refused payments")
-    text("Aegis keeps a record here when a payment looks tampered with, or when you say that you did not mean to make it. The records stay on this phone.", size = 13f)
+    text("Aegis keeps a record here when a payment looks tampered with, or when you say that you did not mean to make it. The records stay on this phone, which keeps the newest ${Aegis.MAX_RECORDS}.", size = 13f)
     val all = Aegis.records()
     if (all.isEmpty()) text("No records.")
-    for (name in all.take(MAX_LISTED)) button("${Ui.time(name.substringBefore('-').toLongOrNull() ?: 0)}: ${reason(name)}") { go { refusal(name) } }
-    if (all.size > MAX_LISTED) text("${all.size - MAX_LISTED} older records are not listed.", size = 13f)
+    for (name in all.take(Aegis.MAX_RECORDS)) button("${Ui.time(name.substringBefore('-').toLongOrNull() ?: 0)}: ${reason(name)}") { go { refusal(name) } }
 }
-
-private const val MAX_LISTED = 50
 
 private fun MainActivity.refusal(name: String): Unit = page {
     title("Refused payment")

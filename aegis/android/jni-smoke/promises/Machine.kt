@@ -300,7 +300,8 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         val hurt = calm()
         // Also when only a step after storing the new data failed.
         if (r.ok || Aegis.chainJson().let { it != null && it != before }) noted()
-        if (r.ok && !hurt && w.lies.honest) model = model.known(w)
+        // Nothing is kept of a payment made without the phone, so a server can hide it again (promise 3, limits).
+        if (r.ok) model = if (!hurt && w.lies.honest) model.known(w) else model.copy(elsewhere = emptyList())
         if (look) agree(listOf(model), "after a sync")
         return r.ok && !hurt
     }
@@ -532,6 +533,14 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     private fun fee(t: Tx) = t.ins.sumOf { w.onceOutput(it.coin)!!.sats } - t.outs.sumOf { it.sats }
     private fun paid(t: Tx) = t.outs.filter { Account.find(it.hex) == null }.groupBy { it.hex }.mapValues { (_, l) -> l.sumOf { it.sats } }
 
+    /** What the limits count next to the payment [txid]. One that the signer was shown before is judged by what its
+     * Confirm allowed (specification §5.6): a payment after it had its own check, and this one counted there from its
+     * Confirm until its period ended. */
+    private fun others(txid: String): Model {
+        val p = model.payments[txid]?.takeIf { it.at == At.RELEASED } ?: return model.copy(payments = model.payments - txid)
+        return model.copy(payments = model.payments.filterValues { it.confirmed <= p.confirmed } - txid, elsewhere = model.elsewhere.filter { it.time <= p.confirmed })
+    }
+
     /** The limits that [t] would go over now, each with its tighter value. */
     private fun over(m: Model, t: Tx): Map<String, Long> {
         val paid = paid(t)
@@ -570,16 +579,17 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         shape(t, kept)
         if (!fresh(Aegis.Need.DATE, true)) return null
         val old = model.payments[t.txid]
-        val over = over(model.copy(payments = model.payments - t.txid), t)
+        val over = over(others(t.txid), t)
         val now = Payment(t, if (decision == "MATCH") At.RELEASED else At.HELD, Clock.real, if (over.isNotEmpty()) Clock.real + DAY else 0, over,
             model.rules.getValue("payment_cap").loosest, if (paid(t).isEmpty()) 0 else debit(t), paid(t), built, model.payees.filterValues { p -> paid(t).keys.any { it in p.since } }.keys)
         val fresh = old == null || old.at == At.CANCELLED
         val after = if (!fresh) model else model.copy(payments = model.payments + (t.txid to now))
         if (decision == "WAIT") waitShown(s.opt("release_time"), t, over)
         ever += t.txid
+        val before = others(t.txid)
         val r = ask("confirm", after, { Aegis.confirm(psbt, intended, decision) }) { it.optString("result") in listOf("show", "held") }
         if (fresh && r.optString("result") == "held") waitShown(r.get("release_at"), t, over)
-        if (r.optString("result") == "show") handed(t.txid, unhex(r.getString("relay_psbt")), kept)
+        if (r.optString("result") == "show") handed(t.txid, unhex(r.getString("relay_psbt")), before, kept)
         return r
     }
 
@@ -625,7 +635,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     }
 
     /** Promises 1 to 5 and 8, for the PSBT [relay] that the phone just gave the signer. */
-    private fun handed(txid: String, relay: ByteArray, kept: Boolean = true) {
+    private fun handed(txid: String, relay: ByteArray, before: Model, kept: Boolean = true) {
         saw("shown to the signer")
         val p = model.payments[txid] ?: throw Broken(7, "a payment the owner never confirmed goes to the signer")
         val given = Psbt.parse(relay)
@@ -647,7 +657,7 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
             must(5, fields(given.maps[1 + t.ins.size + i]) == (if (own == null) emptyMap() else mapOf("02" + hex(own.pub) to hex(Psbt.origin(own))))) { "the signer reads output $i, to ${own?.let { "own address ${it.chain}/${it.index}" } ?: "a payee"}, as ${given.maps[1 + t.ins.size + i].keys}" }
         }
         shape(t, kept)
-        for ((k, _) in over(model.copy(payments = model.payments - txid), t)) {
+        for ((k, _) in over(before, t)) {
             must(3, p.over[k].let { it != null && limit(k).loosest >= it }) { "a payment over the limit $k is shown, and its wait did not cover that limit (${p.over})" }
         }
         for ((script, sats) in p.paid) {
@@ -684,8 +694,9 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
         if (!fresh(Aegis.Need.RELEASE, true)) return null
         val p = model.payments.getValue(txid)
         if (p.at != At.HELD) return null
+        val before = others(txid)
         val r = ask("release", model.copy(payments = model.payments + (txid to p.copy(at = At.RELEASED))), { Aegis.release(txid, Aegis.generation()) }) { it.optString("result") == "show" }
-        if (r.optString("result") == "show") handed(txid, unhex(r.getString("relay_psbt")))
+        if (r.optString("result") == "show") handed(txid, unhex(r.getString("relay_psbt")), before)
         return r
     }
 
@@ -703,8 +714,9 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
     fun show(txid: String): JSONObject? {
         fresh(Aegis.Need.CHECK, false)
         val chain = Aegis.chainJson() ?: return null
+        val before = others(txid)
         val r = ask("show again", model, { Aegis.ledger { h, s -> Native.appRedisplay(h, s, txid, chain, Aegis.now()) } }) { it.optString("result") == "show" }
-        if (r.optString("result") == "show") handed(txid, unhex(r.getString("relay_psbt")))
+        if (r.optString("result") == "show") handed(txid, unhex(r.getString("relay_psbt")), before)
         return r
     }
 

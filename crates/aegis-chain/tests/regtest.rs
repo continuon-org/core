@@ -1017,6 +1017,22 @@ fn reorg_limit_counts_only_headers_above_the_true_fork() {
 
 // ------------------------------------------------------------ review of ea514b7
 
+/// Issue 884, F-25: a sync that finds no new block still refuses a clock that was
+/// set back to more than two hours before the newest block the phone holds.
+#[test]
+fn a_clock_set_back_is_refused_without_a_new_block() {
+    let f = fixture();
+    let mut cs = start(&f);
+    cs.sync(&mut server(&f, "A"), now(&f, "A")).unwrap();
+    let tip = u64::from(cs.chain().header_at(12).unwrap().time);
+    for (clock, fine) in [(tip - 7_200, true), (tip - 7_201, false)] {
+        let mut held = cs.clone();
+        let err = held.sync(&mut server(&f, "A"), clock).err();
+        let new = Error::Invalid(Invalid::Header(12, HeaderError::TimeTooNew));
+        assert_eq!(err == Some(new), !fine, "{err:?}");
+    }
+}
+
 #[test]
 fn lagging_server_on_the_same_chain_changes_nothing() {
     // A holds tip 12; this server has 0..=11 of the same chain and, like a
@@ -1765,6 +1781,32 @@ fn unconfirmed_server_claims_do_not_poison_checker_chain_state() {
     assert_eq!(check(&ctx_reserved, &emergency_sweep), Decision::Reject);
 }
 
+/// Issue 884, F-19: a proof that the phone holds is not asked for again, unless
+/// another block took the height.
+#[test]
+fn a_second_sync_asks_only_for_proofs_it_does_not_hold() {
+    let f = fixture();
+    let proofs = |cs: &mut ChainSource, name: &str| {
+        let mut srv = server(&f, name);
+        let s = cs.sync(&mut srv, now(&f, name)).unwrap().clone();
+        let calls = srv.into_inner().calls;
+        let asked = calls
+            .iter()
+            .filter(|(m, _)| m == "blockchain.transaction.get_merkle");
+        (asked.count(), s)
+    };
+    let mut cs = start(&f);
+    let (first, a) = proofs(&mut cs, "A");
+    let confirmed = a.txs.iter().filter(|t| t.height.is_some()).count();
+    assert_eq!((first, confirmed), (5, 5));
+    assert_eq!(proofs(&mut cs, "A"), (0, a));
+    // B differs from height 10 on, where it has one payment of its own.
+    let (asked, b) = proofs(&mut cs, "B");
+    assert_eq!(asked, 1);
+    let mut afresh = start(&f);
+    assert_eq!(proofs(&mut afresh, "B").1.txs, b.txs);
+}
+
 #[test]
 fn spends_and_prev_txs_report_only_confirmed_owner_spends() {
     let f = fixture();
@@ -1784,6 +1826,25 @@ fn spends_and_prev_txs_report_only_confirmed_owner_spends() {
     assert_eq!(spends_a[0].0, e0_outpoint);
     assert_eq!(spends_a[0].2, 4);
     let t_spend_txid = spends_a[0].1;
+
+    // For the limits: 100,000 went in and 39,000 came back. Ten headers end at
+    // height 9, and the sixth of their times in order is that of height 5.
+    let gone = s_a.outgoing();
+    assert_eq!(gone.len(), 1);
+    assert_eq!((gone[0].txid, gone[0].debit), (t_spend_txid, 61_000));
+    assert_eq!(gone[0].time, 1_765_003_000);
+    assert_eq!(gone[0].outputs.len(), 1);
+    assert_eq!(gone[0].outputs[0].value, 60_000);
+    // A stored state dates it alike.
+    let kept = ChainSource::decode(
+        &cs.encode(),
+        Network::Regtest,
+        Checkpoint::default_for(Network::Regtest),
+        enrollment(&f),
+        config(&f),
+    )
+    .unwrap();
+    assert_eq!(kept.snapshot(), &s_a);
 
     let prevs_a = s_a.prev_txs();
     assert_eq!(prevs_a.len(), s_a.txs.len());
@@ -1819,6 +1880,7 @@ fn spends_and_prev_txs_report_only_confirmed_owner_spends() {
     .unwrap();
     let s_unconf = cs_unconf.sync(&mut e_demoted, now(&f, "A")).unwrap();
     assert!(s_unconf.spends().is_empty());
+    assert!(s_unconf.outgoing().is_empty());
 }
 
 // ------------------------------------------------------------ narrowed window (Codex on #305)
