@@ -127,6 +127,16 @@ What entry 1 says about training data applies here too.
 
 On 1 January 2027, Claude Code (Claude Opus 5.6), session `session_012Ev8jv21bAeFkyAwzWGYhx`. `aegis_check::state::External` has a new field, the wallet's payments that a sync found in blocks, and `tests/support/mod.rs` of `aegis-trezor` leaves it empty. Nothing about a Trezor changes, and the library does not. The session did not open Trezor's source, `.proto` files, `trezorlib` or the emulator's notes.
 
+### 8. The account key compared without its parent's fingerprint (`crates/aegis-trezor`)
+
+On 1 January 2027, the session of entry 7, for finding F-04 of [#884](https://github.com/continuon-org/core/issues/884), which describes the behaviour in words. Brief §§6 and 8 ask for "the same key and fingerprint as the enrolled account". The library also compared the fingerprint of the account key's parent, which a wallet may leave out or write as zeros, and which no address depends on. That comparison is gone. The key, chain code, depth, child number and master fingerprint are still compared. A test shows that such an account now signs.
+
+**Read:** `BRIEF.md` on `main` (the lines that a search for "compare", "fingerprint" and "enrolled" found), this record, `session.rs` in part, its signing test, and F-04 with its reproducer, which was run.
+
+**Not opened or searched for:** Trezor's source code, `.proto` files, `trezorlib`, Trezor's protocol documentation, `crates/aegis-trezor-emulator` and its notes, and this repository's `wire.py`, `adapter.py` and `emulator.py`.
+
+What entry 1 says about training data applies here too.
+
 ## Third-party crates considered
 
 | Crate | Licence | Decision |

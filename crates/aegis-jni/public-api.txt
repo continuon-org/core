@@ -265,6 +265,8 @@ impl core::fmt::Debug for aegis_jni::describe::Seen
 pub fn aegis_jni::describe::Seen::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for aegis_jni::describe::Seen
 impl core::marker::StructuralPartialEq for aegis_jni::describe::Seen
+pub const aegis_jni::describe::ACCOUNT_IN_USE: &str
+pub const aegis_jni::describe::CLOCK_AHEAD: &str
 pub const aegis_jni::describe::DAY_OLD_SYNC: &str
 pub const aegis_jni::describe::EXPOSURE_LIMITS: &str
 pub const aegis_jni::describe::GIVEN_BEFORE_NOTE: &str
@@ -275,6 +277,9 @@ pub const aegis_jni::describe::NOT_A_MOVE: &str
 pub const aegis_jni::describe::NO_HISTORY: &str
 pub const aegis_jni::describe::NO_RECEIVE_ADDRESS: &str
 pub const aegis_jni::describe::NO_RECEIVE_WINDOW: &str
+pub const aegis_jni::describe::OLD_TIP: &str
+pub const aegis_jni::describe::OTHER_PAYMENT: &str
+pub const aegis_jni::describe::OTHER_PAYMENT_ADVICE: &str
 pub const aegis_jni::describe::RECEIVE_COPY_NOTE: &str
 pub const aegis_jni::describe::SIGNATURE_NOT_RECORDED: &str
 pub const aegis_jni::describe::SIGNATURE_NOT_RECORDED_ADVICE: &str
@@ -286,6 +291,7 @@ pub fn aegis_jni::describe::decision_name(aegis_check::rules::Decision) -> &'sta
 pub fn aegis_jni::describe::earlier(core::option::Option<aegis_check::signed::Earlier>, bool) -> alloc::string::String
 pub fn aegis_jni::describe::exposure(aegis_check::rules::ScriptKind) -> &'static str
 pub fn aegis_jni::describe::far_change(aegis_check::address::Network, &[u8], u32, u32) -> alloc::string::String
+pub fn aegis_jni::describe::far_input(&aegis_check::rules::OutPoint, aegis_check::rules::Chain, u32, u32) -> alloc::string::String
 pub fn aegis_jni::describe::finding(&aegis_check::rules::Finding, aegis_check::address::Network) -> alloc::string::String
 pub fn aegis_jni::describe::left_behind(core::option::Option<aegis_check::rules::ScriptKind>) -> &'static str
 pub fn aegis_jni::describe::malformed(&aegis_check::psbt::Malformed) -> alloc::string::String

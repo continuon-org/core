@@ -59,7 +59,7 @@ class Vault(context: Context) {
     fun openFile(what: String, raw: ByteArray) = SealedFile.open(key, what, raw)
     fun configSigner(): Signature = Signature.getInstance("SHA256withECDSA")
         .apply { initSign(KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair().private) }
-    fun syncFolder() {}
+    fun syncFolder(@Suppress("UNUSED_PARAMETER") folder: java.io.File? = null) {}
     fun signServer(authed: Signature, doc: ByteArray): ByteArray = authed.run { update(doc); sign() }
     fun serverSigned(doc: ByteArray, sig: ByteArray) = true
 }

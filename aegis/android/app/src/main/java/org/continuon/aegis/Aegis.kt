@@ -409,12 +409,19 @@ object Aegis {
         val out = f.startWrite()
         try {
             out.write(vault.sealFile(EVIDENCE, o.put("time", now).toString().toByteArray(Charsets.UTF_8)))
+            // AtomicFile only logs it when this fails.
+            out.fd.sync()
             f.finishWrite(out)
         } catch (e: Exception) {
             f.failWrite(out)
             throw e
         }
+        vault.syncFolder(evidence)
+        for (old in records().drop(MAX_RECORDS)) File(evidence, old).delete()
     }
+
+    /** How many records of refused payments are kept: as many as the screen lists. */
+    const val MAX_RECORDS = 50
 
     /** The names of the kept records, `<time>-<why>.…`, newest first. */
     @Synchronized

@@ -1017,6 +1017,22 @@ fn reorg_limit_counts_only_headers_above_the_true_fork() {
 
 // ------------------------------------------------------------ review of ea514b7
 
+/// Issue 884, F-25: a sync that finds no new block still refuses a clock that was
+/// set back to more than two hours before the newest block the phone holds.
+#[test]
+fn a_clock_set_back_is_refused_without_a_new_block() {
+    let f = fixture();
+    let mut cs = start(&f);
+    cs.sync(&mut server(&f, "A"), now(&f, "A")).unwrap();
+    let tip = u64::from(cs.chain().header_at(12).unwrap().time);
+    for (clock, fine) in [(tip - 7_200, true), (tip - 7_201, false)] {
+        let mut held = cs.clone();
+        let err = held.sync(&mut server(&f, "A"), clock).err();
+        let new = Error::Invalid(Invalid::Header(12, HeaderError::TimeTooNew));
+        assert_eq!(err == Some(new), !fine, "{err:?}");
+    }
+}
+
 #[test]
 fn lagging_server_on_the_same_chain_changes_nothing() {
     // A holds tip 12; this server has 0..=11 of the same chain and, like a

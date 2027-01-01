@@ -524,15 +524,26 @@ fn a_changed_account_stops_before_sign_tx() {
     other_key.xpub.key = p.enrollment.xpub.child(0).unwrap().key;
     let mut other_code = p.enrollment.clone();
     other_code.xpub.chain_code[0] ^= 1;
-    let mut other_parent = p.enrollment.clone();
-    other_parent.xpub.parent_fingerprint[0] ^= 1;
     let mut other_master = p.enrollment.clone();
     other_master.fingerprint[3] ^= 1;
-    for e in [other_key, other_code, other_parent, other_master] {
+    for e in [other_key, other_code, other_master] {
         let end = answer(&e);
         assert_eq!(end.reason, Reason::AccountChanged);
         assert_eq!(end.after, After::Nothing);
     }
+
+    // No address depends on the parent's fingerprint, and a wallet may write
+    // zeros there (issue 884, F-04).
+    let mut no_parent = p.enrollment.clone();
+    no_parent.xpub.parent_fingerprint = [0; 4];
+    let (mut s, _) = Session::sign(p.plan());
+    feed(&mut s, 17, &encode(&healthy()));
+    let step = give(&mut s, 12, &encode(&public_key(&no_parent)));
+    assert!(
+        !step.events.iter().any(|e| matches!(e, Event::Ended(_))),
+        "{:?}",
+        step.events
+    );
 }
 
 #[test]

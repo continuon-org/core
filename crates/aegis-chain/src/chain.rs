@@ -6,7 +6,8 @@ use alloc::string::ToString;
 use alloc::vec::Vec;
 
 use crate::header::{
-    check_header, header_work, median_time_past, Ancestors, Header, Network, HEADER_LEN, MTP_SPAN,
+    check_header, header_work, median_time_past, Ancestors, Header, HeaderError, Network,
+    HEADER_LEN, MAX_FUTURE_BLOCK_TIME, MTP_SPAN,
 };
 use crate::source::{Error, Invalid, Source};
 use crate::u256::U256;
@@ -466,6 +467,10 @@ impl HeaderChain {
         // A server on the held chain but behind it (new is empty) is
         // truthful: nothing changes here, and the caller judges its tip's age.
         if new.is_empty() {
+            // Held since the clock was right. It may have been set back meanwhile.
+            if u64::from(srv_tip.time) > now.saturating_add(MAX_FUTURE_BLOCK_TIME) {
+                return Err(Invalid::Header(srv_height, HeaderError::TimeTooNew).into());
+            }
             return Ok(srv_tip);
         }
         if fork < self.tip_height() {

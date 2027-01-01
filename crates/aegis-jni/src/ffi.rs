@@ -214,7 +214,19 @@ pub extern "system" fn Java_org_continuon_aegis_Native_urEncoderNext<'l>(
     }
 }
 
-/// BBQr frames (hex, for Coldcard Q) as a JSON array, or `[]` if it cannot split.
+/// How BBQr frames are made, the easiest to scan first: a series has at most
+/// 1,295 of them, so a large payment needs more in each. The last is near the
+/// most that one QR code holds.
+const BBQR_TRIES: [(Encoding, usize); 5] =
+    [(Encoding::Hex, 1), (Encoding::Base32, 1), (Encoding::Base32, 2), (Encoding::Base32, 4), (Encoding::Base32, 8)];
+
+fn bbqr_frames(data: &[u8], t: FileType, max_chars: usize) -> Vec<String> {
+    let mut tries = BBQR_TRIES.iter();
+    tries.find_map(|(e, n)| bbqr::split(data, t, *e, max_chars.saturating_mul(*n))).unwrap_or_default()
+}
+
+/// BBQr frames (for Coldcard Q) as a JSON array, or `[]` if it cannot split.
+/// `max_chars` is the size of a frame, or a part of it for a large payment.
 #[no_mangle]
 pub extern "system" fn Java_org_continuon_aegis_Native_bbqrFrames<'l>(
     mut env: JNIEnv<'l>,
@@ -227,7 +239,7 @@ pub extern "system" fn Java_org_continuon_aegis_Native_bbqrFrames<'l>(
     let b = take!(env, jbytes(&mut env, &data), |_: String| json!([])).unwrap_or_default();
     let v = guard(json!([]), || {
         let t = if is_psbt != 0 { FileType::Psbt } else { FileType::Transaction };
-        json!(bbqr::split(&b, t, Encoding::Hex, usize::try_from(max_chars).unwrap_or(0).max(2)).unwrap_or_default())
+        json!(bbqr_frames(&b, t, usize::try_from(max_chars).unwrap_or(0).max(2)))
     });
     out(&mut env, &v)
 }
@@ -1175,5 +1187,22 @@ mod tests {
             for_java(v).to_string(),
             r#"{"sats":["18446744073709551615","9223372036854775808",9223372036854775807,0,-1,null],"x":{"y":"18446744073709551615"}}"#
         );
+    }
+
+    /// Issue 884, F-16: 1,295 frames of 500 hex digits hold 323,750 bytes. A
+    /// larger payment gets other frames, and every one fits a QR code, which
+    /// holds at most 4,296 letters and digits.
+    #[test]
+    fn a_large_payment_still_fits_one_bbqr_series() {
+        for (bytes, kind, longest) in [(323_750, "B$H", 508), (323_751, "B$2", 508), (900_000, "B$2", 2_008), (3_200_000, "B$2", 4_008)] {
+            let data: Vec<u8> = (0..bytes).map(|i: usize| (i * 7 + i / 251) as u8).collect();
+            let frames = bbqr_frames(&data, FileType::Psbt, 500);
+            assert!(!frames.is_empty() && frames.len() <= 1_295, "{bytes}: {}", frames.len());
+            assert!(frames.iter().all(|f| f.starts_with(kind) && f.len() <= longest), "{bytes}: {}", frames[0].len());
+            let text: String = frames.iter().map(|f| &f[8..]).collect();
+            // Two hex digits for a byte, or eight letters for five.
+            let digits = if kind == "B$H" { bytes * 2 } else { (bytes * 8).div_ceil(5) };
+            assert_eq!(text.len(), digits, "{bytes}");
+        }
     }
 }

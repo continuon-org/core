@@ -99,10 +99,15 @@ fn payment(n: u8, script: &str, sats: u64) -> (Vec<u8>, Tx) {
 
 /// Payment 4 as the signer returns it.
 fn signed_4() -> Vec<u8> {
-    let (_, unsigned) = payment(4, ALICE.1, 15_000);
+    signed(4)
+}
+
+/// The payment `n` of 15,000 sats to Alice as the signer returns it.
+fn signed(n: u8) -> Vec<u8> {
+    let (_, unsigned) = payment(n, ALICE.1, 15_000);
     let mut signed = unsigned.clone();
     for (i, (key, k)) in [(&BIP84_KEY0, 5u32), (&KEY1, 6)].into_iter().enumerate() {
-        signed.inputs[i].witness = sign(key, &unsigned, i, &funding(4).outputs[i], Scalar::from(k));
+        signed.inputs[i].witness = sign(key, &unsigned, i, &funding(n).outputs[i], Scalar::from(k));
     }
     signed.serialize()
 }
@@ -181,12 +186,12 @@ fn live() -> Saved {
     assert_eq!((&s["decision"], &s["tampering"]), (&json!("REJECT"), &json!(true)), "{s}");
     // As MainActivity.saveEvidence wrote it, in every version.
     let refused = json!({"time": NOW - HOUR, "why": "tampering", "psbt": hex(&bad), "summary": s}).to_string();
-    // The signer returns payment 4 when 3 was asked for.
+    // The signer returns a payment that nobody approved when 3 was asked for.
     let id3 = id(3, ALICE.1, 20_000);
-    let mut r = app.check_signed(&mut m, &id3, &signed_4(), None, NOW - HOUR);
+    let mut r = app.check_signed(&mut m, &id3, &signed(8), None, NOW - HOUR);
     assert_eq!((&r["decision"], &r["tampering"]), (&json!("REJECT"), &json!(true)), "{r}");
     r["txid"] = id3.into(); // as MainActivity.signedResult adds it
-    let returned = json!({"time": NOW - HOUR, "why": "signed-return", "psbt": hex(&signed_4()), "summary": r}).to_string();
+    let returned = json!({"time": NOW - HOUR, "why": "signed-return", "psbt": hex(&signed(8)), "summary": r}).to_string();
     Saved { config: m.0, ledger: m.1, chain: snapshot(&app), refused, returned: Some(returned) }
 }
 

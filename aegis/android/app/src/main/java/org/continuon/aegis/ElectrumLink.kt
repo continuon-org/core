@@ -6,6 +6,8 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.cert.CertificateException
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLException
@@ -227,6 +229,8 @@ class ElectrumLink private constructor(
                 open(e.copy(pin = null), context, requestMs, started = started) { false }.close()
                 return null
             } catch (x: SSLException) {
+                // Accepting the certificate by hand would hide a wrong clock.
+                if (wrongDate(x)) throw x
                 var seen: String? = null
                 // Records the certificate and refuses it, so nothing follows.
                 val refuse = tls(OneCertificate { seen = sha256(it); false })
@@ -246,10 +250,16 @@ class ElectrumLink private constructor(
         /** Why [x] happened, for the owner. A TLS error's own message can quote
          * the names in the server's certificate, which are whatever the server
          * wrote there, so it is never shown. */
+        private fun causes(x: Throwable) = generateSequence(x) { it.cause }.take(10).toList()
+
+        /** Whether the certificate was refused only for its dates. */
+        private fun wrongDate(x: Throwable) = causes(x).any { it is CertificateExpiredException || it is CertificateNotYetValidException }
+
         private fun reason(x: Exception): String {
             if (x !is SSLException) return x.message ?: x.javaClass.simpleName
-            val causes = generateSequence<Throwable>(x) { it.cause }.take(10).toList()
+            val causes = causes(x)
             return when {
+                wrongDate(x) -> "The server's certificate is not valid on this phone's date. Check the phone's date and time first. If they are right, the server needs a new certificate."
                 causes.any { it is NotAccepted } -> "The server's certificate is not the one you accepted."
                 causes.any { it is CertificateException || it is SSLPeerUnverifiedException } ->
                     "No authority this phone knows vouches for the server's certificate and name."

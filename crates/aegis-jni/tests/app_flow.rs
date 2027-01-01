@@ -798,10 +798,11 @@ fn the_summary_before_a_release_is_the_one_from_confirm_checked_again() {
         assert_eq!(other.review(&id, &chain(t), t)["decision"], if result == "show" { "HOLD" } else { "WAIT" });
     }
 
-    // The change window was turned down during the hold. The wallet's bytes come back as evidence.
+    // Without the payee the output is a stranger's. (Removing it in the app also
+    // cancels the hold, so it is taken out of the rules here.) The wallet's bytes come back as evidence.
     let t = NOW + DAY + 3600;
     let mut other = reopen(&m);
-    no_change(&mut other, &mut Mem::authed(), t);
+    other.state.payees.clear();
     let s = other.review(&id, &chain(t), t);
     assert_eq!((&s["decision"], &s["tampering"], &s["proposal"]), (&Value::from("REJECT"), &Value::from(true), &Value::from(hex(&psbt))), "{s}");
     assert_eq!((m.writes.len(), &app.state), (writes, &before));
@@ -3575,8 +3576,16 @@ fn no_change(app: &mut App, m: &mut Mem, now: u64) {
     assert_eq!(app.set_rule(m, window, now, now)["result"], "ok");
 }
 
-/// A refusal after the build is no sign of a bad computer: the owner tightened
-/// a rule since. A wallet's payment still
+/// The change address 1/0 was paid meanwhile, so that change there is refused,
+/// with the signs of tampering.
+fn change_used(mut c: aegis_jni::codec::ChainInput) -> aegis_jni::codec::ChainInput {
+    c.highest_used.internal = Some(0);
+    c.chain.used.push(parse_descriptor(DESCRIPTOR, Network::Mainnet).unwrap().derive(aegis_check::rules::Chain::Internal, 0).unwrap().script);
+    c
+}
+
+/// A refusal after the build is no sign of a bad computer: the payee
+/// is gone since. A wallet's payment still
 /// comes back as evidence, also one checked against a scanned request, which
 /// names the exact address like a built one.
 #[test]
@@ -3602,9 +3611,9 @@ fn a_built_payment_refused_later_gives_no_evidence_against_the_computer() {
         let id = r["txid"].as_str().unwrap().to_string();
         let t = if hold { NOW + DAY + 3600 } else { NOW + 600 };
         let after = synced_wallet(t, &funding);
-        no_change(&mut app, &mut m, t);
         // What Confirm recorded, as read back from the ledger.
         let mut app = reopen(&m);
+        app.state.payees.clear();
         if hold {
             // The page before the release (§5.6) says the same.
             let s = app.review(&id, &after, t);
@@ -3642,7 +3651,7 @@ fn the_summary_and_a_refusal_say_whether_the_phone_built_the_payment() {
     for (how, built) in &ways {
         assert_eq!(app.check_as(&psbt_of(&payment), &c, NOW, how)["built"], *built, "{how}");
     }
-    no_change(&mut app, &mut m, NOW);
+    let c = change_used(c);
     for (how, built) in ways {
         assert_eq!(app.check_as(&psbt_of(&payment), &c, NOW, &how)["built"], built, "{how}");
         let r = app.confirm_as(&mut m, &psbt_of(&payment), &c, NOW, &how, "MATCH");
@@ -4013,7 +4022,7 @@ fn a_move_is_not_built_from_bad_input_or_without_a_history() {
     let c = synced_wallet(NOW, &wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2);
     app.public_keys.push(unhex(R0.1).unwrap());
     let e = |r: &str, c: &aegis_jni::codec::ChainInput| app.build(r, c, NOW)["error"].as_str().unwrap_or_else(|| panic!("built: {r}")).to_string();
-    for rate in ["", "0", "-1", "1e3", "1.2345", "2,5"] {
+    for rate in ["", "0", "-1", "1e3", "1.2345", "2,500"] {
         assert!(e(&move_request(R0.1, rate, false), &c).contains("fee rate"), "{rate:?}");
     }
     assert_eq!(e(&move_request(R0.1, "50.001", false), &c), "The fee rate is above your cap of 50 sat/vB.");
@@ -4039,7 +4048,7 @@ fn a_payment_is_not_built_from_bad_input_or_without_a_history() {
     let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
     let c = synced_wallet(NOW, &funding);
     let e = |r: &str, c: &aegis_jni::codec::ChainInput| app.build(r, c, NOW)["error"].as_str().unwrap_or_else(|| panic!("built: {r}")).to_string();
-    for rate in ["", "0", "0.0", "-1", "+1", "1e3", "1.2345", " 2", ".", "2,5"] {
+    for rate in ["", "0", "0.0", "-1", "+1", "1e3", "1.2345", " 2", ".", "2,500"] {
         assert!(e(&request(50_000, rate, false, false), &c).contains("fee rate"), "{rate:?}");
     }
     // 50 sat/vB is the cap; one thousandth more is refused.
@@ -4211,18 +4220,19 @@ fn spends_change(at: u32, to: &[u8]) -> Vec<u8> {
 #[test]
 fn a_change_address_too_far_ahead_is_named_as_the_owners() {
     let (app, _) = enrolled();
-    let says = |psbt: &[u8]| {
+    // It stays refused, but blames no computer (issue 884, F-15).
+    let says = |psbt: &[u8], tampering: bool| {
         let v = app.check(psbt, &chain(NOW), NOW, None);
-        assert_eq!((&v["decision"], &v["tampering"]), (&json!("REJECT"), &json!(true)), "{v}");
+        assert_eq!((&v["decision"], &v["tampering"]), (&json!("REJECT"), &json!(tampering)), "{v}");
         v["findings"].to_string()
     };
     let psbt = |i| wallet_psbt_change(i, ALICE_SCRIPT, 60_000, 0, true, 0).0;
     for i in [10, 20, 99] {
-        let f = says(&psbt(i));
+        let f = says(&psbt(i), false);
         assert!(f.contains(&format!("is your own change address 1/{i}, but too far ahead")), "{f}");
     }
     for p in [psbt(100), wallet_psbt(BOB_SCRIPT, 50_000, 0).0] {
-        let f = says(&p);
+        let f = says(&p, true);
         assert!(f.contains("Unknown recipient") && !f.contains("your own change address"), "{f}");
     }
     // The window it names is the smallest that allows the payment, worked out by hand.
@@ -4246,7 +4256,7 @@ fn a_change_address_too_far_ahead_is_named_as_the_owners() {
     let (app, _) = enrolled();
     for (what, p) in [("used", psbt(0)), ("used, far", psbt(19)), ("spent", spends_change(25, &key(25)))] {
         let f = app.check(&p, &c, NOW, None)["findings"].to_string();
-        assert!(f.contains("Unknown recipient") && !f.contains("your own change address"), "{what}: {f}");
+        assert!(f.contains("Unknown recipient") && !f.contains("is your own change address"), "{what}: {f}");
     }
 }
 

@@ -4,6 +4,7 @@ import java.math.BigInteger
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import org.json.JSONObject
 
 /** An amount in sats and BTC, written the same way on every phone. A language
@@ -29,8 +30,17 @@ fun isDate(unix: Long) = unix in 0..253_402_300_799
  * a wait that ends in a year must not look like one that ends tomorrow. */
 fun dayText(unix: Long, now: Long): String {
     fun at(t: Long, format: String) = SimpleDateFormat(format, Locale.getDefault()).format(Date(t * 1000))
-    return at(unix, if (at(unix, "yyyy") == at(now, "yyyy")) "EEE d MMM HH:mm" else "EEE d MMM yyyy HH:mm")
+    // Around the end of summer time one hour comes twice, so name the zone then.
+    val zone = TimeZone.getDefault()
+    val named = if (zone.getOffset(unix * 1000) == zone.getOffset(now * 1000)) "" else " z"
+    return at(unix, (if (at(unix, "yyyy") == at(now, "yyyy")) "EEE d MMM HH:mm" else "EEE d MMM yyyy HH:mm") + named)
 }
+
+/** What was typed, with the digits of any script as 0 to 9, which Rust reads. */
+fun plainDigits(typed: String): String = typed.map {
+    val d = Character.digit(it, 10)
+    if (d in 0..9) '0' + d else if (it == '\u066B') '.' else it
+}.joinToString("")
 
 /** An input amount that only the wallet's own data states. A refused payment
  * that an earlier version saved does not say, and it still has to open. */

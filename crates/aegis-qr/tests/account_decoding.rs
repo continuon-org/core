@@ -376,7 +376,8 @@ fn hdkey_xpub_serialization_matches_bip32_layout_and_refuses_inconsistent_origin
         Err(AccountError::FingerprintMismatch)
     );
 
-    // Depth >= 2 requires `parent_fingerprint` even when `source_fingerprint` is present.
+    // BCR-2020-007 makes the parent's fingerprint optional. At depth >= 2 the key
+    // then carries zeros, and is otherwise the same (issue 884, F-04).
     let mut d2_missing_pfp = tv1_hd.clone();
     d2_missing_pfp.parent_fingerprint = None;
     d2_missing_pfp.origin = Some(KeyPath {
@@ -393,10 +394,13 @@ fn hdkey_xpub_serialization_matches_bip32_layout_and_refuses_inconsistent_origin
         source_fingerprint: Some(pfp),
         depth: Some(2),
     });
-    assert_eq!(
-        d2_missing_pfp.to_xpub(),
-        Err(AccountError::MissingParentFingerprint)
-    );
+    let raw = raw_base58_decode(&d2_missing_pfp.to_xpub().unwrap());
+    assert_eq!(raw[4..9], [2, 0, 0, 0, 0]);
+    d2_missing_pfp.parent_fingerprint = Some(pfp);
+    let mut with = raw_base58_decode(&d2_missing_pfp.to_xpub().unwrap());
+    assert_eq!(with[5..9], pfp);
+    with[5..9].fill(0);
+    assert_eq!(raw[..78], with[..78]);
 
     // Non-index final path step and >255 path depth are rejected.
     let mut wildcard_leaf = depth1_base.clone();

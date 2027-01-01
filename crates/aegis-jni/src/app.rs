@@ -32,7 +32,7 @@ use aegis_qr::payee::{read_payee, read_request};
 use aegis_qr::ur::UrEncoder;
 use aegis_qr::MAX_MESSAGE_LEN;
 use aegis_check::rules::{
-    input_funding, locate, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Psbt, Rules, ScriptKind, Txid, DAY,
+    input_funding, locate, located_findings, script_kind, Account, Bytes, Chain, Decision, Finding, FundingSource, Intended, PerChain, Place, Psbt, Rules, ScriptKind, Txid, DAY,
 };
 use aegis_check::signed::{check_signed_with_history, unsigned_tx, Approved, SignedFinding, SignedNonce};
 use aegis_check::state::{
@@ -238,7 +238,7 @@ fn state_err(e: StateError<String>, n: Network) -> Value {
         StateError::ClockAhead => json!({
             "result": "error",
             "error": "ClockAhead",
-            "message": "The phone clock is more than two hours ahead of the chain. Check the clock or sync the chain, then try again.",
+            "message": describe::CLOCK_AHEAD,
         }),
         StateError::NonStandardScript => json!({
             "result": "error",
@@ -432,6 +432,58 @@ fn brief_json(b: &[BriefLine]) -> Vec<Value> {
 fn replaced(chain: &ChainInput, p: &Psbt, d: Decision) -> bool {
     matches!(d, Decision::Matched | Decision::Wait)
         && State::replaced_on_chain(&chain.spends, &p.txid, p.inputs.iter().map(|i| &i.prevout)).is_some()
+}
+
+/// Whether every sign of tampering is about an output in `far`. The phone
+/// derived those addresses itself, so they are the owner's, and a wallet
+/// with a wider gap limit picks such a one by itself (§5.3). The payment
+/// stays refused.
+fn only_far(far: &[FarChange], ctx: &aegis_check::rules::Context, p: &Psbt) -> bool {
+    located_findings(ctx, p).iter().filter(|(_, f)| f.is_tampering()).all(|(at, _)| match at {
+        Place::Output(n) => p.outputs.get(*n).is_some_and(|o| far.iter().any(|f| f.script == o.txout.script)),
+        _ => false,
+    })
+}
+
+/// Whether the only thing against `p` is a lock that counts blocks, and the
+/// newest block the phone knows is more than a minute old. Wallets set such a
+/// lock to the newest block, so one that came since the last sync looks like a
+/// lock that has not ended (§5.2). The app then syncs once and checks again.
+fn old_tip(ctx: &aegis_check::rules::Context, p: &Psbt, s: &Summary) -> bool {
+    let age = ctx.now.checked_sub(ctx.chain.synced_at);
+    let blocks = |o: &aegis_check::rules::OutPoint| p.inputs.iter().filter(|i| i.prevout == *o).all(|i| i.sequence & TIME_LOCK == 0);
+    let mut against = s.findings.iter().filter(|f| matches!(f.severity(), Decision::Reject | Decision::Hold)).peekable();
+    age.is_none_or(|a| a > Need::Release.max_age())
+        && against.peek().is_some()
+        && against.all(|f| match f {
+            Finding::LocktimeNotAllowed => p.locktime < 500_000_000 && u64::from(p.locktime) > ctx.chain.tip,
+            Finding::RelativeTimelock(o) => blocks(o),
+            _ => false,
+        })
+}
+
+/// BIP 68: the bit of a sequence that makes its lock one of time, not blocks.
+const TIME_LOCK: u32 = 1 << 22;
+
+/// The transaction in what a signer returned, without its signatures.
+fn unsigned(returned: &[u8]) -> Option<Tx> {
+    if returned.starts_with(b"psbt\xff") {
+        return decoded(returned).ok().map(|p| unsigned_tx(&p));
+    }
+    let mut t = parse_tx(returned, true).ok()?;
+    for i in &mut t.inputs {
+        i.script_sig.clear();
+        i.witness.clear();
+    }
+    Some(t)
+}
+
+/// An own change address past the change window that an output pays.
+struct FarChange {
+    script: Bytes,
+    index: u32,
+    /// The change window that reaches it.
+    reaches: u32,
 }
 
 fn hold(reason: &str) -> Value {
@@ -631,7 +683,9 @@ impl App {
         let seen = self.snapshot(chain).iter().flat_map(keys_to_record).filter(|s| !known.contains(s)).collect::<Vec<_>>();
         self.public_keys.extend(seen);
         let keys = self.public_keys.len() > had;
-        if chain.spends.is_empty() && !keys {
+        // Without a spend there is still a record to forget at the end of its 30 days.
+        let live = |a: &ApprovalRecord| matches!(a.status, Status::Held | Status::Released);
+        if chain.spends.is_empty() && !keys && self.state.approvals.iter().all(live) {
             return Ok(());
         }
         let extras = self.extras.clone();
@@ -826,8 +880,11 @@ impl App {
         };
         // A cancelled payment is no approval. Its record stays, and counts again
         // if its account is enrolled again and the payment turns up on chain.
-        if self.state.approvals.iter().any(|a| a.status != Status::Cancelled) || !self.state.payees.is_empty() {
-            return json!({"result": "error", "error": "Remove every payee and approval before enrolling another account."});
+        if !self.state.payees.is_empty() {
+            return json!({"result": "error", "error": "Remove every payee before enrolling another account."});
+        }
+        if self.state.approvals.iter().any(|a| a.status != Status::Cancelled) {
+            return json!({"result": "error", "error": describe::ACCOUNT_IN_USE});
         }
         let before = (self.enroll.clone(), self.enrollment.clone(), self.backup);
         self.enroll = Some(EnrollRecord {
@@ -1020,7 +1077,14 @@ impl App {
                 v["conflicts_more"] = json!(more);
             }
             let far = self.far_change(chain, ctx, &p, s);
-            v["findings"].as_array_mut().into_iter().for_each(|f| f.extend(far.iter().map(|t| json!(t))));
+            if !far.is_empty() && only_far(&far, ctx, &p) {
+                v["tampering"] = json!(false);
+            }
+            let notes = far.iter().map(|f| describe::far_change(self.network(), &f.script, f.index, f.reaches));
+            let notes = notes.chain(self.far_inputs(chain, ctx, &p, s));
+            if let Some(f) = v["findings"].as_array_mut() {
+                f.extend(notes.map(|t| json!(t)));
+            }
             v
         };
         let intended = self.by_stored_name(intended);
@@ -1078,6 +1142,11 @@ impl App {
         if replaced(chain, &p, s.decision) {
             return hold(REPLACED);
         }
+        if old_tip(&ctx, &p, &s) {
+            let mut v = hold(describe::OLD_TIP);
+            v["refresh"] = json!(true);
+            return v;
+        }
         s.release_time = s.release_time.map(|end| {
             u64::try_from(end).map_or(end, |end| st.settled(clocks).wait_end(&p, end, clocks).into())
         });
@@ -1086,6 +1155,10 @@ impl App {
             .flatten();
         let mut v = left(&ctx, &s);
         v["relay_error"] = json!(relay_error);
+        // Confirm dates a new approval, and would refuse to.
+        if matches!(s.decision, Decision::Matched | Decision::Wait) && status.is_none() && clocks.date().is_err() {
+            v["not_now"] = json!(describe::CLOCK_AHEAD);
+        }
         v["report"] = self.refusal(s.decision, chain, now, &ctx, &p);
         self.with_earlier(v, &st, &p, chain, now)
     }
@@ -1170,7 +1243,7 @@ impl App {
     /// offers such a one without any fault of the computer. Not one inside the
     /// window, which is refused because it was used, nor one that `p` spends from:
     /// no window allows those.
-    fn far_change(&self, chain: &ChainInput, ctx: &aegis_check::rules::Context, p: &Psbt, s: &Summary) -> Vec<String> {
+    fn far_change(&self, chain: &ChainInput, ctx: &aegis_check::rules::Context, p: &Psbt, s: &Summary) -> Vec<FarChange> {
         let unknown: Vec<_> = s.findings.iter().filter_map(|f| if let Finding::UnknownOutput(x) = f { Some(x) } else { None }).collect();
         let Some(e) = self.enrollment.as_ref().filter(|_| !unknown.is_empty()) else {
             return Vec::new();
@@ -1183,13 +1256,34 @@ impl App {
             let reaches = window.max(k.index + 1 - next);
             let far = locate(&ctx.account, &k.script).is_none() && !spent.contains(&k.script) && reaches <= aegis_check::state::MAX_WINDOW;
             if far && unknown.iter().any(|u| **u == k.script) {
-                found.push(describe::far_change(self.network(), &k.script, k.index, reaches));
+                found.push(FarChange { script: k.script.clone(), index: k.index, reaches });
             }
             if chain.chain.used.contains(&k.script) {
                 (next, window) = (k.index + 1, reaches);
             }
         }
         found
+    }
+
+    /// What to say of an input that is the owner's, but past the address window,
+    /// so that the rules do not know it (§5.3).
+    fn far_inputs(&self, chain: &ChainInput, ctx: &aegis_check::rules::Context, p: &Psbt, s: &Summary) -> Vec<String> {
+        let unknown: Vec<_> = s.findings.iter().filter_map(|f| if let Finding::InputNotOwned(o) = f { Some(o) } else { None }).collect();
+        let Some(e) = self.enrollment.as_ref().filter(|_| !unknown.is_empty()) else {
+            return Vec::new();
+        };
+        let most = aegis_check::state::MAX_WINDOW;
+        let own = e.account(chain.highest_used, PerChain { external: most, internal: most });
+        let funds = input_funding(ctx, p);
+        let named = p.inputs.iter().zip(&funds).filter(|(i, _)| unknown.contains(&&i.prevout)).filter_map(|(i, f)| {
+            let k = own.keys.iter().find(|k| Some(&k.script) == f.as_ref().map(|f| &f.txout.script))?;
+            let highest = match k.chain {
+                Chain::External => chain.highest_used.external,
+                Chain::Internal => chain.highest_used.internal,
+            };
+            Some(describe::far_input(&i.prevout, k.chain, k.index, (k.index + 1).saturating_sub(highest.map_or(0, |h| h + 1))))
+        });
+        named.collect()
     }
 
     // ------------------------------------------------------------ Payments created on the phone (§3.5)
@@ -1299,8 +1393,8 @@ impl App {
             let v: Value = serde_json::from_str(request).map_err(|e| e.to_string())?;
             let flag = |k: &str| v.get(k).and_then(Value::as_bool).ok_or(format!("{k}: not a boolean"));
             let i = parse_intended(request)?.ok_or("No payment was entered.")?;
-            let rate = v.get("fee_rate").and_then(Value::as_str).and_then(|r| decimal(r, 3)).filter(|r| *r > 0);
-            Ok((i, rate.ok_or("Enter a fee rate in sat/vB, with at most three decimals.")?, flag("use_committed")?, flag("again")?))
+            let rate = v.get("fee_rate").and_then(Value::as_str).and_then(fee_rate);
+            Ok((i, rate.ok_or(FEE_RATE)?, flag("use_committed")?, flag("again")?))
         };
         let (intended, sat_per_kvb, use_committed, again) = match read() {
             Ok(x) => x,
@@ -1828,6 +1922,15 @@ impl App {
             Some(s) => check_signed_with_history(a, returned, &self.signed_nonces, Some(&s.earlier_spends())),
             None => check_signed_with_history(a, returned, &self.signed_nonces, None),
         };
+        if c.findings.contains(&SignedFinding::NotApproved) {
+            let tx = unsigned(returned);
+            let released = |e: &Extra| self.state.approval(&e.txid).is_some_and(|a| a.status == Status::Released);
+            if self.extras.iter().any(|e| e.approved.as_ref().is_some_and(|o| Some(o.tx()) == tx.as_ref()) && released(e)) {
+                let mut r = hold(describe::OTHER_PAYMENT);
+                r["advice"] = json!(describe::OTHER_PAYMENT_ADVICE);
+                return r;
+            }
+        }
         let old = !history.is_some_and(|s| now.checked_sub(s.synced_at).is_some_and(|age| age <= Need::Check.max_age()));
         let had = (self.public_keys.len(), self.signed_nonces.len());
         for n in &c.nonces {
@@ -2245,6 +2348,20 @@ pub fn read_hours(typed: &str, now: u64) -> R<u64> {
         .and_then(|s| if s < DAY { Err("The cooling-off period must be at least 24 hours.".into()) } else { Ok(s) })
 }
 
+const FEE_RATE: &str = "Enter a fee rate in sat/vB, such as 2.5, with at most three decimals.";
+
+/// A typed fee rate in sat/vB, times 1000. Many languages write a comma before
+/// the decimals. Before three digits it can also part thousands, so there it is
+/// refused, not guessed.
+fn fee_rate(typed: &str) -> Option<u64> {
+    let point = match typed.split_once(',') {
+        Some((_, part)) if part.len() == 3 || typed.contains('.') => return None,
+        Some(_) => typed.replacen(',', ".", 1),
+        None => typed.into(),
+    };
+    decimal(&point, 3).filter(|r| *r > 0)
+}
+
 /// An unsigned decimal with at most `places` decimals, times 10^`places`.
 fn decimal(s: &str, places: usize) -> Option<u64> {
     let (whole, part) = s.split_once('.').unwrap_or((s, ""));
@@ -2312,5 +2429,23 @@ impl Store for Preview {
     type Error = core::convert::Infallible;
     fn commit(&mut self, _: &State) -> Result<(), Self::Error> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fee_rate;
+
+    /// A comma before the decimals is how many languages write them. "1,500" can
+    /// also mean fifteen hundred, so it is refused (issue 884, F-26).
+    #[test]
+    fn a_fee_rate_takes_a_comma_but_guesses_nothing() {
+        for (typed, rate) in [("2.5", 2_500), ("2,5", 2_500), ("0,25", 250), ("3", 3_000), ("1.500", 1_500), (",5", 500)] {
+            assert_eq!(fee_rate(typed), Some(rate), "{typed}");
+        }
+        for typed in ["1,500", "1,500.5", "1.500,5", "2,5,1", "1,", ",", "0", "0,0", "-1", "2,5x", ""] {
+            let want = (typed == "1,").then_some(1_000);
+            assert_eq!(fee_rate(typed), want, "{typed}");
+        }
     }
 }

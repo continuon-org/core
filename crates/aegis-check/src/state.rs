@@ -973,9 +973,22 @@ impl State {
     /// has no part in that: blocks date it, not the phone clock. Nothing is
     /// saved for it either, as the next sync shows it again. One that replaced
     /// an approval counts next to it until that approval is voided.
+    ///
+    /// A payment whose signing QR was shown is judged by what its Confirm
+    /// allowed: what was approved or paid after it is checked with this one
+    /// counted from its Confirm, not here, and its locktime was not too old then. Its signature may
+    /// exist already, so refusing to show the QR again would protect nothing
+    /// (§5.6).
     pub fn context(&self, ext: External, p: &Psbt) -> Context {
         let (clocks, clock) = (ext.clocks(), ext.clocks().rule());
         let st = self.settled(clocks);
+        let shown = st
+            .approvals
+            .iter()
+            .position(|a| a.txid == p.txid && a.status == Status::Released);
+        let shown_at = shown
+            .and_then(|n| st.approvals.get(n))
+            .map_or(u64::MAX, |a| a.confirmed_at);
         let mut account = ext.account;
         account.window = st.window;
         let mut chain = ext.chain;
@@ -1001,6 +1014,7 @@ impl State {
             history: st
                 .approvals
                 .iter()
+                .take(shown.map_or(usize::MAX, |n| n + 1))
                 .map(|a| Approval {
                     txid: a.txid,
                     time: st.approval_from(a, clock),
@@ -1011,7 +1025,7 @@ impl State {
                 .chain(
                     ext.outgoing
                         .iter()
-                        .filter(|o| st.without_phone(o, clock))
+                        .filter(|o| o.time <= shown_at && st.without_phone(o, clock))
                         .map(|o| st.approval_of(o)),
                 )
                 .collect(),
@@ -1025,7 +1039,17 @@ impl State {
                 .filter(|a| !a.status.settled())
                 .and_then(|a| {
                     let confirmed_at = st.approval_from(a, clock);
-                    a.hold.clone().map(|h| HoldRecord { confirmed_at, ..h })
+                    let shown = shown.filter(|_| (1..500_000_000).contains(&p.locktime));
+                    let at_confirm = shown.map(|_| HoldRecord {
+                        txid: p.txid,
+                        confirmed_at,
+                        tip_at_confirm: p.locktime.into(),
+                        caps: Vec::new(),
+                    });
+                    a.hold
+                        .clone()
+                        .map(|h| HoldRecord { confirmed_at, ..h })
+                        .or(at_confirm)
                 }),
         }
     }

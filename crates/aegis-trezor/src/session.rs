@@ -291,14 +291,14 @@ fn at_path(x: &Xpub, path: &[u32]) -> bool {
     usize::from(x.depth) == path.len() && path.last() == Some(&x.child_number)
 }
 
-/// The same key at the same place. The version bytes are left out: an account
-/// enrolled another way may carry its script type there.
+/// The same key at the same place. The version bytes and the parent's
+/// fingerprint are left out: an account enrolled another way may carry its
+/// script type in the one and zeros in the other, and no address depends on them.
 fn same_key(a: &Xpub, b: &Xpub) -> bool {
     a.key == b.key
         && a.chain_code == b.chain_code
         && a.depth == b.depth
         && a.child_number == b.child_number
-        && a.parent_fingerprint == b.parent_fingerprint
 }
 
 /// The address the phone derives itself, and its path.
