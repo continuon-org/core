@@ -70,3 +70,10 @@ four possible lost pools times 24 event orders). Tests also check
 one-slot and one-move negative controls, replacement and rehire,
 duplicate steps, competing writers, and reload. No power-cut or
 multi-node tests have been run.
+
+The cold replacement test starts a fresh Python interpreter for each
+of 12 commands against the same local database. B goes away before the
+last debit. Even when the original agent is rehired, neither prior
+mandate works. Eight commands commit and four refusals leave the
+revision and state unchanged. This checks clean process restarts, not
+an interruption in the middle of a write.

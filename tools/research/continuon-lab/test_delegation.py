@@ -1,3 +1,6 @@
+import json
+import subprocess
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from itertools import permutations
@@ -53,6 +56,51 @@ class TestDelegation(unittest.TestCase):
         self.db.submit(0, 'trial', 'loss', 'A')
         self.reject(1, 'trial', 'loss', 'B')
         self.reject(1, 'left-old', 'work', 'left', 0, 0, 'A')
+
+    def test_cold_replacement_and_rehire(self):
+        # No solver cache or Ledger object survives from one command to the next.
+        program = """
+import json, sys
+from delegation import Ledger, Denied
+db = Ledger(sys.argv[1])
+try:
+    db.submit(*json.loads(sys.argv[2]))
+except Denied as exc:
+    print(str(exc))
+else:
+    print("accepted")
+"""
+        def cold(*args, expect="accepted"):
+            before = self.db.read()
+            result = subprocess.check_output(
+                [sys.executable, "-B", "-E", "-S", "-c", program,
+                 str(self.path), json.dumps(args)],
+                cwd=Path(__file__).resolve().parent, text=True, timeout=15)
+            self.assertEqual(result.strip(), expect)
+            if expect != "accepted":
+                self.assertEqual(self.db.read(), before)
+            else:
+                self.assertEqual(self.db.read()[0], before[0]+1)
+
+        cold(0, 'left-old', 'work', 'left', 0, 0, 'A')
+        cold(1, 'left', 'replace', 'next')
+        cold(2, 'next', 'work', 'left', 1, 1, 'D', expect='reserved capacity')
+        cold(2, 'left', 'exercise', 'AB')
+        cold(3, 'right', 'exercise', 'CD')
+        cold(4, 'root', 'exercise', 'BC')
+        cold(5, 'trial', 'loss', 'B')
+        protected = {'left': ['AB', 'A'], 'right': ['CD', 'C'], 'root': ['BC', 'C']}
+        self.assertEqual(self.db.read()[1]['held'], protected)
+        cold(6, 'left', 'replace', 'left-old')
+        cold(7, 'left-old', 'work', 'left', 0, 1, 'D', expect='stale mandate')
+        cold(7, 'next', 'work', 'left', 1, 1, 'D', expect='stale mandate')
+        cold(7, 'left-old', 'work', 'left', 2, 1, 'D')
+        cold(8, 'left-old', 'work', 'left', 2, 1, 'D', expect='task limit or duplicate')
+        revision, state = self.db.read()
+        self.assertEqual(revision, 8)
+        self.assertEqual(state['held'], protected)
+        self.assertEqual(state['spent'], dict(A=1, B=0, C=0, D=1))
+        self.assertEqual(state['tasks']['left'], dict(agent='left-old', epoch=2, step=2))
 
     def test_race(self):
         def work(pool):
