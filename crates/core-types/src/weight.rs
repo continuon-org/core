@@ -73,48 +73,78 @@ pub struct TxMeasure {
 
 /// Length of the canonical `compactSize(n)`.
 pub fn compact_size_bytes(n: u64) -> u64 {
-    match n {
-        0..=0xfc => 1,
-        0xfd..=0xffff => 3,
-        0x1_0000..=0xffff_ffff => 5,
-        _ => 9,
+    if n <= 0xfc {
+        1
+    } else if n <= 0xffff {
+        3
+    } else if n <= 0xffff_ffff {
+        5
+    } else {
+        9
     }
 }
 
 /// `tx_weight(tx)`, or `None` if it does not fit in `u64`.
+#[allow(clippy::question_mark)] // `verification/rules-aeneas` cannot translate `?` on an `Option`.
 pub fn tx_weight(extra: &ExtraSigWeight, tx: &TxMeasure) -> Option<u64> {
-    let outputs = S_OUT_WEIGHT.checked_mul(tx.spendables)?;
-    tx.schemes
-        .iter()
-        .try_fold(tx.wire_bytes.checked_add(outputs)?, |sum, &scheme| {
-            sum.checked_add(extra.get(scheme))
-        })
+    if tx.spendables > u64::MAX / S_OUT_WEIGHT {
+        return None;
+    }
+    let outputs = S_OUT_WEIGHT * tx.spendables;
+    let Some(mut total) = tx.wire_bytes.checked_add(outputs) else {
+        return None;
+    };
+    let schemes: &[SchemeId] = &tx.schemes;
+    for scheme in schemes {
+        let Some(sum) = total.checked_add(extra.get(*scheme)) else {
+            return None;
+        };
+        total = sum;
+    }
+    Some(total)
 }
 
 /// Header and `compactSize(tx_count)`, which weigh their own length.
-fn framing_bytes(txs: &[TxMeasure]) -> Option<u64> {
-    let tx_count = u64::try_from(txs.len()).ok()?;
-    Some(HEADER_BYTES + compact_size_bytes(tx_count))
+fn framing_bytes(txs: &[TxMeasure]) -> u64 {
+    HEADER_BYTES + compact_size_bytes(txs.len() as u64)
 }
 
 /// `wire_bytes(block)`, or `None` if it does not fit in `u64`.
+#[allow(clippy::question_mark)]
 pub fn block_wire_bytes(txs: &[TxMeasure]) -> Option<u64> {
-    txs.iter().try_fold(framing_bytes(txs)?, |sum, tx| {
-        sum.checked_add(tx.wire_bytes)
-    })
+    let mut total = framing_bytes(txs);
+    for tx in txs {
+        let Some(sum) = total.checked_add(tx.wire_bytes) else {
+            return None;
+        };
+        total = sum;
+    }
+    Some(total)
 }
 
 /// `block_weight(block)` over every transaction including the coinbase `txs[0]`, or `None` if it
 /// does not fit in `u64`.
+#[allow(clippy::question_mark)]
 pub fn block_weight(extra: &ExtraSigWeight, txs: &[TxMeasure]) -> Option<u64> {
-    txs.iter().try_fold(framing_bytes(txs)?, |sum, tx| {
-        sum.checked_add(tx_weight(extra, tx)?)
-    })
+    let mut total = framing_bytes(txs);
+    for tx in txs {
+        let Some(part) = tx_weight(extra, tx) else {
+            return None;
+        };
+        let Some(sum) = total.checked_add(part) else {
+            return None;
+        };
+        total = sum;
+    }
+    Some(total)
 }
 
 /// The consensus check `block_weight(block) <= W_MAX`.
 pub fn block_weight_valid(extra: &ExtraSigWeight, txs: &[TxMeasure]) -> bool {
-    block_weight(extra, txs).is_some_and(|weight| weight <= W_MAX)
+    match block_weight(extra, txs) {
+        Some(total) => total <= W_MAX,
+        None => false,
+    }
 }
 
 /// Expected values are worked by hand from spec §4.5.
@@ -155,6 +185,12 @@ mod tests {
 
     #[test]
     fn sums_beyond_u64_are_rejected_not_wrapped() {
+        let max_spendables = u64::MAX / S_OUT_WEIGHT;
+        assert_eq!(
+            tx_weight(&V0, &tx(0, max_spendables)),
+            Some(max_spendables * S_OUT_WEIGHT)
+        );
+
         // Each block would wrap to a small weight.
         let max = ExtraSigWeight {
             sha2_128s: u64::MAX,
@@ -164,7 +200,7 @@ mod tests {
             (V0, vec![tx(u64::MAX, 0)]),
             (V0, vec![tx(u64::MAX, 1)]),
             (V0, vec![tx(1 << 63, 0), tx(1 << 63, 0)]),
-            (V0, vec![tx(0, u64::MAX / S_OUT_WEIGHT + 1)]),
+            (V0, vec![tx(0, max_spendables + 1)]),
             (max, vec![tx(1, 0)]),
         ];
         for (extra, txs) in cases {
@@ -172,5 +208,6 @@ mod tests {
             assert!(!block_weight_valid(&extra, &txs), "{txs:?}");
         }
         assert_eq!(block_wire_bytes(&[tx(u64::MAX, 0)]), None);
+        assert_eq!(block_wire_bytes(&[tx(1 << 63, 0), tx(1 << 63, 0)]), None);
     }
 }

@@ -164,14 +164,17 @@ jobs:
         run: |
           set -euo pipefail
           # A library called test stands in for Rust's test harness, and in edition 2015 Cargo stops looking
-          # for test files once one is listed. Tested by scripts/test_ci_settings.py.
+          # for test files once one is listed. A build script or a procedural macro of our own would run before
+          # the tests, and no crate here needs one. Tested by scripts/test_ci_settings.py.
           cargo metadata --locked --all-features --format-version 1 > "$RUNNER_TEMP/metadata"
           jq -r '.workspace_members as $members | .packages[] | select(.id | IN($members[])) |
               select(.edition == "2015" or any(.targets[]; .edition == "2015")) | "edition 2015: \(.name)"' \
             "$RUNNER_TEMP/metadata" > "$RUNNER_TEMP/refused"
           jq -r '(.resolve.nodes[] | select(any(.deps[]; .name == "test")) | "a dependency called test: \(.id)"),
               (.workspace_members as $members | .packages[] | select(.id | IN($members[])) |
-                select(any(.targets[]; .name == "test" and any(.kind[]; IN("bin", "example", "test", "bench", "custom-build") | not))) | "a library called test: \(.name)")' \
+                select(any(.targets[]; .name == "test" and any(.kind[]; IN("bin", "example", "test", "bench", "custom-build") | not))) | "a library called test: \(.name)"),
+              (.workspace_members as $members | .packages[] | select(.id | IN($members[])) |
+                select(any(.targets[].kind[]; IN("custom-build", "proc-macro"))) | "a build script or procedural macro: \(.name)")' \
             "$RUNNER_TEMP/metadata" >> "$RUNNER_TEMP/refused"
           if [ -s "$RUNNER_TEMP/refused" ]; then
             cat "$RUNNER_TEMP/refused"
@@ -203,6 +206,9 @@ jobs:
       - name: Cache Cargo registry and build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
+      - name: Check that every permanent test really ran (breaks/README.md)
+        run: python3 -I scripts/run_breaks.py # first, on a runner where no other test has run yet
+
       - name: Run cargo test --workspace (debug + release)
         env:
           CARGO_TERM_COLOR: never # the lines are counted below
@@ -210,9 +216,10 @@ jobs:
           set -euo pipefail
           # Cargo looks only at the exit code, so a test program that stops early with code 0 counts as
           # passed. Each one that starts must also report its result. Tested by scripts/test_ci_settings.py.
+          # A start may follow other text on its line, and a result never does.
           all_reported() {
-            started=$({ grep -aoE ' {3}(Running|Doc-tests) ' "$RUNNER_TEMP/tests" || true; } | wc -l)
-            finished=$({ grep -aoE 'test result: ok\. [0-9]+ passed; 0 failed' "$RUNNER_TEMP/tests" || true; } | wc -l)
+            started=$({ grep -aoE ' {3}(Running .+-[0-9a-f]{16}\)|Doc-tests [^ ]+$)' "$RUNNER_TEMP/tests" || true; } | wc -l)
+            finished=$({ grep -aoE '^test result: ok\. [0-9]+ passed; 0 failed' "$RUNNER_TEMP/tests" || true; } | wc -l)
             if [ "$started" -eq 0 ] || [ "$started" -ne "$finished" ]; then
               echo "::error::$started test programs started and $finished reported a result."
               exit 1
@@ -226,9 +233,6 @@ jobs:
             cargo test --workspace --locked --release
           } 2>&1 | tee "$RUNNER_TEMP/tests"
           all_reported
-
-      - name: Check that every permanent test really ran (breaks/README.md)
-        run: python3 -I scripts/run_breaks.py
 
   g3d-public-api:
     # Aegis crates ship as libraries: a public-API change must show up in review as a
