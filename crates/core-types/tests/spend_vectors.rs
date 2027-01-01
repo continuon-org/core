@@ -314,6 +314,85 @@ fn coin_coinbase_spend() -> (Utxo, Transaction, Transaction) {
     (parent, coinbase, spend)
 }
 
+/// Ages and heights that differ from a smaller one only in the bits that `u16` or `u32` drops.
+#[test]
+fn locks_and_heights_use_every_bit() {
+    use SpendError::*;
+    let judge = |age, lock, create_height, is_coinbase, height, claimed| {
+        let (mut parent, _, spend) = coin_coinbase_spend();
+        for entry in parent.values_mut() {
+            (entry.create_height, entry.is_coinbase) = (create_height, is_coinbase);
+        }
+        let BaseTx::Spend(body) = spend.base() else {
+            unreachable!()
+        };
+        let none = BoundedVec::new(vec![]).unwrap();
+        // It claims nothing, because the subsidy is tiny at some of these heights.
+        let coinbase = Coinbase::new(claimed, none, BoundedVec::new(vec![]).unwrap()).unwrap();
+        let coinbase =
+            Transaction::new(BaseTx::Coinbase(coinbase), BoundedVec::new(vec![]).unwrap());
+        let mut input = body.inputs.as_slice()[0];
+        input.min_input_age_blocks = age;
+        let body = Spend {
+            min_spend_height: lock,
+            inputs: BoundedVec::new(vec![input]).unwrap(),
+            outputs: body.outputs.clone(),
+        };
+        let spend = Transaction::new(BaseTx::Spend(body), spend.witness().clone());
+        let txs = [coinbase.unwrap(), spend.unwrap()];
+        connect_block(&colliding(), height, &parent, &txs).err()
+    };
+    let wide = 1 << 32;
+    for age in [1 << 8, 1 << 16, 1 << 31] {
+        let end = 900 + u64::from(age);
+        assert_eq!(
+            judge(age, 0, 900, false, end - 1, end - 1),
+            Some(RelativeLock),
+            "{age}"
+        );
+        assert_eq!(judge(age, 0, 900, false, end, end), None, "{age}");
+    }
+    assert_eq!(
+        judge(0, wide, 900, false, wide - 1, wide - 1),
+        Some(AbsoluteLock)
+    );
+    assert_eq!(judge(0, wide, 900, false, wide, wide), None);
+    // 719 and 720 blocks after the coinbase, and an age of 2^32 blocks.
+    let young = wide + 719;
+    assert_eq!(
+        judge(0, 0, wide, true, young, young),
+        Some(ImmatureCoinbase)
+    );
+    assert_eq!(judge(0, 0, wide, true, young + 1, young + 1), None);
+    assert_eq!(judge(1000, 0, 900, true, wide + 900, wide + 900), None);
+    assert_eq!(
+        judge(0, 0, wide + 900, false, 1000, 1000),
+        Some(RelativeLock)
+    );
+    // The subsidy is 797,933,162 atoms at block 1000 and 299 at block 2^32 + 1000. This claims 1,000.
+    for (height, want) in [(1000, None), (wide + 1000, Some(CoinbaseAboveLimit))] {
+        let (_, coinbase, _) = coin_coinbase_spend();
+        let BaseTx::Coinbase(body) = coinbase.base() else {
+            unreachable!()
+        };
+        let none = BoundedVec::new(vec![]).unwrap();
+        let outputs = BoundedVec::new(body.outputs().to_vec()).unwrap();
+        let body = BaseTx::Coinbase(Coinbase::new(height, none, outputs).unwrap());
+        let coinbase = Transaction::new(body, BoundedVec::new(vec![]).unwrap()).unwrap();
+        let got = connect_block(&colliding(), height, &Utxo::new(), &[coinbase]).err();
+        assert_eq!(got, want);
+    }
+    // The height that the coinbase names.
+    assert_eq!(
+        judge(0, 0, 900, false, 1000, wide + 1000),
+        Some(CoinbaseHeightMismatch)
+    );
+    assert_eq!(
+        judge(0, 0, 900, false, wide + 1000, 1000),
+        Some(CoinbaseHeightMismatch)
+    );
+}
+
 /// Lean `coinbase_checked_last`: with a hash that always collides, a coinbase may create the
 /// `OutPoint` that a spend of the same block consumed, but not one that is still unspent.
 #[test]
