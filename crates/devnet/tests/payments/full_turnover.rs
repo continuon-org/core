@@ -1,4 +1,4 @@
-//! A local, ordinary-use, full-turnover rehearsal. All roles are separate test processes.
+//! A local, ordinary-use, ten-pair full-turnover rehearsal. Network peers are separate test processes.
 //! There is no public network, production key or real money.
 //!
 //! Run from the repository root:
@@ -27,6 +27,7 @@ use std::time::Duration;
 const CHILD: &str = "CONTINUON_TEST_FULL_TURNOVER_CHILD";
 const TEST: &str = "full_turnover::all_original_nodes_can_leave";
 const PREFIX: &str = "turnover-response ";
+const PAIR_TURNOVERS: usize = 10;
 
 #[derive(Serialize, Deserialize)]
 struct Receipt {
@@ -363,50 +364,76 @@ fn all_original_nodes_can_leave() {
     std::fs::create_dir(&root.0).unwrap();
     let fixture = TestNode::new("full-turnover-fixture");
     let blocks = fixture.grow(&owner(), 730);
-    let first = payment_with_change(coins(&blocks)[0], FEE, [0x33; 32]);
-    assert!(fixture.send(&first));
-    let (block1, _) = fixture.mine(&owner());
-    assert_eq!(fixture.submit(&block1), "active");
-    let fixture_second = payment_with_change(created(&first)[1], FEE, [0x44; 32]);
-    assert!(fixture.send(&fixture_second));
-    let (block2, _) = fixture.mine(&owner());
-    assert_eq!(fixture.submit(&block2), "active");
+    let mut fixture_coin = coins(&blocks)[0];
+    let mut confirmations = Vec::new();
+    // Only the test oracle retains these deterministic, regtest-only blocks.
+    // Each actual post-turnover transaction is rebuilt later from synced change.
+    for round in 0..=PAIR_TURNOVERS {
+        let recipient = if round == 0 { [0x33; 32] } else { [0x44; 32] };
+        let payment = payment_with_change(fixture_coin, FEE, recipient);
+        assert!(fixture.send(&payment));
+        let (block, _) = fixture.mine(&owner());
+        assert_eq!(fixture.submit(&block), "active");
+        fixture_coin = created(&payment)[1];
+        confirmations.push((payment, block));
+    }
     // Fixture producer is gone before ANY network peer starts.
     drop(fixture);
     let fixture_path = root.0.join("initial-chain.json");
     let file = std::fs::File::create(&fixture_path).unwrap();
     serde_json::to_writer(file, &blocks.into_iter().map(Hex).collect::<Vec<_>>()).unwrap();
 
-    let mut founder = ProcessPeer::new(&root.0, Some(&fixture_path), vec![]);
-    let mut survivor = ProcessPeer::new(&root.0, Some(&fixture_path), vec![founder.address]);
+    let mut payer = ProcessPeer::new(&root.0, Some(&fixture_path), vec![]);
+    let mut survivor = ProcessPeer::new(&root.0, Some(&fixture_path), vec![payer.address]);
     std::fs::remove_file(fixture_path).unwrap();
-    let receipt = persist(
+    let (first, block1) = &confirmations[0];
+    let mut receipt = persist(
         &root.0,
-        &send_and_confirm(&mut founder, &mut survivor, &first, &block1, 731),
+        &send_and_confirm(&mut payer, &mut survivor, first, block1, 731),
     );
-    founder.stop();
-    let mut replacement1 = ProcessPeer::new(&root.0, None, vec![receipt.survivor]);
-    wait(&mut replacement1, &mut survivor, |a, _| a.matches(&receipt));
-    same_chain(&mut replacement1, &mut survivor);
 
-    let receipt = persist(&root.0, &receipt.with_survivor(replacement1.address));
+    for (round, (fixture_payment, block)) in confirmations.iter().enumerate().skip(1) {
+        // Every round retires BOTH members of the preceding pair. Each new
+        // process starts from genesis and has only the current survivor as seed.
+        payer.stop();
+        let mut next_survivor = ProcessPeer::new(&root.0, None, vec![receipt.survivor]);
+        wait(&mut next_survivor, &mut survivor, |a, _| {
+            a.matches(&receipt)
+        });
+        same_chain(&mut next_survivor, &mut survivor);
+
+        receipt = persist(&root.0, &receipt.with_survivor(next_survivor.address));
+        survivor.stop();
+        payer = ProcessPeer::new(&root.0, None, vec![receipt.survivor]);
+        wait(&mut payer, &mut next_survivor, |a, _| a.matches(&receipt));
+        same_chain(&mut payer, &mut next_survivor);
+        assert!(!payer.matches(&Receipt {
+            height: receipt.height - 1,
+            ..receipt.with_survivor(receipt.survivor)
+        }));
+        let change = recover(&mut payer, &receipt);
+        // The input comes from the newly recovered on-chain output, not the
+        // pre-turnover Coin. The fixture oracle must match the new payment.
+        let payment = payment_with_change(change, FEE, [0x44; 32]);
+        assert_eq!(&payment, fixture_payment);
+        println!("pair turnover {round}: both preceding node processes exited; new owner payment follows");
+        receipt = persist(
+            &root.0,
+            &send_and_confirm(
+                &mut payer,
+                &mut next_survivor,
+                &payment,
+                block,
+                731 + round as u64,
+            ),
+        );
+        survivor = next_survivor;
+    }
+    assert_eq!(receipt.height, 731 + PAIR_TURNOVERS as u64);
+    println!(
+        "completed {PAIR_TURNOVERS} pair turnovers and {} confirmed payments",
+        PAIR_TURNOVERS + 1
+    );
+    payer.stop();
     survivor.stop();
-    let mut replacement2 = ProcessPeer::new(&root.0, None, vec![receipt.survivor]);
-    wait(&mut replacement2, &mut replacement1, |a, _| {
-        a.matches(&receipt)
-    });
-    same_chain(&mut replacement2, &mut replacement1);
-    assert!(!replacement2.matches(&Receipt {
-        height: receipt.height - 1,
-        ..receipt.with_survivor(receipt.survivor)
-    }));
-    let change = recover(&mut replacement2, &receipt);
-    // Construct the second payment from the newly recovered on-chain output,
-    // not the pre-turnover Coin. The prebuilt local block fixture must match.
-    let second = payment_with_change(change, FEE, [0x44; 32]);
-    assert_eq!(second, fixture_second);
-    println!("all original node processes exited; new owner payment follows");
-    send_and_confirm(&mut replacement2, &mut replacement1, &second, &block2, 732);
-    replacement2.stop();
-    replacement1.stop();
 }
