@@ -121,7 +121,9 @@ SAFE_STD_PROD_MACROS = frozenset(
 
 # What Java may pass to an export. A number other than a handle comes in as JavaTime,
 # whose sign must be checked (crates/aegis-jni/src/java_time.rs).
-JNI_ARG_TYPE_RE = re.compile(r"&?(?:mut\s+)?(?:JNIEnv|JClass|JObject|JString|JByteArray|JavaTime|jboolean|jint)(?:\s*<\s*'\w+\s*>)?$")
+JNI_ARG_TYPE_RE = re.compile(
+    r"(?:&?(?:mut\s+)?(?:JNIEnv|JClass|JObject|JString|JByteArray)(?:\s*<\s*'\w+\s*>)?|JavaTime|jboolean|jint)$"
+)
 JNI_HANDLE_NAMES = frozenset({"h", "app"})
 JNI_EXPORT_RE = re.compile(r"\bextern\b\s*fn\s+([^\s(<]+)")
 JNI_CAST_RE = re.compile(r"\b(?:as\b(?!\s*(?:\*\s*(?:mut|const)\b|jlong\b))\s*\S+|cast_unsigned\b)")
