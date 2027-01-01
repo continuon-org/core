@@ -1320,8 +1320,9 @@ impl App {
     // ------------------------------------------------------------ Payments created on the phone (§3.5)
 
     /// Approvals in force, other than `p`'s own, and recent payments that this
-    /// phone did not approve, that spend a coin `p` spends: only one of them and `p` can confirm. Information only, as the checker
-    /// decides on `p` alone.
+    /// phone did not approve or never showed, that spend a coin `p` spends: only
+    /// one of them and `p` can confirm. Information only, as the checker decides
+    /// on `p` alone.
     fn conflicts(&self, chain: &ChainInput, p: &Psbt) -> (Vec<Value>, usize) {
         let coins: BTreeSet<_> = p.inputs.iter().map(|i| i.prevout).collect();
         let mut c = self.in_force(chain, |a| a.txid != p.txid && a.inputs.iter().any(|i| coins.contains(i)));
@@ -1408,7 +1409,8 @@ impl App {
     /// "held_by"}`, where `held_by` lists the payments whose coins would help
     /// if the owner sets `use_committed`.
     ///
-    /// A payment that the last sync shows and that this phone did not approve
+    /// A payment that the last sync shows and that this phone did not approve or
+    /// never showed
     /// counts as one in force for a day (`App::since`): its `status` is
     /// `elsewhere` and its `confirmed_at` null. `more` is how many of those the
     /// list leaves out. `seen` is what a sync showed of each, or null, and
@@ -1446,7 +1448,7 @@ impl App {
             a.paid_to(payee) == intended.amount
                 || a.paid.iter().any(|q| (&q.script, q.amount) == (&script, intended.amount))
         });
-        // And one from another phone or a computer, which has no approval here.
+        // And one from another phone or a computer, which has no approval here or was never shown here.
         let back = seen::blocks(self.since(payee, now), now);
         let others = self.elsewhere(chain, back);
         let pays_this = |e: &&seen::Elsewhere| e.paid_to(payee) == intended.amount || e.tx.outputs.iter().any(|o| (&o.script, o.value) == (&script, intended.amount));

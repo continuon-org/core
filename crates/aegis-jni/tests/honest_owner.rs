@@ -298,6 +298,8 @@ fn a_shown_payment_with_change_past_a_lowered_window_blames_no_computer() {
     for v in [&check, &again] {
         assert_eq!((&v["decision"], &v["tampering"]), (&json!("REJECT"), &json!(false)), "{v}");
     }
+    // Both say that the address is the owner's own, and what to do.
+    assert_eq!(check["findings"], again["findings"]);
 }
 
 /// F-15: change past the window does not excuse another sign of tampering.
