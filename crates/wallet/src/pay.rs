@@ -5,7 +5,7 @@ use crate::keys::Branch;
 use crate::request::{ChangeClaim, SigningRequest, Source, MAX_CHANGE_INDEX};
 use crate::scan::{Coin, Found};
 use crate::text::{coins_text, Address};
-use core_types::codec::{Amount, BoundedVec, SchemeId, Spend, Spendable, TxIn, TxOut};
+use core_types::codec::{Amount, BoundedVec, OutPoint, SchemeId, Spend, Spendable, TxIn, TxOut};
 use std::cmp::Reverse;
 use std::fmt;
 
@@ -41,6 +41,8 @@ pub enum Fee {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PayError {
     WrongNetwork,
+    /// Empty, duplicated, unavailable or too many explicitly requested inputs.
+    BadSelection,
     /// The amount is 0 or more than all coins.
     BadAmount,
     /// The amount is below [`MIN_OUTPUT`].
@@ -63,6 +65,9 @@ pub enum PayError {
 impl fmt::Display for PayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            PayError::BadSelection => write!(
+                f, "select 1 to {MAX_COINS} different ready coins from this wallet"
+            ),
             PayError::WrongNetwork => f.write_str("the address is for another network"),
             PayError::BadAmount => f.write_str("this amount cannot be paid"),
             PayError::TooSmall => write!(
@@ -112,6 +117,33 @@ pub fn pay(
     scheme: SchemeId,
     instead_of: Option<&Spend>,
 ) -> Result<SigningRequest, PayError> {
+    pay_with(
+        wallet,
+        found,
+        to,
+        atoms,
+        fee,
+        scheme,
+        Selection::Automatic(instead_of),
+    )
+}
+
+/// Automatic selection (optionally for a replacement), or all and only the named outpoints.
+pub enum Selection<'a> {
+    Automatic(Option<&'a Spend>),
+    Exact(&'a [OutPoint]),
+}
+
+/// Like [`pay`], with explicit control over the input set. Order is still wallet policy.
+pub fn pay_with(
+    wallet: &Wallet,
+    found: &Found,
+    to: &Address,
+    atoms: u64,
+    fee: Fee,
+    scheme: SchemeId,
+    selection: Selection<'_>,
+) -> Result<SigningRequest, PayError> {
     if to.network != wallet.network {
         return Err(PayError::WrongNetwork);
     }
@@ -123,6 +155,24 @@ pub fn pay(
 
     let mut coins: Vec<&Coin> = found.coins.iter().collect();
     coins.retain(|coin| coin.spendable_at(next_height));
+    let instead_of = match selection {
+        Selection::Automatic(old) => old,
+        Selection::Exact(requested) => {
+            if !(1..=MAX_COINS).contains(&requested.len()) {
+                return Err(PayError::BadSelection);
+            }
+            coins.retain(|coin| requested.contains(&coin.at));
+            // Check both cardinality and membership, even for a malformed scan with duplicates.
+            if coins.len() != requested.len()
+                || requested.iter().enumerate().any(|(i, point)| {
+                    requested[..i].contains(point) || !coins.iter().any(|coin| coin.at == *point)
+                })
+            {
+                return Err(PayError::BadSelection);
+            }
+            None
+        }
+    };
     let old = instead_of.map_or(&[][..], |old| old.inputs.as_slice());
     let is_old = |coin: &Coin| old.iter().any(|input| input.prevout == coin.at);
     let mut chosen = coins.iter().filter(|coin| is_old(coin)).count();
@@ -171,6 +221,10 @@ pub fn pay(
         };
         atoms.saturating_add(fee)
     };
+    // The fee and change must account for every requested input, even redundant ones.
+    if matches!(selection, Selection::Exact(_)) {
+        chosen = coins.len();
+    }
     while value(&coins[..chosen]) < needed(chosen, 1) {
         if chosen == coins.len() {
             let spendable_atoms = value(&coins);
