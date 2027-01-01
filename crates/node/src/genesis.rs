@@ -56,7 +56,7 @@ impl TestnetName {
         &self.0
     }
 
-    /// The `miner_tag` of the genesis block. It never starts like that of a launched network.
+    /// The readable part of the genesis tag. It never starts like that of a launched network.
     pub fn text(&self) -> String {
         format!("Continuon {}: test coins without value", self.0)
     }
@@ -67,8 +67,10 @@ impl TestnetName {
 pub enum FirstText {
     /// Nothing: a local test network.
     Empty,
-    /// The text of [`TestnetName::text`].
+    /// A rehearsal with only the text of [`TestnetName::text`].
     Testnet(TestnetName),
+    /// Testnet text followed by the SHA-256 of the round's specification manifest.
+    BoundTestnet(TestnetName, Hash32),
     /// A launched network, or a rehearsal of a launch.
     Launch(LaunchBeacon),
 }
@@ -143,6 +145,12 @@ impl NetworkConfig {
             ]
             .concat(),
             FirstText::Testnet(name) => name.text().into_bytes(),
+            FirstText::BoundTestnet(name, digest) => {
+                // 36 fixed bytes + at most 32 name bytes + 32 raw digest bytes.
+                let mut tag = name.text().into_bytes();
+                tag.extend_from_slice(digest);
+                tag
+            }
             FirstText::Empty => Vec::new(),
         };
         let coinbase = Coinbase::new(0, BoundedVec::new(miner_tag)?, BoundedVec::new(vec![])?)?;

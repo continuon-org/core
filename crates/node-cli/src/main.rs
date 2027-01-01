@@ -75,6 +75,7 @@ fn network(file: Option<&Path>, json: bool) -> Result<()> {
     };
     let testnet = Testnet::read(&text)?;
     let config = &testnet.config;
+    let manifest = testnet.manifest().map(|digest| encode(digest));
     if json {
         let nodes = testnet.seeds().into_iter();
         let nodes = nodes.map(|node| json!({ "address": node.addr, "operator": node.operator }));
@@ -82,6 +83,7 @@ fn network(file: Option<&Path>, json: bool) -> Result<()> {
             "rules": RULES,
             "name": testnet.name.as_str(),
             "genesis_id": encode(&config.expected_genesis_id),
+            "spec_manifest_sha256": manifest,
             "opens": config.genesis_time,
             "hashrate": testnet.hashrate,
             "safety": testnet.safety,
@@ -96,6 +98,10 @@ fn network(file: Option<&Path>, json: bool) -> Result<()> {
     println!("block rules    {RULES}");
     println!("genesis ID     {}", encode(&config.expected_genesis_id));
     println!("first text     {}", testnet.name.text());
+    println!(
+        "spec SHA-256   {}",
+        manifest.as_deref().unwrap_or("unbound")
+    );
     let opens = config.genesis_time;
     println!("opens          {} (Unix time {opens})", utc(opens));
     println!("hashrate       {} a second, measured", testnet.hashrate);
