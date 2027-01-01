@@ -81,6 +81,47 @@ class CheckerCLI(unittest.TestCase):
         code, result = self.run_doc("coinbase-sequence", chain + [block])
         self.assertEqual((code, result["status"]), (2, "UNSUPPORTED"))
 
+    def test_spend_fee_and_burn_arithmetic(self):
+        code, result = self.run_cli("block-vector", CHAINS, "two spends and all fees")
+        self.assertEqual(code, 0)
+        self.assertEqual(result["status"], "MATCHED_SUPPLIED_PARENT_ACCOUNTING_ONLY")
+        # Parent fixture: 5000 + 7000. Outputs: 4000 + 6000, plus 500 burned.
+        # Fee is 12000 - 10000 - 500. Coinbase includes the entire 1500 fee.
+        self.assertEqual(
+            [result[k] for k in ("supplied_input_atoms", "spendable_output_atoms", "burned_atoms",
+                                 "fee_atoms", "coinbase_claimed_atoms", "subsidy_atoms")],
+            [12_000, 10_000, 500, 1500, 798_534_329, 798_532_829],
+        )
+        self.assertEqual(result["unclaimed_allowance_atoms"], 0)
+
+    def test_multi_input_fee_arithmetic(self):
+        code, result = self.run_cli("block-vector", CHAINS, "surcharge of a second signature up to the limit")
+        self.assertEqual(code, 0)
+        self.assertEqual(result["parent_records_consumed"], 2)
+        self.assertEqual(result["fee_atoms"], 2000)
+        self.assertEqual(result["coinbase_claimed_atoms"], 0)
+        self.assertEqual(result["unclaimed_allowance_atoms"], 798_534_829)
+
+    def test_fixture_claim_limit(self):
+        for case in ("claim one atom above the subsidy", "claim one atom above the subsidy and the fees"):
+            with self.subTest(case=case):
+                code, result = self.run_cli("block-vector", CHAINS, case)
+                self.assertEqual((code, result["status"]), (1, "REJECTED_INPUT"))
+
+    def test_unresolved_parent_records_are_unsupported(self):
+        code, result = self.run_cli("block-vector", CHAINS, "missing input")
+        self.assertEqual((code, result["status"]), (2, "UNSUPPORTED"))
+
+    def test_scope_does_not_expand_to_consensus_validity(self):
+        # These paired published surcharge vectors have the same money amounts
+        # but different weight validity. Neither result can establish validity.
+        for case in ("scheme 0x01 surcharge up to the limit", "scheme 0x01 surcharge one above the limit"):
+            with self.subTest(case=case):
+                code, result = self.run_cli("block-vector", CHAINS, case)
+                self.assertEqual((code, result["status"]), (0, "MATCHED_SUPPLIED_PARENT_ACCOUNTING_ONLY"))
+                self.assertEqual(result["fee_atoms"], 1500)
+                self.assertTrue(any("weight" in field for field in result["NOT_CHECKED"]))
+
     def test_truncated_fixture_not_passed(self):
         doc = json.loads(CHAINS.read_text(encoding="utf-8"))
         chain = next(case["blocks"] for case in doc["valid_chains"] if case["name"] == "12 blocks")
