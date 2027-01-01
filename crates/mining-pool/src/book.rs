@@ -256,7 +256,7 @@ fn earnings(window: &BTreeMap<Miner, Work>, reward: u64) -> Vec<(Miner, u64)> {
     in_proportion(reward, &work.collect::<Vec<_>>())
 }
 
-/// Splits `atoms` in proportion to the weights, which are below 2^64 together. Rounding leaves less
+/// Splits `atoms` in proportion to the weights. Rounding leaves less
 /// than one atom for each, and the first ones get these. Empty if all weights are 0.
 fn in_proportion(atoms: u64, weights: &[(Miner, u64)]) -> Vec<(Miner, u64)> {
     let sum: u128 = weights.iter().map(|(_, weight)| u128::from(*weight)).sum();
@@ -329,7 +329,7 @@ pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> 
         if count >= limit {
             break;
         }
-        claimed += claim.atoms as u64;
+        claimed = claimed.saturating_add(claim.atoms as u64);
         room = room.saturating_add(claim.advance);
         count += 1;
     }
@@ -351,7 +351,9 @@ pub fn split(rules: &Rules, claims: &[Claim], reward: u64) -> Vec<(Miner, u64)> 
 /// because of earlier advances, each is paid a little less, and the rest stays as credit.
 fn pay(paid: &[Claim], reward: u64) -> Vec<(Miner, u64)> {
     let sizes: Vec<_> = paid.iter().map(|c| (c.miner, c.atoms as u64)).collect();
-    let claimed = sizes.iter().map(|(_, atoms)| atoms).sum::<u64>();
+    let claimed = sizes
+        .iter()
+        .fold(0, |all: u64, (_, atoms)| all.saturating_add(*atoms));
     if claimed >= reward {
         return in_proportion(reward, &sizes);
     }

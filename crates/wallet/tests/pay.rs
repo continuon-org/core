@@ -487,6 +487,8 @@ fn a_replacement_pays_for_what_goes_with_the_old_one() {
         // A miner takes the cheap one last, so it does not count for the rate.
         (&[8_458, 845_800], 1_999_000, 880_128),
         (&[8_458, 845_800], 2_500_000, 1_217_807),
+        // One that pays 10 is below the 49 of the best part, whatever the order.
+        (&[84_580, 845_800], 2_500_000, 1_217_807),
     ];
     for (fees, atoms, expected) in cases {
         let after: Vec<_> = fees.iter().map(|fee| (&child, *fee)).collect();

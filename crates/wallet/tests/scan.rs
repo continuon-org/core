@@ -213,7 +213,10 @@ fn a_larger_gap_finds_more() {
         chain.add(&[(1_000, owner(path))], &[]);
     }
     let search = |gap| scan(chain.genesis_id(), gap, owner, chain.source(), &[]).unwrap();
-    assert_eq!(summary(&search(GAP).coins), [(1, 1_000, paths[0])]);
+    // A smaller one counts as the usual one, or a wallet would miss what it has.
+    for gap in [0, 1, GAP] {
+        assert_eq!(summary(&search(gap).coins), [(1, 1_000, paths[0])]);
+    }
     let far = search(GAP + 1);
     assert_eq!(
         summary(&far.coins),

@@ -800,6 +800,18 @@ impl Miner {
 mod tests {
     use super::*;
 
+    /// What passes by itself is no fault of the node: a block whose time has not come, or a full disk.
+    #[test]
+    fn which_refusals_pass() {
+        let is_away = |code| {
+            let message = String::new();
+            let problem = Problem::from(CallError::Refused { code, message });
+            matches!(problem, Problem::Away(_))
+        };
+        assert!(is_away(RpcError::TOO_EARLY) && is_away(RpcError::INTERNAL) && is_away(NOT_READY));
+        assert!(!is_away(RpcError::TRANSACTION_REFUSED) && !is_away(-1));
+    }
+
     /// Nobody listens at port 1. A pool that is away uses up the miner's patience, but not while the
     /// miner is paused.
     #[test]

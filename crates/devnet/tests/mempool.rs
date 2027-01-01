@@ -138,6 +138,30 @@ fn a_reorganization_loses_no_payment() {
     assert_eq!(pending(&node), 0);
 }
 
+/// One that waits for a parent which is aside can have another parent that is back in the list. Its
+/// coins are all there or on their way, so it stays.
+#[test]
+fn a_payment_aside_can_have_another_parent_that_waits() {
+    let node = TestNode::new("mixed");
+    let blocks = node.grow(&owner(), 730);
+    let rivals = rivals("mixed-rival", &blocks, 3);
+    let coin = coins(&blocks);
+
+    let [parent, second] = [0, 1].map(|n| spend(&[coin[n]], FEE, 1, SOUND));
+    assert!(node.send(&parent) && node.send(&second));
+    confirm(&node);
+    // Too heavy to depend on a waiting one.
+    let payout = spend(&[created(&parent)[0], coin[2], coin[3]], 30_000, 1, SOUND);
+    assert!(node.send(&payout));
+    confirm(&node);
+    let both = [created(&payout)[0], created(&second)[0]];
+    let after = spend(&both, 30_000, 1, SOUND);
+    assert!(node.send(&after));
+
+    take_over(&node, &rivals);
+    assert_eq!(listed(&node), texts(&[parent, second, payout, after]));
+}
+
 /// Ten payments in a row were in three blocks. Eight can wait together.
 #[test]
 fn a_long_chain_comes_back_in_two_parts() {
@@ -740,6 +764,8 @@ fn a_full_list_stays_full() {
     assert_eq!((list.pool().len(), list.pool().floor(NOW)), (4, 3_000));
     assert_eq!(store.add_block(&mined).unwrap(), Added::Active);
     list.follow(&store, NOW).unwrap();
+    let id = Payment::new(sha3, &paying(0, 10), 0).unwrap().wtxid;
+    assert_eq!(list.mined(), Some(&[id][..]));
 
     // The payment of the lost block pays 10, so the one that pays 3 leaves.
     let later = NOW + FLOOR_HALF_LIFE;
@@ -749,6 +775,8 @@ fn a_full_list_stays_full() {
     assert_eq!(list.pool().floor(later), 1_500);
     list.follow(&store, later).unwrap();
     assert_eq!((list.pool().len(), list.pool().floor(later)), (4, 4_000));
+    // Blocks without payments have joined, but that one has left. So what was refused can be good again.
+    assert_eq!(list.mined(), None);
     // Nothing comes back now, and the lowest rate stays.
     for block in &second {
         store.add_block(block).unwrap();
