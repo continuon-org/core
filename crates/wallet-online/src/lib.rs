@@ -5,6 +5,7 @@
 //! the same wallet file, and every payment goes through the same review and signer.
 #![forbid(unsafe_code)]
 
+mod coins;
 mod saved;
 
 use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, Wire};
@@ -22,7 +23,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use wallet::cli::{address_of, print, read_file, read_wallet, sign_reviewed, Args, Result};
 use wallet::file::{from_hex, to_hex, Wallet};
 use wallet::keys::{Branch, KeyPath};
-use wallet::pay::{pay_batch, Fee, MAX_RECIPIENTS, MIN_RATE};
+use wallet::pay::{pay_batch_with, Fee, Selection, MAX_RECIPIENTS, MIN_RATE};
 use wallet::scan::{fate, resume, Coin, Fate, Found, COINBASE_MATURITY, GAP};
 use wallet::tagged_sha3;
 use wallet::text::{atoms_from_text, coins_text, Address};
@@ -32,9 +33,11 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
 
   balance <wallet>
       Says what the wallet holds.
+  coins <wallet>
+      Lists unspent coins with status, amount and txid:index for --coins.
   receive <wallet> [--scheme shake|sha2]
       Prints the first address that has never been used.
-  send <wallet> <address> <amount> --out <file> [--instead-of <file>]
+  send <wallet> <address> <amount> --out <file> [--instead-of <file> | --coins <txid:index,...>]
        [--fee <amount> | --within <blocks>] [--scheme shake|sha2] [--yes]
       Shows the payment, asks, signs it, writes it to the file and gives it to the node.
       --instead-of names an older payment that is in no block yet. The new one spends all of its
@@ -42,7 +45,8 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       is the least that gets the payment into one of the next 3 blocks, or as many as --within
       says, if nothing better comes. With --instead-of it is at least the older payment's fee and
       the lowest one, and no less for its weight than the older one. --fee names another.
-  send-many <wallet> <list> --out <file> [--instead-of <file>]
+      --coins spends exactly those ready coins, never adding or omitting one.
+  send-many <wallet> <list> --out <file> [--instead-of <file> | --coins <txid:index,...>]
        [--fee <amount> | --within <blocks>] [--scheme shake|sha2]
       Like send, but one payment to 2 to 5 different addresses. One address and amount per
       line, separated by a space. Always asks before signing. A replacement replaces the whole list.
@@ -50,9 +54,9 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
 
-Every command takes --port <n>, the node's port (19332 if absent). The first four take --gap <n>,
+Every command takes --port <n>, the node's port (19332 if absent). The first five take --gap <n>,
 the number of unused addresses to search after the last used one (20 if absent, and never fewer).
-The first four also keep what they have read of the chain in <wallet>.scan, so that the next one is
+The first five also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
 continuon-wallet.
@@ -81,6 +85,7 @@ pub fn run(args: &[String], input: &mut dyn BufRead, output: &mut dyn Write) -> 
     let node = (Ipv4Addr::LOCALHOST, port).into();
     match command.as_str() {
         "balance" => balance(node, &mut args, output),
+        "coins" => coins::list(node, &mut args, output),
         "receive" => receive(node, &mut args, output),
         "send" | "send-many" => send(node, &mut args, input, output, command == "send-many"),
         "submit" => submit(node, &mut args, output),
@@ -309,6 +314,11 @@ fn send(
     output: &mut dyn Write,
     batch: bool,
 ) -> Result<()> {
+    let selected = args
+        .option("--coins")?
+        .as_deref()
+        .map(coins::parse)
+        .transpose()?;
     let out = args.required("--out")?;
     let yes = !batch && args.flag("--yes");
     let (scheme, gap) = (args.scheme()?, gap(args)?);
@@ -318,6 +328,9 @@ fn send(
         return Err("--within needs a number from 1".into());
     }
     let old = args.option("--instead-of")?;
+    if selected.is_some() && old.is_some() {
+        return Err("--coins cannot be used with --instead-of".into());
+    }
     let atoms = |text: &str| atoms_from_text(text).ok_or(format!("{text} is not an amount"));
     let (path, entries) = if batch {
         let [path, list] = args.files(["the wallet file", "the recipient list"])?;
@@ -362,9 +375,25 @@ fn send(
         Some(fee) => Fee::Atoms(fee),
         None => Fee::Rate(fee_rate(node, within)?),
     };
-    let request =
-        pay_batch(&wallet, &found, &recipients, fee, scheme, old).map_err(|e| e.to_string())?;
+    let selection = match &selected {
+        Some(points) => Selection::Exact(points),
+        None => Selection::Automatic(old),
+    };
+    let request = pay_batch_with(&wallet, &found, &recipients, fee, scheme, selection)
+        .map_err(|e| e.to_string())?;
     let reviewed = request.review(&wallet).map_err(|e| e.to_string())?;
+    if selected.is_some() {
+        for coin in request.spend.inputs.as_slice() {
+            print(
+                output,
+                &format!(
+                    "Input    {}:{}\n",
+                    to_hex(&coin.prevout.txid),
+                    coin.prevout.vout
+                ),
+            )?;
+        }
+    }
     sign_reviewed(&wallet, reviewed, &out, yes, input, output)?;
     submit_file(node, &out, old, output)
 }

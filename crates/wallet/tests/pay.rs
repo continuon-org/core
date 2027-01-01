@@ -514,3 +514,34 @@ fn a_rate_is_for_1000_units_of_weight() {
     let spendable_atoms = 10_000_000;
     assert_eq!(refused, Err(PayError::NotEnough { spendable_atoms }));
 }
+
+#[test]
+fn explicit_selection_distinguishes_outputs_and_pays_for_every_input() {
+    use wallet::pay::{pay_batch_with, Selection};
+    let wallet = regtest_wallet(GENESIS);
+    let mut scan = found(None, &[50, 30, 20]);
+    scan.coins[1].at = OutPoint {
+        txid: scan.coins[0].at.txid,
+        vout: 1,
+    };
+    let [first, second, third] = [0, 1, 2].map(|i| scan.coins[i].at);
+    let select = |inputs: &[OutPoint]| {
+        pay_batch_with(
+            &wallet,
+            &scan,
+            &[(to([7; 32]), 10 * K)],
+            Fee::Rate(MIN_RATE),
+            Shake128s,
+            Selection::Exact(inputs),
+        )
+    };
+    assert_eq!(select(&[]), Err(PayError::BadSelection));
+    assert_eq!(select(&[first, first]), Err(PayError::BadSelection));
+    let paid = select(&[third, second]).unwrap();
+    let inputs = paid.spend.inputs.as_slice();
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[0].prevout, second);
+    assert_eq!(inputs[1].prevout, third);
+    // 500,000 selected minus 16,900 for two inputs and two outputs.
+    assert_eq!(amounts(&paid).iter().sum::<u64>(), 483_100);
+}

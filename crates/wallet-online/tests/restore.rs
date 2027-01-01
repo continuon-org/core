@@ -857,3 +857,97 @@ fn batch_pays_two_wallets_in_one_transaction() {
         );
     }
 }
+
+#[test]
+fn exact_coin_control_through_wallet_binary() {
+    let dir = Dir(std::env::temp_dir().join(format!("ctn-coins-{}", std::process::id())));
+    std::fs::create_dir(&dir.0).unwrap();
+    let node = serve(Arc::new(new_node(&dir.0.join("node"))));
+    let port = node.port().to_string();
+    let wallet = dir.file("wallet");
+    let out = dir.file("signed");
+    let offline = |args: &[&str]| run(wallet::cli::run, args, "").unwrap();
+    offline(&[
+        "new",
+        &wallet,
+        "--network",
+        "regtest",
+        "--genesis",
+        &to_hex(&GENESIS_ID),
+    ]);
+    let address = offline(&["address", &wallet]);
+    let owner: Address = address.trim().parse().unwrap();
+    let recipient = offline(&["address", &wallet, "--index", "1"]);
+    for _ in 1..=4 {
+        mine(node, owner.locking_digest);
+    }
+    for _ in 5..=722 {
+        mine(node, STRANGER);
+    }
+    let cli = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args(args)
+            .args(["--port", &port])
+            .output()
+            .unwrap()
+    };
+    let list = || {
+        let result = cli(&["coins", &wallet]);
+        assert!(result.status.success(), "{result:?}");
+        String::from_utf8(result.stdout).unwrap()
+    };
+    let before = list();
+    let rows: Vec<_> = before.lines().skip(1).collect();
+    assert_eq!(rows.len(), 4);
+    assert!(rows[..3].iter().all(|line| line.starts_with("Ready")));
+    assert!(rows[3].starts_with("Immature"));
+    let points: Vec<_> = rows
+        .iter()
+        .map(|row| row.split_whitespace().last().unwrap())
+        .collect();
+    let send = |amount: &str, coins: &str, file: &str| {
+        cli(&[
+            "send",
+            &wallet,
+            recipient.trim(),
+            amount,
+            "--coins",
+            coins,
+            "--out",
+            file,
+            "--yes",
+        ])
+    };
+    // One coin is enough for 1 but not for 10. Never silently top up.
+    let unknown = format!("{}:0", "00".repeat(32));
+    for (amount, selection) in [("10", points[1]), ("1", points[3]), ("1", &unknown)] {
+        let rejected = send(amount, selection, &out);
+        assert!(
+            !rejected.status.success() && !Path::new(&out).exists(),
+            "{rejected:?}"
+        );
+    }
+    let selected = points[1..3].join(",");
+    let paid = send("1", &selected, &out);
+    assert!(paid.status.success(), "{paid:?}");
+    let pending: Value = call(node, "getpending", json!({})).unwrap();
+    assert_eq!(pending["transactions"].as_array().unwrap().len(), 1);
+    let bytes: Hex<Vec<u8>> = serde_json::from_value(pending["transactions"][0].clone()).unwrap();
+    let payment = Transaction::decode(&bytes.0).unwrap();
+    let core_types::codec::BaseTx::Spend(spend) = payment.base() else {
+        panic!("not a payment")
+    };
+    let actual: Vec<_> = spend
+        .inputs
+        .as_slice()
+        .iter()
+        .map(|input| format!("{}:{}", to_hex(&input.prevout.txid), input.prevout.vout))
+        .collect();
+    assert_eq!(actual, &points[1..3]);
+    let after = list();
+    assert!(after.contains(points[0]) && after.contains("Pending"));
+    assert!(!after.contains(points[1]) && !after.contains(points[2]));
+    let retry = dir.file("retry");
+    assert!(!send("1", &selected, &retry).status.success());
+    assert!(!Path::new(&retry).exists());
+}
