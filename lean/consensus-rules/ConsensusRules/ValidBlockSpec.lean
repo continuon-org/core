@@ -214,9 +214,16 @@ def SameCoins (u v : Utxo) : Prop := ∀ op, lookup u op = lookup v op
 
 /-! ## Locked statements
 
-`BlockExactStmt`, `GenesisExactStmt` and `ChainStepsStmt` together fix
-`validChain` completely. They name each hashed byte string and each limit in
-full, so a slip in a definition above cannot change both sides at once. -/
+`BlockExactStmt`, `GenesisExactStmt` and `ChainStepsStmt` together fix how
+`validChain` uses the other specs. They name each hashed byte string and each
+limit of this file in full, so a slip in a definition above cannot change both
+sides at once.
+
+They take the definitions of the other specs as given. The locked statements
+there do not fix two of them completely: the difficulty curve (`asertPoly` in
+`AsertSpec.lean`) and the order of the two halves of a Merkle tree (`root` in
+`DomainMerkleSpec.lean`). For these the definition itself is the rule, and the
+test vectors made from it are what notices a slip. -/
 
 /-- `pow_hash` (§2.2) with every hashed byte string in full:
 `SHA3-256(0x07 ‖ BLAKE3(header) ‖ nonce ‖ SHA3-256(0x08 ‖ header[32..144]))`. -/

@@ -1,4 +1,5 @@
 """Cross-check the checked-in discovery inventory using only the CI standard library."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -307,6 +308,17 @@ class ProofInventoryTests(unittest.TestCase):
         self.assertEqual([(thm, stmt) for thm, stmt, _ in bound], expected)
         specs = re.findall(r"- lean/consensus-rules/(\S+Spec)\.lean", section)
         self.assertEqual({module for _, _, module in bound}, {path.replace("/", ".") for path in specs})
+
+    def test_the_proof_that_the_locked_spend_spec_names(self):
+        """SpendSpec.lean says that SpendUnique.lean proves its statements to leave no freedom. Nothing locked
+        would notice if that file went, or proved less. It imports proofs, so it cannot be locked itself: this
+        file is, and holds its hash. Write the new one here after you have read the change."""
+        text = (ROOT / "lean/consensus-rules/ConsensusRules/SpendUnique.lean").read_bytes()
+        self.assertEqual(hashlib.sha256(text).hexdigest(),
+                         "c886cfdf36c5c9aff9c57f37c923ea62caa50e478b7bc318ddbee2ad865ba49d")
+        checked = read("lean/consensus-rules/AxiomCheck.lean").splitlines()
+        for name in ("locked_real", "locked_unique"):
+            self.assertIn(f"#print axioms ConsensusRules.Spend.{name}", checked)
 
     def test_wire_codec_locked_triples(self):
         section = package_section("wire-codec")
