@@ -517,7 +517,7 @@ fn a_rate_is_for_1000_units_of_weight() {
 
 #[test]
 fn explicit_selection_distinguishes_outputs_and_pays_for_every_input() {
-    use wallet::pay::{pay_with, Selection};
+    use wallet::pay::{pay_batch_with, Selection};
     let wallet = regtest_wallet(GENESIS);
     let mut scan = found(None, &[50, 30, 20]);
     scan.coins[1].at = OutPoint {
@@ -526,11 +526,10 @@ fn explicit_selection_distinguishes_outputs_and_pays_for_every_input() {
     };
     let [first, second, third] = [0, 1, 2].map(|i| scan.coins[i].at);
     let select = |inputs: &[OutPoint]| {
-        pay_with(
+        pay_batch_with(
             &wallet,
             &scan,
-            &to([7; 32]),
-            10 * K,
+            &[(to([7; 32]), 10 * K)],
             Fee::Rate(MIN_RATE),
             Shake128s,
             Selection::Exact(inputs),

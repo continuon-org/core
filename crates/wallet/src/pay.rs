@@ -13,6 +13,10 @@ use std::fmt;
 /// 262,144 bytes that nodes pass on to each other (`docs/p2p-wire.md` OPEN-6).
 pub const MAX_COINS: usize = 33;
 
+/// With change and 33 inputs this keeps weight at most
+/// 16 + 33 × 7,930 + 6 × 512 = 264,778 (relay limit: 265,000).
+pub const MAX_RECIPIENTS: usize = 5;
+
 /// Weight of a payment besides its inputs and outputs, of one input, and of one output
 /// (`rfcs/specs/wave2-tier1-consensus.md` §4.5).
 const BASE_WEIGHT: u64 = 16;
@@ -43,6 +47,7 @@ pub enum PayError {
     WrongNetwork,
     /// Empty, duplicated, unavailable or too many explicitly requested inputs.
     BadSelection,
+    BadRecipients,
     /// The amount is 0 or more than all coins.
     BadAmount,
     /// The amount is below [`MIN_OUTPUT`].
@@ -68,6 +73,7 @@ impl fmt::Display for PayError {
             PayError::BadSelection => write!(
                 f, "select 1 to {MAX_COINS} different ready coins from this wallet"
             ),
+            PayError::BadRecipients => write!(f, "use 1 to {MAX_RECIPIENTS} distinct recipients"),
             PayError::WrongNetwork => f.write_str("the address is for another network"),
             PayError::BadAmount => f.write_str("this amount cannot be paid"),
             PayError::TooSmall => write!(
@@ -117,11 +123,23 @@ pub fn pay(
     scheme: SchemeId,
     instead_of: Option<&Spend>,
 ) -> Result<SigningRequest, PayError> {
-    pay_with(
+    pay_batch(wallet, found, &[(*to, atoms)], fee, scheme, instead_of)
+}
+
+/// Pays the entire recipient list in one transaction with at most one change output.
+/// When replacing a transaction, supply the complete new list, not just the changes.
+pub fn pay_batch(
+    wallet: &Wallet,
+    found: &Found,
+    recipients: &[(Address, u64)],
+    fee: Fee,
+    scheme: SchemeId,
+    instead_of: Option<&Spend>,
+) -> Result<SigningRequest, PayError> {
+    pay_batch_with(
         wallet,
         found,
-        to,
-        atoms,
+        recipients,
         fee,
         scheme,
         Selection::Automatic(instead_of),
@@ -134,23 +152,39 @@ pub enum Selection<'a> {
     Exact(&'a [OutPoint]),
 }
 
-/// Like [`pay`], with explicit control over the input set. Order is still wallet policy.
-pub fn pay_with(
+/// Like [`pay_batch`], with explicit control over the input set. Order is still wallet policy.
+pub fn pay_batch_with(
     wallet: &Wallet,
     found: &Found,
-    to: &Address,
-    atoms: u64,
+    recipients: &[(Address, u64)],
     fee: Fee,
     scheme: SchemeId,
     selection: Selection<'_>,
 ) -> Result<SigningRequest, PayError> {
-    if to.network != wallet.network {
-        return Err(PayError::WrongNetwork);
+    if !(1..=MAX_RECIPIENTS).contains(&recipients.len()) {
+        return Err(PayError::BadRecipients);
     }
-    if (1..MIN_OUTPUT).contains(&atoms) {
-        return Err(PayError::TooSmall);
+    let mut outputs = Vec::new();
+    let mut atoms = 0u64;
+    for (i, &(to, amount)) in recipients.iter().enumerate() {
+        if to.network != wallet.network {
+            return Err(PayError::WrongNetwork);
+        }
+        if recipients[..i].iter().any(|(other, _)| *other == to) {
+            return Err(PayError::BadRecipients);
+        }
+        if (1..MIN_OUTPUT).contains(&amount) {
+            return Err(PayError::TooSmall);
+        }
+        atoms = atoms.checked_add(amount).ok_or(PayError::BadAmount)?;
+        outputs.push(Spendable {
+            amount: Amount::new(amount).map_err(|_| PayError::BadAmount)?,
+            locking_digest: to.locking_digest,
+        });
     }
-    let payment = Amount::new(atoms).map_err(|_| PayError::BadAmount)?;
+    Amount::new(atoms).map_err(|_| PayError::BadAmount)?;
+    outputs.sort_by_key(|output| output.locking_digest);
+    let count = outputs.len() as u64;
     let next_height = found.height.saturating_add(1);
 
     let mut coins: Vec<&Coin> = found.coins.iter().collect();
@@ -225,7 +259,7 @@ pub fn pay_with(
     if matches!(selection, Selection::Exact(_)) {
         chosen = coins.len();
     }
-    while value(&coins[..chosen]) < needed(chosen, 1) {
+    while value(&coins[..chosen]) < needed(chosen, count) {
         if chosen == coins.len() {
             let spendable_atoms = value(&coins);
             return Err(PayError::NotEnough { spendable_atoms });
@@ -238,12 +272,8 @@ pub fn pay_with(
     }
     let coins = &coins[..chosen];
 
-    let mut outputs = vec![Spendable {
-        amount: payment,
-        locking_digest: to.locking_digest,
-    }];
     let mut change = Vec::new();
-    let rest = value(coins).saturating_sub(needed(chosen, 2));
+    let rest = value(coins).saturating_sub(needed(chosen, count + 1));
     if rest >= MIN_OUTPUT {
         let amount = Amount::new(rest).map_err(|_| PayError::BadAmount)?;
         let path = found.unused.next(scheme, Branch::Change);
@@ -252,7 +282,7 @@ pub fn pay_with(
         }
         let locking_digest = wallet.key(&path).locking_digest();
         // The digests are random, so their order does not say which output is the change.
-        let vout = u32::from(to.locking_digest < locking_digest);
+        let vout = outputs.partition_point(|o| o.locking_digest < locking_digest) as u32;
         outputs.insert(
             vout as usize,
             Spendable {
@@ -271,7 +301,7 @@ pub fn pay_with(
         spent: coin.output,
         path: coin.path,
     });
-    // The lists have 1 to `MAX_COINS` inputs and 1 or 2 outputs, so they always fit.
+    // The lists have 1 to `MAX_COINS` inputs and at most 6 outputs, so they always fit.
     let bad = |_| PayError::BadAmount;
     Ok(SigningRequest {
         genesis_id: wallet.genesis_id,

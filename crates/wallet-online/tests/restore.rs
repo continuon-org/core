@@ -756,6 +756,109 @@ fn a_saved_scan_changes_only_the_speed() {
 }
 
 #[test]
+fn batch_pays_two_wallets_in_one_transaction() {
+    let dir = Dir(std::env::temp_dir().join(format!("ctn-batch-{}", std::process::id())));
+    std::fs::create_dir(&dir.0).unwrap();
+    let node = serve(Arc::new(new_node(&dir.0.join("node"))));
+    let port = node.port().to_string();
+    let genesis = to_hex(&GENESIS_ID);
+    let new_wallet = |name: &str| {
+        let file = dir.file(name);
+        run(
+            wallet::cli::run,
+            &["new", &file, "--network", "regtest", "--genesis", &genesis],
+            "",
+        )
+        .unwrap();
+        let address = run(wallet::cli::run, &["address", &file], "").unwrap();
+        (file, address.trim().to_owned())
+    };
+    let (me, source) = new_wallet("me");
+    let (alice, a) = new_wallet("alice");
+    let (bob, b) = new_wallet("bob");
+    let reward = mine(node, source.parse::<Address>().unwrap().locking_digest);
+    for _ in 0..720 {
+        mine(node, STRANGER);
+    }
+    let list = dir.file("list");
+    let signed = dir.file("signed");
+    let batch = |text: &str, answer: &str| {
+        std::fs::write(&list, text).unwrap();
+        run(
+            wallet_online::run,
+            &["send-many", &me, &list, "--out", &signed, "--port", &port],
+            answer,
+        )
+    };
+    let valid = format!("{a} 1\n{b} 2\n");
+    for (text, expected) in [
+        (format!("{a} 1\n"), "2 to 5"),
+        (format!("{a} 1\n").repeat(6), "2 to 5"),
+        (format!("{a} 1\n{a} 2"), "distinct"),
+        (format!("{a} 1\n{b} 0.00007929"), "below"),
+        (format!("{a} 1\n{b} 21000000"), "cannot be paid"),
+        (format!("{valid}\n"), "line 3"),
+    ] {
+        let error = batch(&text, "yes\n").unwrap_err();
+        assert!(error.contains(expected), "{error}");
+    }
+    assert!(batch(&valid, "no\n")
+        .unwrap_err()
+        .contains("nothing was signed"));
+    assert!(!Path::new(&signed).exists());
+    let pending = || {
+        let reply: Value = call(node, "getpending", json!({})).unwrap();
+        reply["transactions"].as_array().unwrap().len()
+    };
+    assert_eq!(pending(), 0);
+    // Run the installed command's entry point, including the interactive confirmation.
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"));
+        cmd.args(["send-many", &me, &list, "--out", &signed, "--port", &port]);
+        cmd
+    };
+    assert!(!command().arg("--yes").output().unwrap().status.success());
+    assert!(!Path::new(&signed).exists());
+    let mut child = command()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"yes\n").unwrap();
+    let receipt = child.wait_with_output().unwrap();
+    assert!(receipt.status.success());
+    let sent = String::from_utf8(receipt.stdout).unwrap();
+    for line in [
+        format!("Pays     1.00000000 CTN to {a}"),
+        format!("Pays     2.00000000 CTN to {b}"),
+        "Fee      0.00009482 CTN".into(),
+        "Leaves   3.00009482 CTN in total, with 2 payment(s)".into(),
+    ] {
+        assert!(sent.lines().any(|l| l == line), "{sent}");
+    }
+    assert_eq!(pending(), 1);
+    mine(node, STRANGER);
+    for (wallet, amount) in [
+        (alice, 100_000_000),
+        (bob, 200_000_000),
+        (me, reward - 300_000_000 - 9_482),
+    ] {
+        let balance = run(
+            wallet_online::run,
+            &["balance", &wallet, "--port", &port],
+            "",
+        )
+        .unwrap();
+        assert!(
+            balance.contains(&format!("Ready    {} in 1 coin(s)", coins_text(amount))),
+            "{balance}"
+        );
+    }
+}
+
+#[test]
 fn exact_coin_control_through_wallet_binary() {
     let dir = Dir(std::env::temp_dir().join(format!("ctn-coins-{}", std::process::id())));
     std::fs::create_dir(&dir.0).unwrap();
