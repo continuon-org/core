@@ -73,7 +73,7 @@ The linked sources were read for this study.
 | Blocks faster than two minutes | Kaspa, [Zcash (75 to 25 seconds)](https://zips.z.cash/zip-0218) | At 25 seconds, 4.8 times the headers and worst-case storage, to save about a minute and a half on the first confirmation `[estimate]` |
 | History root in the header | Zcash, Nervos CKB | [Decided](https://github.com/continuon-org/core/issues/72#issuecomment-8017617136): no published security proof fits per-block difficulty changes |
 | Expiry date on payments | Solana, Zcash | An assessment on [#105](https://github.com/continuon-org/core/issues/105#issuecomment-7700801115) recommends excluding it: after a reorganization, valid payments and everything built on them could die |
-| Base fee and fee burning | Ethereum | Removes the fees that must pay for security when the subsidy is small |
+| Base fee and fee burning | Ethereum | Removes the fees that must pay for security when the subsidy is small. Smoothing or capping fees can be bypassed ([why](./fee-rules.md)) |
 | Proof checking inside consensus | StarkWare, zkSync, SP1 | Closed with `#103` Stage 2 (Part I). A frozen chain cannot ship an emergency soundness fix |
 | Data-availability sampling | Celestia, Avail | Every node can already download 2 MiB every two minutes |
 | Parallel execution, state databases, fast consensus | Solana, Sui, Aptos, Monad, MegaETH, Sei | Continuon has no virtual machine and no validators, and few reads per block |
