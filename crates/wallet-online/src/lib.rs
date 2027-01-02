@@ -5,6 +5,7 @@
 //! the same wallet file, and every payment goes through the same review and signer.
 #![forbid(unsafe_code)]
 
+mod preview;
 mod saved;
 
 use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, Wire};
@@ -34,6 +35,8 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       Says what the wallet holds. --json prints separate amounts as decimal strings in atoms.
       Ready excludes inputs spent by waiting payments known to the node. Pending includes change.
       A finite search can miss coins; even a zero result applies only to this search.
+  balance-preview <wallet>
+      Reads the last saved scan offline; not a current balance or spending authority.
   receive <wallet> [--scheme shake|sha2]
       Prints the first address that has never been used.
   send <wallet> <address> <amount> --out <file> [--instead-of <file>]
@@ -48,9 +51,10 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
 
-Every command takes --port <n>, the node's port (19332 if absent). The first three take --gap <n>,
+The online commands take --port <n>, the node's port (19332 if absent). balance, receive and send take --gap <n>,
 the number of unused addresses to search after the last used one (20 if absent, and never fewer).
-The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
+Those three online commands take --progress to report sampled block reads on standard error, not an ETA.
+Those three online commands also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
 continuon-wallet.
@@ -70,17 +74,32 @@ const MAX_TRANSACTION_TEXT: u64 = 2 * W_MAX + 2;
 
 /// Runs one command. `args` does not contain the program's name.
 pub fn run(args: &[String], input: &mut dyn BufRead, output: &mut dyn Write) -> Result<()> {
+    let mut diagnostics = std::io::stderr();
     let Some((command, rest)) = args.split_first() else {
         return Err(USAGE.into());
     };
     let mut args = Args::new(rest);
+    if command == "balance-preview" {
+        return preview::run(&mut args, output);
+    }
     let port = u16::try_from(args.number("--port", DEFAULT_PORT.into())?)
         .map_err(|_| "--port needs a number up to 65,535")?;
     let node = (Ipv4Addr::LOCALHOST, port).into();
+    let mut progress = Progress {
+        output: if matches!(command.as_str(), "balance" | "receive" | "send")
+            && args.flag("--progress")
+        {
+            Some(&mut diagnostics as &mut dyn Write)
+        } else {
+            None
+        },
+        last: None,
+        reported: None,
+    };
     match command.as_str() {
-        "balance" => balance(node, &mut args, output),
-        "receive" => receive(node, &mut args, output),
-        "send" => send(node, &mut args, input, output),
+        "balance" => balance(node, &mut args, output, &mut progress),
+        "receive" => receive(node, &mut args, output, &mut progress),
+        "send" => send(node, &mut args, input, output, &mut progress),
         "submit" => submit(node, &mut args, output),
         "help" | "--help" | "-h" => print(output, USAGE),
         _ => Err(format!("there is no command {command}\n\n{USAGE}")),
@@ -99,8 +118,17 @@ struct BlockAt {
 
 /// The node's blocks: the bytes of the one at a height, or `None` above the tip.
 fn blocks(node: SocketAddr) -> Result<impl FnMut(u64) -> Result<Option<Vec<u8>>>> {
+    sampled_blocks(node, |_, _| {})
+}
+
+/// Reports a requested height, not a validated checkpoint; the sampled tip may move.
+fn sampled_blocks(
+    node: SocketAddr,
+    mut requested: impl FnMut(u64, u64),
+) -> Result<impl FnMut(u64) -> Result<Option<Vec<u8>>>> {
     let tip: Info = call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())?;
     Ok(move |height| {
+        requested(height, tip.height);
         let found: Option<BlockAt> =
             call(node, "getblock", json!({ "height": height })).map_err(|e| e.to_string())?;
         if found.is_none() && height <= tip.height {
@@ -110,6 +138,52 @@ fn blocks(node: SocketAddr) -> Result<impl FnMut(u64) -> Result<Option<Vec<u8>>>
         }
         Ok(found.map(|found| found.block.0))
     })
+}
+
+/// Diagnostic observations cannot assert that a block was validated or that recovery is complete.
+struct Progress<'a> {
+    output: Option<&'a mut dyn Write>,
+    last: Option<u64>,
+    reported: Option<u64>,
+}
+
+impl Progress<'_> {
+    fn note(&mut self, text: std::fmt::Arguments<'_>) {
+        if let Some(output) = &mut self.output {
+            // Losing diagnostic output must not interrupt the wallet.
+            let _ = writeln!(output, "{text}");
+        }
+    }
+
+    fn requested(&mut self, height: u64, sampled_tip: u64) {
+        if self.output.is_none() {
+            return;
+        }
+        let backward = self.last.is_some_and(|last| height <= last);
+        if backward
+            || self
+                .reported
+                .is_none_or(|last| height.saturating_sub(last) >= 100)
+            || (height >= sampled_tip && self.last.is_none_or(|last| last < sampled_tip))
+            || (height > sampled_tip && self.last.is_none_or(|last| last <= sampled_tip))
+        {
+            if backward {
+                self.note(format_args!("Scan revisiting earlier or repeated heights (cache check, rescan or chain change)."));
+            }
+            if height <= sampled_tip {
+                self.note(format_args!(
+                    "Requesting block {height}; sampled tip {sampled_tip}; {} later heights to sampled tip (not validated progress).",
+                    sampled_tip - height
+                ));
+            } else {
+                self.note(format_args!(
+                    "Requesting block {height}, beyond sampled tip {sampled_tip}; remaining range unknown."
+                ));
+            }
+            self.reported = Some(height);
+        }
+        self.last = Some(height);
+    }
 }
 
 #[derive(Deserialize)]
@@ -225,7 +299,11 @@ fn find(
     path: &str,
     wallet: &Wallet,
     old: Option<&Spend>,
+    progress: &mut Progress<'_>,
 ) -> Result<Found> {
+    progress.note(format_args!(
+        "Reading local pending payments before wallet scan."
+    ));
     let mut waiting = waiting(node)?;
     let replaced = old.map(|old| take_replaced(&mut waiting, old));
     let digest = |path: &KeyPath| wallet.key(path).locking_digest();
@@ -236,10 +314,14 @@ fn find(
         gap,
         saved.clone(),
         digest,
-        blocks(node)?,
+        sampled_blocks(node, |height, tip| progress.requested(height, tip))?,
         &waiting,
     )
     .map_err(|e| e.to_string())?;
+    progress.note(format_args!(
+        "Wallet scan returned at height {}; chain may change.",
+        found.height
+    ));
     if saved.as_ref() != Some(&history) {
         if let Err(e) = file.write(wallet, &history) {
             // The result is right without it, and a program may read the output.
@@ -268,11 +350,16 @@ fn gap(args: &mut Args) -> Result<u32> {
     Ok(gap)
 }
 
-fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
+fn balance(
+    node: SocketAddr,
+    args: &mut Args,
+    output: &mut dyn Write,
+    progress: &mut Progress<'_>,
+) -> Result<()> {
     let structured = args.flag("--json");
     let gap = gap(args)?;
     let [path] = args.files(["the wallet file"])?;
-    let found = find(node, gap, &path, &read_wallet(&path)?, None)?;
+    let found = find(node, gap, &path, &read_wallet(&path)?, None, progress)?;
     let next = found.height.saturating_add(1);
     if structured {
         return print_balance_json(output, &found, gap);
@@ -323,11 +410,16 @@ fn print_balance_json(output: &mut dyn Write, found: &Found, gap: u32) -> Result
     print(output, &format!("{view}\n"))
 }
 
-fn receive(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
+fn receive(
+    node: SocketAddr,
+    args: &mut Args,
+    output: &mut dyn Write,
+    progress: &mut Progress<'_>,
+) -> Result<()> {
     let (scheme, gap) = (args.scheme()?, gap(args)?);
     let [path] = args.files(["the wallet file"])?;
     let wallet = read_wallet(&path)?;
-    let path = find(node, gap, &path, &wallet, None)?
+    let path = find(node, gap, &path, &wallet, None, progress)?
         .unused
         .next(scheme, Branch::Receive);
     print(output, &format!("{}\n", address_of(&wallet, &path)))
@@ -338,6 +430,7 @@ fn send(
     args: &mut Args,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
+    progress: &mut Progress<'_>,
 ) -> Result<()> {
     let out = args.required("--out")?;
     let yes = args.flag("--yes");
@@ -357,7 +450,7 @@ fn send(
     let to = Address::parse_for(wallet.network, &to).map_err(|e| format!("{to}: {e}"))?;
 
     let old = old.as_ref().map(|old| &old.spend);
-    let found = find(node, gap, &path, &wallet, old)?;
+    let found = find(node, gap, &path, &wallet, old, progress)?;
     let fee = match fee {
         Some(fee) => Fee::Atoms(fee),
         None => Fee::Rate(fee_rate(node, within)?),
@@ -629,6 +722,28 @@ mod tests {
             let error = read(pages).unwrap_err();
             assert_eq!(error, "the node lists too many waiting transactions");
         }
+    }
+
+    #[test]
+    fn sampled_progress_reports_revisits_and_does_not_claim_validation() {
+        let mut out = Vec::new();
+        {
+            let mut progress = Progress {
+                output: Some(&mut out),
+                last: None,
+                reported: None,
+            };
+            for height in [0, 1, 100, 200, 120, 121, 250, 251] {
+                progress.requested(height, 250);
+            }
+        }
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("150 later heights to sampled tip"));
+        assert!(text.contains("revisiting earlier or repeated heights"));
+        assert!(text.contains("130 later heights to sampled tip"));
+        assert!(!text.contains("Requesting block 1;"));
+        assert!(text.contains("not validated progress"));
+        assert!(text.contains("beyond sampled tip 250; remaining range unknown"));
     }
 
     #[test]

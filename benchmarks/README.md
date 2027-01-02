@@ -75,3 +75,52 @@ To benchmark a model or prover from scratch:
 2. Replace target proof bodies with `sorry` in an isolated working copy.
 3. Ask the candidate agent/prover to complete the proof without editing `locked_spec_files`.
 4. Run `python3 benchmarks/run_benchmark.py --task <task_id> --require-all-tools --jsonl` (and, in Phase B once PR `#81` lands, execute grading inside a clean trusted overlay `scripts/verify_spec_lock.py --prepare-clean-overlay` so untrusted candidate patches cannot alter the grader or spec definitions).
+
+## Wallet saved-scan microbenchmark (regtest, opt-in)
+
+Run the actual online wallet's `balance` command handler against a local regtest
+RPC node with 64 mined blocks and two wallet-owned immature rewards. No mainnet
+wallet, keys or funds are used. The fixture checks the exact expected balance
+for every sample and verifies that wallet files are unchanged.
+
+```bash
+cargo test --release --locked -p wallet-online --test restore \
+  benchmark_cold_warm_deleted_scan -- --ignored --nocapture
+```
+
+By default there are 50 paired samples for each case:
+
+- **Cold:** a freshly restored wallet with no saved scan.
+- **Warm:** the same wallet immediately re-read with its completed scan.
+- **Deleted:** the wallet is read again after deleting only the saved scan.
+
+The chain is unchanged between these reads. All use the normal gap of 20,
+including actual post-quantum address derivation. Each sample reports elapsed
+microseconds spanning the command handler and the number of `getblock` RPC
+requests. Restore setup and the explicit deletion are not timed. Per-case
+min/median/p95/max timings and min/max block-read counts are printed as JSON
+lines. Timings are descriptive and do not gate tests. Cold and deleted counts
+must agree, and warm must request only two blocks on this fixture. The final
+fault case interrupts an initial scan with an ordinary RPC error after three
+successful block requests and verifies that a retry finds the same balance.
+
+For a quick smoke check rather than the full benchmark, set
+`CONTINUON_WALLET_BENCH_REPEATS=1` before the command. The benchmark may take
+several minutes because each cold/deleted scan derives real keys. Run in
+isolation for comparable timing; filesystem and OS caches are not flushed, and
+these are loopback measurements, not remote peer or large-history benchmarks.
+
+To isolate the scan and saved-history costs from expensive address derivation,
+run a separate 50-sample benchmark:
+
+```bash
+cargo test --release --locked -p wallet-online --test restore \
+  benchmark_prederived_scan -- --ignored --nocapture
+```
+
+This calls the wallet's actual `resume` function against the same-size real
+regtest chain. It derives the normal-gap keys once outside timing, uses them
+as a lookup table, and roundtrips the real saved history in memory rather
+than through a file. All three arms must produce identical complete `Found`
+values, with exactly 66, 2, and 66 block requests. This isolates scan work;
+do not compare its timings directly to those of the full command benchmark.
