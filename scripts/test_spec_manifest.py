@@ -793,6 +793,41 @@ run_cmd do
                           side_effect=lambda *a: real(*a) - {"lean/pkg/Pkg/Dep.lean"}):
             self.assert_fails("disagree on: lean/pkg/Pkg/Dep")
 
+    def test_spec_that_reads_an_unlisted_file_fails(self) -> None:
+        # A macro can put the word `include_str` together, so that no search of the text finds it.
+        hidden = ('macro "hidden" s:str : term => return ⟨.node .none (.str `Lean ("include" ++ "Str"))'
+                  ' #[Lean.mkAtom ("include" ++ "_str"), s]⟩\n')
+        self.files["lean/pkg/words.txt"] = "a rule"
+        self.files["vectors/words.json"] = "{}"
+        # Lake needs these, but they are not listed, because no listed module is in that package.
+        self.files["lean/other/lakefile.lean"] = lakefile("other", "Other")
+        use = "def demo : String := {} \"{}\"\n"
+        either = hidden + "def demo : String := by first | exact (hidden \"{}\") | exact \"\"\n"
+        self.files[SPEC] = either.format("/etc/hostname")
+        self.files[sm.REGISTRY] = registry([SPEC], ["vectors/words.json"])
+        self.commit()
+        self.assert_fails(f'"{SPEC}" has the word macro')
+        # Without that rule, the second build still finds what is in the repository.
+        words = patch.object(sm, "READ_WORDS", ("include_str",))
+        words.start()
+        self.addCleanup(words.stop)
+        for spec, error in [
+                (use.format("include_str", "../words.txt"), f'"{SPEC}" has the word include_str'),
+                (hidden + use.format("hidden", "../words.txt"), "do not build from the listed files alone"),
+                (either.format("../words.txt"), 'they read another one: "lean/pkg/.lake/'),
+                (hidden + use.format("hidden", "../../other/lakefile.lean"),
+                 'they read another one: "lean/pkg/.lake/'),
+                (hidden + use.format("hidden", "../lakefile.lean"), None),
+                (hidden + use.format("hidden", "../../../vectors/words.json"), None)]:
+            with self.subTest(spec=spec):
+                self.files[SPEC] = spec
+                self.files[sm.REGISTRY] = registry([SPEC], ["vectors/words.json"])
+                self.commit()
+                if error:
+                    self.assert_fails(error)
+                else:  # a listed file is frozen too
+                    self.assertIn("vectors/words.json", self.paths())
+
     def test_caller_environment_cannot_redirect_resolution(self) -> None:
         self.commit()
         first = self.generate()

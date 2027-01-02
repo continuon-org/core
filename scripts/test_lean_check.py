@@ -24,6 +24,7 @@ with tempfile.TemporaryDirectory() as alone:
     Path(alone, "lean_check.py").symlink_to(Path(__file__).resolve().with_name("lean_check.py"))
     sys.path.insert(0, alone)
     import lean_check as m
+    import spec_manifest
     sys.path.remove(alone)
 
 TOOLCHAIN = (Path(__file__).resolve().parents[1] / "lean/CoreLemmas/lean-toolchain").read_text()
@@ -97,6 +98,9 @@ lean_exe «export-vectors» where
 # compile_over puts another module's compiled file under .lake (reviews of #598).
 SPEC = "def Stmt : Prop := ∀ n : Nat, n + 0 = n\n"
 PROOF = "import Pkg.MySpec\ntheorem t : Stmt := fun _ => rfl\n"
+# `include_str`, spelled by a macro so that no search finds the word.
+HIDDEN = ('macro "hidden" s:str : term => return ⟨.node .none (.str `Lean ("include" ++ "Str"))'
+          ' #[Lean.mkAtom ("include" ++ "_str"), s]⟩\n')
 PLANT = """
 open Lean Elab Command in
 run_cmd liftCoreM <| withOptions (·.setBool `debug.skipKernelTC true) <| addDecl (.thmDecl
@@ -379,7 +383,8 @@ class CoverageTests(unittest.TestCase):
                 touch(Path(d), "dep/Dep.lean")
                 lakefile(Path(d) / "dep", "@[default_target]\nlean_lib Dep\n")
                 (Path(d) / "dep/Dep.lean").write_text(dep)
-            files = {"Axioms.lean": "def main : IO UInt32 := return 0\n"} | files
+            files = {"Axioms.lean": "def main : IO UInt32 := return 0\n",
+                     "AxiomCheck.lean": "#print axioms t\n"} | files
             for name, text in files.items():
                 (pkg / name).write_text(text)
             subprocess.run(["lake", "build"], cwd=pkg, check=True, capture_output=True)
@@ -418,6 +423,168 @@ class CoverageTests(unittest.TestCase):
                 code, err = self.judged({"Pkg/MySpec.lean": SPEC} | files)
                 self.assertEqual(code, expected, err)
                 self.assertEqual("external checker replay failed" in err, bool(expected), err)
+
+    def judged_after(self, change, files: dict[str, str] | None = None) -> tuple[int, str]:
+        """As `judged`, if the checkers had accepted the export as `change` leaves it."""
+        def accept(cmd: list[str], **_) -> int:
+            file = Path(cmd[2].removeprefix("--from-export="))
+            items = [json.loads(line) for line in file.read_text().splitlines()]
+            change(items)
+            file.write_text("".join(json.dumps(item) + "\n" for item in items))
+            return 0
+        with mock.patch.object(m, "run_paranoid", accept):
+            return self.judged(files or {"Pkg/MySpec.lean": SPEC, "Pkg.lean": PROOF})
+
+    @staticmethod
+    def find(items: list, kind: str, name: str) -> dict:
+        names = {0: ""}
+        for item in items:
+            if "in" in item:
+                part = item.get("str") or item["num"]
+                above = names[part["pre"]]
+                names[item["in"]] = above + "." * bool(above) + str(part.get("str", part.get("i")))
+            elif kind in item and names[item[kind]["name"]] == name:
+                return item[kind]
+        raise AssertionError(f"no {kind} {name}")
+
+    @needs_sandbox
+    def test_the_export_must_prove_the_locked_statements(self):
+        # #748: the exporter loads files that a proof can have written, so its text may say anything.
+        find = self.find
+
+        def without_theorem(items):
+            items.remove({"thm": find(items, "thm", "t")})
+
+        def other_statement(items):
+            find(items, "thm", "t")["type"] = find(items, "def", "Stmt")["value"]
+
+        def other_definition(name):
+            def change(items):
+                find(items, "def", name)["value"] = find(items, "def", name)["type"]
+            return change
+
+        unseen = "t: AxiomCheck.lean lists it, but no checker has seen a theorem of that name"
+        unproved = "Stmt: no listed theorem that the checkers have seen proves this locked statement"
+        for change, errors in [(lambda items: None, []),
+                               (without_theorem, [unproved, unseen]),
+                               (other_statement, [unproved]),
+                               (other_definition("Stmt"), ["Stmt: the export declares it otherwise"]),
+                               (other_definition("Nat.add"), ["Nat.add: the export declares it otherwise"])]:
+            with self.subTest(errors=errors):
+                code, err = self.judged_after(change)
+                self.assertEqual(code, int(bool(errors)), err)
+                said = sorted(line for line in err.splitlines() if line.startswith("lean_judge: "))
+                self.assertEqual(len(said), len(errors), err)
+                for line, error in zip(said, errors):
+                    self.assertTrue(line.startswith(f"lean_judge: {error}"), err)
+
+    @needs_sandbox
+    def test_every_locked_statement_needs_its_proof(self):
+        for extra in ("def Other : Prop := 1 = 2\n", "def OtherStmt (n : Nat) : Prop := n = 2\n",
+                      "def «2Stmt» (n : Nat) : Prop := n = 2\n"):
+            with self.subTest(extra):
+                code, err = self.judged({"Pkg/MySpec.lean": SPEC + extra, "Pkg.lean": PROOF})
+                self.assertEqual(code, 1, err)
+                self.assertIn("no listed theorem that the checkers have seen proves this locked statement", err)
+
+    @needs_sandbox
+    def test_a_locked_file_has_a_plain_name(self):
+        for name in ("My-OtherSpec", "2ndSpec"):
+            with self.subTest(name):
+                code, err = self.judged({"Pkg/MySpec.lean": SPEC, f"Pkg/{name}.lean": "def NoStmt : Prop := 1 = 2\n",
+                                         "Pkg.lean": f"import Pkg.«{name}»\n" + PROOF})
+                self.assertEqual(code, 1, err)
+                self.assertIn(f"Pkg/{name}.lean is G1-locked, so its name may have only", err)
+
+    @needs_sandbox
+    def test_a_locked_theorem_says_what_it_says(self):
+        # The export may give another statement to a theorem of a locked file.
+        spec = SPEC + "theorem locked : 1 = 1 := rfl\n"
+
+        def change(items):
+            theorem = self.find(items, "thm", "locked")
+            theorem["type"] = theorem["value"]
+
+        code, err = self.judged_after(change, {
+            "Pkg/MySpec.lean": spec, "Pkg.lean": PROOF + "theorem u : 1 = 1 := locked\n"})
+        self.assertEqual(code, 1, err)
+        self.assertIn("locked: the export declares it otherwise", err)
+
+    @needs_sandbox
+    def test_the_export_must_refute_the_locked_statements(self):
+        spec = ("def real (n : Nat) : Nat := n\ndef ForAll (f : Nat → Nat) : Prop := ∀ n, f n = n\n"
+                "def Stmt : Prop := ForAll real\n")
+        proof = "import Pkg.MySpec\ntheorem t : Stmt := fun _ => rfl\n"
+        wrong = "theorem w : True ∧ ¬ ForAll (· + 1) := ⟨trivial, fun h => nomatch h 0⟩\n"
+        for listed, expected in [("t w", 0), ("t", 1)]:
+            with self.subTest(listed=listed):
+                code, err = self.judged({
+                    "Pkg/MySpec.lean": spec, "Pkg.lean": proof + wrong,
+                    "AxiomCheck.lean": "".join(f"#print axioms {name}\n" for name in listed.split())})
+                self.assertEqual(code, expected, err)
+                self.assertEqual("Stmt: no listed theorem proves ¬ ForAll" in err, bool(expected), err)
+
+    # Changes compiled files that were written before: `t` gets a proof that proves nothing, and the
+    # types of Pkg.Extra claim to belong together with `t` and an unsafe type of Lean. The exporter took
+    # `t` for done, panicked at the second, went on and ended with exit code 0.
+    HIDE = """import Lean
+import Pkg.Extra
+import Pkg.Proofs
+open Lean
+run_cmd do
+  let change (module : Name) (file : System.FilePath) (f : ConstantInfo → List ConstantInfo) : IO Unit := do
+    let (data, _) ← readModuleData file
+    let new := (data.constants.toList.flatMap f).toArray
+    saveModuleData (file.addExtension "tmp") module
+      { data with constNames := new.map (·.name), «constants» := new }
+    IO.FS.rename (file.addExtension "tmp") file
+  let lib : System.FilePath := ".lake/build/lib/lean/Pkg"
+  change `Pkg.Proofs (lib / "Proofs.olean") fun
+    | .thmInfo t => [.thmInfo { t with value := mkConst ``True.intro }]
+    | c => [c]
+  let block := [`t, `Lean.Expr.FoldConstsImpl.State]
+  change `Pkg.Extra (lib / "Extra.olean") fun
+    | .inductInfo i => (List.range 64).map fun k =>
+        .inductInfo { i with name := i.name.appendIndexAfter k, ctors := [], all := block }
+    | _ => []
+"""
+
+    @needs_sandbox
+    def test_a_proof_file_cannot_hide_a_theorem_from_the_checkers(self):
+        files = {"Pkg/MySpec.lean": SPEC, "Pkg/Proofs.lean": PROOF, "Pkg/Hide.lean": self.HIDE,
+                 "Pkg/Extra.lean": "inductive Shape where\n  | leaf\n",
+                 "Pkg.lean": "import Pkg.Proofs\nimport Pkg.Hide\n"}
+        code, err = self.judged(files)
+        self.assertEqual(code, 1, err)
+        self.assertIn("exit 134", err)  # the exporter panicked and stopped
+        # Where a panic does not stop a program, as it was before, the comparison finds it alone.
+        sandboxed = m.run_sandboxed
+
+        def go_on(command, *args, **options):
+            return sandboxed(["/usr/bin/env", "-u", "LEAN_ABORT_ON_PANIC", *command], *args, **options)
+
+        with mock.patch.object(m, "run_sandboxed", go_on):
+            code, err = self.judged(files)
+        self.assertEqual(code, 1, err)
+        self.assertIn("no checker has seen a theorem of that name", err)
+
+    @needs_sandbox
+    def test_a_locked_spec_reads_no_file(self):
+        # `include_str` makes the text of an unlocked file part of a statement.
+        spec = 'def Stmt : Prop := ∀ n : Nat, n + ({} "../words.txt").length * 0 = n\n'
+        either = HIDDEN + "def more : String := by first | exact (hidden \"{}\") | exact \"\"\n" + SPEC
+        both = spec_manifest.READ_WORDS
+        for text, words, error in [
+                (spec.format("include_str"), both, "has the word include_str"),
+                (HIDDEN + spec.format("hidden"), both, "has the word macro"),
+                (either.format("../Axioms.lean"), both, "has the word macro"),
+                # Without that rule, the build without unlocked files still finds it.
+                (HIDDEN + spec.format("hidden"), both[:1], "the locked modules do not build on their own")]:
+            with self.subTest(text=text, words=words), mock.patch.object(spec_manifest, "READ_WORDS", words):
+                code, err = self.judged({"Pkg/MySpec.lean": text, "words.txt": "a rule",
+                                         "Pkg.lean": PROOF.replace("fun _ => rfl", "fun n => by simp")})
+                self.assertEqual(code, 1, err)
+                self.assertIn(error, err)
 
     @needs_sandbox
     def test_an_empty_export_is_refused(self):
@@ -633,6 +800,10 @@ run_cmd do
                 {"Pkg/MyVectors.lean": "import Pkg\n",
                  "ExportVectors.lean": program.replace("MySpec", "MyVectors")},
                 "21\n", f"lean/pkg/Pkg.lean, {unlocked}"),
+            "a locked file that reads an unlocked one if it is there": (
+                {"Pkg/MySpec.lean": HIDDEN + spec + "def more : String := by first | exact (hidden "
+                 "\"../words.txt\") | exact \"\"\n", "words.txt": "a rule",
+                 "ExportVectors.lean": program.replace("limit", "(limit + more.length)")}, "21\n", None),
             "a program that fails": (
                 {"ExportVectors.lean": 'def main : IO Unit := throw (.userError "x")\n'},
                 "21\n", "export-vectors failed:"),
@@ -642,7 +813,8 @@ run_cmd do
         }
         for name, (files, vectors, error) in cases.items():
             # Skipping the replay saves 8 seconds a case. It comes first and judges other files.
-            with self.subTest(name), mock.patch.object(m, "replay", return_value=0):
+            with self.subTest(name), mock.patch.object(m, "replay", return_value=0), \
+                    mock.patch.object(spec_manifest, "READ_WORDS", ("include_str",)):
                 code, err = self.judged({"Pkg/MySpec.lean": spec, "Pkg.lean": PROOF,
                                          "ExportVectors.lean": program} | files, vectors=vectors)
                 self.assertEqual(code, 1 if error else 0, err)

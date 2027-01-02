@@ -17,6 +17,11 @@ PATH and is computed twice on a clean export of the commit: from source headers 
 (`--src-deps`), then from the imports recorded in the .olean files that a fresh `lake build` writes.
 The export is compared with the Git blobs after Lake has run, because a lakefile can write files.
 
+An import is not the only way to use a file: `include_str` puts a file's text into a definition. So a
+Lean file with that word fails, and so does one with a macro, which can spell the word. The specs are
+built once more where only the listed files are. Both builds must give the same compiled files, because a
+spec can also go on without a file it cannot read.
+
 Running Lake executes the commit's lakefiles and those of every package they require, listed or not,
 external ones included. A hostile one could still hide a change by undoing it, so use this only on
 commits whose lakefiles and required packages you trust.
@@ -48,6 +53,8 @@ FIXED_MEMBERS = (
     REGISTRY,
 )
 LAKE_CONFIGS = ("lakefile.lean", "lakefile.toml")
+OLEAN_PARTS = (".olean", ".olean.server", ".olean.private")
+READ_WORDS = ("include_str", "macro")
 REGULAR_MODES = ("100644", "100755")
 ANCHOR_FIELDS = ("h", "subsidyAtHeight", "scheduledSupplyAfter")
 
@@ -135,9 +142,10 @@ class Commit:
         except UnicodeDecodeError as exc:
             raise ManifestError(f"{path} is not valid UTF-8") from exc
 
-    def export(self, dest: Path) -> None:
-        """Write every regular blob as-is. `git archive` would apply .gitattributes."""
-        files = {path: e.oid for path, e in self.tree.items() if e.mode in REGULAR_MODES}
+    def export(self, dest: Path, only: set[str] | None = None) -> None:
+        """Write every regular blob, or only these, as-is. `git archive` would apply .gitattributes."""
+        files = {path: e.oid for path, e in self.tree.items()
+                 if e.mode in REGULAR_MODES and (only is None or path in only)}
         for path in files:
             if ".lake" in path.split("/"):
                 raise ManifestError(f"{show(path)}: tracked Lake build output would taint the build")
@@ -495,9 +503,69 @@ def module_of(source: str, lake: LakeEnv, commit: Commit) -> Module:
     return package_of(source, commit), str(names.pop()).removesuffix(".lean")
 
 
-def lean_closure(specs: list[str], version: str, commit: Commit) -> set[str]:
-    """Compute the import closure both ways and fail unless they agree."""
+def require_no_included_file(name: str, text: str) -> None:
+    """Refuse `include_str`, which makes the text of any file part of a definition.
+
+    Without `import Lean`, only a macro can build that keyword so that no search finds it.
+    """
+    for word in READ_WORDS:
+        if word in text:
+            raise ManifestError(f"{show(name)} has the word {word}: a file that it reads would be part "
+                                "of the rules without being listed")
+
+
+def compiled_digests(lake: LakeEnv, modules: set[Module]) -> dict[str, str]:
+    """The SHA-256 of every compiled file of these modules."""
+    digests = {}
+    for _, name in modules:
+        for file in (root / f"{name}{part}" for root in lake.olean_roots for part in OLEAN_PARTS):
+            in_repo = inside(file, lake.root)
+            if in_repo is not None and file.is_file():
+                digests[in_repo] = hashlib.sha256(file.read_bytes()).hexdigest()
+    return digests
+
+
+def require_listed_only(specs: list[str], listed: set[str], built: dict[str, tuple[set[Module], dict[str, str]]],
+                        version: str, commit: Commit) -> None:
+    """Build the specs where no other file of the repository is, so that a hidden use of one shows.
+
+    Either the build fails, or a compiled file differs from `built`, which has the modules and digests
+    of each package from the full export. Lake needs its own files also in the packages that are not
+    listed. Those get one more line end here, so that reading one shows too.
+    """
+    lake_files = {path for path in commit.tree
+                  if path.rpartition("/")[2] in (*LAKE_CONFIGS, "lean-toolchain", "lake-manifest.json")}
+    with tempfile.TemporaryDirectory(prefix="spec-manifest-") as temp:
+        root = Path(os.path.realpath(temp)) / "listed"
+        root.mkdir()
+        commit.export(root, listed | lake_files)
+        for path in lake_files - listed:
+            if commit.tree[path].mode in REGULAR_MODES:
+                with (root / path).open("ab") as out:
+                    out.write(b"\n")
+        for package in sorted({package_of(spec, commit) for spec in specs}):
+            own = [spec.removeprefix(f"{package}/") for spec in specs if package_of(spec, commit) == package]
+            lake = open_lake(root, package, version)
+            try:
+                run_lean_tool(["lake", "build", *own], lake.cwd, lake.env)
+            except ManifestError as exc:
+                raise ManifestError("the specs do not build from the listed files alone, so they read "
+                                    f"another one: {exc}") from exc
+            modules, digests = built[package]
+            alone = compiled_digests(lake, modules)
+            if alone != digests:
+                names = sorted(f for f in alone.keys() | digests.keys() if alone.get(f) != digests.get(f))
+                raise ManifestError("with the listed files alone the specs compile to something else, so "
+                                    f"they read another one: {', '.join(map(show, names))}")
+
+
+def lean_closure(specs: list[str], listed: set[str], version: str, commit: Commit) -> set[str]:
+    """Compute the import closure both ways and fail unless they agree.
+
+    `listed` has the other members of the manifest, which the specs may read.
+    """
     closure: set[str] = set()
+    built = {}
     with tempfile.TemporaryDirectory(prefix="spec-manifest-") as temp:
         root = Path(os.path.realpath(temp)) / "export"
         root.mkdir()
@@ -513,7 +581,12 @@ def lean_closure(specs: list[str], version: str, commit: Commit) -> set[str]:
                 raise ManifestError("the source import closure and the compiled .olean imports "
                                     f"disagree on: {', '.join(names)}")
             commit.require_unchanged(root)
+            built[package] = compiled, compiled_digests(lake, compiled)
             closure |= sources
+    for path in sorted(closure):
+        require_no_included_file(path, commit.text(path))
+    configs = {path for source in closure for path in package_files(package_of(source, commit), commit)}
+    require_listed_only(specs, listed | closure | configs, built, version, commit)
     return closure
 
 
@@ -562,7 +635,7 @@ def build_manifest(commit: Commit) -> bytes:
     packages = {package_of(spec, commit) for spec in specs}
     for package in sorted(packages):
         package_files(package, commit)
-    closure = lean_closure(specs, pinned_version(packages, commit), commit)
+    closure = lean_closure(specs, {*FIXED_MEMBERS, *vectors}, pinned_version(packages, commit), commit)
     if not closure >= set(specs):  # Defensive: source_closure starts from the specs.
         raise ManifestError("the import closure does not contain every listed spec")
     packages = {package_of(path, commit) for path in closure}

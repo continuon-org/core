@@ -45,12 +45,13 @@ Prints one JSON object to `stdout` and exits `0`:
 }
 ```
 
-**Restart after an abort (`--aborted-manifest old.json`).** After a Section 6.1 Step 5 abort, 48 hours are enough if neither a listed file nor `GENESIS_NBITS` has changed. `old.json` is the manifest of the launch that aborted, with genesis time `A`. The tool then requires the same `genesis_n_bits` and `A + 3,600 <= freeze_time <= G - 172,800`, and adds `"aborted_genesis_time": A` to the new manifest, so that everyone who reads it sees which notice it claims. A manifest without this field needs the 7 days.
+**Restart after an abort (`--aborted-manifest old.json`).** After a Section 6.1 Step 5 abort, 48 hours are enough if the listed files, the launch programs and `GENESIS_NBITS` are unchanged. `old.json` is the manifest of the launch that aborted, with genesis time `A`. The tool then requires the same `genesis_n_bits` and `A + 3,600 <= freeze_time <= G - 172,800`, and adds `"aborted_genesis_time": A` to the new manifest, so that everyone who reads it sees which notice it claims. A manifest without this field needs the 7 days.
 
-The tool cannot check two things, so whoever uses such a manifest must:
+The tool cannot check three things, so whoever uses such a manifest must:
 
 - **The old launch did abort.** `check` on `old.json` (with its own `--aborted-manifest` if it was a restart too) with `--now` at `A + 3,600` says `"abort"` only if it gets just the Bitcoin headers and the drand round that were public before that second. With everything that became public later, it says `"ready"`, because the files do not show when they appeared. So whoever checks later has to find out when the late input became public.
 - **No listed file changed.** `SPEC-MANIFEST.sha256` in the new launch commit is byte for byte the one in the aborted launch's launch commit. If it is not, the new launch needs 7 days, without this option.
+- **No launch program changed.** The final node, wallet and miner differ from those of the aborted launch only in the values that follow from the new launch time and round. Otherwise the new launch needs 7 days too.
 
 ### 2. Re-Derive and Check an Existing Manifest (`plan --manifest m.json`)
 
@@ -101,7 +102,7 @@ Section 6.1 Step 5 aborts the launch window if either beacon input is still miss
 
 ## From the Answer to a Node
 
-Each participant should run `check` on their own files and compare `expected_genesis_id` before it is pinned in a release. A node then derives the block again from the same inputs with its own encoder. To rehearse this, start a local test node from the answer:
+Each participant should run `check` on their own files and compare `expected_genesis_id` with the one that others publish. A node then derives the block again from the same inputs with its own encoder. On Mainnet, people enter these inputs in the final programs, which are out since `T_freeze`, and mining starts without another release (wave 2 §6.1 step 6). Those programs do not exist yet, so a node treats the answer as a rehearsal today. To rehearse this, start a local test node from the answer:
 
 ```bash
 python3 tools/genesis-beacon/launch.py check ... > ready.json

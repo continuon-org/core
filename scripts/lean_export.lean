@@ -92,6 +92,8 @@ def main (args : List String) : IO Unit := do
     let some idx := env.getModuleIdxFor? n | continue
     let modName := env.header.moduleNames[idx.toNat]!
     unless localMods.contains modName do continue
+    -- A file changed after it was compiled can hold a declaration under another one's name.
+    if ci.name != n then throw <| IO.userError s!"lean_export: {ci.name} is filed under {n}"
     if (ci.isUnsafe || isExtern env n || (Compiler.getImplementedBy? env n).isSome)
         && !generatedCtorIdx env n then
       throw <| IO.userError s!"lean_export: {n} is unsafe, @[extern] or @[implemented_by]"
