@@ -337,7 +337,8 @@ impl<R: HeaderRules> HeaderSync<R> {
     /// else is stored. Returns whether the last one is stored now.
     pub(super) fn load(&mut self, headers: Vec<BlockHeader>) -> bool {
         let last = headers.last().map(|h| block_id(&self.hash, h));
-        self.add_chain(headers, true) && last.is_none_or(|id| self.tree.activate(id).is_some())
+        self.add_chain(headers, true)
+            && last.is_none_or(|id| self.tree.activate(id, &self.rules).is_some())
     }
 
     /// The last block that this node has validated, at a start. The block store has no others that
@@ -345,12 +346,12 @@ impl<R: HeaderRules> HeaderSync<R> {
     pub(super) fn start_at(&mut self, id: Hash32) -> bool {
         self.received = id;
         self.announced = id;
-        self.tree.activate_first(id).is_some()
+        self.tree.activate_first(id, &self.rules).is_some()
     }
 
     /// Like [`HeaderSync::activate`], but announces nothing. For a node that is catching up.
     pub fn connect(&mut self, id: Hash32) -> Option<u64> {
-        self.tree.activate(id)
+        self.tree.activate(id, &self.rules)
     }
 
     /// Puts the announcements of the validated blocks since the last call into the next [`Out`].

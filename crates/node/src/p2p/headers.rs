@@ -10,7 +10,6 @@
 
 use crate::chain::{BlockLink, RECENT_ANCESTORS};
 use crate::error::StoreError;
-use core_types::chain_rules::outworks;
 use core_types::chainwork::ChainWork;
 use core_types::codec::{block_id, BlockHeader};
 use core_types::Hash32;
@@ -435,12 +434,12 @@ impl HeaderTree {
     ///
     /// It wins a tie with the best chain. That one may only have been the first whose headers came,
     /// and as long as the two differ, the node counts as one that has not caught up.
-    pub fn activate(&mut self, id: Hash32) -> Option<u64> {
+    pub fn activate(&mut self, id: Hash32, rules: &impl HeaderRules) -> Option<u64> {
         let tip = self.find(&id)?;
         let moved = self.change(|t, state| {
             let moved = follow(t, Which::Active, state.active, tip)?;
             state.set(t, Which::Active, tip)?;
-            if tip.number != state.best.number && !outworks(&state.best.work, &tip.work) {
+            if tip.number != state.best.number && !rules.outworks(&state.best.work, &tip.work) {
                 state.set(t, Which::Settled, tip)?;
             }
             Ok(moved)
@@ -454,8 +453,8 @@ impl HeaderTree {
 
     /// The same at a start, when the active chain is that of the last run. The block store may have
     /// lost some of those blocks since, so only the ones up to this header count as stored.
-    pub fn activate_first(&mut self, id: Hash32) -> Option<u64> {
-        let height = self.activate(id)?;
+    pub fn activate_first(&mut self, id: Hash32, rules: &impl HeaderRules) -> Option<u64> {
+        let height = self.activate(id, rules)?;
         self.side_blocks.clear();
         Some(height)
     }

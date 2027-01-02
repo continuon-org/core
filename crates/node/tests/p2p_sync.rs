@@ -2388,7 +2388,7 @@ fn which_blocks_are_missing() {
                 }
                 6 => {
                     let before = tree.active();
-                    tree.activate(id).unwrap();
+                    tree.activate(id, &rules).unwrap();
                     let path = plain.path(&id);
                     path.iter()
                         .for_each(|id| plain.known.get_mut(id).unwrap().2 = true);

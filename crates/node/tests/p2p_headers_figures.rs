@@ -113,10 +113,10 @@ fn figures() {
         .map(|n| tree.best_at(end * n / 1_000).unwrap())
         .collect();
     time("activate all but 5,000", 1, || {
-        tree.activate(tree.best_at(end - 5_000).unwrap())
+        tree.activate(tree.best_at(end - 5_000).unwrap(), &RULES)
     });
     time("activate one more", 1_000, || {
-        tree.activate(tree.best_at(tree.active_height() + 1).unwrap())
+        tree.activate(tree.best_at(tree.active_height() + 1).unwrap(), &RULES)
     });
     let mut n = 0;
     time("the work of a header anywhere", 1_000, || {

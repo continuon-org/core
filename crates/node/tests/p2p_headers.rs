@@ -107,7 +107,7 @@ fn a_restart_keeps_everything() {
     assert_eq!((tree.count(), tree.best()), (1, tree.genesis().id));
     tree.store(new(&main, 1), &[], false, &RULES);
     tree.store(new(&side, 21), &[], false, &RULES);
-    tree.activate(side.ids[45]).unwrap();
+    tree.activate(side.ids[45], &RULES).unwrap();
     let before = facts(&tree, &[&main, &side]).unwrap();
     assert_eq!((before.count, before.best.len()), (91, 61));
     drop(tree);
@@ -131,9 +131,9 @@ fn the_validated_chain_wins_a_tie() {
     let mut tree = open().unwrap();
     tree.store(new(&first, 1), &[], false, &RULES);
     tree.store(new(&second, 21), &[], false, &RULES);
-    tree.activate(second.ids[29]).unwrap();
+    tree.activate(second.ids[29], &RULES).unwrap();
     assert_eq!(tree.best(), first.tip());
-    tree.activate(second.tip()).unwrap();
+    tree.activate(second.tip(), &RULES).unwrap();
     let is_second = |tree: &HeaderTree| {
         let facts = facts(tree, &[&first, &second]).unwrap();
         assert_eq!((facts.count, &facts.best), (41, &second.ids));
@@ -256,12 +256,12 @@ fn power_cuts() {
             &|tree| tree.store(new(&main.clone().cut(12), 1), &[], false, &RULES),
             &|tree| {
                 tree.store(new(&main, 13), &[], false, &RULES);
-                tree.activate(main.ids[15]);
+                tree.activate(main.ids[15], &RULES);
             },
             // The best chain changes, and then the active one.
             &|tree| {
                 tree.store(new(&side, 6), &[], false, &RULES);
-                tree.activate(side.ids[21]);
+                tree.activate(side.ids[21], &RULES);
             },
             &|tree| assert!(tree.remove_branch(&main.ids[17], &RULES) <= 4),
         ];
@@ -622,7 +622,7 @@ fn long_branches() {
     tree.store(new(&main, 1), &[], false, &RULES);
     tree.store(new(&side, 2_001), &[], false, &RULES);
     tree.store(new(&twig, 5_001), &[], false, &RULES);
-    tree.activate(main.ids[2_500]).unwrap();
+    tree.activate(main.ids[2_500], &RULES).unwrap();
     let missing = |chain: &Chain, from: usize, max: usize| Missing {
         from: from as u64,
         ids: chain.ids[from..].iter().take(max).copied().collect(),
@@ -651,11 +651,11 @@ fn long_branches() {
 
     // The blocks move on and back.
     for height in [2_501, 2_600, 4_000, 8_999, 2_300, 2_501] {
-        tree.activate_first(main.ids[height]).unwrap();
+        tree.activate_first(main.ids[height], &RULES).unwrap();
         let expected = missing(&main, height + 1, 1_024);
         assert_eq!(tree.missing(&main.tip(), 1_024), Some(expected));
     }
-    tree.activate(main.tip()).unwrap();
+    tree.activate(main.tip(), &RULES).unwrap();
     assert_eq!(tree.missing(&main.tip(), 1_024), None);
 
     // Blocks beside the active chain arrive, and the last ten turn out to be lost.
@@ -683,7 +683,7 @@ fn headers_beyond_the_active_chain() {
     let mut tree = tree(quick);
     tree.store(new(&main, 1), &[], false, &RULES);
     tree.store(new(&side, 9), &[], false, &RULES);
-    tree.activate(main.tip()).unwrap();
+    tree.activate(main.tip(), &RULES).unwrap();
     let ids = [
         side.ids[13],
         side.ids[9],
