@@ -50,7 +50,8 @@ pub(super) fn seen(recent: &Recent, txid: &Txid, inputs: &[OutPoint]) -> Option<
         .or_else(|| recent.pending.contains(txid).then_some(Seen::Pending))
 }
 
-/// A payment of this wallet that a sync shows and this phone did not approve.
+/// A payment of this wallet that a sync shows and this phone did not approve, or
+/// approved but never showed to a signer ([`App::signed_elsewhere`]).
 pub(super) struct Elsewhere {
     pub txid: Txid,
     pub tx: Tx,

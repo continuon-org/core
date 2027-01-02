@@ -116,6 +116,7 @@ class android.os.Parcelable
 class android.os.SystemClock
 class android.security.keystore.KeyGenParameterSpec
 class android.security.keystore.KeyGenParameterSpec$Builder
+class android.security.keystore.KeyPermanentlyInvalidatedException
 class android.security.keystore.StrongBoxUnavailableException
 class android.system.Os
 class android.system.OsConstants
@@ -187,6 +188,8 @@ class java.security.SecureRandom
 class java.security.Signature
 class java.security.cert.Certificate
 class java.security.cert.CertificateException
+class java.security.cert.CertificateExpiredException
+class java.security.cert.CertificateNotYetValidException
 class java.security.cert.X509Certificate
 class java.security.spec.AlgorithmParameterSpec
 class java.security.spec.ECGenParameterSpec
@@ -532,6 +535,8 @@ uses org.continuon.aegis java.security.SecureRandom
 uses org.continuon.aegis java.security.Signature
 uses org.continuon.aegis java.security.cert.Certificate
 uses org.continuon.aegis java.security.cert.CertificateException
+uses org.continuon.aegis java.security.cert.CertificateExpiredException
+uses org.continuon.aegis java.security.cert.CertificateNotYetValidException
 uses org.continuon.aegis java.security.cert.X509Certificate
 uses org.continuon.aegis java.security.spec.AlgorithmParameterSpec
 uses org.continuon.aegis java.security.spec.ECGenParameterSpec

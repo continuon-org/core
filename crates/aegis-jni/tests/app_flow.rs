@@ -5299,12 +5299,39 @@ fn a_found_phone_names_its_own_payment_that_the_other_phone_sent() {
     let psbt = unhex(app.build(&request(30_000, "2", false, false), &c, NOW)["psbt"].as_str().unwrap()).unwrap();
     assert_eq!(app.confirm(&mut m, &psbt, &c, NOW, None)["result"], "held");
     let DecodeResult::Ok(p) = decode(&psbt) else { panic!() };
+    let sent = aegis_check::signed::unsigned_tx(&p);
+    let other = one_coin(1 - p.inputs[0].prevout.vout, 1, 150);
+    for (t, blocks) in [(NOW + 3 * 3600, 10), (NOW + 3 * DAY, 150)] {
+        let mut c = snapshot(&funding, &[(&sent, blocks)], &[]).1;
+        (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+        assert_eq!(app.observe_chain(&mut m, &c, t)["result"], "ok");
+        let r = app.build(&request(30_000, "2", false, false), &c, t);
+        assert_eq!(r["result"], "already", "{}", app.view(t, t - 3600)["approvals"]);
+        // The summary of another payment to Alice names it once.
+        let s = app.check(&other, &c, t, None);
+        assert_eq!(s["earlier"].as_array().unwrap().len(), 1, "{s}");
+        assert_eq!((&s["earlier"][0]["name"], &s["earlier"][0]["sats"]), (&json!("Alice"), &json!(30_000)), "{s}");
+    }
+}
+
+/// A payment whose signing QR this phone showed is its own: once a block holds it
+/// and a day has passed, the same payment can be made again without a question.
+#[test]
+fn a_payment_shown_here_is_not_taken_for_one_made_elsewhere() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    let c = synced_wallet(NOW, &funding);
+    let psbt = unhex(app.build(&request(30_000, "2", false, false), &c, NOW)["psbt"].as_str().unwrap()).unwrap();
+    assert_eq!(app.confirm(&mut m, &psbt, &c, NOW, None)["result"], "show");
+    let DecodeResult::Ok(p) = decode(&psbt) else { panic!() };
     let t = NOW + 3 * DAY;
     let mut c = snapshot(&funding, &[(&aegis_check::signed::unsigned_tx(&p), 150)], &[]).1;
     (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
     assert_eq!(app.observe_chain(&mut m, &c, t)["result"], "ok");
     let r = app.build(&request(30_000, "2", false, false), &c, t);
-    assert_eq!(r["result"], "already", "{}", app.view(t, t - 3600)["approvals"]);
+    assert_eq!(r["result"], "ok", "{r}");
+    let s = app.check(&one_coin(1 - p.inputs[0].prevout.vout, 1, 150), &c, t, None);
+    assert_eq!(s["earlier"], json!([]), "{s}");
 }
 
 /// A block is dated about an hour early (§5.2), and a payment made elsewhere just
