@@ -235,6 +235,18 @@ pub struct History {
     outputs: Outputs,
 }
 
+/// Display-only information from a saved wallet scan. It is neither a current balance
+/// nor a result for a particular discovery gap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedBalance {
+    pub height: u64,
+    pub tip: Hash32,
+    /// The count of contiguous searched keys: shake receive, shake change, sha2 receive, sha2 change.
+    pub checked_keys: [usize; 4],
+    pub unspent_atoms: u64,
+    pub unspent_outputs: usize,
+}
+
 impl History {
     /// Nothing but the first block, which pays nobody (§4.2 of the specification).
     pub(crate) fn new(genesis_id: &Hash32) -> Self {
@@ -319,6 +331,25 @@ impl History {
             return None;
         }
         Some(found(&outputs, self.height, gap))
+    }
+
+    /// Summarizes every recorded unspent output, including extra searched keys that a normal
+    /// gap-limited balance might omit. Pending payments are not stored in this history.
+    /// Returns None if the stored atom total does not fit, instead of silently truncating it.
+    pub fn saved_balance(&self) -> Option<SavedBalance> {
+        let mut atoms = 0u64;
+        let mut count = 0usize;
+        for output in self.outputs.all.values().filter(|out| out.spent.is_none()) {
+            atoms = atoms.checked_add(output.coin.output.amount.get())?;
+            count += 1;
+        }
+        Some(SavedBalance {
+            height: self.height,
+            tip: *self.last_id()?,
+            checked_keys: std::array::from_fn(|i| self.keys.digests[i].len()),
+            unspent_atoms: atoms,
+            unspent_outputs: count,
+        })
     }
 
     /// The locking digests of all keys that were looked for.
