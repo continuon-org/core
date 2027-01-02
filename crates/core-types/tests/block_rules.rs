@@ -120,6 +120,17 @@ fn difficulty_follows_the_reference_block_and_the_height() {
         let next = next_n_bits(T200, GENESIS_TIME, &times, height as u64);
         assert_eq!(next, Some(T200), "{height}");
     }
+    // Without all the timestamps that a height needs, there is no answer.
+    for (known, height, complete) in [
+        (29, 30, false),
+        (30, 30, true),
+        (30, 31, false),
+        (31, 99, true),
+    ] {
+        let times = vec![GENESIS_TIME; known];
+        let next = next_n_bits(T200, GENESIS_TIME, &times, height);
+        assert_eq!(next.is_some(), complete, "{known} at {height}");
+    }
     // One block fewer is 120 seconds late: frac = ⌊120 × 65,536 / 172,800⌋ = 45 and
     // poly = 65,536 + ⌊(195,766,423,245,049 × 45 + 971,821,376 × 45² + 5,127 × 45³ + 2^47) / 2^48⌋
     // = 65,536 + 31, so the target is 2^200 × (1 + 31 / 2^16).
