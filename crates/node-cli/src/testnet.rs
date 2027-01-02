@@ -50,6 +50,7 @@ struct File {
     safety: u64,
     genesis_n_bits: u32,
     genesis_id: Hex<Hash32>,
+    spec_manifest_sha256: Option<Hex<Hash32>>,
     /// The date of the list below.
     seeds_as_of: Option<String>,
     seeds: Vec<FirstNode>,
@@ -159,10 +160,20 @@ impl Testnet {
         })?;
         let name = TestnetName::new(&file.name)
             .ok_or_else(|| format!("{:?} is no name of a test network", file.name))?;
+        let numbered = file.name["testnet-".len()..]
+            .bytes()
+            .all(|b| b.is_ascii_digit());
+        let first_text = match file.spec_manifest_sha256 {
+            Some(Hex(hash)) => FirstText::BoundTestnet(name.clone(), hash),
+            None if numbered => {
+                return Err("a numbered test network needs spec_manifest_sha256".into());
+            }
+            None => FirstText::Testnet(name.clone()),
+        };
         let config = NetworkConfig {
             genesis_time: file.genesis_time,
             genesis_n_bits: file.genesis_n_bits,
-            first_text: FirstText::Testnet(name.clone()),
+            first_text,
             expected_genesis_id: file.genesis_id.0,
         };
         config.genesis_block().map_err(|e| e.to_string())?;
@@ -199,6 +210,13 @@ impl Testnet {
             seeds_as_of: file.seeds_as_of,
             seeds: file.seeds,
         })
+    }
+
+    pub fn manifest(&self) -> Option<&Hash32> {
+        match &self.config.first_text {
+            FirstText::BoundTestnet(_, digest) => Some(digest),
+            _ => None,
+        }
     }
 
     pub fn seeds(&self) -> Vec<Seed> {
@@ -302,6 +320,25 @@ mod tests {
         assert_eq!(full.seeds()[0].operator.as_deref(), Some("ann"));
         // A name without a number, an easy target, no safety, no date and no first nodes (three times).
         assert_eq!(Testnet::read(EASY).unwrap().missing().len(), 7);
+    }
+
+    #[test]
+    fn numbered_round_binds_the_manifest() {
+        let full = Testnet::read(FULL).unwrap();
+        assert!(full.manifest().is_some());
+        assert!(Testnet::read(EASY).unwrap().manifest().is_none());
+        let absent = changed(|f| drop(f.as_object_mut().unwrap().remove("spec_manifest_sha256")));
+        assert!(Testnet::read(&absent)
+            .unwrap_err()
+            .contains("needs spec_manifest_sha256"));
+        for (digest, reason) in [
+            (Value::Null, "needs spec_manifest_sha256"),
+            (json!("00"), "wrong length"),
+            (json!("00".repeat(32)), "expects"),
+        ] {
+            let file = changed(|f| f["spec_manifest_sha256"] = digest);
+            assert!(Testnet::read(&file).unwrap_err().contains(reason));
+        }
     }
 
     /// If this fails, the specification has a new version. If a block rule changed, raise `RULES`

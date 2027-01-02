@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -22,7 +24,10 @@ FIXTURES = ROOT / "crates/node-cli/tests/fixtures"
 # The first is so easy that a test can mine. The seeds of the second are documentation addresses, so a node
 # that runs it by mistake calls nobody. The Rust tests put public ones in their place, in memory only.
 EASY = ["--name", "testnet-rehearsal-1", "--opens", "2026-12-01T00:00:00Z", "--hashrate", "1", "--safety", "1"]
+# Synthetic envelope for the encoder only. Not a release rulebook.
+SAMPLE = FIXTURES / "testnet_sample.sha256"
 FULL = [
+    "--spec-manifest", str(SAMPLE),
     "--name", "testnet-1", "--opens", "2027-01-20T16:00:00Z", "--hashrate", "3400000000",
     "--seed", "192.0.2.1:19333=ann=64500", "--seed", "192.0.2.2:19333=bob=64501",
     "--seed", "198.51.100.1:19333=cleo=64502", "--seed", "203.0.113.1:19333=dan=64503",
@@ -48,6 +53,54 @@ class TestTestnet(unittest.TestCase):
             code, out, err = run(args)
             self.assertEqual((code, err), (0, ""))
             self.assertEqual(out, (FIXTURES / file).read_text(encoding="utf-8"), file)
+
+    def test_manifest_binds_only_the_exact_bytes(self) -> None:
+        raw = SAMPLE.read_bytes()
+        digest = hashlib.sha256(raw).digest()
+        network = json.loads(run(FULL)[1])
+        self.assertEqual(network["spec_manifest_sha256"], digest.hex())
+        longest = "testnet-" + "a" * 24
+        tag = testnet.first_text(longest, digest)
+        self.assertEqual(tag, testnet.first_text(longest) + digest)
+        self.assertEqual(len(tag), 100)
+        with self.assertRaises(launch.LaunchError):
+            testnet.first_text(longest, digest[:-1])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "SPEC-MANIFEST.sha256"
+            args = changed(FULL, "--spec-manifest", str(path))
+            self.assertEqual(run(args)[:2], (1, ""))
+            path.write_bytes(b"1" + raw[1:])
+            changed_network = json.loads(run(args)[1])
+            self.assertNotEqual(changed_network["genesis_id"], network["genesis_id"])
+            self.assertNotEqual(changed_network["spec_manifest_sha256"], digest.hex())
+            for bad in (b"", raw[:-1], raw + raw, raw.replace(b"\n", b"\r\n"),
+                        raw.split(b"\n", 1)[1], b"g" + raw[1:], b"".join(reversed(raw.splitlines(True)))):
+                path.write_bytes(bad)
+                self.assertEqual(run(args)[:2], (1, ""))
+        self.assertEqual(run(FULL[2:])[:2], (1, ""))
+        self.assertNotIn("spec_manifest_sha256", json.loads(run(EASY)[1]))
+        bound = json.loads(run(EASY + FULL[:2])[1])
+        self.assertNotEqual(json.loads(run(EASY)[1])["genesis_id"], bound["genesis_id"])
+
+    def test_verify_requires_an_independent_id(self) -> None:
+        sample = FIXTURES / "testnet_full.json"
+        pinned = json.loads(sample.read_bytes())["genesis_id"]
+        args = ["verify", str(sample), str(SAMPLE), pinned]
+        self.assertEqual(run(args)[0], 0)
+        self.assertEqual(run(args[:-1])[0], 1)
+        self.assertEqual(run(args[:-1] + ["0" * 64])[0], 1)
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = Path(directory) / "manifest"
+            manifest.write_bytes(b"1" + SAMPLE.read_bytes()[1:])
+            self.assertEqual(run(["verify", str(sample), str(manifest), pinned])[0], 1)
+            network = Path(directory) / "network.json"
+            network.write_text(run(changed(FULL, "--spec-manifest", str(manifest)))[1])
+            # Even a consistent replacement file and manifest fail under the original ID.
+            self.assertEqual(run(["verify", str(network), str(manifest), pinned])[0], 1)
+            other = json.loads(network.read_text())
+            other["genesis_id"] = pinned
+            network.write_text(json.dumps(other))
+            self.assertEqual(run(["verify", str(network), str(manifest), pinned])[0], 1)
 
     def test_compress_agrees_with_the_lean_vectors(self) -> None:
         rows = json.loads((ROOT / "vectors/asert_vectors.json").read_text(encoding="utf-8"))["compress"]

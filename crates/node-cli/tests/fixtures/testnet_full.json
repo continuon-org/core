@@ -5,7 +5,8 @@
   "hashrate": 3400000000,
   "safety": 10,
   "genesis_n_bits": 457506092,
-  "genesis_id": "699aadfceb552c2b2525c0319cd0ec69cbca4e790005da02a87daf2e3beefcac",
+  "genesis_id": "8bb002baf070774c9bab771da312536af609b9b94a78ae1e79c3d7ac98b122c3",
+  "spec_manifest_sha256": "40544c0ce80e8324628a80d3f0afa1d6f654ecc247485ff973a665009df7d560",
   "seeds_as_of": "2027-01-13",
   "seeds": [
     {

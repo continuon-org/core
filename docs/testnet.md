@@ -19,7 +19,7 @@ When a round is open, `continuon-node network` prints the same values from the p
 
 | | Test network | Real launch |
 | --- | --- | --- |
-| Text in the first block | `Continuon testnet-1: test coins without value` | The launch label with a Bitcoin hash and a drand value ([wave 2 §6.1](../rfcs/specs/wave2-tier1-consensus.md#61-deterministic-genesis-from-a-public-beacon)) |
+| Text in the first block | `Continuon testnet-1: test coins without value` followed by the 32-byte specification digest | The launch label with a Bitcoin hash and a drand value ([wave 2 §6.1](../rfcs/specs/wave2-tier1-consensus.md#61-deterministic-genesis-from-a-public-beacon)) |
 | Addresses | `tctn1...` | Another prefix. No wallet offers it yet |
 | Peers | Every message carries a mark made from the genesis ID, and the handshake compares the whole ID, so nodes of two networks refuse each other | The same, with another ID |
 | Payments | A signature covers the genesis ID, so a payment on one network is invalid on another | The same |
@@ -46,6 +46,26 @@ target/release/continuon-node run ./data --network rehearsal.json --private --li
 ```
 
 The tool and the node each work out the first block with their own code. The node stops if its ID is not the one in the file. It also stops if the first difficulty does not follow from the speed and the safety factor in the file. That finds a damaged file, not a false one: compare the genesis ID with other people. The node prints it at every start.
+
+**Which rules did this round start with?** For a numbered round (`testnet-` followed only by digits), the tool and node require a commitment to the specification. A rehearsal with a nonnumeric suffix may omit it and keep its old ID; the node then reports `unbound` (JSON `null`). Rehearse the release path as follows, on a trusted candidate checkout with its pinned Lean toolchain. The manifest generator runs the candidate’s Lake files.
+
+```sh
+set -e
+rev=$(git rev-parse HEAD)
+python3 scripts/spec_manifest.py generate --commit "$rev" > round.sha256
+python3 scripts/spec_manifest.py verify --commit "$rev" --manifest round.sha256
+python3 tools/genesis-beacon/testnet.py --name testnet-rehearsal-1 \
+    --opens 2027-01-09T16:00:00Z --hashrate 3326000000 --safety 1 \
+    --spec-manifest round.sha256 > bound.json
+target/release/continuon-node network bound.json --json
+sha256sum round.sha256
+```
+
+Compare the last hash to `spec_manifest_sha256`. To check the commitment against a genesis ID obtained independently (not copied from the same network file), run `python3 tools/genesis-beacon/testnet.py verify bound.json round.sha256 "$PINNED_ID"`. This checks the manifest digest and reconstructs the block. It does not check the seeds or the starting difficulty formula; also run the node command above.
+
+The tag is the ASCII text above with the actual network name, then the raw SHA-256 of the exact manifest bytes, including the last LF. No separator, hex or byte reversal. Even the longest name fits: 36 + 32 + 32 = 100 bytes. The digest in JSON is hex. The node recomputes genesis from this field. It cannot tell whether a supplied manifest is complete, matches a particular source tree, or describes the running binary. The generator checks basic formatting; only the separate verification step checks membership and contents against Git. The sample in the test fixtures is synthetic and must never be used for a release.
+
+The network file and actual genesis ID are outputs, never inputs to the specification manifest. Keep them outside its members. This does not change Mainnet’s beacon, the block rules, or the format of a payment. A different digest means a different network, not an update to an existing one.
 
 **The block rules have a number,** `rules`, in the file and in the program. It goes up with every change to a rule that decides which blocks are valid. A node stops if the file has another number than itself, so no program can join a round with other rules by mistake. Round 1 has the number 1. The genesis ID does not contain the number, so a new file for a round with other rules also needs a new name.
 
@@ -100,7 +120,7 @@ The date is a plan, not a promise. It moves if a step below is late, and the fin
 4. A rehearsal has run for a week on these computers, with moving difficulty. If it finds a serious fault, the week starts again after the fix.
 5. The [emergency plan](./testnet-emergency.md) is approved, and its [list of things to do before the opening](./testnet-emergency.md#before-the-testnet-opens) is done (roadmap item [T8](./roadmap.md#testnet-work-list)).
 6. At least five first nodes promise to stay, run by five different operators, in different address groups and with different network numbers ([peer protocol §10](./p2p-wire.md#10-finding-peers)). Each has a fixed public address, which will stand in the program for everyone to read. It is best if they take part in the rehearsal.
-7. A pull request adds the file as `crates/node-cli/testnet.json`, names it in [`testnet.rs`](../crates/node-cli/src/testnet.rs), raises the version, and fills in the table in section 1. A test fails while the file lacks one of: a numbered name, a start at least ten times too hard for the speed in the file, a dated list of first nodes, an opening in the eight weeks after that date, or the first nodes of step 6. The test cannot know whether the speed is the measured one, or whether both dates have the same wrong year. So a person compares the output of `continuon-node network` with the announcement.
+7. Generate the numbered file with `--spec-manifest` as in section 3. Publish the exact manifest, source revision, digest and genesis ID. Independently repeat the manifest verification at the release commit and compare both hashes before opening. A pull request adds the file as `crates/node-cli/testnet.json`, names it in [`testnet.rs`](../crates/node-cli/src/testnet.rs), raises the version, and fills in the table in section 1. A test fails while the file lacks one of: a numbered name, a start at least ten times too hard for the speed in the file, a dated list of first nodes, an opening in the eight weeks after that date, or the first nodes of step 6. The test cannot know whether the speed is the measured one, or whether both dates have the same wrong year. So a person compares the output of `continuon-node network` with the announcement.
 8. Two people build the release with `scripts/release_build.sh` and get the same bytes ([reproducible builds](./reproducible-builds.md)).
 9. The maintainer publishes the release and announces the opening, at least 48 hours ahead. The operators start the first nodes at least an hour before it.
 
