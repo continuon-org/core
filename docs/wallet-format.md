@@ -118,7 +118,8 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 | Command | What it does |
 | --- | --- |
 | `balance` | Says how much can be spent in the next block, how much was mined less than 720 blocks ago, and how much comes from payments that wait for a block |
-| `receive` | Prints the first receive address that was never used. This keeps the rule of section 5 |
+| `receive` | Prints the next receive address per section 5. It may repeat an unpaid address. |
+| `receive --reserve` | On Unix, reserves a receive address before printing. Use for every request from the start, at one local wallet path. |
 | `send` | Shows the payment as `continuon-wallet sign` does, asks, signs, writes the transaction to a file and gives it to the node |
 | `send … --instead-of <file>` | The same, but the new payment spends all coins of the one in the file, so that they cannot both go through |
 | `submit` | Gives such a file to the node, or says in which block the payment already is, or that a block spent its coins in another payment. Refuses if another payment that waits spends the same coin, because the node could drop that one |
@@ -163,3 +164,21 @@ The file holds no secret key, and the last 32 bytes do not reveal the seed. But 
 The wallet replaces only files that begin like a saved scan. If another wallet's file has this name, it stays, and nothing is saved.
 
 The file also keeps spent coins, about 100 bytes each, because their keys stay used. Each command that finds new blocks writes the whole file anew, which would be too slow for a wallet with very many payments. Keys are not made again while the file is sound. If a computing error made a wrong one, only a scan without the file finds the right one, so delete the file if a coin seems to be missing.
+
+## 9. Local receive reservations
+
+Use `continuon-wallet-online receive <wallet> --reserve` from the first request. It cannot know
+which unpaid addresses you gave out earlier. Do not mix it with plain receive, offline issuance,
+other wallet paths, older clients or other devices. Use a private local Unix directory with file
+locking and directory sync. Keep the same wallet path and its sibling directory
+`<wallet>.receive` together. Once that directory exists plain receive refuses to issue.
+
+Each request locks the directory, skips pending payments and previously reserved indexes, and
+creates an empty marker named by scheme and receive index. It syncs that file and directory before
+printing. A failure can consume a slot even when no address appeared. Never remove or roll back
+markers. Unlike the scan cache, these files record unpaid requests that the seed and chain cannot
+reconstruct. Keeping them costs one directory entry per reservation; they reveal issuance activity.
+
+Only the default 20-index window following confirmed usage is eligible, even with a wider
+`--gap`. A pending payment does not move that window. When full, wait for a payment within the
+window to confirm. A later reorganization can still require a wider recovery scan (§5).
