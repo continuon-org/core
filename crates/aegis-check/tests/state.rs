@@ -2033,3 +2033,147 @@ fn random_operation_sequences_keep_the_approval_invariants() {
         "{tombstones} tombstones, {shows} shows"
     );
 }
+
+/// Issue 884 (D-01): an approval tombstoned early because a competing spend
+/// reached 6 confirmations (or expired while Voided) never finished counting
+/// for 30 days. If a deep reorganization later confirms that transaction in a
+/// block, `External::outgoing` must count it from its block time while still
+/// refusing `State::confirm` on the tombstoned txid. By contrast, an approval
+/// that counted for its full 30-day window (`Mined` or `OnChain` on `Expire`)
+/// must stay suppressed even while its block is younger than 30 days.
+#[test]
+fn conflict_tombstoned_approvals_count_if_reorged_into_a_block_unlike_expired_counted_ones() {
+    #[derive(Clone, Copy, Debug)]
+    enum Kind {
+        HeldReplaced,
+        CancelledReplaced,
+        OnChainReplaced,
+        VoidedExpired,
+        MinedExpired,
+        OnChainExpired,
+    }
+
+    for (kind, should_count) in [
+        (Kind::HeldReplaced, true),
+        (Kind::CancelledReplaced, true),
+        (Kind::OnChainReplaced, true),
+        (Kind::VoidedExpired, true),
+        (Kind::MinedExpired, false),
+        (Kind::OnChainExpired, false),
+    ] {
+        let mut b = base();
+        let mut store = Mem::default();
+        let coin = b.psbt.inputs[0].prevout;
+        let other: Txid = [0xee; 32];
+
+        match kind {
+            Kind::HeldReplaced | Kind::CancelledReplaced | Kind::OnChainReplaced => {
+                b.state.rules.payment_cap = 40_000;
+                assert!(matches!(
+                    b.state.confirm(&mut store, b.ext(NOW), &b.psbt).unwrap(),
+                    Confirmed::Held { .. }
+                ));
+                b.state.rules.payment_cap = 150_000;
+                if matches!(kind, Kind::CancelledReplaced) {
+                    b.state.cancel(&mut store, &b.psbt.txid).unwrap();
+                } else if matches!(kind, Kind::OnChainReplaced) {
+                    b.state
+                        .observe_spends(
+                            &mut store,
+                            &[(coin, b.psbt.txid, 1)],
+                            Clocks::new(NOW + 60, NOW + 60),
+                        )
+                        .unwrap();
+                }
+                b.state
+                    .observe_spends(
+                        &mut store,
+                        &[(coin, other, 6)],
+                        Clocks::new(NOW + 600, NOW + 600),
+                    )
+                    .unwrap();
+            }
+            Kind::VoidedExpired | Kind::MinedExpired => {
+                assert!(matches!(
+                    b.state.confirm(&mut store, b.ext(NOW), &b.psbt).unwrap(),
+                    Confirmed::Show(_)
+                ));
+                let spender = if matches!(kind, Kind::VoidedExpired) {
+                    other
+                } else {
+                    b.psbt.txid
+                };
+                b.state
+                    .observe_spends(
+                        &mut store,
+                        &[(coin, spender, 6)],
+                        Clocks::new(NOW + 10 * DAY, NOW + 10 * DAY),
+                    )
+                    .unwrap();
+                b.state
+                    .observe_spends(&mut store, &[], Clocks::new(NOW + 31 * DAY, NOW + 31 * DAY))
+                    .unwrap();
+            }
+            Kind::OnChainExpired => {
+                b.state.rules.payment_cap = 40_000;
+                assert!(matches!(
+                    b.state.confirm(&mut store, b.ext(NOW), &b.psbt).unwrap(),
+                    Confirmed::Held { .. }
+                ));
+                b.state.rules.payment_cap = 150_000;
+                b.state
+                    .observe_spends(
+                        &mut store,
+                        &[(coin, b.psbt.txid, 2)],
+                        Clocks::new(NOW + 10 * DAY, NOW + 10 * DAY),
+                    )
+                    .unwrap();
+                b.state
+                    .observe_spends(&mut store, &[], Clocks::new(NOW + 31 * DAY, NOW + 31 * DAY))
+                    .unwrap();
+            }
+        }
+
+        let t = NOW + 31 * DAY;
+        assert!(b.state.approvals.is_empty(), "{kind:?}");
+        assert!(b.state.spent.contains(&b.psbt.txid), "{kind:?}");
+        assert_eq!(
+            b.state.confirm(&mut store, b.ext(t), &b.psbt),
+            Err(Error::Spent),
+            "{kind:?}: tombstoned txid stays unconfirmable"
+        );
+
+        // Set 24h and 30d caps to 90,000 so one 51,000 payment fits, while two
+        // (102,000) exceed the caps. For MinedExpired / OnChainExpired the block
+        // was mined at NOW + 10 * DAY (21 days ago, still < 30 days old at t),
+        // and for the reorged cases it mined 10 minutes ago (t - 600).
+        b.state.rules.day_cap = 90_000;
+        b.state.rules.month_cap = 90_000;
+        b.state.payees[0].day_cap = Some(80_000);
+        b.state.payees[0].month_cap = Some(80_000);
+        let block_time = match kind {
+            Kind::MinedExpired | Kind::OnChainExpired => NOW + 10 * DAY,
+            _ => t - 600,
+        };
+        let mut ext = b.ext(t);
+        ext.outgoing = vec![Outgoing {
+            txid: b.psbt.txid,
+            time: block_time,
+            debit: 51_000,
+            outputs: vec![b.psbt.outputs[0].txout.clone()],
+        }];
+        let second = b.tx(0xd2, 2, &b.payee_script());
+        let ctx = b.state.context(ext, &second);
+        let fs = findings(&ctx, &second);
+        if should_count {
+            assert_eq!(verdict(&fs), Decision::Wait, "{kind:?}: {fs:?}");
+            assert!(
+                fs.contains(&Finding::MonthCapExceeded(102_000))
+                    && fs.contains(&Finding::PayeeMonthCapExceeded("payee".into())),
+                "{kind:?}: {fs:?}"
+            );
+        } else {
+            assert_eq!(verdict(&fs), Decision::Matched, "{kind:?}: {fs:?}");
+        }
+    }
+}

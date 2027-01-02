@@ -332,6 +332,13 @@ pub struct State {
     /// Txids of forgotten approvals that were settled on chain, kept for good
     /// (32 bytes each) so they can never be confirmed again.
     pub spent: Vec<Txid>,
+    /// Subset of [`State::spent`] whose approvals never finished counting for
+    /// their 30-day window (tombstoned by [`Event::SpentByOther`], or from
+    /// [`Status::Voided`] on [`Event::Expire`]). They still cannot be
+    /// confirmed again, but if a deep reorganization later confirms one of them
+    /// in a block, [`State::context`] counts it from that block's time via
+    /// [`External::outgoing`].
+    pub replaced: Vec<Txid>,
     /// Scripts the Receive screen has given out, oldest first (§4.4), kept for
     /// good so none is offered to a second payer as new. Scripts, not indices,
     /// so the record stays right when another account is enrolled. No rule
@@ -473,6 +480,7 @@ impl State {
             pending: Vec::new(),
             approvals: Vec::new(),
             spent: Vec::new(),
+            replaced: Vec::new(),
             given_out: Vec::new(),
             timer: None,
         }
@@ -669,12 +677,13 @@ impl State {
     fn apply_event(&mut self, txid: &Txid, ev: Event) -> bool {
         // Every record with this txid moves, so a duplicate (from a store
         // that allowed one) cannot keep counting after the event.
-        let (mut applied, mut tomb, mut i) = (false, false, 0);
+        let (mut applied, mut tomb, mut uncounted, mut i) = (false, false, false, 0);
         while let Some(a) = self.approvals.get_mut(i) {
             if a.txid != *txid {
                 i += 1;
                 continue;
             }
+            let was_counted = a.status.counted();
             match step(a.status, ev) {
                 None => i += 1,
                 Some(After::Stay(s)) => {
@@ -690,11 +699,17 @@ impl State {
                     self.approvals.remove(i);
                     applied = true;
                     tomb = true;
+                    if ev == Event::SpentByOther || !was_counted {
+                        uncounted = true;
+                    }
                 }
             }
         }
         if tomb && !self.spent.contains(txid) {
             self.spent.push(*txid);
+        }
+        if uncounted && !self.replaced.contains(txid) {
+            self.replaced.push(*txid);
         }
         applied
     }
@@ -1056,9 +1071,8 @@ impl State {
     /// Whether `o` still counts in a limit and no approval here counts it.
     fn without_phone(&self, o: &Outgoing, clock: RuleTime) -> bool {
         let here = self.approval(&o.txid).is_some_and(|a| a.status.counted());
-        !here
-            && !self.spent.contains(&o.txid)
-            && !clock.reached(u128::from(o.time) + u128::from(MONTH))
+        let counted_out = self.spent.contains(&o.txid) && !self.replaced.contains(&o.txid);
+        !here && !counted_out && !clock.reached(u128::from(o.time) + u128::from(MONTH))
     }
 
     /// `o` as the limits count it: for each payee in the book, what it paid to

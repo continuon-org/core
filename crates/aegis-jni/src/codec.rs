@@ -890,6 +890,45 @@ pub fn ledger_ended(b: &[u8]) -> R<Vec<EndedHold>> {
     arr_of(o, "ended")?.iter().map(one).collect()
 }
 
+/// Subset of `"spent"` tombstoned without finishing 30 days of counting.
+/// Absent from ledgers that have none, or were written before it was kept.
+pub fn ledger_replaced(b: &[u8]) -> R<Vec<Txid>> {
+    let v: Value = serde_json::from_slice(b).map_err(|e| format!("ledger: {e}"))?;
+    let o = obj(&v, "ledger")?;
+    if !o.contains_key("replaced") {
+        return Ok(Vec::new());
+    }
+    let spent: std::collections::BTreeSet<Txid> = arr_of(o, "spent")?
+        .iter()
+        .map(|t| txid_parse(t.as_str().ok_or("spent: not a string")?))
+        .collect::<R<_>>()?;
+    let mut seen = std::collections::BTreeSet::new();
+    arr_of(o, "replaced")?
+        .iter()
+        .map(|t| {
+            let t = txid_parse(t.as_str().ok_or("replaced: not a string")?)?;
+            if !spent.contains(&t) {
+                return Err("replaced txid is not in spent".into());
+            }
+            if !seen.insert(t) {
+                return Err("duplicate replaced txid".into());
+            }
+            Ok(t)
+        })
+        .collect()
+}
+
+/// Attach `"replaced"` to an encoded ledger document when non-empty.
+pub fn ledger_with_replaced(ledger: &[u8], replaced: &[Txid]) -> R<Vec<u8>> {
+    if replaced.is_empty() {
+        return Ok(ledger.to_vec());
+    }
+    let mut v: Value = serde_json::from_slice(ledger).map_err(|e| format!("ledger: {e}"))?;
+    let _ = obj(&v, "ledger")?;
+    v["replaced"] = replaced.iter().map(txid_display).collect();
+    Ok(v.to_string().into_bytes())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn ledger_encode(
     approvals: &[ApprovalRecord],
@@ -1332,6 +1371,8 @@ pub struct Recent {
     /// Spends in blocks, as [`ChainInput::spends`].
     pub spends: Vec<(OutPoint, Txid, u64)>,
     pub pending: BTreeSet<Txid>,
+    /// Whether this record came from a synced snapshot rather than [`Recent::default`].
+    pub(crate) synced: bool,
 }
 
 /// Most unconfirmed transactions that a [`ChainHead::text`] names: a server can
@@ -1343,6 +1384,7 @@ impl Recent {
         Recent {
             spends: c.spends.clone(),
             pending: c.wallet.iter().flat_map(|w| &w.pending).map(Tx::txid).collect(),
+            synced: c.chain.synced_at != 0,
         }
     }
 
@@ -1365,6 +1407,7 @@ impl Recent {
         Ok(Recent {
             spends: spends_of(x)?,
             pending: arr_of(x, "pending")?.iter().map(txid).collect::<R<_>>()?,
+            synced: true,
         })
     }
 }

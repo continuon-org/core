@@ -1205,6 +1205,7 @@ pub aegis_check::state::State::approvals: alloc::vec::Vec<aegis_check::state::Ap
 pub aegis_check::state::State::given_out: alloc::vec::Vec<aegis_check::rules::Bytes>
 pub aegis_check::state::State::payees: alloc::vec::Vec<aegis_check::state::PayeeEntry>
 pub aegis_check::state::State::pending: alloc::vec::Vec<(u64, aegis_check::state::Setting)>
+pub aegis_check::state::State::replaced: alloc::vec::Vec<aegis_check::rules::Txid>
 pub aegis_check::state::State::rules: aegis_check::rules::Rules
 pub aegis_check::state::State::spent: alloc::vec::Vec<aegis_check::rules::Txid>
 pub aegis_check::state::State::timer: core::option::Option<aegis_check::timer::Timer>

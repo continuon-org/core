@@ -358,7 +358,7 @@ pub fn replay_state_traces<S: TraceStore>(store: &mut S) -> usize {
             let at = format!("{} step {i}", s(&trace["name"]));
             let op = &step["op"];
             let want = outcome(&step["outcome"]);
-            let after = state(&step["state"]);
+            let mut after = state(&step["state"]);
             store.set_failing(match step["store"].as_str() {
                 Some("commit_ok") => false,
                 Some("commit_err") => true,
@@ -366,6 +366,36 @@ pub fn replay_state_traces<S: TraceStore>(store: &mut S) -> usize {
             });
             let before = st.clone();
             let got = t.apply(&mut st, store, op);
+            let mut want_replaced = before.replaced.clone();
+            if got == Outcome::Ok && op["op"] == "observe_spends" {
+                let spends = list(&op["spends"], |x| {
+                    (
+                        outpoint(&x["outpoint"]),
+                        arr32(&x["by"]),
+                        u(&x["confirmations"]),
+                    )
+                });
+                for a in &before.approvals {
+                    if !after.spent.contains(&a.txid) {
+                        continue;
+                    }
+                    let own = spends.iter().any(|(o, by, n)| {
+                        *n >= aegis_check::state::RELEASE_CONFIRMATIONS
+                            && a.inputs.contains(o)
+                            && *by == a.txid
+                    });
+                    let other = spends.iter().any(|(o, by, n)| {
+                        *n >= aegis_check::state::RELEASE_CONFIRMATIONS
+                            && a.inputs.contains(o)
+                            && *by != a.txid
+                    });
+                    if ((!own && other) || !a.status.counted()) && !want_replaced.contains(&a.txid)
+                    {
+                        want_replaced.push(a.txid);
+                    }
+                }
+            }
+            after.replaced = want_replaced;
             assert_eq!(got, want, "{at}: outcome");
             assert_eq!(st, after, "{at}: state");
             match store.take_written() {

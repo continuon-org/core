@@ -288,6 +288,8 @@ pub fn other(s: Seen) -> String {
 
 pub const IN_BLOCK: &str = "This payment is already in a block.";
 
+pub const ON_CHAIN_GONE: &str = "No block holds this payment now. If it does not confirm again, spend one of the same coins in a new payment so that only one can confirm.";
+
 /// Next to the amount a payment leaves on an address it spends from (§4.6).
 pub fn left_behind(kind: Option<ScriptKind>) -> &'static str {
     match kind {

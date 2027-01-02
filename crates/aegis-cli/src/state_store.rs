@@ -270,6 +270,7 @@ pub fn seed_state_from_context(ctx: &Context) -> State {
         pending: Vec::new(),
         approvals,
         spent: Vec::new(),
+        replaced: Vec::new(),
         given_out: Vec::new(),
         timer: None,
     }
@@ -497,6 +498,16 @@ pub(crate) fn encode_state_json_with_network(st: &State, network: Option<Network
         "spent": spent,
         "given_out": given_out,
     });
+    if !st.replaced.is_empty() {
+        if let Some(obj) = doc.as_object_mut() {
+            let replaced: Vec<Value> = st
+                .replaced
+                .iter()
+                .map(|t| Value::String(format_display_txid(t)))
+                .collect();
+            obj.insert("replaced".into(), Value::Array(replaced));
+        }
+    }
     if let (Some(net), Some(obj)) = (network, doc.as_object_mut()) {
         obj.insert("network".into(), Value::String(network_name(net).into()));
     }
@@ -851,6 +862,30 @@ pub(crate) fn decode_state_json_with_network(
         }
     }
 
+    let mut replaced: Vec<Txid> = Vec::new();
+    if let Some(v) = root.get("replaced") {
+        let mut seen_rep = std::collections::BTreeSet::new();
+        for s in v
+            .as_array()
+            .ok_or_else(|| CliError::Config("state 'replaced' must be an array".into()))?
+        {
+            let h = s
+                .as_str()
+                .ok_or_else(|| CliError::Config("replaced txid must be hex".into()))?;
+            let id = parse_display_txid(h)?;
+            if !spent_set.contains(&id) {
+                return Err(CliError::Config(format!(
+                    "txid {} is in 'replaced' without being in 'spent'",
+                    format_display_txid(&id)
+                )));
+            }
+            if !seen_rep.insert(id) {
+                return Err(CliError::Config("a txid is in 'replaced' twice".into()));
+            }
+            replaced.push(id);
+        }
+    }
+
     // Absent from files written before §4.4: nothing was given out.
     let mut given_out = Vec::new();
     if let Some(v) = root.get("given_out") {
@@ -873,6 +908,7 @@ pub(crate) fn decode_state_json_with_network(
             pending,
             approvals,
             spent,
+            replaced,
             given_out,
             timer: None,
         },
@@ -990,7 +1026,13 @@ mod tests {
         }
         let mut st = seeded();
         st.spent = vec![[3; 32], [4; 32]];
+        st.replaced = vec![[4; 32]];
         assert_eq!(decode_state_json(&encode_state_json(&st).to_string()).expect("decode"), st);
+        st.replaced = vec![[4; 32], [4; 32]];
+        assert!(decode_state_json(&encode_state_json(&st).to_string()).is_err());
+        st.replaced = vec![[5; 32]];
+        assert!(decode_state_json(&encode_state_json(&st).to_string()).is_err());
+        st.replaced.clear();
         st.spent = vec![[3; 32], [3; 32]];
         assert!(decode_state_json(&encode_state_json(&st).to_string()).is_err());
     }
