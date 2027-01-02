@@ -983,6 +983,7 @@ packages:
       - lean/consensus-rules/ConsensusRules/ValidBlockFaults.lean
       - lean/consensus-rules/ConsensusRules/ValidBlockGenesisFaults.lean
       - lean/consensus-rules/ConsensusRules/ValidBlockNonvacuity.lean
+      - lean/consensus-rules/ConsensusRules/Promises.lean
     scopes:
       compact: "Unbounded Nat model of the wave2 v5.4 section 3.3 compact n_bits bijection. verification/rules-aeneas proves the Lean translation of the core-types expand and compress equal, for every input, to the copies of these definitions in CodecSpec.lean."
       asert: "Unbounded Nat/Int model of asert_next_target_u256 (section 3.3.1). verification/rules-aeneas proves the Lean translation of the 256-bit saturating Rust of core-types equal to it for every input. The non-consensus adversary-sim prototype is sampled by vectors only."
@@ -1002,6 +1003,7 @@ packages:
       valid_chain: "The same over every chain from the pinned genesis: whole-chain header rules, supply bound and fork choice among valid chains. Heights are unbounded Nat. No local clock rule."
       reorganization: "A model store with one undo record per block holds the same coins as a replay of its branch from genesis, after any connects and disconnects. No claim about crates/node storage."
       valid_block_nonvacuity: "Each of 23 block faults and 10 genesis faults gives a wrong verdict on a test block and fails the locked statement; the other statements reject a wrong rule each. Toy hashes and signature (L-261216-qzii)."
+      holder_promises: "Consequences of the locked rules for the holder of a SingleSig coin, over one chain, for any SHA3-256, BLAKE3 and SLH-DSA.Verify functions. Not locked. A hash collision is the stated alternative; no claim that signatures cannot be forged, that a miner includes a payment, or that a block survives a reorganization. The conditions of no_trap_body are met on a 720-block chain under toy functions; those of no_trap, with headers, have no example here."
     theorems:
       - id: asert_expand_canonical_range
         symbol: ConsensusRules.expand_canonical_range
@@ -1759,6 +1761,12 @@ packages:
         scope: weight
         vector_samples: []
         status: verified
+      - id: weight_testnet_extra_weight_room
+        symbol: ConsensusRules.Weight.testnet_extra_weight_room
+        statement_def: ConsensusRules.Weight.TestnetExtraWeightRoomStmt
+        scope: weight
+        vector_samples: []
+        status: verified
       - id: weight_compact_size
         symbol: ConsensusRules.Weight.compact_size
         statement_def: ConsensusRules.Weight.CompactSizeStmt
@@ -1928,6 +1936,27 @@ packages:
         status: verified
       - id: weight_testnet_profile_refutes
         symbol: ConsensusRules.Weight.testnet_profile_refutes
+        source: lean/consensus-rules/ConsensusRules/WeightProofs.lean
+        spec_locked: false
+        scope: weight_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: weight_extra_weight_room_refutes
+        symbol: ConsensusRules.Weight.extra_weight_room_refutes
+        source: lean/consensus-rules/ConsensusRules/WeightProofs.lean
+        spec_locked: false
+        scope: weight_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: weight_extra_weight_room_iff
+        symbol: ConsensusRules.Weight.extra_weight_room_iff
+        source: lean/consensus-rules/ConsensusRules/WeightProofs.lean
+        spec_locked: false
+        scope: weight_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: weight_extra_weight_room_framed
+        symbol: ConsensusRules.Weight.extra_weight_room_framed
         source: lean/consensus-rules/ConsensusRules/WeightProofs.lean
         spec_locked: false
         scope: weight_nonvacuity
@@ -2500,6 +2529,76 @@ packages:
         source: lean/consensus-rules/ConsensusRules/ValidBlockVectors.lean
         spec_locked: false
         scope: valid_block_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: promise_no_seizure
+        symbol: ConsensusRules.Promises.no_seizure
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_moves_needs_key
+        symbol: ConsensusRules.Promises.moves_needs_key
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_no_trap_body
+        symbol: ConsensusRules.Promises.no_trap_body
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_no_trap
+        symbol: ConsensusRules.Promises.no_trap
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_no_trap_body_reached
+        symbol: ConsensusRules.Promises.no_trap_body_reached
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_room_extraOf
+        symbol: ConsensusRules.Promises.room_extraOf
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_heavy_scheme_traps
+        symbol: ConsensusRules.Promises.heavy_scheme_traps
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_chain_ends
+        symbol: ConsensusRules.Promises.chain_ends
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_block_rule_unique
+        symbol: ConsensusRules.Promises.block_rule_unique
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
+        vector_samples: []
+        status: verified
+      - id: promise_genesis_rule_unique
+        symbol: ConsensusRules.Promises.genesis_rule_unique
+        source: lean/consensus-rules/ConsensusRules/Promises.lean
+        spec_locked: false
+        scope: holder_promises
         vector_samples: []
         status: verified
   - name: wire-codec

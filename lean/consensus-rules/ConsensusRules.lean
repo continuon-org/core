@@ -16,3 +16,4 @@ import ConsensusRules.ValidBlockVectors
 import ConsensusRules.ValidBlockFaults
 import ConsensusRules.ValidBlockGenesisFaults
 import ConsensusRules.ValidBlockNonvacuity
+import ConsensusRules.Promises

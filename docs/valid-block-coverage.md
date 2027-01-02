@@ -70,6 +70,6 @@ These parts of wave 2 decide nothing about whether a block is valid.
 | 3.4 | The timestamp a miner puts in a template | Miner advice. `TemplateTimestampValidStmt` proves that it passes |
 | 3.4 | Which invalid results a node may remember | Node behaviour. Both kinds are invalid here |
 | 3.4 | Blocks more than 900 seconds ahead of the local clock | They wait, and become valid later |
-| 4.5 | The final `extra_sig_weight` values | Open (#65, #85). `Network.extraSigWeight` is a parameter, and the theorems hold for any value |
+| 4.5 | The final `extra_sig_weight` values | Open (#65, #85). `Network.extraSigWeight` is a parameter, and the theorems hold for any value. Each value must be at most 2,088,537, or coins of that scheme could be stuck: `TestnetExtraWeightRoomStmt` says so for Testnet v0, and the Mainnet values need the same statement |
 | 4.5 | The weight of a genesis block | Not checked, because it cannot fail: one coinbase without outputs makes a block of at most 257 bytes |
 | 5 | Milestones, plateaus and how Rust widens integers | Consequences of the formula, proved in `EmissionProofs.lean`, and advice on the code |

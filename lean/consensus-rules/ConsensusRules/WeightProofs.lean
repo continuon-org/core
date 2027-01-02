@@ -18,6 +18,9 @@ namespace ConsensusRules.Weight
 
 theorem testnet_profile : TestnetProfileStmt := ⟨rfl, rfl⟩
 
+theorem testnet_extra_weight_room : TestnetExtraWeightRoomStmt := by
+  intro s; cases s <;> exact Nat.zero_le _
+
 theorem compact_size : CompactSizeStmt := by
   intro n
   unfold compactSizeBytes
@@ -482,6 +485,33 @@ def shakeCharged : SchemeId → Nat
 
 theorem testnet_profile_refutes : ¬ TestnetProfileFor shakeCharged :=
   fun h => absurd h.2 (by decide)
+
+/-- The limit is exact: one more on either scheme breaks it. -/
+theorem extra_weight_room_refutes :
+    ¬ ExtraWeightRoomFor (fun | .slhDsaSha2_128s => 2088538 | .slhDsaShake_128s => 0) ∧
+      ¬ ExtraWeightRoomFor (fun | .slhDsaSha2_128s => 0 | .slhDsaShake_128s => 2088538) :=
+  ⟨fun h => absurd (h .slhDsaSha2_128s) (by decide),
+    fun h => absurd (h .slhDsaShake_128s) (by decide)⟩
+
+/-- Where the number comes from: a profile meets it exactly when, for each scheme,
+a block fits that holds an empty coinbase and a `Spend` of one input and one
+`Spendable` output. That block is framed. -/
+theorem extra_weight_room_iff (extra : SchemeId → Nat) :
+    ExtraWeightRoomFor extra ↔ ∀ s,
+      weightValid extra (measures [.coinbase 0 0, .spend [s] [.spendable]]) = true := by
+  refine forall_congr' fun s => ?_
+  have hw : blockWeight extra (measures [.coinbase 0 0, .spend [s] [.spendable]]) =
+      8615 + extra s := by
+    simp [blockWeight, measures, TxShape.measure, txWeight, TxShape.wireBytes, compactSizeBytes,
+      OutShape.wireBytes, OutShape.isSpendable, HEADER_BYTES, INPUT_BYTES, SPENDABLE_BYTES,
+      S_OUT_WEIGHT]
+    omega
+  unfold weightValid W_MAX
+  rw [hw, decide_eq_true_eq]
+  omega
+
+theorem extra_weight_room_framed (s : SchemeId) :
+    framedBlock [.coinbase 0 0, .spend [s] [.spendable]] = true := rfl
 
 /-- `compactSize` with each step one too early, and without the 9-byte form. -/
 theorem compact_size_refutes :
