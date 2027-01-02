@@ -343,6 +343,19 @@ class TestRenderLeaderboard(unittest.TestCase):
         ]
         self.assertEqual(contrib_lines, expected_rows)
 
+    def test_names_taken_out_on_request_stay_separate(self) -> None:
+        entry = {"contributor_github": None, "tier": "T4", "assisted_by": "Zed (Claude)", "usdc_paid": "0.00", "credit_points": 300}
+        ledger = {
+            "totals": {"total_usdc_paid": "0.00", "total_credit_points": 700, "verified_entry_count": 2,
+                       "verified_payout_count": 0, "verified_tx_count": 0},
+            "entries": [{**entry, "id": "PAY-0001"}, {**entry, "id": "PAY-0002", "credit_points": 400}],
+        }
+        self.assertEqual(gl.verify_ledger_integrity(ledger), [])
+        rendered = gl.render_leaderboard(ledger)
+        self.assertIn("| 1 | (no name, PAY-0002) | 1 | `T4` | **400 pts** | `$0.00` |\n"
+                      "| 2 | (no name, PAY-0001) | 1 | `T4` | **300 pts** | `$0.00` |\n", rendered)
+        self.assertNotIn("@", rendered.split("## Contributors", 1)[1])
+
     def test_disclosure_table_sort_keys(self) -> None:
         # Exercises every key of ranked_disclosures:
         # (-entries, -len(contributors), -credit_points, (harness, model))

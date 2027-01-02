@@ -3961,6 +3961,11 @@ def check_breaks(files_root: Path, code_root: Path = CODE_ROOT) -> list[LintFind
     listed = _toml_table(_toml_table(manifest).get("workspace")).get("members")
     members = listed if isinstance(listed, list) else []
     numbers: set[str] = set()
+    rules, read_finding = _read_contained_regular_text(root, root / "breaks/README.md", "BREAKS")
+    if read_finding is not None:
+        findings.append(read_finding)
+    elif rules is None:
+        finding("breaks/README.md", "The rules of this folder are missing.")
     for path in sorted((root / "breaks").iterdir()):
         rel = f"breaks/{path.name}"
         if path.name == "README.md":
@@ -4019,7 +4024,11 @@ def check_breaks(files_root: Path, code_root: Path = CODE_ROOT) -> list[LintFind
         for match in BREAK_TEST_OFF_RE.finditer(code):
             findings.append(LintFinding("BREAKS", data["test"], _line_number_at(code, match.start()),
                                         f"'{match.group()}' is not allowed: the whole test is in this file, and it always runs and passes."))
-        if name is not None and re.search(rf"(?i)(?<!\w){re.escape(name.lstrip('@'))}(?!\w)", test):
+        if name is not None:
+            word = rf"{re.escape(name.lstrip('@'))}(?!\w)"
+            prose = "".join(" " if a == b else a for a, b in zip(test, code, strict=True))  # comments and texts
+        # In code, a name after '.' or ':' is something else, such as u32::MAX for a finder called Max.
+        if name is not None and (re.search(rf"(?i)(?<!\w){word}", prose) or re.search(rf"(?i)(?<![\w.:]){word}", code)):
             finding(data["test"], "The finder's name belongs in the record only, so that it can be removed on request.")
     for test_path in sorted(root.glob("crates/*/tests/break_*")):
         match = re.fullmatch(r"break_([0-9]{3})\.rs", test_path.name)

@@ -5,7 +5,7 @@
   "usdc_contract_base": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
   "treasury_address": "0x40909de39074cEB3d1a7885D4bA1cAE85bfB28EE",
   "phase": "phase-0-open-architecture",
-  "notes": "Public, auditable ledger of every merged contribution, Base USDC payout tx hash, and weighted contributor credit points. Entries are append-only upon PR merge. verified_entry_count counts all ledger entries; verified_payout_count counts USDC payout entries; verified_tx_count counts distinct on-chain BaseScan transactions (batched entries share a batch_id and base_tx_hash).",
+  "notes": "Public, auditable ledger of every merged contribution, Base USDC payout tx hash, and weighted contributor credit points. Entries are append-only upon PR merge, with one exception: on request we take a contributor's name out, and the entry and its points stay. verified_entry_count counts all ledger entries; verified_payout_count counts USDC payout entries; verified_tx_count counts distinct on-chain BaseScan transactions (batched entries share a batch_id and base_tx_hash).",
   "totals": {
     "total_usdc_paid": "190.00",
     "total_credit_points": 1825,
@@ -21,7 +21,7 @@
     "commit_sha": "string",
     "issue_or_rfc": "string (e.g. 'RFC-001' or '#12')",
     "tier": "T0 | T1 | T2 | T3 | T4 | SR",
-    "contributor_github": "string",
+    "contributor_github": "string, or null if the contributor asked us to take the name out",
     "assisted_by": "string (optional AI tool disclosure)",
     "payout_address_base": "0x... (EIP-55 checksum) or null",
     "usdc_paid": "string decimal",
