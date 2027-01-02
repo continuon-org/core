@@ -988,3 +988,46 @@ fn the_saved_scan_does_not_contain_the_seed() {
         assert!(!bytes.windows(4).any(|window| window == part));
     }
 }
+
+/// A replacement source may report an interruption, not a shorter tip. Retry from
+/// the last complete snapshot even when widening the search requires old blocks.
+#[test]
+fn a_replacement_source_can_finish_a_wider_search_after_an_interruption() {
+    let mut first = Chain::new();
+    for (scheme, branch) in [
+        (Shake128s, Receive),
+        (Shake128s, Change),
+        (Sha2_128s, Receive),
+        (Sha2_128s, Change),
+    ] {
+        first.add(&[(7_000, owner(&path(scheme, branch, GAP)))], &[]);
+    }
+    let genesis = *first.genesis_id();
+    let (narrow, saved, _) = go_on(&first, GAP, None, &[]);
+    assert!(narrow.coins.is_empty());
+    let mut replacement = first.clone();
+    drop(first);
+    for _ in 0..4 {
+        replacement.add(&[(1_000, STRANGER)], &[]);
+    }
+    // Cross the lookahead already cached during the narrow scan.
+    let wider = 100;
+    for missing in [2, 6] {
+        let source = |height| {
+            if height == missing {
+                Err("history unavailable")
+            } else {
+                Ok(replacement.at(height))
+            }
+        };
+        let result = resume(&genesis, wider, Some(saved.clone()), owner, source, &[]);
+        assert_eq!(
+            result.map(|(found, _)| found),
+            Err(ScanError::Source("history unavailable"))
+        );
+    }
+    let (restored, _, _) = go_on(&replacement, wider, Some(saved), &[]);
+    assert_eq!(restored.coins.len(), 4);
+    assert_eq!(restored, model(&replacement, wider, &[]));
+    assert_eq!(restored, go_on(&replacement, wider, None, &[]).0);
+}
