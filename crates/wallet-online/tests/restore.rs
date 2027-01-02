@@ -33,7 +33,9 @@ struct Dir(PathBuf);
 
 impl Dir {
     fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!("pqr-restore-{}", std::process::id()));
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let index = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("pqr-restore-{}-{index}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         Dir(dir)
     }
