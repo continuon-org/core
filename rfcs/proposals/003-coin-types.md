@@ -407,6 +407,55 @@ This RFC makes none of these changes. They come in one re-lock. The whole-block 
 
 **Trial on the testnet.** Testnet v0 admits only `0x00`. A later testnet build has to admit `0x01` and `0x03`, with `0x04` behind its own switch. The trial of `0x03` covers its three uses: swaps, payments for data (`#155`) and routed payments together with `0x01`.
 
+### 9.1 Proposed Testnet v0 admission priority: shared custody first
+
+Before the public v0 opening, prioritize actual `0x01` custody and delayed
+recovery. Do not make the shared-custody milestone depend on the swap or payout
+trial. This changes the proposed rollout order, **not** the current node rules.
+No public network is activated here. The owner should not need to reserve a
+pre-signed transaction, renew an existing coin or contact a maintainer to spend.
+
+Use the following concrete acceptance fixture, distinct from a consensus
+requirement to use that particular wallet policy:
+
+- Three ordinary, independently backed-up keys A/B/C; any two authorize a
+  payment at once. A separately backed-up recovery key D can authorize a
+  newly prepared payment after 262,980 blocks from creation of the funding
+  output. At nominal 120-second blocks this is about a year, not a
+  calendar-time guarantee. A/B/C retain their original path after the wait.
+- On an isolated network, create an ordinary non-coinbase output with these
+  committed conditions. Restore the full policy, including salt information,
+  from backups independently of the funding machine and original software
+  session. For each of A/B/C, simulate losing that one key and freshly
+  authorize a spend with the remaining two. Independently verify serialized
+  transaction, whole-bill display, signature checks, confirmation and value
+  conservation against real node validation on separate rehearsals.
+- For D, verify refusal one block before eligibility and acceptance at the
+  first eligible block using a fresh authorization. Repeat with the funding
+  transaction included one block later on a replacement history; read its
+  creation height from that history. Check the ordinary threshold remains
+  valid regardless of the delay. Account for all fees and other ordinary
+  transaction constraints (including maturity if using coinbase outputs).
+- The recovery path is deliberately weaker once its wait has elapsed.
+  Backup D must therefore be protected; it is not a maintainer or emergency
+  authority. A wait is not an expiry or proof of death. No migration or
+  renewal is required merely to retain a spendable output, but the owner
+  would have to move funds to renew the original stronger protection.
+
+**Admission gate.** The fixture in `scripts/test_coin_types.py` checks the
+draft codec and branch selection, including all one-key-loss cases and
+height boundaries on two histories. Its signature bytes are placeholders;
+they are not actual approvals and the reference check does not implement
+a blockchain reorganization. Before calling this a v0 feature, complete
+the corresponding changes in §9 with a separate approved specification
+re-lock, real SLH-DSA witness verification for both supported schemes,
+full-bill signing on the selected branch, canonical witness and weight
+vectors, Rust/Lean correspondence as required by the launch gates,
+independent reviews and the real-node rehearsals above. No real funds.
+Do not accept mixed rules on an already-open network. If this work misses
+the release-readiness gate, report the missing evidence rather than silently
+claiming the feature exists.
+
 **Statements to lock for the two types.** Each needs a proof, a refutation of a plausible wrong rule, and vectors:
 
 1. A coin with custody conditions is spent only along a listed branch, after its wait, with valid signatures from `threshold` different keys of that branch. The only alternative is a named SHA3-256 collision.

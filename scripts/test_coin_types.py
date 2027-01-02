@@ -240,6 +240,50 @@ class CustodyRules(unittest.TestCase):
         with self.assertRaises(ct.Invalid):
             w.unlock(w.policy.digest(), 65_635, 100)
 
+    def test_v0_recovery_admission_rehearsal(self):
+        """Reference-model admission fixture. Signatures are ABSTRACT, as in coin_types.py."""
+        wait = 262_980
+        created = 1_000
+        # A, B, C are three independent keys; D is a separate recovery key.
+        d = ct.key(2, 0x02)
+        p = custody((0b0111, 2, 0), (0b1000, 1, wait), keys=(A, B, C, d))
+        lock = p.digest()
+
+        def roundtrip(branch, signers):
+            proposed = ct.CustodyWitness(p, branch, signers, (S,) * signers.bit_count())
+            return decode(proposed.encode())
+
+        # After losing any one of the three ordinary keys, fresh approval from
+        # the two remaining keys is sufficient. Loss of D changes nothing here.
+        for missing in range(3):
+            group = 0b0111 ^ (1 << missing)
+            expected = [key for i, key in enumerate(p.keys) if group & (1 << i)]
+            self.assertEqual(roundtrip(0, group).unlock(lock, created, created), (0, expected))
+        self.assertEqual(roundtrip(0, 0b0011).unlock(lock, created, created), (0, [A, B]))
+        for group in (1, 2, 4, 7, 8, 9, 10, 12):
+            with self.assertRaises(ct.Invalid):
+                roundtrip(0, group)
+
+        # D alone can authorize a new transaction only once the funding
+        # output reaches the agreed age. No prior signature is needed from A/B/C.
+        recovery = roundtrip(1, 0b1000)
+        boundary = created + wait
+        with self.assertRaises(ct.Invalid):
+            recovery.unlock(lock, boundary - 1, created)
+        self.assertEqual(recovery.unlock(lock, boundary, created), (1, [d]))
+        self.assertEqual(recovery.unlock(lock, boundary + 1, created), (1, [d]))
+
+        # Re-inclusion of the funding output one block later moves the first
+        # eligible spend height with it. Use the creation height on each history.
+        with self.assertRaises(ct.Invalid):
+            recovery.unlock(lock, boundary, created + 1)
+        self.assertEqual(recovery.unlock(lock, boundary + 1, created + 1), (1, [d]))
+
+        # A differently committed recovery wait is not the original policy.
+        changed = p._replace(branches=(p.branches[0], ct.Branch(8, 1, wait - 1)))
+        with self.assertRaises(ct.Invalid):
+            ct.CustodyWitness(changed, 1, 8, (S,)).unlock(lock, boundary, created)
+
     def test_useless_branches(self):
         def useless(keys, *rows):
             return ct.useless_branches(tuple(ct.Branch(*r) for r in rows), keys)
