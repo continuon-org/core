@@ -115,6 +115,28 @@
         "showLate": "maker_never_loses_both",
         "oldJoint": "taker_never_loses_both"
       }
+    },
+    "FinishOrder.lean": {
+      "sections": {
+        "docs/test-finish.md ## Order of decisions": "2f43e1a269f0bb0a510782b55c63c63aa1f6629059cbf6b9cf191a97ce900b7a"
+      },
+      "claims": [
+        "right_receipt",
+        "approved",
+        "rechecked",
+        "one_attempt",
+        "saved_first",
+        "has_parent"
+      ],
+      "mistakes": {
+        "acceptOther": "right_receipt",
+        "omitApproval": "approved",
+        "omitRefresh": "rechecked",
+        "unlock": "one_attempt",
+        "broadcastEarly": "saved_first",
+        "signRetry": "one_attempt",
+        "orphan": "has_parent"
+      }
     }
   }
 }

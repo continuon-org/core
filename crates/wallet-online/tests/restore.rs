@@ -754,3 +754,6 @@ fn a_saved_scan_changes_only_the_speed() {
     );
     assert_eq!(read, 8);
 }
+
+#[path = "restore/finish.rs"]
+mod finish;

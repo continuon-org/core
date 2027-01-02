@@ -214,6 +214,36 @@ fn checked<P: ParameterSet + SigningKeyLen>(
         .ok()
 }
 
+/// Public randomness for one regtest receipt challenge.
+pub fn receipt_nonce() -> Result<Hash32, getrandom::Error> {
+    let mut nonce = [0; 32];
+    getrandom::fill(&mut nonce)?;
+    Ok(nonce)
+}
+
+/// Check a proof of control against the actual output, using the same pure
+/// signature convention as Key::sign. The caller binds the receipt domain.
+pub fn verifies_receipt(
+    destination: Hash32,
+    public: &[u8; 32],
+    message: &Hash32,
+    signature: &[u8],
+) -> bool {
+    fn valid<P: ParameterSet>(public: &[u8], message: &Hash32, bytes: &[u8]) -> bool {
+        let Ok(key) = slh_dsa::VerifyingKey::<P>::try_from(public) else {
+            return false;
+        };
+        let Ok(sig) = Signature::<P>::try_from(bytes) else {
+            return false;
+        };
+        key.try_verify_with_context(message, &[], &sig).is_ok()
+    }
+    let matches =
+        |scheme| single_sig_locking_digest(&crate::tagged_sha3, scheme, public) == destination;
+    (matches(SchemeId::Shake128s) && valid::<Shake128s>(public, message, signature))
+        || (matches(SchemeId::Sha2_128s) && valid::<Sha2_128s>(public, message, signature))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

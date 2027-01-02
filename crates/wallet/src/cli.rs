@@ -281,7 +281,7 @@ fn review(wallet: &Wallet, path: &str) -> Result<Reviewed> {
         .map_err(|e| format!("{path} is refused: {e}"))
 }
 
-fn describe(wallet: &Wallet, reviewed: &Reviewed) -> String {
+pub fn describe(wallet: &Wallet, reviewed: &Reviewed) -> String {
     let mut text = format!(
         "Network  {}, genesis {}\n",
         wallet.network.name(),
@@ -359,7 +359,7 @@ pub fn read_file(path: &str, limit: u64) -> Result<Zeroizing<String>> {
 
 /// Makes a file that only its owner can read. It never replaces one, because that could destroy
 /// a seed.
-fn create_file(path: &str, content: &[u8]) -> Result<()> {
+pub fn create_file(path: &str, content: &[u8]) -> Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
