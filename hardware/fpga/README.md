@@ -64,6 +64,22 @@ cargo test --release -p pow-fpga -- --ignored         # a few minutes
 
 CI has neither simulator, so **CI does not test the design**. Run the command after every change. The tests hash a small fixed number of headers and are fine on a hosted machine.
 
+### Optional job replacement check
+
+Run `python3 formal/job_change.py` from this directory with Yosys 0.72 and Icarus 12.0 on
+`PATH`. Set `YOSYS` to use a different executable name. No hashes are computed.
+
+For one and three lanes, SAT uses induction after one reset edge. Loads and comparator
+answers are arbitrary. It checks the 218-clock warmup and the 64-bit result counters, then
+tracks a symbolic job label in place of each counter through the queues and all 90 serial bits.
+The receiver is bypassed. The proof covers job identity. It leaves the exact value of each
+transmitted counter and eventual delivery outside its scope.
+
+A short run of `sim/tb_uart.v` keeps the real counters and receiver, forces positive answers,
+and requires hits on both sides of a replacement. The script repeats the checks with one
+deliberate fault in a temporary copy. Expect a SAT counterexample (`FAIL!`) and an old hit
+after the second acknowledgement only for that copy.
+
 ## Size, speed and power
 
 Everything here except the cell count is an estimate. **None of it was measured on a card.**
