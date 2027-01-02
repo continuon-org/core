@@ -365,7 +365,9 @@ struct Payment {
 
 impl Payment {
     fn read(path: &str) -> Result<Self> {
-        let text = read_file(path, MAX_TRANSACTION_TEXT)?;
+        let text = read_file(path, MAX_TRANSACTION_TEXT).map_err(|e| {
+            format!("{e}\nA missing or unreadable file does not cancel a signed payment. Check whether it went through before paying again.")
+        })?;
         let bytes = from_hex(text.trim()).ok_or(format!("{path} is not hexadecimal text"))?;
         let tx = Transaction::decode(&bytes).ok();
         let Some(BaseTx::Spend(spend)) = tx.as_ref().map(Transaction::base) else {
@@ -529,6 +531,10 @@ mod tests {
             let ours: Vec<_> = ours.into_iter().map(|tx| to_hex(&id(tx))).collect();
             assert_eq!(paid_by(&replaced, &digests), ours);
         }
+
+        let mut chain = vec![old.clone(), received.clone(), other.clone(), after.clone()];
+        assert_eq!(take_replaced(&mut chain, old_spend), [received, after]);
+        assert_eq!(chain, std::slice::from_ref(&other));
 
         // Submitting a payment that waits is fine, whatever depends on it.
         let BaseTx::Spend(new) = same_coin.base() else {
