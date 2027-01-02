@@ -136,7 +136,10 @@ impl App {
         let own: BTreeSet<&[u8]> = s.used.iter().map(|u| u.script.as_slice()).collect();
         let txs: BTreeMap<Txid, &Tx> = s.txs.iter().map(|t| (t.txid, &t.tx)).collect();
         let coin = |p: &OutPoint| txs.get(&p.txid).and_then(|t| t.outputs.get(p.vout as usize)).is_some_and(|o| own.contains(o.script.as_slice()));
-        let approved = |t: &Txid| self.state.spent.contains(t) || self.state.approval(t).is_some_and(|a| a.status != Status::Cancelled);
+        let approved = |t: &Txid| {
+            (self.state.spent.contains(t) && !self.state.replaced.contains(t))
+                || self.state.approval(t).is_some_and(|a| a.status != Status::Cancelled)
+        };
         let known = |t: &Txid| approved(t) && !self.signed_elsewhere(t);
         s.txs
             .iter()

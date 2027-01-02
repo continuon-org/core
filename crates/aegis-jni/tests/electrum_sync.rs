@@ -195,6 +195,20 @@ fn the_kept_store_is_used_and_a_foreign_one_is_rebuilt() {
     // Not a store of this account: start again from the checkpoint.
     let mut l = Fake::new(&f, "A");
     assert_eq!(sync(&mut l, &plan(&a), &settings(), Some(b"junk"), now(&f))["result"], "ok");
+
+    // Issue 884 (D-06): an equal-height, equal-work fork (B truncated to A's 13
+    // headers) is also refused with NotMoreWork, and the error text must not
+    // falsely say that the server's blocks have strictly less proof of work.
+    let mut equal_state = f["servers"]["B"].clone();
+    equal_state["headers"].as_array_mut().unwrap().truncate(13);
+    let mut eq_fork = Fake::new(&f, "B");
+    eq_fork.server = FakeServer::new(&equal_state);
+    let r = sync(&mut eq_fork, &plan(&a), &settings(), Some(&store), now(&f) + 60);
+    assert_eq!((&r["result"], &r["code"]), (&json!("error"), &json!("server")), "{r}");
+    assert!(
+        r["error"].as_str().unwrap().contains("do not have more proof of work"),
+        "{r}"
+    );
 }
 
 #[test]

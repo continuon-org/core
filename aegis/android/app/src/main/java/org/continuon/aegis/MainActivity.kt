@@ -946,7 +946,8 @@ class MainActivity : Activity() {
             } else {
                 text(when (p.getString("status")) {
                     "voided" -> "Released, then replaced on chain"
-                    "mined", "on_chain" -> if (p.optBoolean("exposed")) "Released, then confirmed on chain" else "On chain, but Aegis never showed its signing QR: it was signed another way. It counts in your limits."
+                    "mined" -> if (p.optBoolean("exposed")) "Released, then confirmed on chain" else "On chain, but Aegis never showed its signing QR: it was signed another way. It counts in your limits."
+                    "on_chain" -> if (p.optBoolean("in_block", true)) "On chain, but Aegis never showed its signing QR: it was signed another way. It counts in your limits." else "Seen in a block earlier, though Aegis never showed its signing QR: it was signed another way. It still counts in your limits."
                     else -> "Released to the signer"
                 }, size = 13f)
                 // What the last sync shows of it, until it is settled.

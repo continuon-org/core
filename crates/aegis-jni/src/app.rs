@@ -50,8 +50,9 @@ use std::borrow::Cow;
 use serde_json::{json, Value};
 
 use crate::codec::{
-    self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_ended, ledger_public_keys, ledger_signed_nonces, ledger_timer, network_name,
-    txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainHead, ChainInput, Config, EndedHold, EnrollRecord, Extra, Recent, R,
+    self, config_decode, config_encode, hex, ledger_backup, ledger_decode, ledger_encode, ledger_ended, ledger_public_keys, ledger_replaced, ledger_signed_nonces,
+    ledger_timer, ledger_with_replaced, network_name, txid_display, txid_parse, BackupMethod, BackupRecord, BriefLine, ChainHead, ChainInput, Config, EndedHold,
+    EnrollRecord, Extra, Recent, R,
 };
 use crate::describe::{self, Seen};
 
@@ -214,6 +215,7 @@ impl<S: Sink> Store for Commit<'_, S> {
             .cloned()
             .collect();
         let ledger = ledger_encode(&s.approvals, &s.spent, &s.given_out, &extras, self.backup.as_ref(), self.public_keys, self.signed_nonces, self.ended, s.timer.as_ref());
+        let ledger = ledger_with_replaced(&ledger, &s.replaced)?;
         if unchanged {
             self.sink.write(self.saved_bytes, false, &ledger)?;
         } else {
@@ -561,6 +563,7 @@ impl App {
         state.pending = saved.pending.clone();
         state.approvals = approvals;
         state.spent = spent;
+        state.replaced = ledger.map(ledger_replaced).transpose()?.unwrap_or_default();
         state.given_out = given_out;
         state.timer = ledger.map(ledger_timer).transpose()?.flatten();
         Ok(App {
@@ -1327,33 +1330,54 @@ impl App {
         let coins: BTreeSet<_> = p.inputs.iter().map(|i| i.prevout).collect();
         let mut c = self.in_force(chain, |a| a.txid != p.txid && a.inputs.iter().any(|i| coins.contains(i)));
         let others = self.elsewhere(chain, seen::RECENT_BLOCKS);
+        let listed = |a: &ApprovalRecord| others.iter().any(|e| e.txid == a.txid);
+        c.extend(self.on_chain_apart(chain, |a| !listed(a) && a.txid != p.txid && a.inputs.iter().any(|i| coins.contains(i))));
         let (others, more) = seen::newest(others.iter().filter(|e| e.txid != p.txid && e.tx.inputs.iter().any(|i| coins.contains(&i.prevout))).collect());
         c.extend(others.iter().map(|e| e.json(self)));
         (c, more)
+    }
+
+    fn approval_item(&self, a: &ApprovalRecord, recent: &Recent) -> Value {
+        let x = self.extras.iter().find(|e| e.txid == a.txid);
+        let paid = a.paid.iter().fold(0u64, |t, q| t.saturating_add(q.amount));
+        let seen = seen::seen(recent, &a.txid, &a.inputs);
+        let seen_text = match (a.status, recent.synced, seen) {
+            (Status::OnChain, true, None) => Some(describe::ON_CHAIN_GONE.into()),
+            (_, _, s) => s.map(describe::seen),
+        };
+        json!({
+            "txid": txid_display(&a.txid),
+            "status": codec::status_name(a.status),
+            "confirmed_at": a.confirmed_at,
+            "signable": self.signable(a, x, seen),
+            "seen": seen_text,
+            "replaced": matches!(seen, Some(describe::Seen::Replaced(_))),
+            "brief": x.map(|x| brief_json(&x.brief)).unwrap_or_default(),
+            // A transfer to yourself records no debit, so its fee is not known here.
+            "fee": (paid > 0).then(|| a.debit.saturating_sub(paid)),
+        })
     }
 
     /// The held and released approvals that `which` picks, as the app lists them.
     fn in_force(&self, chain: &ChainInput, which: impl Fn(&ApprovalRecord) -> bool) -> Vec<Value> {
         let st = &self.state;
         let recent = Recent::of(chain);
-        let picked = st.approvals.iter().filter(|a| a.status.live() && !st.spent.contains(&a.txid) && which(a));
-        picked
-            .map(|a| {
-                let x = self.extras.iter().find(|e| e.txid == a.txid);
-                let paid = a.paid.iter().fold(0u64, |t, q| t.saturating_add(q.amount));
-                let seen = seen::seen(&recent, &a.txid, &a.inputs);
-                json!({
-                    "txid": txid_display(&a.txid),
-                    "status": codec::status_name(a.status),
-                    "confirmed_at": a.confirmed_at,
-                    "signable": self.signable(a, x, seen),
-                    "seen": seen.map(describe::seen),
-                    "replaced": matches!(seen, Some(describe::Seen::Replaced(_))),
-                    "brief": x.map(|x| brief_json(&x.brief)).unwrap_or_default(),
-                    // A transfer to yourself records no debit, so its fee is not known here.
-                    "fee": (paid > 0).then(|| a.debit.saturating_sub(paid)),
-                })
-            })
+        st.approvals
+            .iter()
+            .filter(|a| a.status.live() && !st.spent.contains(&a.txid) && which(a))
+            .map(|a| self.approval_item(a, &recent))
+            .collect()
+    }
+
+    /// Unfinalized `OnChain` approvals picked by `which` (used when a
+    /// reorganization removed the payment from `elsewhere`'s snapshot).
+    fn on_chain_apart(&self, chain: &ChainInput, which: impl Fn(&ApprovalRecord) -> bool) -> Vec<Value> {
+        let st = &self.state;
+        let recent = Recent::of(chain);
+        st.approvals
+            .iter()
+            .filter(|a| a.status == Status::OnChain && !st.spent.contains(&a.txid) && which(a))
+            .map(|a| self.approval_item(a, &recent))
             .collect()
     }
 
@@ -1444,13 +1468,15 @@ impl App {
             address: address(self.network(), &script).map(|a| grouped(&a)).unwrap_or_default(),
         }];
         // This much to the payee in total, or to this address beside its others.
-        let mut already = self.in_force(chain, |a| {
+        let same_amount = |a: &ApprovalRecord| {
             a.paid_to(payee) == intended.amount
                 || a.paid.iter().any(|q| (&q.script, q.amount) == (&script, intended.amount))
-        });
+        };
+        let mut already = self.in_force(chain, same_amount);
         // And one from another phone or a computer, which has no approval here or was never shown here.
         let back = seen::blocks(self.since(payee, now), now);
         let others = self.elsewhere(chain, back);
+        already.extend(self.on_chain_apart(chain, |a| !others.iter().any(|e| e.txid == a.txid) && same_amount(a)));
         let pays_this = |e: &&seen::Elsewhere| e.paid_to(payee) == intended.amount || e.tx.outputs.iter().any(|o| (&o.script, o.value) == (&script, intended.amount));
         let (others, more) = seen::newest(others.iter().filter(pays_this).collect());
         already.extend(others.iter().map(|e| e.json(self)));
@@ -1910,8 +1936,11 @@ impl App {
             (Some(Status::Released), _, _) | (_, _, true) => {
                 return json!({"result": "already_exposed", "error": "The signing QR was already exposed. Cancellation cannot recall it."});
             }
-            (Some(Status::Mined | Status::OnChain), _, false) => {
+            (Some(Status::Mined), _, false) => {
                 return json!({"result": "already_confirmed", "error": "This payment is already confirmed on chain. No signing QR was shown by Aegis."});
+            }
+            (Some(Status::OnChain), _, false) => {
+                return json!({"result": "already_confirmed", "error": "This payment was already seen in a block without Aegis showing its signing QR, so it stays counted."});
             }
             (Some(Status::Voided), _, false) | (_, true, _) => {
                 return json!({"result": "already_settled", "error": "This payment is already settled or invalidated on chain."});
@@ -2314,10 +2343,22 @@ impl App {
                 // For the reminders, in seconds that the phone clock cannot move.
                 let timer = held.as_ref().and_then(|p| st.hold_timer(p));
                 let release_at = held.as_ref().map_or(a.release_at, |p| st.wait_end(p, a.release_at, clocks));
-                let seen = seen::seen(recent, &a.txid, &a.inputs).filter(|_| a.status.live());
+                let raw_seen = seen::seen(recent, &a.txid, &a.inputs);
+                let seen = raw_seen.filter(|_| a.status.live() || a.status == Status::OnChain);
+                let in_block = match a.status {
+                    Status::Mined => true,
+                    Status::OnChain if recent.synced => matches!(raw_seen, Some(describe::Seen::InBlock(_))),
+                    Status::OnChain => true,
+                    _ => matches!(raw_seen, Some(describe::Seen::InBlock(_))),
+                };
+                let seen_text = match (a.status, recent.synced, seen) {
+                    (Status::OnChain, true, None) => Some(describe::ON_CHAIN_GONE.into()),
+                    (_, _, s) => s.map(describe::seen),
+                };
                 json!({
                     "txid": txid_display(&a.txid),
                     "status": codec::status_name(a.status),
+                    "in_block": in_block,
                     "confirmed_at": a.confirmed_at,
                     "release_at": release_at,
                     // Only which label the button to the review gets.
@@ -2329,7 +2370,7 @@ impl App {
                     "exposed": x.is_some_and(|e| e.relay.is_some()),
                     "cancel_only": x.is_some_and(|e| e.cancel_only),
                     "signable": self.signable(a, x, seen),
-                    "seen": seen.map(describe::seen),
+                    "seen": seen_text,
                     "brief": x.map(|x| brief_json(&x.brief)),
                 })
             }).collect::<Vec<_>>(),

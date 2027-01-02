@@ -150,13 +150,16 @@ impl Store for Sealed {
         self.note_shown(s);
         let approvals: Vec<_> = s.approvals.iter().map(with_real_txid).collect();
         let spent: Vec<_> = s.spent.iter().map(real).collect();
+        let replaced: Vec<_> = s.replaced.iter().map(real).collect();
         let extras: Vec<_> = s
             .approvals
             .iter()
             .map(|a| extra(a, self.shown.contains(&a.txid)))
             .collect();
         let written = ledger_encode(&approvals, &spent, &s.given_out, &extras, None, &[], &[], &[], None);
+        let written = aegis_jni::codec::ledger_with_replaced(&written, &replaced)?;
         assert_eq!(ledger_decode(&written)?, (approvals, spent, s.given_out.clone(), extras));
+        assert_eq!(aegis_jni::codec::ledger_replaced(&written)?, replaced);
         let config = Config::of(&None, s);
         assert_eq!(config_decode(&config_encode(&config))?, config);
         self.written = Some(s.clone());

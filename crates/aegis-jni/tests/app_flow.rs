@@ -5355,3 +5355,104 @@ fn a_payment_made_elsewhere_does_not_stop_one_already_shown() {
         assert_eq!(s["result"], "show", "{minutes} minutes: {}", s["findings"]);
     }
 }
+
+/// Issue 884 (D-01): a held or cancelled payment tombstoned by a 6-confirmation
+/// competing spend, then confirmed by a deep reorganization, counts in the caps
+/// and is named as paid elsewhere even after the app restarts from disk.
+#[test]
+fn a_conflict_tombstoned_payment_confirmed_after_a_reorg_counts_and_is_named() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    assert_eq!(
+        app.set_rule(&mut m, parse_setting(r#"{"kind": "payment_cap", "value": 20000}"#).unwrap(), NOW, NOW - 3600)["result"],
+        "ok"
+    );
+    let psbt = one_coin(0, 0, 150);
+    let DecodeResult::Ok(p) = decode(&psbt) else { panic!() };
+    let r = app.confirm(&mut m, &psbt, &chain(NOW), NOW, None);
+    assert_eq!(r["result"], "held", "{r}");
+
+    // Competing spend reaches 6 confirmations -> tombstones the unshown hold.
+    let other = moving(p.inputs[0].prevout, Vec::new(), &[(59_000, BOB_SCRIPT)]);
+    let c_conflict = snapshot(&funding, &[(&other, 6)], &[]).1;
+    assert_eq!(app.observe_chain(&mut m, &c_conflict, NOW + 60)["result"], "ok");
+    assert!(app.state.approvals.is_empty());
+    assert!(app.state.spent.contains(&p.txid));
+
+    // Reopen from persisted config and ledger, then observe a deep reorg where
+    // the original transaction itself confirmed on the active chain.
+    let mut app = reopen(&m);
+    let mut m2 = Mem::authed();
+    let own_tx = aegis_check::signed::unsigned_tx(&p);
+    let mut c_reorg = snapshot(&funding, &[(&own_tx, 6)], &[]).1;
+    let t = NOW + 600;
+    (c_reorg.chain.mtp, c_reorg.chain.synced_at) = (t - 300, t);
+    assert_eq!(app.observe_chain(&mut m2, &c_reorg, t)["result"], "ok");
+
+    // Paying Alice the same 30,000 sats warns that it was already paid.
+    let r = app.build(&request(30_000, "2", false, false), &c_reorg, t);
+    assert_eq!(r["result"], "already", "{r}");
+    assert_eq!(r["payments"][0]["status"], "elsewhere", "{r}");
+
+    // Checking a second 30,000-sat payment from coin 1 against a 55,000 daily
+    // cap counts the reorged-in payment's debit and lists it under `earlier`.
+    assert_eq!(
+        app.set_rule(&mut m2, parse_setting(r#"{"kind": "day_cap", "value": 55000}"#).unwrap(), t, t - 300)["result"],
+        "ok"
+    );
+    let second = one_coin(1, 1, 151);
+    let s = app.check(&second, &c_reorg, t, None);
+    assert_eq!(s["decision"], "WAIT", "{s}");
+    assert_eq!(s["earlier"].as_array().unwrap().len(), 1, "{s}");
+}
+
+/// Issue 884 (D-05): a cancelled hold seen in 1 block (`Status::OnChain`) and
+/// then reorged out to 0 confirmations stays counted (§5.2), reports truthfully
+/// in `view_synced` that no block currently holds it, and still warns in `build`
+/// before paying the same recipient again.
+#[test]
+fn an_on_chain_payment_reorged_out_of_its_block_reports_truthfully_and_warns_on_build() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    assert_eq!(
+        app.set_rule(&mut m, parse_setting(r#"{"kind": "payment_cap", "value": 20000}"#).unwrap(), NOW, NOW - 3600)["result"],
+        "ok"
+    );
+    let psbt = one_coin(0, 0, 150);
+    let DecodeResult::Ok(p) = decode(&psbt) else { panic!() };
+    let r = app.confirm(&mut m, &psbt, &chain(NOW), NOW, None);
+    assert_eq!(r["result"], "held", "{r}");
+    let id = r["txid"].as_str().unwrap().to_string();
+    assert_eq!(app.cancel(&mut m, &id, NOW + 10)["result"], "ok");
+
+    // Seen in 1 block -> Status::OnChain, in_block == true, 1 of 6 confirmations.
+    let own_tx = aegis_check::signed::unsigned_tx(&p);
+    let (json1, mut c1) = snapshot(&funding, &[(&own_tx, 1)], &[]);
+    let t1 = NOW + 120;
+    (c1.chain.mtp, c1.chain.synced_at) = (t1 - 60, t1);
+    assert_eq!(app.observe_chain(&mut m, &c1, t1)["result"], "ok");
+    let head1 = ChainHead::parse(&ChainHead::text(&json1).unwrap()).unwrap();
+    let a1 = &app.view_synced(t1, t1, &head1.recent)["approvals"][0];
+    assert_eq!((&a1["status"], &a1["in_block"]), (&json!("on_chain"), &json!(true)), "{a1}");
+    assert!(a1["seen"].as_str().unwrap().contains("1 of 6 confirmations"), "{a1}");
+
+    // Reorged out to 0 confirmations (neither in a block nor in mempool).
+    let (json0, mut c0) = snapshot(&funding, &[], &[]);
+    let t2 = NOW + 300;
+    (c0.chain.mtp, c0.chain.synced_at) = (t2 - 60, t2);
+    assert_eq!(app.observe_chain(&mut m, &c0, t2)["result"], "ok");
+    let head0 = ChainHead::parse(&ChainHead::text(&json0).unwrap()).unwrap();
+    let a0 = &app.view_synced(t2, t2, &head0.recent)["approvals"][0];
+    assert_eq!((&a0["status"], &a0["in_block"]), (&json!("on_chain"), &json!(false)), "{a0}");
+    assert!(a0["seen"].as_str().unwrap().contains("No block holds this payment now"), "{a0}");
+
+    // Asking to build the same 30,000-sat payment to Alice still warns `already`.
+    let b = app.build(&request(30_000, "2", false, false), &c0, t2);
+    assert_eq!(b["result"], "already", "{b}");
+
+    // Attempting to cancel still returns `already_confirmed` without claiming it is currently confirmed.
+    let c_err = app.cancel(&mut m, &id, t2);
+    assert_eq!(c_err["result"], "already_confirmed", "{c_err}");
+    assert!(c_err["error"].as_str().unwrap().contains("already seen in a block"), "{c_err}");
+}
+
