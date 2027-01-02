@@ -68,8 +68,8 @@ Some results are narrower than they may sound. `header_read_matches` and `read_b
 - **A4. Lean.** Its kernel, the checkers that read the proofs again and its three standard axioms are sound.
 - **A5. Memory.** The node does not run out of memory.
 - **A6. The hash and signature functions.** SHA3-256, BLAKE3 and the SLH-DSA check are arguments of the rule code. They always return, give the same answer for the same input, and are the published functions (§8(b), tested in `crates/crypto-diff`).
-- **A7. The stored data.** The block store gives the rules the right coins, heights, earlier headers and work, and saves the changes that they make.
-- **A8. The node.** It uses this version of `crates/core-types` and passes the right arguments to it (see [below](#between-the-node-and-the-rule-code)), and no other code in the program overwrites its memory.
+- **A7. The stored data.** The proofs of `crates/core-types` assume that the block store gives the rules the right coins, heights, earlier headers and work, and saves the changes that they make. The proofs of [the store's decisions](#the-stores-decisions) must show this before the freeze. After that, two assumptions are left: the archive and the index give back what was stored, except signatures that the node told the archive to drop, and they save changes completely or not at all ([`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet)).
+- **A8. The node.** The proofs of `crates/core-types` assume that the node passes the right arguments to it. The proofs of [the code in between](#between-the-node-and-the-rule-code) must show this before the freeze. After that, two assumptions are left: the program contains this version of the code, and no other code in the program overwrites its memory.
 
 ## Rules by method
 
@@ -161,7 +161,7 @@ The proofs are about `crates/core-types`. These functions in `crates/node` pass 
 | File | Functions | Proved by | Tests |
 | --- | --- | --- | --- |
 | `rules.rs` | `link`, `chain_work`, `connect`, `outworks`, `chain` | — | `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `real_signatures_spend_the_coins_of_a_coinbase` in `spending.rs` |
-| `rules.rs` | `signatures`, `link_unsigned`, `connect_unsigned`, `signature_places` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
+| `rules.rs` | `signatures`, `link_unsigned`, `Rules::connect_unsigned`, `signature_places` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 | `spending.rs` | `connect_unsigned` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 | `rules.rs` | `sha3`, `blake3` | — | `hashes_are_the_published_functions` in `rules.rs` |
 | `rules.rs` | `signature_valid`, `verify` | — | `a_signature_is_valid_for_one_scheme_key_and_message` in `rules.rs`, `real_signatures` in `spend_vectors.rs` |
@@ -180,7 +180,14 @@ The functions for blocks without signatures are a second way for a block into th
 
 `signatures.rs` checks the signatures of a block on several cores. For this it gives `connect` a check that answers "valid" before the signature has been checked, and refuses the block afterwards if one was invalid. The proofs assume a check that always gives the same answer to the same question. So they apply to the node only with the argument at the top of that file, which no proof covers. The tests at the end of the file try it with checks that end in different orders.
 
-The other functions in these files are for a miner, for waiting payments, for tests, for text to people or for the choice of which headers to download: `new`, `as_str`, `fmt`, `write_hex`, `spend`, `spend_unsigned`, `unmined_header_valid`, `verdict`, `with_test_signatures`, `with_cores`, `threshold`, `height_bound`, `less`.
+The other functions in these files are for a miner, for waiting payments, for tests, for text to people or for the choice of which headers to download. If a file has two functions of the same name, a method has its type or trait in front.
+
+- `rules.rs`: `spend`, `Rules::spend_unsigned`, `unmined_header_valid`, `SpendRules::spend_unsigned`, `SpendRules::connect_unsigned`
+- `spending.rs`: `spend`, `spend_unsigned`, `verdict`, `with_test_signatures`, `with_cores`
+- `header_rules.rs`: `RealHeaders::threshold`, `threshold`, `height_bound`, `less`
+- `genesis.rs`: `new`, `as_str`, `GenesisError::fmt`, `OpenError::fmt`, `write_hex`
+
+The two functions of the trait `SpendRules` are defaults for tests. The node uses the functions in `spending.rs`.
 
 ## The store's decisions
 
@@ -192,18 +199,20 @@ The other functions in these files are for a miner, for waiting payments, for te
 | Which earlier blocks, heights and work the rules see | `ancestors`, `tip_ancestors`, `height`, `Ancestors::height`, `Ancestors::parent_work`, `Ancestors::genesis`, `Ancestors::recent`, `chain_end`, `entry`, `number`, `next_number`, `is_active`, `active_block` | — | `rules_see_the_ancestors_on_every_branch_and_after_a_restart` in `chain.rs` |
 | Which questions a new block must pass, also when the index is rebuilt, and that a child of an invalid block is refused | `open`, `add_block`, `try_add`, `read_archive`, `insert` | — | `a_network_starts_only_with_its_own_valid_genesis_block`, `every_block_gets_the_answer_of_the_separate_program` in `rules.rs`, `a_late_block_on_an_invalid_branch_is_invalid` in `chain.rs` |
 | Which chain is the best | `load_index`, `best`, `prefer_block`, `commit`, `tip` | — | `both_backends_match_the_model_across_random_reorganizations`, `a_preferred_block_wins_a_tie` in `chain.rs` |
-| Moving to that chain, also from genesis on when the undo data is gone, and stopping at an invalid block or a damaged index | `activate_best`, `move_towards`, `try_activate_best`, `parts`, `note_damage`, `set_keep_undo`, `set_coins_per_commit` | — | `both_backends_match_the_model_across_random_reorganizations`, `follows_every_branch_with_little_undo_data`, `a_switch_from_genesis_in_several_commits` in `chain.rs`, `a_reorganized_store_has_the_coins_of_its_branch_alone` in `reorganization.rs`, `a_wrong_bit_while_signatures_go` in `index_damage.rs` |
+| Moving to that chain, also from genesis on when the undo data is gone, and stopping at an invalid block or a damaged index | `activate_best`, `move_towards`, `try_activate_best`, `parts`, `note_damage`, `set_keep_undo`, `set_coins_per_commit` | — | `both_backends_match_the_model_across_random_reorganizations`, `follows_every_branch_with_little_undo_data`, `a_switch_from_genesis_in_several_commits` in `chain.rs`, `a_reorganized_store_has_the_coins_of_its_branch_alone` in `reorganization.rs`, `a_wrong_coin_is_no_verdict_on_a_block`, `a_wrong_bit_while_signatures_go` in `index_damage.rs` |
 | Which blocks become invalid with another one | `mark_invalid`, `first_invalid`, `first_invalid_before` | — | `a_late_block_on_an_invalid_branch_is_invalid`, `the_first_invalid_block` in `chain.rs` |
 | Which blocks lose their signatures, and which are then read without them | `drop_signatures`, `try_drop_signatures`, `link`, `read_block` | — | `returns_to_a_branch_without_signatures`, `a_rebuild_checks_everything_but_the_dropped_signatures` in `reorganization.rs` |
 
 `chain_end` also uses `BlockEntry::link` in `index.rs`, so its proof includes that function.
 
-The other functions in this file only answer questions about what is stored: `active_height`, `index`, `block`, `record`, `has_dropped_signatures`, `block_size`, `read_part`, `invalid`. `refused` and `note_refused` only report an invalid chain with more work, and no decision uses them.
+The other functions in this file only answer questions about what is stored: `active_height`, `index`, `block`, `record`, `has_dropped_signatures`, `block_size`, `read_part`, `invalid`. `refused` and `note_refused` only report an invalid chain with more work, and no decision uses them. `ChainRules::signatures`, `ChainRules::link_unsigned` and `ChainRules::connect_unsigned` are defaults for tests.
+
+The node does not use these defaults, but the functions in `rules.rs`.
 
 ## What keeps this page true
 
 - [`rule_functions.py`](../verification/rule_functions.py) lets Charon follow every call from the four methods and compares the result with `rule-functions.txt`. The `Rule Code Proofs` job runs it when the rule code or a proof changes. It fails if a rule function has no proof and is not in the file, or if the file still calls a proved one unproved. It also fails if someone writes a method by hand that the compiler normally derives, such as `eq` or `clone`.
-- [`test_rust_rule_coverage.py`](../scripts/test_rust_rule_coverage.py) runs on every pull request. It fails if a row names a function, definition, statement, test or job that does not exist, if a statement of `Axioms.lean` has no row, if a row calls a function proved that is not, if a rule of `valid-block-coverage.md` is missing, or if the node calls other functions of `chain_rules` than the four. For the node code it also fails if a function has no place on this page. It accepts only a dash in "Proved by" there, until `Axioms.lean` can have a statement for a function of the node.
+- [`test_rust_rule_coverage.py`](../scripts/test_rust_rule_coverage.py) runs on every pull request. It fails if a row names a function, definition, statement, test or job that does not exist, if a statement of `Axioms.lean` has no row, if a row calls a function proved that is not, if a rule of `valid-block-coverage.md` is missing, if the node calls other functions of `chain_rules` than the four, or if a file of `crates/node` uses `chain_rules` that has no place on this page. For the files of the node named above it also fails if a function has no place here, or if it cannot read how a function is written. It accepts only a dash in "Proved by" there, until `Axioms.lean` can have a statement for a function of the node.
 - The unproved functions may only get fewer. A pull request that adds one must give a reason after its name in `rule-functions.txt`, or the same test fails.
 
 None of these files is locked. The statements are, with the list of what the job must prove, so a change here cannot make the job accept less.
