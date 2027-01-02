@@ -111,7 +111,7 @@ fn ask(genesis_id: Hash32, extra: &ExtraSigWeight, state: &State, bytes: &[u8]) 
         height,
         parent_work: work(&state.headers),
         genesis: *genesis,
-        recent: &links[links.len().saturating_sub(11)..],
+        recent: &links[links.len().saturating_sub(31)..],
     });
     let total =
         chain_rules::chain_work(&toy_hash, &toy_blake3, &genesis_id, chain.as_ref(), bytes)?;
@@ -155,7 +155,7 @@ fn connect(
         height,
         genesis_timestamp: genesis.timestamp.get(),
         genesis_n_bits: genesis.n_bits.get(),
-        timestamps: &timestamps[timestamps.len().saturating_sub(11)..],
+        timestamps: &timestamps[timestamps.len().saturating_sub(31)..],
     };
     check_header(&toy_hash, &toy_blake3, &context, &block.header).map_err(Fault::Header)?;
     if !body_weight_valid(extra, block.txs.as_slice()) {
@@ -214,9 +214,10 @@ fn reason(name: &str) -> Fault {
         "timestamp one second before the parent" | "seventh block in one second" => {
             Fault::Header(HeaderError::Timestamp)
         }
-        "n_bits of genesis" | "n_bits one step harder than required" => {
-            Fault::Header(HeaderError::NBits)
-        }
+        "n_bits of genesis"
+        | "n_bits of the parent"
+        | "n_bits one step harder than required"
+        | "n_bits from the parent's timestamp" => Fault::Header(HeaderError::NBits),
         "proof of work above the target" => Fault::Header(HeaderError::ProofOfWork),
         "scheme 0x01 surcharge one above the limit"
         | "scheme 0x02 surcharge one above the limit"
@@ -259,7 +260,7 @@ fn valid_blocks_match_lean() {
         }
     };
     let rows = vectors.get("valid_blocks").arr();
-    assert_eq!(rows.len(), 34);
+    assert_eq!(rows.len(), 37);
     for row in rows {
         let name = row.get("name").str();
         let before = state(row.get("state").str());
@@ -313,7 +314,7 @@ fn chains_match_lean() {
     let vectors = Json::parse(VALID_BLOCK_VECTORS);
     let genesis_id = vectors.get("genesis_id").hash();
     let rows = vectors.get("valid_chains").arr();
-    assert_eq!(rows.len(), 8);
+    assert_eq!(rows.len(), 9);
     for row in rows {
         let mut blocks = row.get("blocks").arr().iter();
         let end = blocks.try_fold(State::default(), |state, block| {

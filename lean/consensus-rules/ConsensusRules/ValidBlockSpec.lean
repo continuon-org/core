@@ -75,8 +75,8 @@ def headerValid (net : Network) (chain : List BlockHeader) (h : BlockHeader) : B
   | some genesis, some parent =>
     decide (h.prevHash = blockId net.env.hash parent) &&
       timestampValid (chain.map timestampOf) (timestampOf h) &&
-      nBitsValid (nBitsOf genesis) (timestampOf genesis) (timestampOf parent) chain.length
-        (nBitsOf h) &&
+      nBitsValid (nBitsOf genesis) (timestampOf genesis)
+        (referenceTimestamp (chain.map timestampOf)) chain.length (nBitsOf h) &&
       powValid (powHash net.env.hash net.blake3 h).1 (nBitsOf h)
   | _, _ => false
 
@@ -233,9 +233,10 @@ structure HeaderRules (net : Network) (chain : List BlockHeader) (height : Nat)
     parent.timestamp.1.1 ≤ h.timestamp.1.1
   after_median : mtp11 (chain.map (·.timestamp.1.1)) < h.timestamp.1.1
   ceiling : h.timestamp.1.1 ≤ 2 ^ 40
-  difficulty : ∀ genesis parent, chain[0]? = some genesis → chain[height - 1]? = some parent →
-    h.nBits.1.1 = compress (asertNextTarget (expand genesis.nBits.1.1) (height - 1)
-      ((parent.timestamp.1.1 : Int) - (genesis.timestamp.1.1 : Int)))
+  difficulty : ∀ genesis reference, chain[0]? = some genesis →
+    chain[height - 31]? = some reference →
+    h.nBits.1.1 = compress (asertNextTarget (expand genesis.nBits.1.1) (height - 31)
+      ((reference.timestamp.1.1 : Int) - (genesis.timestamp.1.1 : Int)))
   proof_of_work : beNat (powDigest net h).1 ≤ expand h.nBits.1.1
 
 /-- §2.1: both header roots commit to the body. -/
@@ -340,6 +341,18 @@ def BestChainFor (best : Network → List (List Bytes) → List Bytes → Bool) 
         tipWork (st'.headers.map (·.nBits.1.1)) ≤ tipWork (st.headers.map (·.nBits.1.1))
 
 def BestChainStmt : Prop := BestChainFor bestChain
+
+/-- Two valid chains that have a first part in common, at least genesis, and then
+the same number of other blocks, at most 31, have the same work. So neither
+branch beats the other before one of them is longer, and a miner gains nothing in
+such a tie by starting its branch early, by false timestamps or by keeping it
+secret. Ties are node policy: a node keeps the chain that it saw first. -/
+def ForkTieFor (chain : Network → List Bytes → Option ChainState) : Prop :=
+  ∀ net base a b sa sb, base ≠ [] → a.length = b.length → a.length ≤ 31 →
+    chain net (base ++ a) = some sa → chain net (base ++ b) = some sb →
+      tipWork (sa.headers.map (·.nBits.1.1)) = tipWork (sb.headers.map (·.nBits.1.1))
+
+def ForkTieStmt : Prop := ForkTieFor validChain
 
 /-- Connecting and undoing blocks in any order gives the same coins as
 connecting the active branch from genesis. After any steps:

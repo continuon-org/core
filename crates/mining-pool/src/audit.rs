@@ -8,7 +8,7 @@ use crate::miner::Problem;
 use crate::pool::LogPage;
 use crate::share::{level, units, BLOCK_UNITS};
 use core_types::asert::expand;
-use core_types::block::expected_n_bits;
+use core_types::block::{expected_n_bits, reference_height};
 use core_types::codec::{pow_context, Block, BlockHeader, Wire, MIN_SPENDABLE_ATOMS};
 use core_types::u256::U256;
 use core_types::Hash32;
@@ -272,12 +272,12 @@ impl Chain {
     fn target(&mut self, genesis: &BlockHeader, height: u64) -> Result<Option<U256>, CallError> {
         let known = self.block(height - 1)?.is_some();
         let below = if known { height - 1 } else { self.height };
-        let parent = self.block(below)?;
-        let n_bits = parent.and_then(|parent| {
+        let reference = self.block(reference_height(below + 1))?;
+        let n_bits = reference.and_then(|reference| {
             expected_n_bits(
                 genesis.n_bits.get(),
                 genesis.timestamp.get(),
-                parent.header.timestamp.get(),
+                reference.header.timestamp.get(),
                 below + 1,
             )
         });

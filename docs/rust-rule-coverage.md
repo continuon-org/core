@@ -2,7 +2,7 @@
 
 A node decides which blocks are valid with the Rust code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](../crates/node/src/chain.rs). [`ARCHITECTURE.md` §8](../ARCHITECTURE.md#proof-of-the-rust-rule-code-before-mainnet) requires a proof, for every input, that this code follows the locked Lean rules. This page lists what is proved and what is not (#735). The rules cannot be frozen while a cell below has a dash or [`rule-functions.txt`](../verification/rule-functions.txt) has an unproved function. Three more methods of `ChainRules` take a block back that this node accepted before and whose signatures it has [dropped](./node-storage.md). [They are listed below](#between-the-node-and-the-rule-code), and so are [the store's decisions](#the-stores-decisions) about which blocks to ask about and which chain to follow.
 
-**No method is proved as a whole yet.** 17 of the 113 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
+**No method is proved as a whole yet.** 17 of the 115 functions listed for the four methods have a proof of their own. (What only a proved function calls is not listed.) Such a proof shows that the function is right for every input. It does not show that the code around it calls it at the right place, or uses its answer: that is part of the proof of the method.
 
 This page covers the Rust code. [`valid-block-coverage.md`](./valid-block-coverage.md) lists the Lean definition of each rule. Vectors, random blocks and Kani also test this code, but they do not try every input, so they are not counted here.
 
@@ -115,7 +115,7 @@ Checks the header against the chain that it extends, and adds up the work.
 | 3.2 | Not before the parent, after the median of the last 11 | `timestamps::timestamp_valid` | `timestamp_valid_matches` |
 | 3.2 | At most `2^40` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
 | 3.3 | `n_bits` is canonical and its target at most `2^252` | `codec::{impl Wire for BlockHeader}::read` | `header_read_matches` |
-| 3.3 | `n_bits` is the difficulty that the parent sets | `block::expected_n_bits`, `asert::expand`, `asert::asert_next_target`, `asert::compress` | —, `expand_matches`, `next_target_matches`, `compress_matches` |
+| 3.3 | `n_bits` is the difficulty that the block 30 before the parent sets | `block::next_n_bits`, `block::expected_n_bits`, `block::reference_height`, `asert::expand`, `asert::asert_next_target`, `asert::compress` | —, —, —, `expand_matches`, `next_target_matches`, `compress_matches` |
 | 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `asert::asert_next_target` | `next_target_matches` |
 | 3.3 | `pow_hash` is at most the target | `block::pow_valid`, `asert::expand`, `u256::{U256}::from_be_bytes`, `u256::{impl Ord for U256}::cmp` | —, `expand_matches`, —, — |
 

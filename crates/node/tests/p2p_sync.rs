@@ -224,22 +224,22 @@ fn locators() {
 
 #[test]
 fn chain_ends() {
-    let main = chain().grow(15, HARD, 1);
+    let main = chain().grow(35, HARD, 1);
     let mut node = Node::new(0);
     node.own(&main);
     let tree = node.sync.tree();
-    for height in [0, 1, 9, 10, 11, 15] {
+    for height in [0, 1, 29, 30, 31, 35] {
         let end = tree.end(&main.ids[height]).unwrap();
         assert_eq!(end.height, height as u64);
         assert_eq!(end.work, work(height as u64 * HARD_WORK));
         assert_eq!(end.tip().id, main.ids[height]);
         assert_eq!(end.genesis.id, main.ids[0]);
-        // The median time rule needs the last eleven.
+        // The difficulty rule needs the last 31.
         let recent: Vec<_> = end.recent().iter().map(|l| l.id).collect();
-        assert_eq!(recent, main.ids[(height + 1).saturating_sub(11)..=height]);
+        assert_eq!(recent, main.ids[(height + 1).saturating_sub(31)..=height]);
         assert_eq!(
             end.recent()[0].timestamp,
-            START + 120 * (height as u64 + 1).saturating_sub(11)
+            START + 120 * (height as u64 + 1).saturating_sub(31)
         );
     }
     assert_eq!(tree.end(&[9; 32]), None);
@@ -623,11 +623,11 @@ fn invalid_headers_disconnect() {
     }
 }
 
-/// Nobody can have mined a height above `1 + ⌊(now + 900 − genesis time) / 120⌋ + 362,880`.
+/// Nobody can have mined a height above `31 + ⌊(now + 900 − genesis time) / 120⌋ + 362,880`.
 #[test]
 fn height_bound() {
-    // now − genesis = 60 s, so the bound is 1 + 8 + 362,880.
-    const BOUND: usize = 362_889;
+    // now − genesis = 60 s, so the bound is 31 + 8 + 362,880.
+    const BOUND: usize = 362_919;
     let now = Now {
         unix: START + 60,
         mono: Duration::ZERO,
@@ -952,14 +952,14 @@ fn places_for_inbound_peers() {
 }
 
 /// C11: 10 minutes and `deadline(2 × 144 × most headers)`. A year after genesis the height bound is
-/// 1 + ⌊(31,536,000 + 900 + t) / 120⌋ + 362,880.
+/// 31 + ⌊(31,536,000 + 900 + t) / 120⌋ + 362,880.
 #[test]
 fn time_for_one_sync() {
     let main = chain().grow(60_000, EASY, 1);
     let mut node = Node::new(1_000_000 * EASY_WORK);
     node.connect(1, true, ip(1));
-    // At t = 6,128: 1 + 262,858 + 362,880 = 625,739 headers, 180,212,832 bytes, 5,499.6 s and
-    // 30 s and 600 s more make 6,129.7 s.
+    // At t = 6,128: 31 + 262,858 + 362,880 = 625,769 headers, 180,221,472 bytes, 5,499.9 s and
+    // 30 s and 600 s more make 6,129.9 s.
     let end = 6_130;
     while node.time < end - 100 {
         node.serve(1, &main);

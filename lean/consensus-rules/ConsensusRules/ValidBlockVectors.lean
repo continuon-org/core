@@ -190,20 +190,21 @@ def tipId (st : ChainState) : Hash32 :=
   | some h => blockId toyHash h
   | none => zeroHash
 
-def tipTime (st : ChainState) : Nat :=
-  match st.headers.getLast? with
-  | some h => timestampOf h
-  | none => 0
-
 /-- The `n_bits` that the next block needs. -/
 def nextBits (st : ChainState) : Nat :=
-  compress (expectedTarget GENESIS_NBITS GENESIS_TIME (tipTime st) st.headers.length)
+  compress (expectedTarget GENESIS_NBITS GENESIS_TIME
+    (referenceTimestamp (st.headers.map timestampOf)) st.headers.length)
+
+/-- The `n_bits` that it would need if the parent were the reference block. -/
+def nextBitsNoLag (st : ChainState) : Nat :=
+  compress (asertNextTarget (expand GENESIS_NBITS) (st.headers.length - 1)
+    ((parentTimestamp (st.headers.map timestampOf) : Int) - (GENESIS_TIME : Int)))
 
 /-- A block after `st` that is not mined yet. -/
 def template (st : ChainState) (time : Nat) (txs : Vec Transaction 1 MAX_BLOCK_TXS) : Block :=
   blockOf (tipId st) time (nextBits st) txs
 
-/-! ## Two chains of 12 blocks -/
+/-! ## Two chains of 12 blocks and one of 33 -/
 
 def genesisState : ChainState := ⟨[genesis.header], []⟩
 
@@ -215,19 +216,30 @@ def buildChain (blocks : List (Nat × Nat)) : ChainState × List Block :=
       (⟨st.headers ++ [b.header], []⟩, bs ++ [b]))
     (genesisState, [genesis])
 
-/-- Blocks come every 100 s, faster than the schedule, so the target falls. The
-last one is 50 s after its parent. -/
+/-- Blocks come every 100 s, the last one 50 s after its parent. Up to height 31
+the reference block is genesis, so they all have its `n_bits`. -/
 def steadyBlocks : List (Nat × Nat) :=
-  [(1000100, 34), (1000200, 23), (1000300, 9), (1000400, 19), (1000500, 39), (1000600, 11),
-    (1000700, 18), (1000800, 1), (1000900, 17), (1001000, 29), (1001050, 11)]
+  [(1000100, 34), (1000200, 11), (1000300, 13), (1000400, 8), (1000500, 11), (1000600, 1),
+    (1000700, 0), (1000800, 30), (1000900, 48), (1001000, 7), (1001050, 12)]
 
 /-- Heights 6 to 11 share one second. That is the limit (§3.2). -/
 def equalBlocks : List (Nat × Nat) :=
-  [(1000100, 34), (1000200, 23), (1000300, 9), (1000400, 19), (1000500, 39), (1000600, 11),
-    (1000600, 13), (1000600, 51), (1000600, 4), (1000600, 34), (1000600, 18)]
+  [(1000100, 34), (1000200, 11), (1000300, 13), (1000400, 8), (1000500, 11), (1000600, 1),
+    (1000600, 9), (1000600, 18), (1000600, 10), (1000600, 10), (1000600, 19)]
+
+/-- Blocks come every 10 s, faster than the schedule. So the target falls at
+height 32, whose reference block is block 1, and again at height 33. -/
+def longBlocks : List (Nat × Nat) :=
+  [(1000010, 71), (1000020, 2), (1000030, 7), (1000040, 10), (1000050, 11), (1000060, 45),
+    (1000070, 37), (1000080, 19), (1000090, 36), (1000100, 16), (1000110, 13), (1000120, 23),
+    (1000130, 5), (1000140, 6), (1000150, 71), (1000160, 14), (1000170, 2), (1000180, 6),
+    (1000190, 47), (1000200, 14), (1000210, 22), (1000220, 54), (1000230, 38), (1000240, 29),
+    (1000250, 32), (1000260, 47), (1000270, 32), (1000280, 2), (1000290, 188), (1000300, 7),
+    (1000310, 2), (1000320, 14)]
 
 def steady : ChainState × List Block := buildChain steadyBlocks
 def equalChain : ChainState × List Block := buildChain equalBlocks
+def longChain : ChainState × List Block := buildChain longBlocks
 
 /-- `0x01:0` pays 5,000 to `keyA` and `0x02:0` pays 7,000 to `keyB`, both from
 height 5. Real coins this young would be immature coinbase outputs. The rows
@@ -238,6 +250,7 @@ def coins : Utxo := [
 
 def start : ChainState := { steady.1 with utxo := coins }
 def equalStart : ChainState := equalChain.1
+def longStart : ChainState := longChain.1
 
 /-! ## Transactions at height 12 -/
 
@@ -308,6 +321,11 @@ def cand (n : Nat) (txs : Vec Transaction 1 MAX_BLOCK_TXS := one (cb12 SUBSIDY12
 
 def candEqual (n time : Nat) : Block := mine n (template equalStart time (one (cbNone 12)))
 
+/-- A block at height 33 of `longStart`, 10 s after its parent, with the nonce
+`n` and the given `n_bits`. -/
+def candLong (n : Nat) (nBits : Nat := nextBits longStart) : Block :=
+  mine n (blockOf (tipId longStart) 1000330 nBits (one (cbNone 33)))
+
 /-- The ID of the grandparent. -/
 def grandparentId : Hash32 :=
   match start.headers[10]? with
@@ -327,72 +345,77 @@ coinbase, 15,917 for `payTogether` and 471 for its output. -/
 def TOGETHER_FILL : Nat := 2097152 - (144 + 1 + 12 + 15917 + 471)
 
 def rows : List Row := [
-  { name := "coinbase only", block := cand 14, valid := true },
-  { name := "two spends and all fees", block := cand 81 bothTxs, valid := true },
+  { name := "coinbase only", block := cand 10, valid := true },
+  { name := "two spends and all fees", block := cand 25 bothTxs, valid := true },
   -- §2.1, §4.2 encoding
-  { name := "empty", block := cand 14, raw := some [], valid := false },
-  { name := "trailing byte", block := cand 14,
-    raw := some (blockCodec.encode (cand 14) ++ [0x00]), valid := false },
-  { name := "last byte missing", block := cand 14,
-    raw := some (blockCodec.encode (cand 14)).dropLast, valid := false },
+  { name := "empty", block := cand 10, raw := some [], valid := false },
+  { name := "trailing byte", block := cand 10,
+    raw := some (blockCodec.encode (cand 10) ++ [0x00]), valid := false },
+  { name := "last byte missing", block := cand 10,
+    raw := some (blockCodec.encode (cand 10)).dropLast, valid := false },
   -- §3.1 linkage
   { name := "prev_hash of the grandparent",
-    block := cand 25 (edit := fun h => { h with prevHash := grandparentId }), valid := false },
+    block := cand 46 (edit := fun h => { h with prevHash := grandparentId }), valid := false },
   -- §3.2 timestamps. The parent has 1001050 and the median is 1000600.
-  { name := "timestamp of the parent", block := cand 82 (time := 1001050), valid := true },
-  { name := "timestamp one second before the parent", block := cand 1 (time := 1001049), valid := false },
-  { name := "seventh block in one second", st := equalStart, block := candEqual 7 1000600, valid := false },
-  { name := "one second after six equal timestamps", st := equalStart, block := candEqual 47 1000601,
+  { name := "timestamp of the parent", block := cand 31 (time := 1001050), valid := true },
+  { name := "timestamp one second before the parent", block := cand 38 (time := 1001049), valid := false },
+  { name := "seventh block in one second", st := equalStart, block := candEqual 32 1000600, valid := false },
+  { name := "one second after six equal timestamps", st := equalStart, block := candEqual 25 1000601,
     valid := true },
-  { name := "timestamp 2^40", block := cand 1 (time := 2 ^ 40), valid := true },
-  { name := "timestamp 2^40 + 1", block := cand 1 (time := 2 ^ 40),
-    raw := some (let b := blockCodec.encode (cand 1 (time := 2 ^ 40))
+  { name := "timestamp 2^40", block := cand 0 (time := 2 ^ 40), valid := true },
+  { name := "timestamp 2^40 + 1", block := cand 0 (time := 2 ^ 40),
+    raw := some (let b := blockCodec.encode (cand 0 (time := 2 ^ 40))
       b.take 128 ++ [0x01] ++ b.drop 129), valid := false },
   -- §3.3 difficulty and proof of work
-  { name := "n_bits of genesis",
-    block := cand 9 (edit := fun h => { h with nBits := bits GENESIS_NBITS }), valid := false },
-  { name := "n_bits one step harder than required",
-    block := cand 71 (edit := fun h => { h with nBits := bits (nextBits start - 1) }), valid := false },
+  { name := "height 33", st := longStart, block := candLong 87, valid := true },
+  { name := "n_bits of genesis", st := longStart, block := candLong 24 GENESIS_NBITS,
+    valid := false },
+  { name := "n_bits of the parent", st := longStart,
+    block := candLong 4 ((longStart.headers.getLast?.map nBitsOf).getD 0), valid := false },
+  { name := "n_bits one step harder than required", st := longStart,
+    block := candLong 117 (nextBits longStart - 1), valid := false },
+  { name := "n_bits from the parent's timestamp", st := longStart,
+    block := candLong 8 (nextBitsNoLag longStart), valid := false },
   -- Above its own target, but not above the parent's or any other earlier one.
-  { name := "proof of work above the target",
-    block := cand 330010, valid := false },
+  { name := "proof of work above the target", st := longStart,
+    block := candLong 33128, valid := false },
   -- §2.1 commitments
-  { name := "tx_merkle_root of another body", block := cand 28 (edit := fun h =>
+  { name := "tx_merkle_root of another body", block := cand 22 (edit := fun h =>
       { h with txMerkleRoot := txRootOf (one (cbNone 12)) }), valid := false },
-  { name := "witness_commitment_root of another body", block := cand 4 (edit := fun h =>
+  { name := "witness_commitment_root of another body", block := cand 1 (edit := fun h =>
       { h with witnessCommitmentRoot := witnessRootOf (one (cbNone 12)) }), valid := false },
   -- §4.5 weight
   { name := "scheme 0x01 surcharge up to the limit", net := netFor genesisId FILL 0,
-    block := cand 81 bothTxs, valid := true },
+    block := cand 25 bothTxs, valid := true },
   { name := "scheme 0x01 surcharge one above the limit", net := netFor genesisId (FILL + 1) 0,
-    block := cand 81 bothTxs, valid := false },
+    block := cand 25 bothTxs, valid := false },
   { name := "scheme 0x02 surcharge up to the limit", net := netFor genesisId 0 FILL,
-    block := cand 81 bothTxs, valid := true },
+    block := cand 25 bothTxs, valid := true },
   { name := "scheme 0x02 surcharge one above the limit", net := netFor genesisId 0 (FILL + 1),
-    block := cand 81 bothTxs, valid := false },
+    block := cand 25 bothTxs, valid := false },
   { name := "surcharge of a second signature up to the limit",
     net := netFor genesisId 0 TOGETHER_FILL,
-    block := cand 9 (body (cbNone 12) [payTogether]), valid := true },
+    block := cand 25 (body (cbNone 12) [payTogether]), valid := true },
   { name := "surcharge of a second signature one above the limit",
     net := netFor genesisId 0 (TOGETHER_FILL + 1),
-    block := cand 9 (body (cbNone 12) [payTogether]), valid := false },
+    block := cand 25 (body (cbNone 12) [payTogether]), valid := false },
   { name := "surcharge of a scheme that is not used", net := netFor genesisId 0 2097152,
-    block := cand 11 (body (cbNone 12) [payA]), valid := true },
+    block := cand 2 (body (cbNone 12) [payA]), valid := true },
   -- §4.2 to §4.4, at the height after the tip
-  { name := "coinbase of height 11", block := cand 5 (one (cbNone 11)), valid := false },
-  { name := "coinbase of height 13", block := cand 5 (one (cbNone 13)), valid := false },
-  { name := "claim one atom above the subsidy", block := cand 18 (one (cb12 (SUBSIDY12 + 1))),
+  { name := "coinbase of height 11", block := cand 42 (one (cbNone 11)), valid := false },
+  { name := "coinbase of height 13", block := cand 0 (one (cbNone 13)), valid := false },
+  { name := "claim one atom above the subsidy", block := cand 52 (one (cb12 (SUBSIDY12 + 1))),
     valid := false },
   { name := "claim one atom above the subsidy and the fees",
-    block := cand 3 (body (cb12 (SUBSIDY12 + 1501)) [payA, payB]), valid := false },
-  { name := "missing input", block := cand 62 (body (cbNone 12) [payMissing]), valid := false },
-  { name := "signature for another network", block := cand 276 (body (cbNone 12) [payOtherNet]),
+    block := cand 17 (body (cb12 (SUBSIDY12 + 1501)) [payA, payB]), valid := false },
+  { name := "missing input", block := cand 57 (body (cbNone 12) [payMissing]), valid := false },
+  { name := "signature for another network", block := cand 0 (body (cbNone 12) [payOtherNet]),
     valid := false },
   { name := "invalid spend before a valid one",
-    block := cand 0 (body (cbNone 12) [payOtherNet, payB]), valid := false },
-  { name := "no coinbase", block := cand 16 (one payA), valid := false },
+    block := cand 48 (body (cbNone 12) [payOtherNet, payB]), valid := false },
+  { name := "no coinbase", block := cand 8 (one payA), valid := false },
   -- A block needs a chain before it
-  { name := "no chain", st := ⟨[], []⟩, block := cand 14, valid := false },
+  { name := "no chain", st := ⟨[], []⟩, block := cand 10, valid := false },
   { name := "genesis after genesis", st := genesisState, block := genesis, valid := false }]
 
 /-- A genesis block and the network that pins its ID, so its ID is never why it
@@ -453,6 +476,7 @@ def chainRows : List ChainRow := [
   { name := "12 blocks", blocks := steadyBytes, valid := true },
   { name := "12 blocks, six in one second", blocks := equalChain.2.map blockCodec.encode,
     valid := true },
+  { name := "33 blocks", blocks := longChain.2.map blockCodec.encode, valid := true },
   { name := "without genesis", blocks := steadyBytes.tail, valid := false },
   { name := "without block 5", blocks := steadyBytes.eraseIdx 5, valid := false },
   { name := "the last block twice", blocks := steadyBytes ++ steadyBytes.drop 11, valid := false },

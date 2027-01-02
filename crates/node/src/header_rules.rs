@@ -12,7 +12,7 @@ use crate::chain::BlockLink;
 use crate::p2p::headers::{ChainEnd, HeaderRules};
 use crate::rules::{blake3, sha3};
 use core_types::asert::expand;
-use core_types::block::{check_header, HeaderContext};
+use core_types::block::{check_header, HeaderContext, ASERT_LAG_BLOCKS};
 use core_types::chain_rules;
 use core_types::chainwork::{block_work, ChainWork};
 use core_types::codec::BlockHeader;
@@ -57,7 +57,7 @@ impl HeaderRules for RealHeaders {
 
     fn height_bound(&self, genesis: &BlockLink, time: u64) -> u64 {
         let schedule = time.saturating_sub(genesis.timestamp) / SPACING;
-        schedule.saturating_add(1 + MAX_AHEAD)
+        schedule.saturating_add(1 + ASERT_LAG_BLOCKS + MAX_AHEAD)
     }
 }
 
@@ -147,9 +147,9 @@ mod tests {
             n_bits: 0x2010_0000,
         };
         let bound = |time| RealHeaders.height_bound(&genesis, time);
-        // From the document: 1 + floor((time - genesis time) / 120) + 362,880.
-        assert_eq!([0, 1_000, 1_119].map(bound), [362_881; 3]);
-        assert_eq!([1_120, 1_240].map(bound), [362_882, 362_883]);
-        assert_eq!(bound(MAX), (MAX - 1_000) / 120 + 362_881);
+        // From the document: 31 + floor((time - genesis time) / 120) + 362,880.
+        assert_eq!([0, 1_000, 1_119].map(bound), [362_911; 3]);
+        assert_eq!([1_120, 1_240].map(bound), [362_912, 362_913]);
+        assert_eq!(bound(MAX), (MAX - 1_000) / 120 + 362_911);
     }
 }

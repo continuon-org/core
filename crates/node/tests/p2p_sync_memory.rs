@@ -88,8 +88,8 @@ fn memory_at_the_limits() {
     assert!(peak < 2_000 * 250, "{peak}");
     drop((sync, out, tip));
 
-    // 1,024 headers that wait. Each keeps the end of its chain with eleven links.
-    let chain = Chain::new(quick).grow(20, EASY, 1);
+    // 1,024 headers that wait. Each keeps the end of its chain with 31 links.
+    let chain = Chain::new(quick).grow(40, EASY, 1);
     let mut sync = start(0);
     assert!(sync.add_own_chain(chain.headers.clone()));
     let base = held_by_all();
@@ -104,7 +104,7 @@ fn memory_at_the_limits() {
     assert_eq!(sync.deferred(), MAX_DEFERRED);
     let held = held_by_all() - base;
     println!("deferred: {held} bytes");
-    assert!(held < 2 << 20, "{held}");
+    assert!(held < 4 << 20, "{held}");
     drop(sync);
 
     // The header index with 100,000 headers beside the best chain, on a real disk. In memory it holds

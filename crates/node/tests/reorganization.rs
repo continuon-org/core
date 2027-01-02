@@ -17,7 +17,7 @@ mod common;
 
 use common::{open_index, Fault, SimDisk};
 use core_types::asert::expand;
-use core_types::block::{expected_n_bits, pow_hash, pow_valid};
+use core_types::block::{expected_n_bits, pow_hash, pow_valid, reference_height};
 use core_types::chainwork::{block_work, ChainWork};
 use core_types::codec::{self, *};
 use core_types::emission::subsidy_at_height;
@@ -482,7 +482,11 @@ impl Model {
         }
 
         let before = &self.blocks[parent];
-        let n_bits = expected_n_bits(N_BITS, 0, before.timestamp, height).unwrap();
+        let mut reference = before;
+        while reference.height > reference_height(height) {
+            reference = &self.blocks[reference.parent];
+        }
+        let n_bits = expected_n_bits(N_BITS, 0, reference.timestamp, height).unwrap();
         // Blocks mined after the same parent differ at least in their time.
         let twins = self.blocks.iter().filter(|b| b.parent == parent).count();
         let timestamp = before.timestamp + seconds + twins as u64;
@@ -534,7 +538,7 @@ fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
     let (mut switches, mut shorter, mut deepest, mut failed_switches) = (0, 0, 0, 0);
     let mut dropped = BTreeSet::new();
     let mut parent = TRUNK as usize;
-    for n in 0..400 {
+    for n in 0..600 {
         let known = model.blocks.len();
         // Goes on with the last block, or with another one of the last few. A block after an invalid
         // one is rare.
@@ -545,7 +549,8 @@ fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
             parent = known - 1 - next(&mut random, (known - TRUNK as usize).min(range));
             again = false;
         }
-        // After a slow block the next ones are easier, so the longest branch may have less work.
+        // After a slow block the chain gets easier, but only from the 31st block after it on. So
+        // branches as short as these never have more work than a longer one (§3.3).
         let seconds = match next(&mut random, 30) {
             0 => 100_000,
             1..=14 => 1,
@@ -633,7 +638,7 @@ fn a_reorganized_store_has_the_coins_of_its_branch_alone() {
     assert!(without >= 50);
     let (moved, refusals) = (model.moved, &model.refusals);
     assert!(
-        switches >= 25 && shorter >= 1 && deepest >= 10 && failed_switches >= 8 && moved >= 75,
+        switches >= 25 && shorter == 0 && deepest >= 10 && failed_switches >= 8 && moved >= 75,
         "{switches} switches, {shorter} to a shorter chain, {deepest} blocks undone at most, \
          {failed_switches} refused, {moved} payments in blocks of two heights"
     );

@@ -183,8 +183,12 @@ class Block:
         self.bytes = self.header + body(self.txs)
 
     def next_n_bits(self, height_delta=None, timestamp=None):
-        height_delta = self.height if height_delta is None else height_delta
-        timestamp = self.timestamp if timestamp is None else timestamp
+        """For a block on top of this one. The block 30 before this one sets it, or genesis."""
+        reference = self
+        for _ in range(min(30, self.height)):
+            reference = reference.parent
+        height_delta = reference.height if height_delta is None else height_delta
+        timestamp = reference.timestamp if timestamp is None else timestamp
         return compress(asert(expand(GENESIS.n_bits), height_delta, timestamp - GENESIS.timestamp))
 
 
@@ -259,7 +263,12 @@ offer("refused", "earlier than the parent", Block(tip, tip.timestamp - 1))
 offer("active", "next second", Block(tip, tip.timestamp + 1))
 offer("active", "a minute later", Block(tip, tip.timestamp + 60))
 
-# Difficulty. Each wrong `n_bits` has the proof of work that it asks for.
+# The first 31 blocks have the difficulty of genesis. Its timestamp is the last that sets theirs.
+while tip.height < 39:
+    assert (tip.next_n_bits() == GENESIS.n_bits) == (tip.height < 31)
+    offer("active", "more blocks", Block(tip, tip.timestamp + 45))
+
+# Difficulty. Each wrong `n_bits` has the proof of work that it asks for. Block 9 sets the right one.
 parent = tip
 right = parent.next_n_bits()
 now = parent.timestamp + 90
@@ -269,9 +278,11 @@ for what, n_bits in (
     ("n_bits one step harder", right - 1),
     ("n_bits one step easier", right + 1),
     ("easiest n_bits", 0x2010_0000),
-    ("n_bits for one height more", parent.next_n_bits(height_delta=parent.height + 1)),
-    ("n_bits for one height less", parent.next_n_bits(height_delta=parent.height - 1)),
+    ("n_bits for one height more", parent.next_n_bits(height_delta=10)),
+    ("n_bits for one height less", parent.next_n_bits(height_delta=8)),
     ("n_bits from its own timestamp", parent.next_n_bits(timestamp=now)),
+    ("n_bits from the timestamp of the parent", parent.next_n_bits(timestamp=parent.timestamp)),
+    ("n_bits from the parent", parent.next_n_bits(parent.height, parent.timestamp)),
 ):
     assert n_bits != right, what
     offer("refused", what, Block(parent, now, n_bits=n_bits))
@@ -310,11 +321,23 @@ offer("refused", "a byte too many", block, block.bytes + b"\x00")
 offer("refused", "a byte too few", block, block.bytes[:-1])
 offer("active", "the real body", block)
 
-# Until here the difficulty rose. After a block 10 days late it is the lowest possible.
-offer("active", "ten days later", Block(tip, tip.timestamp + 864_000))
-for _ in range(3):
-    offer("active", "easiest target", Block(tip, tip.timestamp + 1))
-assert tip.n_bits == 0x2010_0000
+# Two branches of four blocks have the same work, whatever their timestamps are. The second one is
+# ten minutes ahead at each block, so a difficulty that followed the parent would make it heavier.
+slow = fast = tip
+for _ in range(4):
+    slow = Block(slow, slow.timestamp + 600)
+    offer("active", "slow branch", slow)
+for _ in range(4):
+    fast = Block(fast, fast.timestamp + 1)
+    offer("side", "fast branch of the same length", fast)
+assert slow.work == fast.work and slow.n_bits != slow.parent.n_bits
+
+# Until here the difficulty rose. 31 blocks after one that is 10 days late it is the lowest possible.
+late = Block(tip, tip.timestamp + 864_000)
+offer("active", "ten days later", late)
+while tip.height < late.height + 33:
+    offer("active", "after the late block", Block(tip, tip.timestamp + 1))
+    assert (tip.n_bits == 0x2010_0000) == (tip.height > late.height + 30)
 
 # A tie keeps the first block. One more block on the other branch wins.
 fork = tip

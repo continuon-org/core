@@ -75,7 +75,7 @@ fn fixture() -> (Hash32, Vec<u8>, Vec<Offer>) {
         }
     }
     let (name, block) = genesis.unwrap();
-    assert_eq!(offers.len(), 64);
+    assert_eq!(offers.len(), 124);
     (name, block, offers)
 }
 
@@ -223,9 +223,9 @@ fn every_block_gets_the_answer_of_the_separate_program() {
             check(&mut store, offer);
         }
     }
-    // One coin from each of 32 coinbases and of the two spends of "the real body", whose coinbase
+    // One coin from each of 86 coinbases and of the two spends of "the real body", whose coinbase
     // makes a second one.
-    assert_eq!(store.index().contents().unwrap().coins.len(), 35);
+    assert_eq!(store.index().contents().unwrap().coins.len(), 89);
 
     // Built from the archive alone, the index is the same.
     let index = MemoryIndex::default();
@@ -527,7 +527,7 @@ fn headers_get_the_same_answers() {
             (None, None) => bad += 1,
         }
     }
-    assert_eq!((good, bad), (35, 14));
+    assert_eq!((good, bad), (93, 16));
     assert_eq!(
         only_the_body_is_bad,
         [

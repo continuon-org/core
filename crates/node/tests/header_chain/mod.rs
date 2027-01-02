@@ -36,12 +36,12 @@ pub fn work_of(n_bits: u32) -> u64 {
 impl HeaderRules for TestRules {
     fn chain_work(&self, parent: &ChainEnd, header: &BlockHeader) -> Option<ChainWork> {
         assert_eq!(header.prev_hash, parent.tip().id);
-        // What every caller has to supply: the last eleven headers in a row, and the right height.
+        // What every caller has to supply: the last 31 headers in a row, and the right height.
         let recent = parent.recent();
-        assert_eq!(recent.len() as u64, (parent.height + 1).min(11));
+        assert_eq!(recent.len() as u64, (parent.height + 1).min(31));
         assert!(recent.windows(2).all(|w| w[1].parent == w[0].id));
         let genesis = recent.iter().any(|l| l.id == parent.genesis.id);
-        assert_eq!(genesis, parent.height < 11);
+        assert_eq!(genesis, parent.height < 31);
         let valid = header.nonce[0] != 0xff && header.timestamp.get() >= parent.tip().timestamp;
         valid.then(|| work(parent.work.0[0] + work_of(header.n_bits.get())))
     }
@@ -56,7 +56,7 @@ impl HeaderRules for TestRules {
     }
 
     fn height_bound(&self, genesis: &BlockLink, time: u64) -> u64 {
-        1 + (time - genesis.timestamp) / 120 + 362_880
+        31 + (time - genesis.timestamp) / 120 + 362_880
     }
 }
 

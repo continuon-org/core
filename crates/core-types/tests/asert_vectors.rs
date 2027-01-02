@@ -1,8 +1,8 @@
-//! Rust↔Lean differential vector replay for parent-anchored ASERT-2d and compact `n_bits`
+//! Rust↔Lean differential vector replay for ASERT-2d and compact `n_bits`
 //! (`#86` section 3, `vectors/asert_vectors.json` emitted from `AsertSpec.lean`).
 //!
 //! Replays the `asert`, `nbits`, `compress` and `header_nbits` tables and asserts exact row counts
-//! (`564`, `24`, `22`, `13`). The `asert` rows whose anchor has an exact `n_bits` also go through
+//! (`564`, `24`, `22`, `15`). The `asert` rows whose anchor has an exact `n_bits` also go through
 //! `core_types::block::expected_n_bits`, as do the `header_nbits` rows. The `timestamps`
 //! and `histories` tables are replayed by `timestamp_vectors.rs`.
 
@@ -240,9 +240,9 @@ fn lean_asert_and_nbits_vectors_match_rust() {
         );
         if expand(compress(&anchor)) == Some(anchor) {
             let after = |t: i64| u64::try_from(t).unwrap_or(0);
-            let (genesis, parent) = (after(-time_delta), after(time_delta));
+            let (genesis, reference) = (after(-time_delta), after(time_delta));
             assert_eq!(
-                expected_n_bits(compress(&anchor), genesis, parent, height_delta + 1),
+                expected_n_bits(compress(&anchor), genesis, reference, height_delta + 31),
                 Some(compress(&expected)),
                 "asert row {idx} through n_bits"
             );
@@ -291,12 +291,12 @@ fn lean_asert_and_nbits_vectors_match_rust() {
     }
 
     let header_rows = doc.get("header_nbits").as_arr();
-    assert_eq!(header_rows.len(), 13, "expected exactly 13 header rows");
+    assert_eq!(header_rows.len(), 15, "expected exactly 15 header rows");
     for (idx, row) in header_rows.iter().enumerate() {
         let required = expected_n_bits(
             row.get("genesis_n_bits").as_u32(),
             row.get("genesis_timestamp").as_u64(),
-            row.get("parent_timestamp").as_u64(),
+            row.get("reference_timestamp").as_u64(),
             row.get("height").as_u64(),
         );
         assert_eq!(

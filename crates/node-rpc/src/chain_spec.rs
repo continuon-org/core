@@ -5,7 +5,7 @@
 use crate::hex::Hex;
 use core_types::codec::{SchemeId, Wire};
 use core_types::weight::{ExtraSigWeight, SchemeId as WeighedScheme};
-use core_types::{asert, codec, emission, weight, Hash32};
+use core_types::{asert, block, codec, emission, weight, Hash32};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
@@ -15,6 +15,7 @@ pub struct ChainSpec {
     pub header_bytes: usize,
     pub target_spacing_seconds: i128,
     pub difficulty_half_life_seconds: i128,
+    pub difficulty_lag_blocks: u64,
     pub easiest_n_bits: u32,
     pub max_timestamp: u64,
     pub max_seconds_ahead: u64,
@@ -47,6 +48,7 @@ impl ChainSpec {
             header_bytes: codec::HEADER_BYTES,
             target_spacing_seconds: asert::TARGET_SPACING_SECS,
             difficulty_half_life_seconds: asert::ASERT_HALF_LIFE_SECS,
+            difficulty_lag_blocks: block::ASERT_LAG_BLOCKS,
             easiest_n_bits: asert::compress(&asert::MAX_TARGET),
             max_timestamp: codec::MAX_CONSENSUS_TIMESTAMP,
             max_seconds_ahead: node::p2p::sync::MAX_FUTURE,

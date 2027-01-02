@@ -6,7 +6,7 @@
 //!
 //! | Function | Rule | Lean statements |
 //! | --- | --- | --- |
-//! | [`expected_n_bits`] | §3.3, difficulty from the parent | `AsertSpec.lean`, `nBitsValid` |
+//! | [`expected_n_bits`], [`next_n_bits`] | §3.3, difficulty from the block 30 before the parent | `AsertSpec.lean`, `nBitsValid`, `referenceTimestamp` |
 //! | [`pow_hash`] | §2.2, the hash of a header | `CodecSpec.lean`, `powHash` (`IdentifiersStmt`, `PowBindsStmt`) |
 //! | [`pow_valid`] | §2.2, §3.3, digest against target | `ChainSpec.lean`, `powValid` |
 //! | [`check_unmined_header`], [`check_header`] | §§3.1 to 3.3, a header after genesis | `ValidBlockSpec.lean`, `headerValid` |
@@ -36,6 +36,13 @@ use crate::u256::U256;
 use crate::weight::{self, block_weight_valid, ExtraSigWeight, TxMeasure, W_MAX};
 use crate::Hash32;
 
+/// Blocks from the one whose timestamp sets the difficulty to the parent (§3.3).
+pub const ASERT_LAG_BLOCKS: u64 = 30;
+
+/// How many of the headers before a new one its rules can read, besides genesis. Difficulty needs
+/// 31, and the median time rule 11.
+pub const HEADER_ANCESTORS: usize = ASERT_LAG_BLOCKS as usize + 1;
+
 /// The chain that a new header extends.
 #[derive(Debug, Clone, Copy)]
 pub struct HeaderContext<'a> {
@@ -47,8 +54,8 @@ pub struct HeaderContext<'a> {
     pub height: u64,
     pub genesis_timestamp: u64,
     pub genesis_n_bits: u32,
-    /// Timestamps of the last `min(height, 11)` headers or more, oldest first, so the parent's is
-    /// the last one.
+    /// Timestamps of the last `min(height, 31)` headers or more, oldest first, so the parent's is
+    /// the last one ([`HEADER_ANCESTORS`]).
     pub timestamps: &'a [u64],
 }
 
@@ -58,14 +65,14 @@ pub struct HeaderContext<'a> {
 /// because the ID fixes the whole header and, through `prev_hash`, every earlier one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderError {
-    /// The caller's mistake: the height is 0, or there are fewer than `min(height, 11)` timestamps.
+    /// The caller's mistake: the height is 0, or there are fewer than `min(height, 31)` timestamps.
     IncompleteContext,
     /// `prev_hash` is not the parent's `block_id`, so the header extends another chain than the
     /// given one.
     WrongParent,
     /// The timestamp is before the parent's, or not after the median of the last 11 (§3.2).
     Timestamp,
-    /// `n_bits` is not the difficulty that the parent sets (§3.3).
+    /// `n_bits` is not the difficulty that the chain sets (§3.3).
     NBits,
     /// `pow_hash` is above the target (§3.3).
     ProofOfWork,
@@ -88,7 +95,17 @@ pub enum BodyError {
     WitnessRoot,
 }
 
-/// `n_bits` of the header at `height`, from the genesis header and the parent's timestamp (§3.3).
+/// Height of the block whose timestamp sets the difficulty of the header at `height` (§3.3): 30
+/// before the parent, or genesis if there are fewer.
+pub fn reference_height(height: u64) -> u64 {
+    if height <= HEADER_ANCESTORS as u64 {
+        return 0;
+    }
+    height - HEADER_ANCESTORS as u64
+}
+
+/// `n_bits` of the header at `height`, from the genesis header and the timestamp of the block at
+/// [`reference_height`] (§3.3).
 ///
 /// Returns `None` at height 0, and for inputs that no valid chain has: `genesis_n_bits` that is
 /// not canonical, or a timestamp above [`MAX_CONSENSUS_TIMESTAMP`].
@@ -96,12 +113,12 @@ pub enum BodyError {
 pub fn expected_n_bits(
     genesis_n_bits: u32,
     genesis_timestamp: u64,
-    parent_timestamp: u64,
+    reference_timestamp: u64,
     height: u64,
 ) -> Option<u32> {
     if height == 0
         || genesis_timestamp > MAX_CONSENSUS_TIMESTAMP
-        || parent_timestamp > MAX_CONSENSUS_TIMESTAMP
+        || reference_timestamp > MAX_CONSENSUS_TIMESTAMP
     {
         return None;
     }
@@ -109,11 +126,36 @@ pub fn expected_n_bits(
         return None;
     };
     // Both are at most 2^40, so neither the casts nor the subtraction can overflow.
-    let time_delta = parent_timestamp as i64 - genesis_timestamp as i64;
-    let Some(target) = asert_next_target(&anchor, height - 1, time_delta) else {
+    let time_delta = reference_timestamp as i64 - genesis_timestamp as i64;
+    let Some(target) = asert_next_target(&anchor, reference_height(height), time_delta) else {
         return None;
     };
     Some(compress(&target))
+}
+
+/// [`expected_n_bits`] with the reference block taken from `timestamps`, which are those of
+/// [`HeaderContext::timestamps`]. Also `None` if there are too few.
+pub fn next_n_bits(
+    genesis_n_bits: u32,
+    genesis_timestamp: u64,
+    timestamps: &[u64],
+    height: u64,
+) -> Option<u32> {
+    let known = timestamps.len();
+    if known < HEADER_ANCESTORS && (known as u64) < height {
+        return None;
+    }
+    let reference_timestamp = if height <= HEADER_ANCESTORS as u64 {
+        genesis_timestamp
+    } else {
+        timestamps[known - HEADER_ANCESTORS]
+    };
+    expected_n_bits(
+        genesis_n_bits,
+        genesis_timestamp,
+        reference_timestamp,
+        height,
+    )
 }
 
 /// `pow_hash(header) = SHA3-256(0x07 ‖ BLAKE3(header) ‖ nonce ‖ SHA3-256(0x08 ‖ header[32..144]))`
@@ -149,7 +191,7 @@ pub fn check_unmined_header(
     header: &BlockHeader,
 ) -> Result<(), HeaderError> {
     let known = chain.timestamps.len();
-    if chain.height == 0 || (known < 11 && (known as u64) < chain.height) {
+    if chain.height == 0 || (known < HEADER_ANCESTORS && (known as u64) < chain.height) {
         return Err(HeaderError::IncompleteContext);
     }
     if header.prev_hash != chain.parent_id {
@@ -158,12 +200,10 @@ pub fn check_unmined_header(
     if !timestamp_valid(chain.timestamps, header.timestamp.get()) {
         return Err(HeaderError::Timestamp);
     }
-    // There is at least one timestamp. (`last` translates to an axiom, verification/rules-aeneas.)
-    let parent_timestamp = chain.timestamps[known - 1];
-    let expected = expected_n_bits(
+    let expected = next_n_bits(
         chain.genesis_n_bits,
         chain.genesis_timestamp,
-        parent_timestamp,
+        chain.timestamps,
         chain.height,
     );
     match expected {

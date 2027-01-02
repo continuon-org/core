@@ -135,6 +135,36 @@ theorem best_chain_nonvacuous : ¬ BestChainFor fun _ known c =>
   rw [h3] at h2
   exact absurd h2 (by simp)
 
+/-! ## Ties -/
+
+/-- The chain rule whose difficulty follows the parent. -/
+def noLagChain (net : Network) : List Bytes → Option ChainState
+  | [] => none
+  | g :: rest => rest.foldl (fun st b => st.bind fun st => faultyBlock (some .noLag) net st b)
+      (validGenesis net g)
+
+/-- Blocks 1 and 2 of a branch under that rule, at the given times and with the
+given nonces. -/
+def noLagBranch (t1 n1 t2 n2 : Nat) : List Bytes :=
+  let b1 := mine n1 (template genesisState t1 (one (cbNone 1)))
+  let st : ChainState := ⟨[genesis.header, b1.header], []⟩
+  let b2 := mine n2 (blockOf (tipId st) t2 (nextBitsNoLag st) (one (cbNone 2)))
+  [blockCodec.encode b1, blockCodec.encode b2]
+
+/-- Without the lag, the branch whose first block came earlier is heavier. Both
+second blocks have the same time, and no timestamp is false. -/
+theorem fork_tie_nonvacuous : ¬ ForkTieFor noLagChain := by
+  intro h
+  have early : ((noLagChain net ([genesisBytes] ++ noLagBranch 1000060 6 1000300 4)).map
+      fun st => tipWork (st.headers.map (·.nBits.1.1))) = some 63 := by decide +kernel
+  have late : ((noLagChain net ([genesisBytes] ++ noLagBranch 1000240 1 1000300 9)).map
+      fun st => tipWork (st.headers.map (·.nBits.1.1))) = some 62 := by decide +kernel
+  obtain ⟨sa, ha, hwa⟩ := Option.map_eq_some_iff.mp early
+  obtain ⟨sb, hb, hwb⟩ := Option.map_eq_some_iff.mp late
+  have := h net [genesisBytes] (noLagBranch 1000060 6 1000300 4)
+    (noLagBranch 1000240 1 1000300 9) sa sb (by simp) rfl (by decide) ha hb
+  omega
+
 /-! ## Reorganizations -/
 
 /-- A step whose undo record forgets the outputs that the block created. -/

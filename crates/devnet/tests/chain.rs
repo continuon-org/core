@@ -40,16 +40,16 @@ fn work_at_one_difficulty() {
     assert_eq!(work(0), genesis);
 }
 
-/// Every block of this chain is found in second 1, so each comes 120 s earlier than planned and
-/// the difficulty rises by a factor of `2^(120 / 172,800)`. The first block still has the easiest
-/// target and 15 hashes of work. For the next ones `2^256 / target` is a little above 16, which
+/// The clock stands still, so each block of this chain comes almost 120 s earlier than planned and
+/// the difficulty rises by up to a factor of `2^(120 / 172,800)`. The first 31 blocks still have the
+/// easiest target and 15 hashes of work (wave 2 §3.3). For the next ones `2^256 / target` is a little above 16, which
 /// makes 16 hashes each.
 #[test]
 fn work_at_two_difficulties() {
     let node = TestNode::with("two", quick_rules(), || 1);
-    node.grow(&PAYEE, 4);
+    node.grow(&PAYEE, 34);
     assert_eq!(
-        work_above(&node, 1),
+        work_above(&node, 31),
         json!({
             "blocks": 4,
             "work": format!("{:0>64}", "3f"), // 15 + 3 × 16 = 63
@@ -57,7 +57,8 @@ fn work_at_two_difficulties() {
         })
     );
     let info = node.call("getchaininfo", json!({}));
-    assert_eq!(info["chain_work"], format!("{:0>96}", "3f"));
+    // 31 × 15 + 3 × 16 = 513
+    assert_eq!(info["chain_work"], format!("{:0>96}", "201"));
 }
 
 #[test]

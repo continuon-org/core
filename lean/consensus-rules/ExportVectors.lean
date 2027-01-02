@@ -96,7 +96,8 @@ def historyInputs : List (List Nat) :=
    inc ++ List.replicate 7 11, inc ++ List.replicate 7 11 ++ [12],
    [0, 1, 2, MAX_CONSENSUS_TIMESTAMP], [0, 1, 2, MAX_CONSENSUS_TIMESTAMP + 1]]
 
-/-- `(genesis n_bits, genesis timestamp, parent timestamp, height, n_bits)`. The
+/-- `(genesis n_bits, genesis timestamp, reference timestamp, height, n_bits)`. The
+reference block of height `h` has height `h - 31`, or 0 up to height 31. The
 genesis target is `0xffff × 256²⁶`; its double is `0x1d01fffe` and its half is
 `0x1c7fff80`, both worked out by hand. -/
 def headerInputs : List (Nat × Nat × Nat × Nat × Nat) :=
@@ -104,11 +105,11 @@ def headerInputs : List (Nat × Nat × Nat × Nat × Nat) :=
   let t0 := 1800000000
   let day := t0 + 1440 * 120
   [-- on schedule: the genesis `n_bits`, at the right height only
-   (g, t0, t0, 1, g), (g, t0, day, 1441, g), (g, t0, day, 1440, g), (g, t0, day, 1442, g),
-   (g, t0, t0, 0, g),
+   (g, t0, t0, 1, g), (g, t0, t0, 31, g), (g, t0, t0 + 120, 32, g), (g, t0, day, 1471, g),
+   (g, t0, day, 1470, g), (g, t0, day, 1472, g), (g, t0, t0, 0, g),
    -- one half-life late, then early
-   (g, t0, t0 + 172800, 1, 0x1d01fffe), (g, t0, t0 + 172800, 1, g),
-   (g, t0, t0, 1441, 0x1c7fff80), (g, t0, t0, 1441, g),
+   (g, t0, t0 + 120 + 172800, 32, 0x1d01fffe), (g, t0, t0 + 120 + 172800, 32, g),
+   (g, t0, t0, 1471, 0x1c7fff80), (g, t0, t0, 1471, g),
    -- one step harder, one step easier, and the easiest `n_bits`
    (g, t0, t0, 1, 0x1d00fffe), (g, t0, t0, 1, 0x1d010000), (g, t0, t0, 1, MAX_NBITS),
    (g, t0, t0, 1, MIN_NBITS)]
@@ -121,10 +122,10 @@ def timestampJson : (List Nat × Nat) → String
     ",\"mtp11\":" ++ toString (mtp11 ts) ++ ",\"valid\":" ++ boolStr (timestampValid ts t) ++ rbrace
 
 def headerJson : (Nat × Nat × Nat × Nat × Nat) → String
-  | (g, t0, tp, h, n) =>
+  | (g, t0, tr, h, n) =>
     lbrace ++ "\"genesis_n_bits\":" ++ toString g ++ ",\"genesis_timestamp\":" ++ toString t0 ++
-    ",\"parent_timestamp\":" ++ toString tp ++ ",\"height\":" ++ toString h ++
-    ",\"n_bits\":" ++ toString n ++ ",\"valid\":" ++ boolStr (nBitsValid g t0 tp h n) ++ rbrace
+    ",\"reference_timestamp\":" ++ toString tr ++ ",\"height\":" ++ toString h ++
+    ",\"n_bits\":" ++ toString n ++ ",\"valid\":" ++ boolStr (nBitsValid g t0 tr h n) ++ rbrace
 
 def historyJson (ts : List Nat) : String :=
   lbrace ++ "\"history\":" ++ listJson ts ++ ",\"valid\":" ++ boolStr (timestampsValid ts) ++ rbrace
@@ -139,7 +140,7 @@ def main : IO Unit := do
     unless 1 ≤ r && r ≤ MAX_TARGET && canonicalNBits (compress r) do
       throw (IO.userError s!"asert vector out of range: {a} {hd} {td}")
   IO.println (lbrace ++ "\n  \"schema\": \"asert_vectors/v1\",\n  \"spec\": " ++
-    "\"rfcs/specs/wave2-tier1-consensus.md v5.4 section 3.2, 3.3, 3.3.1\",\n" ++
+    "\"rfcs/specs/wave2-tier1-consensus.md v5.11 section 3.2, 3.3, 3.3.1\",\n" ++
     jsonSection "asert" (asertInputs.map asertJson) ++ ",\n" ++
     jsonSection "nbits" (nbitsInputs.map nbitsJson) ++ ",\n" ++
     jsonSection "compress" (compressInputs.map compressJson) ++ ",\n" ++

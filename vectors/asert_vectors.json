@@ -1,6 +1,6 @@
 {
   "schema": "asert_vectors/v1",
-  "spec": "rfcs/specs/wave2-tier1-consensus.md v5.4 section 3.2, 3.3, 3.3.1",
+  "spec": "rfcs/specs/wave2-tier1-consensus.md v5.11 section 3.2, 3.3, 3.3.1",
   "asert": [
     {"anchor":"0x1","height_delta":0,"time_delta":0,"expected":"0x1"},
     {"anchor":"0x1","height_delta":0,"time_delta":1,"expected":"0x1"},
@@ -652,18 +652,20 @@
     {"history":[0,1,2,1099511627777],"valid":false}
   ],
   "header_nbits": [
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":1,"n_bits":486604799,"valid":true},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800172800,"height":1441,"n_bits":486604799,"valid":true},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800172800,"height":1440,"n_bits":486604799,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800172800,"height":1442,"n_bits":486604799,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":0,"n_bits":486604799,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800172800,"height":1,"n_bits":486670334,"valid":true},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800172800,"height":1,"n_bits":486604799,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":1441,"n_bits":478150528,"valid":true},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":1441,"n_bits":486604799,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":1,"n_bits":486604798,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":1,"n_bits":486604800,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":1,"n_bits":537919488,"valid":false},
-    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"parent_timestamp":1800000000,"height":1,"n_bits":16842752,"valid":false}
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":1,"n_bits":486604799,"valid":true},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":31,"n_bits":486604799,"valid":true},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000120,"height":32,"n_bits":486604799,"valid":true},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800172800,"height":1471,"n_bits":486604799,"valid":true},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800172800,"height":1470,"n_bits":486604799,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800172800,"height":1472,"n_bits":486604799,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":0,"n_bits":486604799,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800172920,"height":32,"n_bits":486670334,"valid":true},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800172920,"height":32,"n_bits":486604799,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":1471,"n_bits":478150528,"valid":true},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":1471,"n_bits":486604799,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":1,"n_bits":486604798,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":1,"n_bits":486604800,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":1,"n_bits":537919488,"valid":false},
+    {"genesis_n_bits":486604799,"genesis_timestamp":1800000000,"reference_timestamp":1800000000,"height":1,"n_bits":16842752,"valid":false}
   ]
 }

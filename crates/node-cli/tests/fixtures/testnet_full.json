@@ -1,5 +1,5 @@
 {
-  "rules": 1,
+  "rules": 2,
   "name": "testnet-1",
   "genesis_time": 1800460800,
   "hashrate": 3400000000,

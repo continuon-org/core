@@ -27,8 +27,12 @@ inductive BlockFault where
   /-- Only the parent's timestamp is known, so it is also the median. -/
   | parentTimestampOnly
   | noDifficulty
-  /-- ASERT gets the candidate's timestamp instead of the parent's. -/
+  /-- ASERT gets the candidate's timestamp instead of the reference block's. -/
   | ownTimestamp
+  /-- ASERT gets the parent's timestamp instead of the reference block's. -/
+  | parentReference
+  /-- The reference block is the parent, as it was before the lag. -/
+  | noLag
   /-- ASERT gets the parent's height. -/
   | difficultyHeight
   | noProofOfWork
@@ -60,8 +64,8 @@ deriving DecidableEq
 
 def allBlockFaults : List BlockFault :=
   [.trailingBytes, .noParentLink, .linkToGenesis, .noTimestamps, .parentTimestampOnly,
-    .noDifficulty, .ownTimestamp, .difficultyHeight, .noProofOfWork, .powOnBlockId, .powGenesisTarget,
-    .powParentTarget, .noTxRoot,
+    .noDifficulty, .ownTimestamp, .parentReference, .noLag, .difficultyHeight, .noProofOfWork,
+    .powOnBlockId, .powGenesisTarget, .powParentTarget, .noTxRoot,
     .noWitnessRoot, .noWeight, .weightWithoutWitness, .swappedSchemes, .firstSignatureOnly,
     .firstSchemeForAll, .burnsWeighed, .noSpending,
     .spendingHeight, .coinbaseOnly]
@@ -92,8 +96,11 @@ def faultyBody (f : Option BlockFault) (net : Network) (st : ChainState) (b : Bl
     let linked := if f = some .linkToGenesis then net.env.genesisId else blockId H parent
     let times := if f = some .parentTimestampOnly then [timestampOf parent]
       else st.headers.map timestampOf
-    let from_ := if f = some .ownTimestamp then timestampOf h else timestampOf parent
-    let asertHeight := if f = some .difficultyHeight then height - 1 else height
+    let from_ := if f = some .ownTimestamp then timestampOf h
+      else if f = some .parentReference ∨ f = some .noLag then timestampOf parent
+      else referenceTimestamp (st.headers.map timestampOf)
+    let asertHeight := if f = some .difficultyHeight then height - 1
+      else if f = some .noLag then height + ASERT_LAG_BLOCKS else height
     let target := if f = some .powGenesisTarget then nBitsOf genesis
       else if f = some .powParentTarget then nBitsOf parent else nBitsOf h
     let digest := if f = some .powOnBlockId then blockId H h else powHash net.env.hash net.blake3 h
@@ -174,7 +181,9 @@ def catcher : BlockFault → String
   | .parentTimestampOnly => "timestamp of the parent"
   | .noDifficulty => "n_bits of genesis"
   | .ownTimestamp => "coinbase only"
-  | .difficultyHeight => "coinbase only"
+  | .parentReference => "coinbase only"
+  | .noLag => "height 33"
+  | .difficultyHeight => "height 33"
   | .noProofOfWork => "proof of work above the target"
   | .powOnBlockId => "coinbase only"
   | .powGenesisTarget => "proof of work above the target"

@@ -954,7 +954,8 @@ impl Service for FarAhead {
                 let answer = |id, block: &Block| json!({ "id": id, "block": Hex(block.encode()) });
                 match params["height"].as_u64().unwrap() {
                     0 => answer(Hex(GENESIS_ID), &self.genesis),
-                    height if height == FAR - 1 => answer(parent, &self.parent),
+                    // The parent, and the block that sets the difficulty (wave 2 section 3.3).
+                    height if [FAR - 1, FAR - 31].contains(&height) => answer(parent, &self.parent),
                     _ => Value::Null,
                 }
             }
@@ -1271,8 +1272,9 @@ fn work_for_the_operator_alone_does_not_count() {
 }
 
 /// The clock stands still, so every block is 120 seconds early and the difficulty doubles every
-/// 1,440 blocks. By hand: after 260 blocks, a hash for block 1 is 2^(260/1440) = 1.13 times easier,
-/// more than the eighth that is allowed, and after 230 only 1.12 times.
+/// 1,440 blocks, with a lag of 30. By hand: after 290 blocks, a hash for block 1 is
+/// 2^(260/1440) = 1.13 times easier, more than the eighth that is allowed, and after 260 only 1.12
+/// times.
 #[test]
 fn easy_work_does_not_count() {
     let net = network_with("easy", || 1);
@@ -1280,7 +1282,7 @@ fn easy_work_does_not_count() {
         mine_and_send(net.node);
         net.block(1)
     };
-    while net.height() < 230 {
+    while net.height() < 260 {
         mine_and_send(net.node);
     }
     // Before the first share, a job may pay anybody.
@@ -1307,7 +1309,7 @@ fn easy_work_does_not_count() {
     let height = net.height() + 1;
     assert_eq!(audit_of(height, [9; 32]).1, 1);
     assert_eq!(audit_of(height, [9; 32]).2, [""; 0]);
-    while net.height() < 260 {
+    while net.height() < 290 {
         mine_and_send(net.node);
     }
     for height in [net.height() + 1, u64::MAX] {
