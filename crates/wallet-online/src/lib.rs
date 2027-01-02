@@ -30,6 +30,9 @@ use wallet::text::{atoms_from_text, coins_text, Address};
 pub const USAGE: &str = "\
 continuon-wallet-online: test wallet that uses a node on this computer. Pre-launch: no coin exists yet.
 
+  watch <address> --genesis <id>
+      Shows confirmed unspent coins at just this public address, without a wallet or seed.
+      Includes immature rewards. Ignores pending payments. Reads every block afresh.
   balance <wallet>
       Says what the wallet holds.
   receive <wallet> [--scheme shake|sha2]
@@ -46,9 +49,9 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
 
-Every command takes --port <n>, the node's port (19332 if absent). The first three take --gap <n>,
+Every command takes --port <n>, the node's port (19332 if absent). Balance, receive and send take --gap <n>,
 the number of unused addresses to search after the last used one (20 if absent, and never fewer).
-The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
+Those three also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
 continuon-wallet.
@@ -76,6 +79,7 @@ pub fn run(args: &[String], input: &mut dyn BufRead, output: &mut dyn Write) -> 
         .map_err(|_| "--port needs a number up to 65,535")?;
     let node = (Ipv4Addr::LOCALHOST, port).into();
     match command.as_str() {
+        "watch" => watch(node, &mut args, output),
         "balance" => balance(node, &mut args, output),
         "receive" => receive(node, &mut args, output),
         "send" => send(node, &mut args, input, output),
@@ -83,6 +87,46 @@ pub fn run(args: &[String], input: &mut dyn BufRead, output: &mut dyn Write) -> 
         "help" | "--help" | "-h" => print(output, USAGE),
         _ => Err(format!("there is no command {command}\n\n{USAGE}")),
     }
+}
+
+fn watch(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Spec {
+        network: String,
+        genesis_id: Hex<Hash32>,
+    }
+    #[derive(Deserialize)]
+    struct Snapshot {
+        height: u64,
+        tip: Hex<Hash32>,
+    }
+
+    let genesis = wallet::file::hash_from_hex(&args.required("--genesis")?)?;
+    let [text] = args.files(["a public address"])?;
+    let address: Address = text.parse().map_err(|_| "expected a public address")?;
+    let spec: Spec = call(node, "getchainspec", json!({})).map_err(|e| e.to_string())?;
+    if spec.network != address.network.name() || spec.genesis_id.0 != genesis {
+        return Err("the network or genesis ID does not match the node".into());
+    }
+    let snapshot: Snapshot = call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())?;
+    let tip = (snapshot.height, snapshot.tip.0);
+    let coins = wallet::scan::watch(&genesis, tip, &address.locking_digest, blocks(node)?)
+        .map_err(|e| e.to_string())?;
+    let total = coins
+        .values()
+        .try_fold(0u64, |sum, coin| sum.checked_add(coin.amount.get()))
+        .ok_or("the sum of the watched amounts is too large")?;
+    print(
+        output,
+        &format!(
+            "Address  {address}\nHeight   {} at {}\nUnspent  {} in {} confirmed output(s)\n\
+         This address only. Includes immature rewards. Ignores pending payments.\n",
+            tip.0,
+            to_hex(&tip.1),
+            coins_text(total),
+            coins.len()
+        ),
+    )
 }
 
 #[derive(Deserialize)]

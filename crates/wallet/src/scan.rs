@@ -7,9 +7,10 @@ use crate::keys::{Branch, KeyPath};
 use crate::tagged_sha3;
 use core_types::codec::{
     block_id, tx_merkle_root, txid, BaseTx, Block, OutPoint, SchemeId, Spend, Spendable,
-    Transaction, TxIn, Wire,
+    Transaction, TxIn, TxOut, Wire,
 };
 use core_types::Hash32;
+use std::collections::HashMap;
 use std::fmt;
 
 /// Unused indexes that a search covers after the last used one, on each branch of each scheme. A
@@ -235,7 +236,7 @@ pub fn fate<E>(
     let has_coin = |input: &TxIn| coins.iter().any(|coin| coin.prevout == input.prevout);
     for _ in 0..MAX_CHANGES {
         let mut fate = Fate::Open;
-        let height = read_chain(&genesis_id, &mut block, |height, txs| {
+        let tip = read_chain(&genesis_id, &mut block, |height, txs| {
             for tx in txs {
                 let BaseTx::Spend(spend) = tx.base() else {
                     continue;
@@ -248,11 +249,59 @@ pub fn fate<E>(
                 }
             }
         })?;
-        if height.is_some() {
+        if tip.is_some() {
             return Ok(fate);
         }
     }
     Err(ScanError::Unsteady)
+}
+
+/// Confirmed unspent outputs of one public address, including immature mining rewards.
+/// The source must be a validating node. Check that the blocks form a single chain ending
+/// at the requested snapshot; never combine parts of two branches or return a partial balance.
+pub fn watch<E>(
+    genesis_id: &Hash32,
+    tip: (u64, Hash32),
+    digest: &Hash32,
+    mut block: impl FnMut(u64) -> Result<Option<Vec<u8>>, E>,
+) -> Result<HashMap<OutPoint, Spendable>, ScanError<E>> {
+    if first_id(&mut block)? != Some(*genesis_id) {
+        return Err(ScanError::OtherChain);
+    }
+    let mut through_tip = |height| {
+        if height > tip.0 {
+            Ok(None)
+        } else {
+            block(height)
+        }
+    };
+    let mut coins = HashMap::new();
+    let end = read_chain(genesis_id, &mut through_tip, |_, txs| {
+        for tx in txs {
+            let outputs = match tx.base() {
+                BaseTx::Coinbase(c) => c.outputs(),
+                BaseTx::Spend(s) => {
+                    for input in s.inputs.as_slice() {
+                        coins.remove(&input.prevout);
+                    }
+                    s.outputs.as_slice()
+                }
+            };
+            let mut id = None;
+            for (vout, output) in (0..).zip(outputs) {
+                if let TxOut::Spendable(coin) = output {
+                    if &coin.locking_digest == digest {
+                        let txid = *id.get_or_insert_with(|| txid(&tagged_sha3, tx.base()));
+                        coins.insert(OutPoint { txid, vout }, *coin);
+                    }
+                }
+            }
+        }
+    })?;
+    if end != Some(tip) {
+        return Err(ScanError::Unsteady);
+    }
+    Ok(coins)
 }
 
 /// The ID of the first block.
@@ -277,13 +326,13 @@ fn read<E>(height: u64, bytes: &[u8]) -> Result<Block, ScanError<E>> {
     }
 }
 
-/// Gives the transactions of every block after genesis to `visit` and returns the height of the last
+/// Gives the transactions of every block after genesis to `visit` and returns the height and ID of the last
 /// one. `None` means that the chain changed meanwhile.
 fn read_chain<E>(
     genesis_id: &Hash32,
     block: &mut impl FnMut(u64) -> Result<Option<Vec<u8>>, E>,
     mut visit: impl FnMut(u64, &[Transaction]),
-) -> Result<Option<u64>, ScanError<E>> {
+) -> Result<Option<(u64, Hash32)>, ScanError<E>> {
     let mut parent = *genesis_id;
     let mut height = 0;
     while let Some(bytes) = block(height + 1).map_err(ScanError::Source)? {
@@ -295,5 +344,5 @@ fn read_chain<E>(
         parent = block_id(&tagged_sha3, &block.header);
         visit(height, block.txs.as_slice());
     }
-    Ok(Some(height))
+    Ok(Some((height, parent)))
 }
