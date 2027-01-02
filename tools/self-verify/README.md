@@ -9,7 +9,7 @@ A single-command, zero-dependency Python 3 verification runner and local artifac
    - Emits sub-digests (`constitution_digest`, `specs_digest`, `vectors_digest`) separated from elapsed `timings_ms`.
    - **Important:** As declared in the output `provenance` block (`is_rfc005_protocol_identity: false`, `independent_attestation: false`), this digest is strictly a local artifact fingerprint — it is neither the RFC-005 protocol identity nor an independent attestation that an untrusted fork satisfies CI or `G1`.
 2. **Gate `G0` — Permissive License Compliance:**
-   - Parses `deny.toml` structurally with `tomllib` against the constitutional SPDX allowlist (`MIT`, `Apache-2.0`, `ISC`, `BSD-2-Clause`, `BSD-3-Clause`, `Zlib`, `Unicode-3.0`) and verifies `Cargo.toml` declares `MIT OR Apache-2.0`.
+   - Parses `deny.toml` structurally with `tomllib` against the project's SPDX allowlist (`MIT`, `Apache-2.0`, `ISC`, `BSD-2-Clause`, `BSD-3-Clause`, `Zlib`, `Unicode-3.0`) and verifies `Cargo.toml` declares `MIT OR Apache-2.0`.
    - Runs `cargo deny check licenses` when `cargo-deny` is installed.
 3. **Gate `G2` — Lean 4 Kernel Proofs, Standard Axioms & Vector Export Parity:**
    - Auto-discovers `lean/<pkg>/` Lake packages (matching `.github/workflows/ci-gates.yml`), copies their sources without any compiled file, runs `lake build` and `lake exe axioms` in the sandbox that CI uses for the build, replays each package in Lean's external checkers with `scripts/lean_check.py --paranoid` as CI does, and checks byte-for-byte parity between the Lean exporters and every file in `vectors/*.json`. It reads which program prints which file from `VECTORS` in `scripts/lean_check.py`, the list that CI uses, and fails for a vector file that is not on it.

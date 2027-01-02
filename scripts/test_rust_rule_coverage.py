@@ -29,7 +29,7 @@ FILES = {**SPECS, "DomainMerkleSpec": "lean/domain-merkle/DomainMerkle/DomainMer
 NO_PROOF = "—"
 # What each file of the node calls in `chain_rules`. Together with a method that only a miner needs, these are METHODS.
 CALLS = {"rules.rs": {"link", "chain_work", "outworks", "unmined_header_valid"}, "spending.rs": {"connect"},
-         "header_rules.rs": {"outworks"}, "signatures.rs": set()}
+         "header_rules.rs": {"outworks"}, "signatures.rs": set(), "genesis.rs": set()}
 # The other methods of the trait. They are only for blocks of which the node has dropped the signatures.
 OLD_BLOCKS = ("signatures", "link_unsigned", "connect_unsigned")
 
@@ -144,19 +144,41 @@ def problems(files: dict[str, str]) -> list[str]:
     section = doc.split("\n## Between the node and the rule code\n", 1)[1].split("\n## ", 1)[0]
     others = names(re.findall(r"^The other functions .*$", section, re.M)[0])
     named: dict[str, list[str]] = {file: [] for file in CALLS}
-    for row in rows(table(doc, "Between the node and the rule code"), 3):
-        file = row[0].strip("`")
-        if file not in named:
-            out.append(f"unknown file {file}: {row}")
-            continue
-        named[file] += names(row[1])
-        tests = re.findall(r"((?:`\w+`(?:, )?)+) in `(\w+\.rs)`", row[2])
+
+    def unproved(row: list[str]) -> None:
+        """The third cell is a dash, because Axioms.lean has no statement for the node yet. The fourth names tests."""
+        if row[2] != NO_PROOF:
+            out.append(f"'Proved by' should be {NO_PROOF}: {row}")
+        tests = re.findall(r"((?:`\w+`(?:, )?)+) in `(\w+\.rs)`", row[3])
         if not tests:
             out.append(f"no test: {row}")
         for group, test_file in tests:
             for test in names(group):
                 if f"#[test]\nfn {test}()" not in files.get(f"crates/node/tests/{test_file}", ""):
                     out.append(f"{test} is not a test in {test_file}")
+
+    for row in rows(table(doc, "Between the node and the rule code"), 4):
+        file = row[0].strip("`")
+        if file not in named:
+            out.append(f"unknown file {file}: {row}")
+            continue
+        named[file] += names(row[1])
+        unproved(row)
+    # What the store decides. Each function has a row or is one of the others.
+    section = doc.split("\n## The store's decisions\n", 1)[1].split("\n## ", 1)[0]
+    placed = set(names(re.findall(r"^The other functions .*$", section, re.M)[0]))
+    for row in rows(table(doc, "The store's decisions"), 4):
+        placed |= set(names(row[1]))
+        unproved(row)
+    start, store = files[NODE + "chain.rs"].split("\n#[cfg(test)]\nmod tests {", 1)[0].split("\npub trait ChainRules {\n", 1)
+    store = start + store.split("\n}\n", 1)[1]
+    # A function of another type than the store is named with its type, so no name stands for two functions.
+    parts = re.split(r"^impl(?:<.*?>)? (?:.+ for )?(\w+).*\{\n", store, flags=re.M)
+    found = [(kind if kind != "ChainStore" else "", name) for kind, part in zip(["", *parts[1::2]], parts[::2])
+             for name in re.findall(r"^ *(?:pub(?:\([^)]*\))? )?(?:const )?fn (\w+)", part, re.M)]
+    store = {f"{kind}::{name}" if kind else name for kind, name in found}
+    out += [f"{name} is not a function of the store" for name in sorted(placed - store)]
+    out += [f"{NODE}chain.rs has {name}, which the page does not name" for name in sorted(store - placed)]
     code = {file: files[NODE + file].split("\n#[cfg(test)]\nmod tests {", 1)[0] for file in named}
     for file, text in code.items():
         text = re.sub(r"//.*", "", text)
@@ -166,7 +188,7 @@ def problems(files: dict[str, str]) -> list[str]:
     trait = files[NODE + "chain.rs"].split("\npub trait ChainRules {\n", 1)[1].split("\n}\n", 1)[0]
     if sorted(re.findall(r"^    fn (\w+)", trait, re.M)) != sorted((*METHODS, *OLD_BLOCKS)):
         out.append(f"the methods of ChainRules are not {(*METHODS, *OLD_BLOCKS)}")
-    defined = {file: set(re.findall(r"^ *(?:pub(?:\(crate\))? )?(?:const )?fn (\w+)", code[file], re.M))
+    defined = {file: set(re.findall(r"^ *(?:pub(?:\([^)]*\))? )?(?:const )?fn (\w+)", code[file], re.M))
                for file in named}
     for file, functions in named.items():
         out += [f"{name} is not in {NODE}{file}" for name in functions if name not in defined[file]]
@@ -255,6 +277,18 @@ class RustRuleCoverageTests(unittest.TestCase):
         # A claim that the script cannot read is an error, not a missing row.
         with self.assertRaises(ValueError):
             self.edited(AXIOMS, "def claims : List Claim := [\n", "def claims : List Claim := [\n  extra,\n")
+
+    def test_the_code_around_the_methods_is_unproved(self):
+        for row in ("| `rules.rs` | `sha3`, `blake3` | — |",
+                             "| `mark_invalid`, `first_invalid`, `first_invalid_before` | — |"):
+            with self.subTest(row=row):
+                self.assertIn("'Proved by' should be —", self.edited(DOC, row, row.replace("—", "`expand_matches`")))
+                self.assertIn("empty or missing cell", self.edited(DOC, row, row.replace("—", "")))
+        self.assertIn("chain.rs has move_towards, which the page does not name", self.edited(DOC, "`activate_best`, `move_towards`", "`activate_best`"))
+        self.assertIn("is not a function of the store", self.edited(DOC, "| `mark_invalid`, `first_invalid`, `first_invalid_before` |", "| `mark_valid`, `first_invalid`, `first_invalid_before` |"))
+        [row] = [r for r in self.files[DOC].splitlines(keepends=True) if "| `mark_invalid`, `first_invalid`, `first_invalid_before` |" in r]
+        self.assertIn("chain.rs has mark_invalid", self.edited(DOC, row, ""))
+        self.assertIn("chain.rs has X::height", self.edited(NODE + "chain.rs", "\nimpl Coins<'_> {\n", "\nimpl X {\n    pub(super) fn height() {}\n}\n\nimpl Coins<'_> {\n"))
 
     def test_the_node_calls_the_four_methods(self):
         for file, old, new in (("rules.rs", "chain_rules::link(&sha3, block)", "core_types::block::link(&sha3, block)"),

@@ -1,7 +1,7 @@
 # ARCHITECTURE.md — Minimalist Store-of-Value Stack (Testnet v0 Tier-1 Baseline)
 
 - **Status:** Testnet v0 Tier-1 consensus wire & monetary baseline ([`wave2-tier1-consensus.md`](./rfcs/specs/wave2-tier1-consensus.md) `v5.10`, [`#92`](https://github.com/continuon-org/core/issues/92), [`#126`](https://github.com/continuon-org/core/issues/126)), synchronized with `RFC-001`–`RFC-004`. **Ratification fixes the Testnet v0 target specification; no rule may be wired into live consensus code until it independently satisfies the §8 Consensus Admission Rule (`G1` `*Spec.lean` + `G2` proofs + CI Rust ↔ Lean vectors). Pre-Mainnet gates (§5 and `wave2` §7, including Mainnet emission ratification under `#126`) remain open until Mainnet freeze.**
-- **Governance anchor:** [`CONSTITUTION.md`](./CONSTITUTION.md). Where this document and the Constitution disagree, the Constitution wins. This document explains the design. It is not in the §1.7 specification manifest, whose files and order of precedence `wave2` §6.1 lists.
+- **Governance anchor:** [`CONSTITUTION.md`](./CONSTITUTION.md). Where this document and the Constitution disagree about how the project acts, the Constitution wins. Which blocks are valid is decided by the locked Lean definitions (Constitution §1.7). This document explains the design. It is not in the §1.7 specification manifest, whose files and order of precedence `wave2` §6.1 lists.
 - **Purpose:** Lock the Tier-1 consensus-byte, Proof-of-Work, difficulty/fork-choice, witness-metering, spend-authorization, and Testnet v0 monetary-emission specifications for **`crates/node`** (`#86`, `#87`, `#114`), while explicitly delineating the remaining pre-Mainnet gates (§1.3 ossification) and off-consensus subsystems.
 
 **Reading guide.** Every quantitative or correctness claim carries a tag:
@@ -199,26 +199,28 @@ Vectors and random comparison show that Rust and Lean agree on the inputs tried.
 
 **Scope.** The code behind the four methods of `ChainRules` in [`crates/node/src/chain.rs`](./crates/node/src/chain.rs), and every function under (a) that it calls: `link` (reading a block), `chain_work` (header checks and work), `connect` (the block's transactions and coins) and `outworks` (comparing the work of two chains). If that interface changes, its replacement is in scope.
 
+The scope also covers the three methods of `ChainRules` for blocks whose signatures this node has dropped (`signatures`, `link_unsigned`, `connect_unsigned`) and the code in `crates/node` around all of these methods (Constitution §3.2): the code that gives them the block, the hash and signature functions, the earlier headers and the coins, and the store's own decisions. Those are which questions it asks about a block, what it does with the answers, and which chain it follows. The chain that it follows must be one that `bestChain` in the locked `ValidBlockSpec` allows. That the index and the archive give back what was saved stays an assumption.
+
 **What must be proved.** For every input that meets the stated conditions, the function returns (no panic, overflow or out-of-bounds access) and its result equals the locked Lean definition. For `connect` the result includes every coin removed or added, with all its fields, not only whether the block is valid. Each caller is proved to meet the conditions of what it calls.
 
 **The whole block.** A block passes `link`, `chain_work` and `connect` exactly when the locked whole-block definition (`#528`) accepts it, and `connect` then gives the coin set of that definition. `outworks` equals the comparison in `ChainSpec`. A helper function needs no Lean definition or statement of its own: it is covered when the proof goes through the translation of its caller.
 
-**How.** A tool translates the unmodified Rust to Lean (today Charon and Aeneas). CI translates again and compares, and a Lean proof under the standard axioms ties the result to the locked definition. The translation adds no axioms. Only §8(b) primitives and the coin and ancestor lookups may be abstract, as function arguments. A Lean model of a standard-library function that the project writes itself is an assumption: it is locked and listed like a statement, and tested against the real function.
+**How.** A tool translates the unmodified Rust to Lean (today Charon and Aeneas). CI translates again and compares, and a Lean proof under the standard axioms ties the result to the locked definition. The translation adds no axioms. In the four methods, only §8(b) primitives and the coin and ancestor lookups may be abstract, as function arguments. For the node code around them, only what stays outside the proof (below) may be. A Lean model of a standard-library function that the project writes itself is an assumption: it is locked and listed like a statement, and tested against the real function.
 
 **Statements and coverage.** Each statement, with its input conditions, is in a G1-locked `*Spec.lean`. [`docs/rust-rule-coverage.md`](./docs/rust-rule-coverage.md) lists these statements, the functions each one covers, their assumptions and their CI jobs, and which code of each rule has no proof yet. CI compares it with the code and the proofs. The freeze waits while a row is empty or a listed job fails on the frozen commit. The launch commit must pass the same jobs, so a rule function changed after the freeze needs its proof again.
 
 **Other checks.** Vectors, random blocks and fuzzing are still required and do not replace a proof. Neither does Kani: it compares the Rust with conditions restated in Rust and never reads the Lean text. It stays as a second check that does not depend on the translator.
 
-**If a function resists proof,** rewrite the Rust in a simpler form. Never change a locked spec to suit the code. If it still resists, the freeze waits, or the maintainer records an exception here by name.
+**If a function resists proof,** rewrite the Rust in a simpler form. Never change a locked spec to suit the code. If it still resists, the freeze waits. There are no exceptions (Constitution §3.2, decided by the maintainer on 2026-12-29). The same proof is due for every later release of the node.
 
 **Outside the proof:**
 - §8(b) primitives, which have known-answer and differential tests;
-- storage: that lookups return the right coins, heights, recent headers, genesis header and stored work, and that coin changes are saved, applied and undone correctly;
-- the store's own decisions: that it runs all three block checks, refuses the descendants of an invalid block and follows the best valid chain;
+- storage: that the index and the archive return what was saved, except signatures that the node told the archive to drop, and save changes completely or not at all. What the node makes of it is in scope: whether a coin comes from there or from a change that is not saved yet, which blocks count as the last ancestors, and how changes are applied and undone;
+- the Rust standard library, including that its threads run the work they are given. How our code uses it is in scope: a block counts as valid only if every signature check that the rules ask for says yes;
 - networking and the mempool;
 - memory use and running time;
 - the Rust compiler, the translator with its model of Rust, and Lean.
 
-**Public claims.** Until every row is proved, say which functions are. After that, claims may say "the code that checks the rules is proved to match them", and must name the version, the assumptions and any exception (Constitution §2.2). They never say "the node is proved".
+**Public claims.** Until every row is proved, say which functions are. After that, claims may say "the code that checks the rules is proved to match them", and must name the version and the assumptions (Constitution §2.2). They never say "the node is proved".
 
 **Review requirement.** Architecture, governance, CI/verification-gate, and consensus-design PRs need at least two independent review passes before merge (see [`AGENTS.md`](./AGENTS.md) §1.7).

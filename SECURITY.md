@@ -40,7 +40,7 @@ We read and acknowledge reports about leaks and other projects in the same way. 
 
 If a flaw is already being exploited, we may warn users before a fix is ready.
 
-After Mainnet, a repair to Layer 1 must also meet [`CONSTITUTION.md`](./CONSTITUTION.md) §1.7. The release that carries the repair publishes the replayable test. We keep that test minimal: a failing input for the rule, with no code for attacking live nodes. It can still help an attacker, so install the release promptly.
+After Mainnet, a repair to Layer 1 must also meet [`CONSTITUTION.md`](./CONSTITUTION.md) §1.7. The release that carries the repair publishes the replayable test, and its code that checks blocks must be proved to match the rules (§3.2). We keep that test minimal: a failing input for the rule, with no code for attacking live nodes. It can still help an attacker, so install the release promptly.
 
 ## A permanent test for every flaw we fix
 

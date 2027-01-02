@@ -29,7 +29,7 @@ Read [CONSTITUTION.md](./CONSTITUTION.md), [INCENTIVES.md](./INCENTIVES.md), [AG
 
 Open-ended Base USDC bounties remain paused. No deposit or KYC is required. [INCENTIVES.md](./INCENTIVES.md) governs eligibility, credit amounts and any explicitly funded issues.
 
-**Public Ledger:** [`LEDGER.json`](./LEDGER.json) records verifiable open-source contribution history, historical BaseScan USDC payout tx hashes, and `credit_points` for **recognition only**. Because L1 is strictly 0% premine (100% pure PoW), `credit_points` never come out of L1 emissions, are not a cryptocurrency, and confer no payout eligibility, entitlement, or conversion right; any future off-protocol reward program (beyond explicitly funded GitHub Issues under [`INCENTIVES.md`](./INCENTIVES.md)) would require separate [`RFC-004`](./rfcs/004-contributor-incentives-and-launch.md) approval, funding, published terms, and public auditability against merged work.
+**Public Ledger:** [`LEDGER.json`](./LEDGER.json) records verifiable open-source contribution history, historical BaseScan USDC payout tx hashes, and `credit_points` for **recognition only**. Because L1 is strictly 0% premine (100% pure PoW), `credit_points` never come out of L1 emissions, are not a cryptocurrency, and confer no payout eligibility, entitlement, or conversion right; any future off-protocol reward program (beyond explicitly funded GitHub Issues under [`INCENTIVES.md`](./INCENTIVES.md)) would require separate [`RFC-004`](./rfcs/004-contributor-incentives-and-launch.md) approval, funding, published terms, and publicly accountable payments.
 
 ## Independent review
 
