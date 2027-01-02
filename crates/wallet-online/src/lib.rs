@@ -35,13 +35,15 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
   receive <wallet> [--scheme shake|sha2]
       Prints the first address that has never been used.
   send <wallet> <address> <amount> --out <file> [--instead-of <file>]
-       [--fee <amount> | --within <blocks>] [--scheme shake|sha2] [--yes]
+       [--fee <amount> | --within <blocks>] [--max-fee-atoms <n>] [--scheme shake|sha2] [--yes]
       Shows the payment, asks, signs it, writes it to the file and gives it to the node.
       --instead-of names an older payment that is in no block yet. The new one spends all of its
       coins, so that they cannot both go through. --scheme is for the key of the change. The fee
       is the least that gets the payment into one of the next 3 blocks, or as many as --within
       says, if nothing better comes. With --instead-of it is at least the older payment's fee and
       the lowest one, and no less for its weight than the older one. --fee names another.
+      --max-fee-atoms refuses before signing if the total fee, including leftover change,
+      is above the given number of atoms. It does not adjust the payment to fit the limit.
   submit <file>
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
@@ -308,6 +310,18 @@ fn send(
     let yes = args.flag("--yes");
     let (scheme, gap) = (args.scheme()?, gap(args)?);
     let fee = args.option("--fee")?;
+    let max_fee_atoms = args
+        .option("--max-fee-atoms")?
+        .map(|text| {
+            if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(
+                    "--max-fee-atoms needs a nonnegative integer number of atoms".to_owned(),
+                );
+            }
+            text.parse::<u64>()
+                .map_err(|_| "--max-fee-atoms exceeds the largest representable amount".to_owned())
+        })
+        .transpose()?;
     let within = args.number("--within", BLOCKS)?;
     if within == 0 {
         return Err("--within needs a number from 1".into());
@@ -329,6 +343,14 @@ fn send(
     };
     let request = pay(&wallet, &found, &to, amount, fee, scheme, old).map_err(|e| e.to_string())?;
     let reviewed = request.review(&wallet).map_err(|e| e.to_string())?;
+    if let Some(cap) = max_fee_atoms {
+        let actual = reviewed.fee_atoms();
+        if actual > cap {
+            return Err(format!(
+                "Not signed: total fee is {actual} atoms, above --max-fee-atoms {cap}"
+            ));
+        }
+    }
     sign_reviewed(&wallet, reviewed, &out, yes, input, output)?;
     submit_file(node, &out, old, output)
 }
