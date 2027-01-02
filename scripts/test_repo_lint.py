@@ -1946,6 +1946,14 @@ mod tests { fn t() { let _ = -1i64 as u64; } }
             "args: (jlong, jlong)",
             "now: JavaTime2",
             "h2: jlong",
+            # Java passes the number itself, so Rust would read memory at that address.
+            "now: &JavaTime",
+            "n: &mut jint",
+            "b: &jboolean",
+            "s: &JString<'l>",
+            "o: &mut JObject",
+            "p: &JByteArray<'l>",
+            "e: &mut JNIEnv<'l>",
         ):
             for fn in ('pub extern "system" fn', 'pub unsafe extern "C" fn', "extern fn", 'extern\n"system"\nfn'):
                 text = self.GOOD + f"{fn} Java_x_Native_other<'l>(env: JNIEnv<'l>, {arg}, b: jint) {{}}\n"

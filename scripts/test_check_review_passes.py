@@ -443,6 +443,23 @@ class RequiredFamilyTests(unittest.TestCase):
         for reviewers in (("gemini", "codex"), ("gemini", "codex-operator", "deepseek")):
             self.assertEqual(self.count(self.CLAUDE, reviewers)["state"], "success")
 
+    def test_the_reason_comes_from_the_choice_that_meets_most_rules(self) -> None:
+        """Gemini on #871: the first choice hid a valid pair, and the status named the wrong reason."""
+        self.MODELS = {**self.MODELS,
+                       "claude": "via Claude Code (Claude Opus 5.6), session 0c1d2e3f-claude-1",
+                       "claude-2": "via Claude Code (Claude Opus 5.6), session 0c1d2e3f-claude-2",
+                       "gemini-2": "via Gemini app (Gemini 4 Carbon), session 0c1d2e3f-gemini-2",
+                       "deepseek-operator": "via OpenRouter (deepseek/deepseek-v4.1-flash), session gen-0c1d2e3f"}
+        both = self.GEMINI + "\n" + self.GPT
+        for author, first, second, files, reason in (
+                (both, "claude", "claude-2", ("AGENTS.md",), "OpenAI and Google models both helped write this; the owner decides"),
+                (self.CLAUDE, "gemini", "gemini-2", ("scripts/public_api.py",),
+                 "maintainer-reviewed gate files: no counted pass from a maintainer")):
+            with self.subTest(reason):
+                self.ACCOUNTS = {"deepseek-operator": first}
+                result = self.count(author, (first, second, "deepseek-operator"), files=files)
+                self.assertEqual((result["state"], result["description"], len(result["counted"])), ("failure", reason, 2))
+
     def test_the_same_session_note_is_put_only_on_a_pass_left_out(self) -> None:
         """Gemini on #684: a choice that was tried and dropped must leave no note on a counted pass."""
         self.MODELS = {**self.MODELS,

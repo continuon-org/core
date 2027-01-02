@@ -672,14 +672,15 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                 chosen.append(p)
         return chosen, not_independent
 
-    def meets_all(chosen: list[Pass]) -> bool:
-        return (len(chosen) >= 2 and any(map(names_required_model, chosen))
-                and (not needs_maintainer or any(is_maintainer(p.poster) for p in chosen)))
+    def rules_met(chosen: list[Pass]) -> tuple[bool, bool, bool]:
+        """In the order in which the status names the first rule that is not met."""
+        return (len(chosen) >= 2, not needs_maintainer or any(is_maintainer(p.poster) for p in chosen),
+                any(map(names_required_model, chosen)))
 
-    # A maintainer's Gemma pass must not hide the Codex or Gemini pass that the rule asks for, so
-    # try each such pass as its family's representative: any valid choice is found (review of #678).
-    options = [select(first) for first in (None, *filter(names_required_model, standing))]
-    counted, not_independent = next((o for o in options if meets_all(o[0])), options[0])
+    # Try each pass as its family's representative, so that none hides a valid choice (reviews of #678 and
+    # #871). If no choice meets all rules, the status names what the best one lacks.
+    options = [select(first) for first in (None, *standing)]
+    counted, not_independent = max(options, key=lambda o: (all(rules_met(o[0])), rules_met(o[0])))
     for p, problem in not_independent:
         p.problems.append(problem)
 

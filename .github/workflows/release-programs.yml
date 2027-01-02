@@ -9,16 +9,20 @@ on:
   pull_request:
     paths:
       # Not every change to the code, because this takes long. Raising the version (in Cargo.toml),
-      # changing a library and opening a test network count.
+      # changing a library or its features and opening a test network count.
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'crates/node-cli/Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - '.cargo/**'
       - 'crates/node-cli/testnet.json'
       - 'scripts/repro_build.sh'
       - 'scripts/release_build.sh'
       - 'scripts/release_licences.py'
       - 'scripts/musl-*-COPYRIGHT'
       - 'scripts/release-toolchain.env'
+      # The licence texts go into LICENSES.txt, and git archive follows .gitattributes.
+      - 'LICENSE-*'
+      - '**/.gitattributes'
       - '.github/workflows/release-programs.yml'
   workflow_dispatch:
 
