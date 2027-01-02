@@ -458,10 +458,10 @@ fn nodes_find_each_other_through_a_seed() {
     assert_eq!(third.height(), 3);
 }
 
-/// A payment with real signatures goes from one node to the miner at the other one, and a payment
-/// that waits is still there after a restart.
-#[test]
-fn payments_reach_the_other_node_and_survive_a_restart() {
+#[path = "nodes/payment_trace.rs"]
+mod payment_trace;
+
+fn test_payment() -> (Hash32, impl Fn(&[u8]) -> Value) {
     let path = KeyPath {
         scheme: SchemeId::Sha2_128s,
         branch: Branch::Receive,
@@ -474,7 +474,7 @@ fn payments_reach_the_other_node_and_survive_a_restart() {
     };
     let owner = wallet.key(&path).locking_digest();
     // Pays the first output of the block's coinbase back to the owner.
-    let pay = |block: &[u8]| {
+    let pay = move |block: &[u8]| {
         let block = Block::decode(block).unwrap();
         let base = block.txs.as_slice()[0].base();
         let BaseTx::Coinbase(coinbase) = base else {
@@ -508,6 +508,14 @@ fn payments_reach_the_other_node_and_survive_a_restart() {
         let tx = request.review(&wallet).unwrap().sign().unwrap();
         json!({ "transaction": Hex(&tx.encode()[..]) })
     };
+    (owner, pay)
+}
+
+/// A payment with real signatures goes from one node to the miner at the other one, and a payment
+/// that waits is still there after a restart.
+#[test]
+fn payments_reach_the_other_node_and_survive_a_restart() {
+    let (owner, pay) = test_payment();
     let pending = |node: &Node| node.call("getchaininfo", json!({}))["pending_transactions"].take();
 
     let dirs = Dir::new();
