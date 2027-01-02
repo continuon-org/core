@@ -8,7 +8,7 @@
     "News.lean": {
       "sections": {
         "docs/p2p-wire.md ## 7. Headers": "d80cc61c7612d489b4e012f410409aad0a21c37c9118c1ad31ebc5bf398435fb",
-        "docs/p2p-wire.md ### 8.3 Choices of our node": "a66060c4e1873b02210c502e364cf07ee05d259b717cd02114dd4eb94d2b298e",
+        "docs/p2p-wire.md ### 8.3 Choices of our node": "194bd695a9bc03460fe625b88b0cbd21d88f97efd1634f2d7974af02477f7fa2",
         "docs/p2p-wire.md ### 7.3 Choices of our node": "dc418cefcfca367d8abae89c65069987b81feaddbd2b331a84cb37b91d293271"
       },
       "claims": [
@@ -49,10 +49,11 @@
     },
     "SyncRun.lean": {
       "sections": {
-        "docs/p2p-wire.md ## 8. Blocks": "08f56f6c89621411cff5e3ee3862299c526b32fa4a94f741e1e7f87837dcec2d"
+        "docs/p2p-wire.md ## 8. Blocks": "ae53174e13294029c2d24003968531a054376f795c491e77324127986c573613"
       },
       "claims": [
-        "never_stuck"
+        "never_stuck",
+        "idle_has_replied"
       ],
       "mistakes": {
         "noStall": "never_stuck",
@@ -60,6 +61,23 @@
         "noSecond": "never_stuck",
         "anySecond": "never_stuck",
         "onlyFull": "never_stuck"
+      }
+    },
+    "SyncTimer.lean": {
+      "sections": {
+        "docs/p2p-wire.md ## 8. Blocks": "ae53174e13294029c2d24003968531a054376f795c491e77324127986c573613"
+      },
+      "claims": [
+        "bounded_base",
+        "bounded_deadline",
+        "idle_grace",
+        "revised_deadline",
+        "watch_clock",
+        "kept_deadline"
+      ],
+      "mistakes": {
+        "restart": "bounded_deadline",
+        "keepLong": "revised_deadline"
       }
     },
     "Blame.lean": {
