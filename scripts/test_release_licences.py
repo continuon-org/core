@@ -38,7 +38,7 @@ class Licences(unittest.TestCase):
             r.shipped(metadata, ["used"])
 
     def test_the_text(self) -> None:
-        text = r.licences([self.package("lib", "LICENSE-MIT", "COPYING", "README.md"), self.package("app", own=True)], self.root)
+        text = r.licences([self.package("lib", "LICENSE-MIT", "COPYING", "README.md"), self.package("app", own=True)], self.root, self.root)
         for part in "our LICENSE-MIT", "our LICENSE-APACHE", "lib 1.0.0: MIT", "Rich Felker", "LICENSE-MIT of lib", "COPYING of lib":
             self.assertIn(part, text)
         self.assertNotIn("README", text)
@@ -52,7 +52,25 @@ class Licences(unittest.TestCase):
 
     def test_a_library_without_a_licence_file_stops_it(self) -> None:
         with self.assertRaisesRegex(SystemExit, "bare 1.0.0 comes without a licence file"):
-            r.licences([self.package("bare", "README.md")], self.root)
+            r.licences([self.package("bare", "README.md")], self.root, self.root)
+
+    def test_a_link_as_a_licence_file_stops_it(self) -> None:
+        part = self.package("linked", "LICENSE-MIT")
+        (self.root / "private").write_text("text of this machine")
+        (self.root / "linked/COPYING").symlink_to(self.root / "private")
+        with self.assertRaisesRegex(SystemExit, "a licence file of linked 1.0.0 is a link"):
+            r.licences([part], self.root, self.root)
+        (self.root / "private").unlink()
+        with self.assertRaisesRegex(SystemExit, "a licence file of linked 1.0.0 is a link"):
+            r.licences([part], self.root, self.root)
+
+    def test_a_library_from_elsewhere_stops_it(self) -> None:
+        """Cargo's settings, in a folder above or in the environment, can replace the source of the libraries."""
+        with self.assertRaisesRegex(SystemExit, "lib 1.0.0 is not a fresh download"):
+            r.licences([self.package("lib", "LICENSE-MIT")], self.root, self.root / "cargo/registry/src")
+        # One from a folder that `paths` names has no source, like our own crates.
+        with self.assertRaisesRegex(SystemExit, "sha3 1.0.0 is not a fresh download"):
+            r.licences([self.package("sha3", "LICENSE-MIT", own=True)], self.root / "src", self.root)
 
 
 if __name__ == "__main__":

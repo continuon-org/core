@@ -134,6 +134,9 @@ def cases : List CaseVec :=
         { name := "truncated-proof", leaf := strBytes "tx0", index := 0,
           count := 3, proof := (proof testHash l3 0).dropLast },
         { name := "index-out-of-range", leaf := strBytes "tx0", index := 3,
+          count := 3, proof := proof testHash l3 0 },
+        -- 4 and 0 have the same two low bits, so only the range check refuses this one.
+        { name := "index-out-of-range-alias", leaf := strBytes "tx0", index := 4,
           count := 3, proof := proof testHash l3 0 } ] },
     { name := "n4", leaves := l4, rejects :=
       [ { name := "second-preimage", leaf := d0 ++ d1, index := 0,
@@ -141,7 +144,10 @@ def cases : List CaseVec :=
         { name := "second-preimage-true-count", leaf := d0 ++ d1, index := 0,
           count := 4, proof := [d1, n23] },
         { name := "empty-proof-multi-leaf", leaf := root testHash l4, index := 0,
-          count := 4, proof := [] } ] },
+          count := 4, proof := [] },
+        -- The honest proof, two steps long, for a count whose tree has one: only the length check refuses it.
+        { name := "overlong-proof", leaf := strBytes "tx0", index := 0,
+          count := 2, proof := proof testHash l4 0 } ] },
     { name := "n5", leaves := l5, rejects :=
       [ { name := "padding-position", leaf := strBytes "tx4", index := 5,
           count := 8, proof := proof testHash (dupToWidth l5) 5 },

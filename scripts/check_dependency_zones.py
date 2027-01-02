@@ -5,9 +5,10 @@ Reads the Cargo manifests and `Cargo.lock` with `tomllib` (Python 3.11+) and nev
 
   - Zone 1 (`crates/core-types`): no dependencies of any kind, no build script, no `[patch]` or
     `[replace]` entry touching it, and `#![forbid(unsafe_code)]` at the top of `src/lib.rs`.
-  - Zone 2 (`crates/crypto-diff`, and the node, its interface, the local test network and the
-    wallets if present): every direct dependency must be in `Cargo.lock`, and nothing in the
-    crate's full `Cargo.lock` closure may match the banned AI / MCP / A2A / LLM / evaluator names.
+  - Zone 2 (`crates/crypto-diff`, and if present the node, its interface, the local test network,
+    the wallets and every workspace crate that uses the node, such as the pool and the miners):
+    every direct dependency must be in `Cargo.lock`, and nothing in the crate's full `Cargo.lock`
+    closure may match the banned AI / MCP / A2A / LLM / evaluator names.
     Prints each crate's number of transitive dependencies.
   - No Cargo config file anywhere in the repository. One can replace sources, or pass
     `--cap-lints=allow`, which switches `forbid(unsafe_code)` off.
@@ -32,7 +33,9 @@ import tomllib
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent
 
 ZONE1_DIR, ZONE1_NAME = "crates/core-types", "core-types"
-# Zone 2 crates: (relative directory, Cargo package name, required now).
+# Zone 2 crates: (relative directory, Cargo package name, required now). check_repository adds every
+# workspace crate that uses one of NODE_NAMES, so a new program cannot be left out of this list by mistake.
+NODE_NAMES = ("node", "node-rpc")
 ZONE2_CRATES = (
     ("crates/crypto-diff", "crypto-diff", True),
     ("crates/node", "node", False),
@@ -457,6 +460,14 @@ def check_repository(repo_root: Path) -> list[tuple[str, int]]:
     counts = []
     for rel_dir, name, required in ZONE2_CRATES:
         if required or rel_dir in members or os.path.lexists(root / rel_dir):
+            counts.append((rel_dir, check_zone2(root, rel_dir, name, members, workspace_deps, lock)))
+    listed = {ZONE1_DIR, *(rel_dir for rel_dir, _, _ in ZONE2_CRATES)}
+    for rel_dir in members:
+        if rel_dir in listed:
+            continue
+        name = load_toml(root, f"{rel_dir}/Cargo.toml")["package"]["name"]
+        used = lock.closure(lock.workspace_package(name))
+        if any(p.name in NODE_NAMES and p.source is None for p in used):
             counts.append((rel_dir, check_zone2(root, rel_dir, name, members, workspace_deps, lock)))
     return counts
 

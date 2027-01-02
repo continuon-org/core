@@ -108,14 +108,14 @@ class AxiomAuditTests(unittest.TestCase):
                     for error in errors:
                         self.assertRegex(done.stderr, rf"Planted\.claim: .*\b{re.escape(error)}\b")
 
-    def stand_in(self, audit: Path, proofs: dict[str, str], other: str = "") -> str:
+    def stand_in(self, audit: Path, proofs: dict[str, str], other: str = "", more: str = "") -> str:
         """What the audit says about a module that has only the theorems and their statements. Each
-        theorem proves `True`, except those in `proofs`."""
+        theorem proves `True`, except those in `proofs`. `more` comes after them."""
         source = "import Other\n"
         for name, stmt in audited_theorems(audit).items():
             source += f"def {stmt} : Prop := {name not in proofs}\n" if stmt else ""
             source += proofs.get(name, theorem(name, stmt or "True"))
-        done = self.audit(audit, source, other=other)
+        done = self.audit(audit, source + more, other=other)
         self.assertEqual(done.returncode, 1)  # The stand-in lacks what the statements are about.
         return done.stderr
 
@@ -133,6 +133,9 @@ class AxiomAuditTests(unittest.TestCase):
                 errors = self.stand_in(audit, {})
                 self.assertNotIn("not a theorem", errors)
                 self.assertNotIn("sorryAx", errors)
+                self.assertNotIn("is an axiom", errors)
+                # No claim rests on this one.
+                self.assertRegex(self.stand_in(audit, {}, more="axiom evil : False\n"), r"evil\b.* is an axiom")
 
                 errors = self.stand_in(audit, {name: false_proof(name, claim) for name, claim in claims.items()})
                 for name, claim in claims.items():

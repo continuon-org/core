@@ -21,7 +21,7 @@ COMMIT = "git -c user.name=x -c user.email=x commit -q --allow-empty -m more\n"
 
 
 class ReleaseBuild(unittest.TestCase):
-    def build(self, build: str = BUILD, licences: str = LICENCES) -> "tuple[subprocess.CompletedProcess, Path]":
+    def build(self, build: str = BUILD, licences: str = LICENCES, before: str = "true") -> "tuple[subprocess.CompletedProcess, Path]":
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         repo, out = Path(tmp.name, "repo"), Path(tmp.name, "out")
@@ -30,7 +30,7 @@ class ReleaseBuild(unittest.TestCase):
         (repo / "scripts/repro_build.sh").write_text(build)
         (repo / "scripts/repro_build.sh").chmod(0o755)
         (repo / "scripts/release_licences.py").write_text(licences)
-        for command in "git init -q", "git add .", COMMIT:
+        for command in "git init -q", "git add .", COMMIT, before:
             subprocess.run(command, shell=True, cwd=repo, check=True)
         return subprocess.run(["bash", "scripts/release_build.sh", str(out)], cwd=repo, capture_output=True, text=True), out
 
@@ -58,9 +58,23 @@ class ReleaseBuild(unittest.TestCase):
 
     def test_a_commit_or_a_change_during_the_build(self) -> None:
         self.refused("the commit changed", build=BUILD + f"[ $1 != node-cli ] || {COMMIT}")
-        change = "import subprocess\nsubprocess.run({!r}, shell=True, check=True)\n"
-        self.refused("the source changed", licences=LICENCES + change.format(COMMIT))
-        self.refused("the source changed", licences=LICENCES + change.format("echo >>scripts/repro_build.sh"))
+
+    def test_the_licences_come_from_the_commit(self) -> None:
+        # Each of these changes is one that `git status` does not show.
+        hide = "git update-index --assume-unchanged {0} && echo 'raise SystemExit(1)' >>{0}"
+        result, out = self.build(before=hide.format("scripts/release_licences.py"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.refused("release_build.sh differs", before=hide.format("scripts/release_build.sh"))
+        self.refused("git changed the source", before="echo 'release_licences.py export-subst' >.git/info/attributes",
+                     licences=LICENCES + "# $Format:%H$\n")
+
+    def test_the_licences_get_a_cargo_home_of_their_own(self) -> None:
+        result, out = self.build(licences="import os, pathlib, sys\nhome = pathlib.Path(os.environ['CARGO_HOME'])\n"
+                                 "pathlib.Path(sys.argv[1], 'LICENSES.txt').write_text(f'{home}\\n{[*home.iterdir()]}')\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        home, content = (out / "LICENSES.txt").read_text().splitlines()
+        self.assertEqual(content, "[]")
+        self.assertFalse(Path(home).exists())  # removed at the end
 
 
 if __name__ == "__main__":
