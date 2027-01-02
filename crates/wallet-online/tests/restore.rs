@@ -414,6 +414,28 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     assert_eq!(work.len(), 96);
     assert!(observed.contains(&format!("not work since payment): {work}")));
 
+    let paid_block: Value = call(node, "getblock", json!({"height":724})).unwrap();
+    let above: Value = call(node, "getworkabove", json!({"block_id":paid_block["id"]})).unwrap();
+    assert_eq!(above["blocks"], 3);
+    let payment_work = above["work"].as_str().unwrap();
+    assert_eq!(payment_work.len(), 64);
+    assert!(
+        observed.contains(&format!(
+            "Work including payment block through tip (hex): {payment_work}"
+        )),
+        "{observed}"
+    );
+    assert!(observed.contains(&format!(
+        "Equivalent blocks at tip difficulty (rounded down): {}",
+        above["blocks_at_tip_difficulty"]
+    )));
+    let broken = serve(Arc::new(Faulty(
+        service.clone(),
+        vec![("getworkabove", Ok(json!(null)))],
+    )));
+    let missing = at(broken, &["status", &first, "--work"], "").unwrap();
+    assert!(missing.contains("Payment work unavailable"), "{missing}");
+    assert!(!missing.contains("Equivalent blocks"));
     // An independent local node shares the prefix, but never saw this payment.
     let fork = serve(Arc::new(new_node(&dir.0.join("fork"))));
     for height in 1..=723 {

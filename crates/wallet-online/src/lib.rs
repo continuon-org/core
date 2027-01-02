@@ -45,7 +45,7 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       says, if nothing better comes. With --instead-of it is at least the older payment's fee and
       the lowest one, and no less for its weight than the older one. --fee names another.
   status <file> [--work]
-      --work adds cumulative chain work at the observed tip, not work since payment.
+      --work adds tip work and, for an included payment, work from its block through the tip.
       Reads the local node's observations without submitting. Never proves cancellation.
   submit <file>
       Gives a signed payment to the node again, or for the first time. If it is already in a
@@ -389,6 +389,38 @@ fn status(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<(
     )
 }
 
+#[derive(Deserialize)]
+struct PaymentWork {
+    blocks: u64,
+    work: Hex<Hash32>,
+    blocks_at_tip_difficulty: u64,
+}
+
+fn payment_work(node: SocketAddr, payment: &Payment, height: u64, tip: u64) -> Option<String> {
+    let block: Option<BlockAt> = call(node, "getblock", json!({"height":height})).ok()?;
+    let block = Block::decode(&block?.block.0).ok()?;
+    if !block
+        .txs
+        .as_slice()
+        .iter()
+        .any(|tx| matches!(tx.base(), BaseTx::Spend(spend) if spend == &payment.spend))
+    {
+        return None;
+    }
+    let id = block_id(&tagged_sha3, &block.header);
+    let result: Option<PaymentWork> =
+        call(node, "getworkabove", json!({"block_id":to_hex(&id)})).ok()?;
+    let result = result?;
+    if result.blocks != tip.checked_sub(height)?.checked_add(1)?
+        || result.work.0 == [0; 32]
+        || result.blocks_at_tip_difficulty == u64::MAX
+    {
+        return None;
+    }
+    Some(format!("\nWork including payment block through tip (hex): {}\nEquivalent blocks at tip difficulty (rounded down): {}",
+        to_hex(&result.work.0), result.blocks_at_tip_difficulty))
+}
+
 fn observe(node: SocketAddr, payment: &Payment, work: bool) -> Result<String> {
     let before: StatusTip = call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())?;
     let chain = fate(&payment.spend, |height| {
@@ -411,6 +443,10 @@ fn observe(node: SocketAddr, payment: &Payment, work: bool) -> Result<String> {
     })
     .map_err(|e| e.to_string())?;
     let (pending, pending_tip) = waiting_at(node)?;
+    let inclusion = match &chain {
+        Fate::Paid { height } if work => payment_work(node, payment, *height, before.height),
+        _ => None,
+    };
     let after: StatusTip = call(node, "getchaininfo", json!({})).map_err(|e| e.to_string())?;
     if before.tip.0 != after.tip.0
         || before.genesis_id.0 != after.genesis_id.0
@@ -433,7 +469,12 @@ fn observe(node: SocketAddr, payment: &Payment, work: bool) -> Result<String> {
     let label = match chain {
         Fate::Paid { height } => {
             let depth = u128::from(before.height) + 1 - u128::from(height);
-            format!("Included in block {height}\nActive chain depth: {depth} (including that block; not final)")
+            let suffix = if work {
+                inclusion.as_deref().unwrap_or("\nPayment work unavailable")
+            } else {
+                ""
+            };
+            format!("Included in block {height}\nActive chain depth: {depth} (including that block; not final){suffix}")
         }
         Fate::Replaced { height, by } => {
             format!("Conflict in block {height}: {}", to_hex(&by))
