@@ -9,5 +9,5 @@
     "crates/core-types/tests/break_001.rs"
   ],
   "coverage": "one",
-  "gap": "Merge G1-locked lean/domain-merkle spec and Rust<->Lean differential vectors (Issue #56 / PR #67) so Merkle binding is formally proved rather than Rust-tested only."
+  "gap": "No check finds a new Merkle tree elsewhere in the repository that hashes without these tags. The consensus root and verifier are proved against the locked spec (verification/rules-aeneas); the builder domain_merkle_proof is only tested."
 }

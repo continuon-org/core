@@ -535,10 +535,10 @@ class Machine(private val open: Set<Break>, private val log: (String) -> Unit = 
 
     /** What the limits count next to the payment [txid]. One that the signer was shown before is judged by what its
      * Confirm allowed (specification §5.6): a payment after it had its own check, and this one counted there from its
-     * Confirm until its period ended. */
+     * Confirm until its period ended. Payments made elsewhere do not count then, as their times are not exact. */
     private fun others(txid: String): Model {
         val p = model.payments[txid]?.takeIf { it.at == At.RELEASED } ?: return model.copy(payments = model.payments - txid)
-        return model.copy(payments = model.payments.filterValues { it.confirmed <= p.confirmed } - txid, elsewhere = model.elsewhere.filter { it.time <= p.confirmed })
+        return model.copy(payments = model.payments.filterValues { it.confirmed <= p.confirmed } - txid, elsewhere = emptyList())
     }
 
     /** The limits that [t] would go over now, each with its tighter value. */

@@ -1009,6 +1009,20 @@ class RepoLintTests(unittest.TestCase):
             (oc / "Open.lean").write_text("theorem challenge : False := by sorry\n", encoding="utf-8")
             self.assertEqual(repo_lint.run_lints(root, skip_leaderboard=True, code_root=root), [])
 
+            # verification/ is read too, except the audit programs and the copies of rust-pq.
+            bad = "axiom evil : False\n"
+            for rel, count in (("rules/Rules/Proofs.lean", 1), ("rules/Axioms.lean", 0), ("rules/Rules/Axioms.lean", 1),
+                               ("fips205-agree/rust-pq/Spec/Sha256.lean", 0), ("fips205-agree/rust-pq/Spec/Extra.lean", 1),
+                               ("fips205-agree/Proofs.lean", 1),
+                               ("rules/.lake/Built.lean", 0)):
+                with self.subTest(rel=rel):
+                    path = root / "verification" / rel
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(bad, encoding="utf-8")
+                    found = repo_lint.check_lean_rules(root)
+                    path.unlink()
+                    self.assertEqual([(f.rule, f.path) for f in found], [("L005", f"verification/{rel}")] * count)
+
             (root / "lean" / "verified-pkg" / "Bad.lean").write_text(
                 "def q : Char := '\"'\n"
                 "def t : String := s!\"{'\"'}\"\n"
@@ -1405,11 +1419,13 @@ class RepoLintTests(unittest.TestCase):
                     },
                 )
             shutil.copy2(REPO_ROOT / "Cargo.toml", files_root / "Cargo.toml")
-            for path in (*REPO_ROOT.glob("breaks/*.json"), *REPO_ROOT.glob("crates/*/tests/break_*.rs")):
+            tests = [*REPO_ROOT.glob("crates/*/tests/break_*.rs")]
+            for path in (*REPO_ROOT.glob("breaks/*"), *tests):
                 target = files_root / path.relative_to(REPO_ROOT)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(path, target)
-            _list_in_threat_model(files_root, "scripts")
+            crates = {path.relative_to(REPO_ROOT).parents[1].as_posix() for path in tests} - {"crates/core-types"}
+            _list_in_threat_model(files_root, "scripts", *sorted(crates))
             (files_root / "scripts").mkdir(parents=True)
             (files_root / "scripts" / "generate_leaderboard.py").write_text(
                 'raise RuntimeError("POISON: untrusted FILES_ROOT script must never run!")\n',
@@ -1932,6 +1948,14 @@ mod tests { fn t() { let _ = -1i64 as u64; } }
             "args: (jlong, jlong)",
             "now: JavaTime2",
             "h2: jlong",
+            # Java passes the number itself, so Rust would read memory at that address.
+            "now: &JavaTime",
+            "n: &mut jint",
+            "b: &jboolean",
+            "s: &JString<'l>",
+            "o: &mut JObject",
+            "p: &JByteArray<'l>",
+            "e: &mut JNIEnv<'l>",
         ):
             for fn in ('pub extern "system" fn', 'pub unsafe extern "C" fn', "extern fn", 'extern\n"system"\nfn'):
                 text = self.GOOD + f"{fn} Java_x_Native_other<'l>(env: JNIEnv<'l>, {arg}, b: jint) {{}}\n"
@@ -2016,6 +2040,7 @@ class Breaks(unittest.TestCase):
             (root / self.TEST).parent.mkdir(parents=True)
             (root / self.TEST).write_text(self.CODE, encoding="utf-8")
             (root / "Cargo.toml").write_text('[workspace]\nmembers = ["crates/core-types"]\n', encoding="utf-8")
+            (root / "breaks/README.md").write_text("# Permanent tests\n", encoding="utf-8")
             self.record(root)
 
     def record(self, root, **changes):
@@ -2072,6 +2097,19 @@ class Breaks(unittest.TestCase):
         self.assertEqual(self.lint(), [])
         (self.root / self.TEST).write_text(self.CODE + "// thanks, @al\n", encoding="utf-8")
         self.assert_refused("belongs in the record only")
+        self.record(self.root, name="Max")
+        (self.root / self.TEST).write_text(self.CODE + "const A: u32 = u32::MAX;\nfn b() -> u32 { 1.max(2) }\n", encoding="utf-8")
+        self.assertEqual(self.lint(), [])
+        for text in ("// found by Max", "// found by:Max", "/* thanks.max */", 'const B: &str = "by:Max";', "fn max() {}"):
+            with self.subTest(text=text):
+                (self.root / self.TEST).write_text(f"{self.CODE}{text}\n", encoding="utf-8")
+                self.assert_refused("belongs in the record only")
+
+    def test_the_rules_are_a_regular_file(self):
+        (self.root / "breaks/README.md").unlink()
+        self.assert_refused("breaks/README.md: The rules")
+        os.symlink(self.base / "breaks/README.md", self.root / "breaks/README.md")
+        self.assertEqual(len(self.lint()), 1)
 
     def test_a_record_is_never_deleted(self):
         (self.root / "breaks/001.json").unlink()

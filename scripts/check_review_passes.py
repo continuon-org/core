@@ -15,6 +15,7 @@ regular expressions here, never executed.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 import fnmatch
 import html
@@ -57,7 +58,7 @@ G1_GLOBS = [
     "verification/aegis-aeneas/lakefile.*", "verification/aegis-aeneas/lake-manifest.json",
     "verification/aegis-aeneas/lean-toolchain", "verification/aegis-aeneas/check.sh",
     # What decides if the signature check is proved. No CI job runs it yet, and the statements and the script that it
-    # needs are not locked. That comes with the job.
+    # needs are not locked. That comes with the job. The same holds for all of verification/fips205-agree.
     "verification/slh-verify-aeneas/Axioms.lean",
     # The rule proofs are about the programs that these two build. A change here could build other rules, and the
     # proof job does not run this script (review of #600).
@@ -170,7 +171,7 @@ VERDICT_LINE = re.compile(r"(?im)^[ \t#*_`+\-\d.)]*Verdict[*_`]*:[\s*_`]*(REQUES
 # The label's hyphens may be non-breaking ones, spaces or underscores.
 HYPHEN = r"[-\u2010\u2011 _]"
 LABEL = rf"(assisted{HYPHEN}by|co{HYPHEN}authored{HYPHEN}by)"
-DISCLOSURE = re.compile(rf"(?im){LABEL}[^:\n]*:\**\s*(.+)$")
+DISCLOSURE = re.compile(rf"(?im){LABEL}[^:\n]*:\**\s*(.+|\Z)$")
 LIST_ITEM = re.compile(r"([ \t>]*)(?:[-*+]|\d+[.)])[ \t]+(.+)")
 NO_DISCLOSURE = re.compile(r"(?i)^[`*\s]*(none|n/a|null)\b")
 # A harness-only line blocks AI passes only where it is the line's own field (after
@@ -181,8 +182,10 @@ DISCLOSURE_FIELD = re.compile(rf"(?i)^[\s>*#+\-|_\[\]xX\d.)]*{LABEL}")
 # What ends the lines that belong to a disclosure: a blank line, a heading or another field ("Name: ...").
 NEW_BLOCK = re.compile(r"[ \t>]*(?:$|#)")
 OTHER_FIELD = re.compile(r"[\s>*+\-|_`\d.)]*[A-Za-z][^:]*:")
-CO_AUTHOR = re.compile(rf"(?im)^[ \t]*co{HYPHEN}authored{HYPHEN}by:\s*(.+)$")
-NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*)@users\.noreply\.github\.com>")
+# The addresses of tools. Any other noreply address could be a person's.
+TOOL_ADDRESS = re.compile(r"(?i)<(?:noreply@(?:anthropic|openai)\.com|cursoragent@cursor\.com)>")
+ADDRESS = re.compile(r"<[^<>\s@]+@[^<>\s]+>")
+NOREPLY_LOGIN = re.compile(r"(?i)<(?:\d+\+)?([A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?)@users\.noreply\.github\.com>")
 # GitHub App reviewers whose identity GitHub itself vouches for ("[bot]" logins
 # cannot be taken by user accounts). Their passes need no Reviewer: header.
 CODEX_BOT = "chatgpt-codex-connector[bot]"
@@ -194,6 +197,15 @@ def plain(text: str) -> str:
     """text without Markdown marks ("_" is a word character, so "_Gemini_" would hide a family from \\b),
     with plain hyphens."""
     return " ".join(re.sub(r"[`*_]", " ", re.sub(r"[\u2010\u2011]", "-", text)).split()).replace(" ,", ",")
+
+
+# A comment, or a tag with its attributes. An address such as <bob@example.org> is no tag.
+TAG = r"""<!--.*?(?:-->|\Z)|</?[a-zA-Z][a-zA-Z0-9-]*(?:[\s/](?:"[^"]*"|'[^']*'|[^"'<>])*)?>"""
+
+
+def rendered(text: str) -> str:
+    """text as a reader of the page sees it: without HTML comments and tags, and with "&#45;" as "-"."""
+    return html.unescape(re.sub(TAG, "", text, flags=re.S))
 
 
 def families_in(text: str) -> set[str]:
@@ -246,6 +258,15 @@ class GitHub:
             page += 1
 
 
+def disclosures(text: str) -> Iterator[re.Match]:
+    """Every DISCLOSURE match, also one on the line that an empty label above it takes as its value."""
+    at = 0
+    while m := DISCLOSURE.search(text, at):
+        yield m
+        value = text.rfind("\n", 0, m.start(2)) + 1
+        at = value if value > m.start() and DISCLOSURE_FIELD.match(text[value:m.end()]) else m.end()
+
+
 def list_below(text: str, m: re.Match) -> list[str]:
     """The further items when a DISCLOSURE match has an empty label with a list below it."""
     label, first = (LIST_ITEM.match(text, text.rfind("\n", 0, at) + 1) for at in (m.start(), m.start(2)))
@@ -280,11 +301,34 @@ def lines_below(text: str, start: int, end: int) -> list[str]:
     return out
 
 
+def no_value(text: str, m: re.Match) -> bool:
+    """Whether a DISCLOSURE match has nothing after its label, so that its value is the next part of the text."""
+    if "\n" not in text[m.end(1):m.start(2)]:
+        return not m[2]
+    line = text[text.rfind("\n", 0, m.start(2)) + 1:m.end(2)]
+    if DISCLOSURE_FIELD.match(line):  # under a template's empty line, the label may follow with its value
+        return False
+    field = OTHER_FIELD.match(line)
+    new_paragraph = text.count("\n", m.end(1), m.start(2)) > 1 and not LIST_ITEM.match(line)
+    return bool(NEW_BLOCK.match(line) or new_paragraph or field and not families_in(field[0]))
+
+
 def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
-    """Return the model families disclosed in text, and its harness-only Assisted-by lines."""
+    """Return the model families disclosed in text, and its harness-only Assisted-by lines.
+
+    Read as written and as shown on the page: a comment may hold a disclosure, or split its label.
+    """
+    families, ambiguous = scan_text(text)
+    if (shown := rendered(text)) != text:
+        more, unclear = scan_text(shown)
+        families, ambiguous = families | more, list(dict.fromkeys(ambiguous + unclear))
+    return families, ambiguous
+
+
+def scan_text(text: str) -> tuple[set[str], list[str]]:
     families: set[str] = set()
     ambiguous: list[str] = []
-    for m in DISCLOSURE.finditer(text):
+    for m in disclosures(text):
         values = [m.group(2), *list_below(text, m)]
         families |= set().union(*map(families_in, values))
         # An Assisted-by line that names only a harness (Antigravity, Cursor, ...)
@@ -295,8 +339,44 @@ def scan_disclosures(text: str) -> tuple[set[str], list[str]]:
         # Lines below only add families: prose there must not make a clear disclosure unclear.
         families |= families_in(" ; ".join(lines_below(text, start, m.end())))
         if m.group(1).lower().startswith("assisted"):
+            if no_value(text, m):
+                values = [""]
             ambiguous += [v.strip() for v in values if not families_in(v) and not NO_DISCLOSURE.match(v)]
     return families, ambiguous
+
+
+def co_authors(text: str) -> tuple[list[str], list[str]]:
+    """Return the lines that belong to Co-Authored-By labels, as written and as shown on the page, and those
+    of them that name somebody without a GitHub noreply address."""
+    lines: list[str] = []
+    unknown: list[str] = []
+    for source in dict.fromkeys((text, rendered(text))):
+        for m in disclosures(source):
+            start = source.rfind("\n", 0, m.start()) + 1
+            if m[1].lower().startswith("assisted") or not DISCLOSURE_FIELD.match(source[start:m.end()]):
+                continue
+            value_at = source.rfind("\n", 0, m.start(2)) + 1
+            first = source[value_at:m.end()]
+            values = [m[2], *list_below(source, m)]
+            below = lines_below(source, start, m.end())
+            lines += [*values, *below]
+            # Who is named below an empty label gives no pass, but other text there blocks nobody else. A label on
+            # the next line is read by itself.
+            if value_at > start and DISCLOSURE_FIELD.match(first) or no_value(source, m) and not re.match(
+                    rf"[^:<>]*{ADDRESS.pattern}", first):
+                continue
+            indent = len(source[start:m.end()]) - len(source[start:m.end()].lstrip())
+            # In a value or its indented next line, every name needs an address. Other lines below may be prose.
+            # A note in brackets is no name, and a comma in quotes divides none.
+            entries: list[str] = []
+            for line in (*values, *(b for b in below if len(b) - len(b.lstrip()) > indent)):
+                if not NO_DISCLOSURE.match(line):
+                    line = re.sub(r"\([^()]*\)", "", re.sub(r'"[^"]*"', "name", line))
+                    entries += [e for e in re.split(r"[,;&]|\band\b", line) if e.strip(" \t*_`.")]
+            unknown += [e.strip() for e in entries if not ADDRESS.search(e)]
+            unknown += [a for line in (*values, *below) for a in ADDRESS.findall(line)
+                        if not (NOREPLY_LOGIN.match(a) or TOOL_ADDRESS.match(a))]
+    return list(dict.fromkeys(lines)), list(dict.fromkeys(unknown))
 
 
 def parse_pass(body: str, url: str, poster: str, at: str) -> Pass | None:
@@ -474,11 +554,9 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         authoring_text += "\n\n" + c["commit"]["message"]  # apart, or a subject would continue a trailer
     # Human co-authors: GitHub noreply addresses name the login; otherwise the
     # whole trailer is kept so a handle appearing in it is excluded too.
-    co_author_lines = [m.group(1).lower() for m in CO_AUTHOR.finditer(authoring_text)]
+    co_author_lines, unknown_co_authors = co_authors(authoring_text)
     for line in co_author_lines:
-        login = NOREPLY_LOGIN.search(line)
-        if login:
-            authors.add(login.group(1).lower())
+        authors |= {login.lower() for login in NOREPLY_LOGIN.findall(line)}
     authors -= NON_AUTHOR_ACCOUNTS
     authoring_families, ambiguous_disclosures = scan_disclosures(authoring_text)
 
@@ -525,8 +603,11 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
         if p.sha != head:
             p.problems.append("Commit Reviewed is not the current head" if p.sha else "no Commit Reviewed SHA")
         if p.kind == "human" and (p.handle.lower() in authors or any(
-                re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln) for ln in co_author_lines)):
+                re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln.lower()) for ln in co_author_lines)):
             p.problems.append("a PR author cannot give a human pass on their own change")
+        if p.kind == "human" and unknown_co_authors:
+            p.problems.append(f"a co-author has no GitHub noreply address ({unknown_co_authors[0][:60]!r}), so nobody "
+                              "can tell that the reviewer is somebody else")
         if p.kind == "ai":
             if ambiguous_disclosures:
                 p.problems.append(f"Assisted-by names no model family ({ambiguous_disclosures[0][:60]!r}); "
@@ -592,14 +673,15 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                 chosen.append(p)
         return chosen, not_independent
 
-    def meets_all(chosen: list[Pass]) -> bool:
-        return (len(chosen) >= 2 and any(map(names_required_model, chosen))
-                and (not needs_maintainer or any(is_maintainer(p.poster) for p in chosen)))
+    def rules_met(chosen: list[Pass]) -> tuple[bool, bool, bool]:
+        """In the order in which the status names the first rule that is not met."""
+        return (len(chosen) >= 2, not needs_maintainer or any(is_maintainer(p.poster) for p in chosen),
+                any(map(names_required_model, chosen)))
 
-    # A maintainer's Gemma pass must not hide the Codex or Gemini pass that the rule asks for, so
-    # try each such pass as its family's representative: any valid choice is found (review of #678).
-    options = [select(first) for first in (None, *filter(names_required_model, standing))]
-    counted, not_independent = next((o for o in options if meets_all(o[0])), options[0])
+    # Try each pass as its family's representative, so that none hides a valid choice (reviews of #678 and
+    # #871). If no choice meets all rules, the status names what the best one lacks.
+    options = [select(first) for first in (None, *standing)]
+    counted, not_independent = max(options, key=lambda o: (all(rules_met(o[0])), rules_met(o[0])))
     for p, problem in not_independent:
         p.problems.append(problem)
 

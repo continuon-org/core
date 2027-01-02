@@ -97,6 +97,8 @@ def render_leaderboard(ledger: dict) -> str:
 
     for e in entries:
         gh = e["contributor_github"]
+        if gh is None:  # taken out on request; a row for each entry, so that two people do not become one
+            gh = f"(no name, {e['id']})"  # no GitHub name has a bracket
         pts = int(e["credit_points"])
         usdc = Decimal(str(e["usdc_paid"]))
         tier = e["tier"]
@@ -149,9 +151,9 @@ def render_leaderboard(ledger: dict) -> str:
             rank = idx
             prev_key = key
         tiers_str = ", ".join(sorted(data["tiers"]))
-        safe_gh = escape_cell(gh)
+        name = gh if gh.startswith("(") else f"`@{escape_cell(gh)}`"
         lines.append(
-            f"| {rank} | `@{safe_gh}` | {data['entries']} | `{escape_cell(tiers_str)}` | **{data['credit_points']} pts** | `${data['usdc']:.2f}` |"
+            f"| {rank} | {name} | {data['entries']} | `{escape_cell(tiers_str)}` | **{data['credit_points']} pts** | `${data['usdc']:.2f}` |"
         )
 
     lines.extend(

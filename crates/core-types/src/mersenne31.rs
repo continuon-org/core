@@ -212,7 +212,7 @@ mod tests {
 
     #[test]
     fn non_canonical_inputs_never_corrupt_in_debug_or_release() {
-        // Regression tests for PR #46 (@lihaoxi): non-canonical u32/u64 inputs
+        // Regression tests for PR #46: non-canonical u32/u64 inputs
         // must produce exact canonical mod-P results in both debug and --release.
         assert_eq!(canonicalize(P), 0);
         assert_eq!(canonicalize(u32::MAX), 1);

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -117,11 +118,21 @@ class G3bKaniSkipStep(unittest.TestCase):
         self.assertIn("if: steps.inputs.outputs.run == 'true'\n", kani)
         self.assertRegex(kani, r'install --locked kani-verifier --version "=\d+\.\d+\.\d+"\n')
         self.assertIn("id: inputs\n", g3b_job())
+        # The decision needs the pull request's base and the history down to it.
+        self.assertIn("          fetch-depth: 0\n", g3b_job())
+        self.assertIn("          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n", g3b_job())
 
     def test_core_types_has_no_source_outside_the_crate(self) -> None:
         # The step would miss a change to such a file. `include_str!` is allowed: only the unit
         # tests use it, and Kani does not compile them.
-        sources = list((REPO_ROOT / "crates" / "core-types" / "src").rglob("*"))
+        crate = REPO_ROOT / "crates" / "core-types"
+        self.assertEqual([p for p in (crate, crate / "src", crate / "Cargo.toml") if p.is_symlink()], [])
+        # No libraries, no build script and no source file that the manifest names elsewhere.
+        manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
+        self.assertLessEqual(set(manifest), {"package", "lints"})
+        self.assertNotIn("build", manifest["package"])
+        self.assertFalse((crate / "build.rs").exists())
+        sources = list((crate / "src").rglob("*"))
         self.assertTrue(sources)
         for path in sources:
             with self.subTest(path.name):

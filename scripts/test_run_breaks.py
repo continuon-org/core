@@ -103,6 +103,16 @@ class RunBreaks(unittest.TestCase):
         (self.root / "breaks/001.json").unlink()
         self.assertEqual(self.problems(), ["breaks/ has no record."])
 
+    def test_the_program_fails_when_it_finds_a_problem(self) -> None:
+        script = self.root / "scripts/run_breaks.py"
+        script.parent.mkdir()
+        script.write_bytes(Path(run_breaks.__file__).read_bytes())
+        for code, wanted in (("0", 0), ("101", 1)):
+            result = subprocess.run([sys.executable, "-I", str(script)], env={**os.environ, **self.env, "CODE": code},
+                                    capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, wanted, result.stderr)
+            self.assertEqual(result.stdout.count("::error::"), 2 * wanted)
+
     def test_gate_g3_runs_it(self) -> None:
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci-gates.yml").read_text(encoding="utf-8")
         g3 = workflow.split("\n  g3-rust-tests:", 1)[1].split("\n  g3d-public-api:", 1)[0]

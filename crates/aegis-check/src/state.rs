@@ -975,10 +975,12 @@ impl State {
     /// an approval counts next to it until that approval is voided.
     ///
     /// A payment whose signing QR was shown is judged by what its Confirm
-    /// allowed: what was approved or paid after it is checked with this one
-    /// counted from its Confirm, not here, and its locktime was not too old then. Its signature may
-    /// exist already, so refusing to show the QR again would protect nothing
-    /// (§5.6).
+    /// allowed: what was approved after it is checked with this one counted
+    /// from its Confirm, not here, and its locktime was not too old then. No
+    /// payment made elsewhere counts here either: a block's time is about an
+    /// hour early, and a sync may show one late, so it can't be told which were
+    /// known at Confirm. Its signature may exist already, so refusing to show
+    /// the QR again would protect nothing (§5.6).
     pub fn context(&self, ext: External, p: &Psbt) -> Context {
         let (clocks, clock) = (ext.clocks(), ext.clocks().rule());
         let st = self.settled(clocks);
@@ -986,9 +988,6 @@ impl State {
             .approvals
             .iter()
             .position(|a| a.txid == p.txid && a.status == Status::Released);
-        let shown_at = shown
-            .and_then(|n| st.approvals.get(n))
-            .map_or(u64::MAX, |a| a.confirmed_at);
         let mut account = ext.account;
         account.window = st.window;
         let mut chain = ext.chain;
@@ -1025,7 +1024,7 @@ impl State {
                 .chain(
                     ext.outgoing
                         .iter()
-                        .filter(|o| o.time <= shown_at && st.without_phone(o, clock))
+                        .filter(|o| shown.is_none() && st.without_phone(o, clock))
                         .map(|o| st.approval_of(o)),
                 )
                 .collect(),

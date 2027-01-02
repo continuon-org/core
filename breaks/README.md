@@ -30,15 +30,17 @@ This folder has one numbered record per flaw: what was wrong, where it was repor
 
 ## Names
 
-The name of a finder stands only in the `name` field of the record, and only if they asked for it. `null` means that nobody is named. The test, its file name and our commit messages say "break 1" instead.
+A record names the finder in its `name` field, and only if they asked for it. `null` means that the record names nobody. The test, its file name and our commit messages say "break 1" instead.
 
-Anyone can have their name changed or removed without giving a reason: open an Issue, or use the [private link](https://github.com/continuon-org/core/security/advisories/new). We then set `name` to `null`. The record and the test stay.
+Credit is separate. An entry in [`LEDGER.json`](../LEDGER.json) shows the finder's GitHub name, and so does [`LEADERBOARD.md`](../LEADERBOARD.md), which is made from it. Since December 28, 2026 we ask before we make such an entry for somebody who did not ask to be named. Breaks 1 and 2 are older: their records name nobody, but the ledger, [`ARCHITECTURE.md`](../ARCHITECTURE.md) and the commit messages of the fix name the finder.
 
-**What we cannot remove:** the public history of this repository, older releases, copies that other people have, and your own posts and pull requests on GitHub. A pull request that you open yourself carries your GitHub name for good.
+Anyone can have their name changed or removed without giving a reason: open an Issue, or use the [private link](https://github.com/continuon-org/core/security/advisories/new). We then change `name`, or set it to `null`. Say so if you also want your GitHub name out of the ledger, the leaderboard and our documents. We then take it out there, which for the ledger means that `contributor_github` becomes `null`. The record, the test, the ledger entry and its points stay.
+
+**What we cannot remove:** the public history of this repository, older releases, copies that other people have, and your own posts and pull requests on GitHub. A pull request that you open yourself carries your GitHub name for good. A record and a ledger entry still give the number of the Issue or pull request where the flaw was reported or fixed, and GitHub shows there who opened it.
 
 ## Adding a record
 
 1. Put the whole test into one new file, `crates/<crate>/tests/break_<number>.rs`. Write each `#[test]` on a line of its own. The test asserts the fixed behaviour, and its expected values do not come from the code under test.
 2. Take the fix out, run the test and keep the output. It must fail. Put the fix back.
-3. Add `breaks/<number>.json` with the next free number and the fields of [`001.json`](./001.json). The first flaw that a Rust test cannot cover, such as one in a Lean proof, needs an extension of the check in `repo_lint.py`.
-4. Do not write the finder's name in the test, the commit message or the pull request.
+3. Add `breaks/<number>.json` with the next free number and the fields of [`001.json`](./001.json). The first flaw that a Rust test cannot cover, such as one in a Lean proof, needs more than a record: `repo_lint.py`, `run_breaks.py` and the paths that Gate G1 locks know only Rust tests so far.
+4. Do not write the finder's name in the test, the commit message or the pull request, or in the code of the fix.

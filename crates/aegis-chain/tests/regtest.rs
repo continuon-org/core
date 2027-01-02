@@ -2323,3 +2323,23 @@ fn electrum_broadcast_verifies_raw_tx_boundaries_and_server_echoed_txid() {
     .unwrap();
     assert_eq!(e_8193.broadcast(&sample_raw), Err(Error::TooMuchData));
 }
+
+/// F-19: a proof the phone holds counts only while it leads to the block now at its
+/// height. Here the server moved to the heavier fork and still lists the old history.
+#[test]
+fn a_proof_of_a_replaced_block_is_not_reused() {
+    let f = fixture();
+    let mut cs = start(&f);
+    cs.sync(&mut server(&f, "A"), now(&f, "A")).unwrap();
+    let before = cs.snapshot().clone();
+    assert!(before.txs.iter().any(|t| t.height >= Some(10)));
+    let mut lying = f["servers"]["A"].clone();
+    lying["headers"] = f["servers"]["B"]["headers"].clone();
+    let mut srv = Electrum::connect(FakeServer::new(&lying)).unwrap();
+    let err = cs.sync(&mut srv, now(&f, "B")).err();
+    assert!(
+        matches!(err, Some(Error::Invalid(Invalid::BadMerkleProof(_)))),
+        "{err:?}"
+    );
+    assert_eq!(cs.snapshot(), &before);
+}

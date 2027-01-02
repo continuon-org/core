@@ -14,7 +14,7 @@
     "rule": [
       {
         "path": "CONSTITUTION.md",
-        "text": "Monetary supply follows a deterministic, immutable emission schedule with a hard cap fixed at genesis."
+        "text": "The supply always stays below 21,000,000 CTN. New coins come only from the emission schedule fixed at genesis."
       },
       {
         "path": "rfcs/specs/wave2-tier1-consensus.md",

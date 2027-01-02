@@ -334,7 +334,7 @@ The digest of the empty list is `eed2545078b627e612d6f58033d7433229902a799af2ca5
 - An open input weighs 83. A block could hold about 25,255 of them, against 264 inputs today. Each is one database lookup and one deletion, and this has not been measured.
 - A sweep weighs 8,499. In a tree of 7 levels with 8 branches at each, one user who leaves alone can force the operator to sweep 49 coins one by one, about eleven times the user's own cost `[estimate]`.
 - Coins inside a list with a sweep height must be renewed before that height. Wallets must never present them as savings (Constitution §1.5).
-- "No unnecessary features at genesis" (Constitution §1.3) is the best argument against this type. It mainly serves payment services built on top.
+- "Features that Layer 1 does not need stay out of it" (Constitution §1.3) is the best argument against this type. It mainly serves payment services built on top.
 
 ### 7.4 The four checks
 

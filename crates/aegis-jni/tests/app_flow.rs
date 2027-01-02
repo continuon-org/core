@@ -4152,7 +4152,7 @@ fn a_payment_keeps_its_change_address_until_it_is_in_a_block() {
 }
 
 /// The owner's own change window still counts: turned down, it refuses a payment
-/// that was shown already.
+/// that was shown already. That is the owner's doing, not a sign of tampering.
 #[test]
 fn a_change_window_turned_down_refuses_a_payment_shown_before() {
     let (mut app, mut m) = enrolled();
@@ -4160,7 +4160,7 @@ fn a_change_window_turned_down_refuses_a_payment_shown_before() {
     assert_eq!(r["result"], "show", "{r}");
     no_change(&mut app, &mut m, NOW);
     let r = app.redisplay(&mut m, r["txid"].as_str().unwrap(), &chain(NOW), NOW);
-    assert_eq!((&r["decision"], &r["tampering"]), (&json!("REJECT"), &json!(true)), "{r}");
+    assert_eq!((&r["decision"], &r["tampering"]), (&json!("REJECT"), &json!(false)), "{r}");
 }
 
 /// One payment to a change address far ahead, which anyone can make, does not
@@ -5284,5 +5284,74 @@ fn showing_the_signing_qr_again_names_a_payment_made_elsewhere_since() {
         (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
         let r = app.redisplay(&mut m, &id, &c, t);
         assert_eq!((&r["result"], r["earlier"][0]["sats"] == 30_000), (&json!("show"), named), "{r}");
+    }
+}
+
+/// A phone that is found again, whose held payment the other phone sent: the same
+/// coin, amount and fee rate make the same transaction. This phone never showed it,
+/// so it says for 30 days that it was paid.
+#[test]
+fn a_found_phone_names_its_own_payment_that_the_other_phone_sent() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    app.set_rule(&mut m, parse_setting(r#"{"kind": "payment_cap", "value": 10000}"#).unwrap(), NOW, NOW - 3600);
+    let c = synced_wallet(NOW, &funding);
+    let psbt = unhex(app.build(&request(30_000, "2", false, false), &c, NOW)["psbt"].as_str().unwrap()).unwrap();
+    assert_eq!(app.confirm(&mut m, &psbt, &c, NOW, None)["result"], "held");
+    let DecodeResult::Ok(p) = decode(&psbt) else { panic!() };
+    let sent = aegis_check::signed::unsigned_tx(&p);
+    let other = one_coin(1 - p.inputs[0].prevout.vout, 1, 150);
+    for (t, blocks) in [(NOW + 3 * 3600, 10), (NOW + 3 * DAY, 150)] {
+        let mut c = snapshot(&funding, &[(&sent, blocks)], &[]).1;
+        (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+        assert_eq!(app.observe_chain(&mut m, &c, t)["result"], "ok");
+        let r = app.build(&request(30_000, "2", false, false), &c, t);
+        assert_eq!(r["result"], "already", "{}", app.view(t, t - 3600)["approvals"]);
+        // The summary of another payment to Alice names it once.
+        let s = app.check(&other, &c, t, None);
+        assert_eq!(s["earlier"].as_array().unwrap().len(), 1, "{s}");
+        assert_eq!((&s["earlier"][0]["name"], &s["earlier"][0]["sats"]), (&json!("Alice"), &json!(30_000)), "{s}");
+    }
+}
+
+/// A payment whose signing QR this phone showed is its own: once a block holds it
+/// and a day has passed, the same payment can be made again without a question.
+#[test]
+fn a_payment_shown_here_is_not_taken_for_one_made_elsewhere() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    let c = synced_wallet(NOW, &funding);
+    let psbt = unhex(app.build(&request(30_000, "2", false, false), &c, NOW)["psbt"].as_str().unwrap()).unwrap();
+    assert_eq!(app.confirm(&mut m, &psbt, &c, NOW, None)["result"], "show");
+    let DecodeResult::Ok(p) = decode(&psbt) else { panic!() };
+    let t = NOW + 3 * DAY;
+    let mut c = snapshot(&funding, &[(&aegis_check::signed::unsigned_tx(&p), 150)], &[]).1;
+    (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+    assert_eq!(app.observe_chain(&mut m, &c, t)["result"], "ok");
+    let r = app.build(&request(30_000, "2", false, false), &c, t);
+    assert_eq!(r["result"], "ok", "{r}");
+    let s = app.check(&one_coin(1 - p.inputs[0].prevout.vout, 1, 150), &c, t, None);
+    assert_eq!(s["earlier"], json!([]), "{s}");
+}
+
+/// A block is dated about an hour early (§5.2), and a payment made elsewhere just
+/// before Confirm may not be known yet. Neither stops a payment already shown.
+#[test]
+fn a_payment_made_elsewhere_does_not_stop_one_already_shown() {
+    let funding = wallet_psbt_with(ALICE_SCRIPT, 50_000, 0, true, 0).2;
+    let (mut app, mut m) = enrolled();
+    app.set_rule(&mut m, parse_setting(r#"{"kind": "month_cap", "value": 50000}"#).unwrap(), NOW - 5 * DAY, NOW - 5 * DAY - 3600);
+    let r = app.confirm(&mut m, &one_coin(0, 0, 150), &chain(NOW), NOW, None);
+    assert_eq!(r["result"], "show", "{r}");
+    let other = moving(OutPoint { txid: funding.txid(), vout: 1 }, Vec::new(), &[(30_000, ALICE_SCRIPT), (9_000, R0.1)]);
+    for minutes in [70, 50, 0] {
+        // In a block `minutes` after Confirm, whose median time is an hour less.
+        let t = NOW + 2 * 3600;
+        let mut c = snapshot(&funding, &[(&other, 2)], &[]).1;
+        (c.chain.mtp, c.chain.synced_at) = (t - 3600, t);
+        let w = c.wallet.as_mut().unwrap();
+        w.times = w.heights.iter().map(|h| if *h == 199 { NOW + minutes * 60 - 3600 } else { NOW - 90 * DAY }).collect();
+        let s = app.redisplay(&mut m, r["txid"].as_str().unwrap(), &c, t);
+        assert_eq!(s["result"], "show", "{minutes} minutes: {}", s["findings"]);
     }
 }

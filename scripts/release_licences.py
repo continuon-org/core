@@ -3,14 +3,15 @@
 
     release_licences.py FOLDER PACKAGE...
 
-Writes LICENSES.txt and RUST-COPYRIGHT.html into FOLDER. It stops if a library has no licence file,
-or if the C library is not the version whose licence is here, because then nobody may pass on a
+Writes LICENSES.txt and RUST-COPYRIGHT.html into FOLDER. It stops if a library has no licence file
+or does not come from CARGO_HOME, which release_build.sh makes anew, or if the C library is not the version whose licence is here, because then nobody may pass on a
 program that contains it. Libraries that only run while building,
 such as derive macros, are listed too. The text has no date and no path of this machine.
 """
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -48,14 +49,21 @@ def check_musl(library: bytes) -> None:
         raise SystemExit(f"error: this toolchain has musl {sorted(found)}, not {MUSL}: add the licence of that version")
 
 
-def licences(parts: list[dict], root: Path) -> str:
+def licences(parts: list[dict], root: Path, downloads: Path) -> str:
     own = [root / "LICENSE-APACHE", root / "LICENSE-MIT"]
     out = [("Continuon", "MIT OR Apache-2.0", own), (f"musl {MUSL}", "MIT", [MUSL_FILE])]
     for part in parts:
-        if part["source"] is None:
-            continue
         folder = Path(part["manifest_path"]).parent
-        files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.upper().startswith(NAMES))
+        own_crate = part["source"] is None
+        # Cargo's settings can name another source, or a folder for one library, which then has no source.
+        if not folder.resolve().is_relative_to((root if own_crate else downloads).resolve()):
+            raise SystemExit(f"error: {part['name']} {part['version']} is not a fresh download: {folder}")
+        if own_crate:
+            continue
+        files = sorted(f for f in folder.iterdir()
+                       if (f.is_file() or f.is_symlink()) and f.name.upper().startswith(NAMES))
+        if any(f.is_symlink() for f in files):  # it could show a file of this machine
+            raise SystemExit(f"error: a licence file of {part['name']} {part['version']} is a link")
         if not files:
             raise SystemExit(f"error: {part['name']} {part['version']} comes without a licence file")
         out.append((f"{part['name']} {part['version']}", part["license"], files))
@@ -79,7 +87,7 @@ def main(folder: str, *packages: str) -> None:
                               "--filter-platform", pin["RUST_TARGET"]))
     sysroot = Path(run("rustc", toolchain, "--print", "sysroot").strip())
     check_musl((sysroot / f"lib/rustlib/{pin['RUST_TARGET']}/lib/self-contained/libc.a").read_bytes())
-    text = licences(shipped(metadata, list(packages)), ROOT)
+    text = licences(shipped(metadata, list(packages)), ROOT, Path(os.environ["CARGO_HOME"], "registry/src"))
     Path(folder, "LICENSES.txt").write_text(text, encoding="utf-8")
     copyright_page = sysroot / "share/doc/rust/COPYRIGHT-library.html"
     Path(folder, "RUST-COPYRIGHT.html").write_bytes(copyright_page.read_bytes())

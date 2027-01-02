@@ -282,3 +282,30 @@ fn another_account_says_what_is_in_its_way() {
     }
     assert_eq!(why(&mut app), "");
 }
+
+/// F-15 when the signing QR is asked for again, after the owner lowered the change window.
+#[test]
+fn a_shown_payment_with_change_past_a_lowered_window_blames_no_computer() {
+    let (p, f) = make_psbt(0, 8, ALICE_SCRIPT, 100_000, FINAL, 0);
+    let mut app = owner();
+    let at = |t| chain_at(t, t, 200, 0, &[&f]);
+    let a = app.confirm_as(&mut Yes, &p, &at(NOW), NOW, "", "MATCH");
+    assert_eq!(a["result"], "show", "{a}");
+    let lower = aegis_jni::app::parse_setting(r#"{"kind": "window", "chain": "internal", "value": 5}"#).unwrap();
+    assert_eq!(app.set_rule(&mut Yes, lower, NOW + 60, NOW - 540)["result"], "ok");
+    let check = app.check(&p, &at(NOW + 120), NOW + 120, None);
+    let again = app.redisplay(&mut Yes, &id(&a), &at(NOW + 120), NOW + 120);
+    for v in [&check, &again] {
+        assert_eq!((&v["decision"], &v["tampering"]), (&json!("REJECT"), &json!(false)), "{v}");
+    }
+    // Both say that the address is the owner's own, and what to do.
+    assert_eq!(check["findings"], again["findings"]);
+}
+
+/// F-15: change past the window does not excuse another sign of tampering.
+#[test]
+fn change_past_the_window_excuses_nothing_else() {
+    let (p, f) = make_psbt(0, 12, "00140000000000000000000000000000000000000000", 100_000, FINAL, 0);
+    let v = owner().check(&p, &chain_at(NOW, NOW, 200, 0, &[&f]), NOW, None);
+    assert_eq!((&v["decision"], &v["tampering"]), (&json!("REJECT"), &json!(true)), "{v}");
+}
