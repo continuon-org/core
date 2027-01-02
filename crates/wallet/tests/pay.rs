@@ -514,3 +514,50 @@ fn a_rate_is_for_1000_units_of_weight() {
     let spendable_atoms = 10_000_000;
     assert_eq!(refused, Err(PayError::NotEnough { spendable_atoms }));
 }
+
+/// Hold the payment fixed. All coins are needed, so a higher fee can only come out of change.
+#[test]
+fn splitting_the_same_balance_and_crossing_the_change_threshold() {
+    let wallet = regtest_wallet(GENESIS);
+    let check = |coins: &[u64], rate, fee: u64, change: Option<u64>| {
+        let request = pay(
+            &wallet,
+            &found_atoms(None, coins),
+            &to([0; 32]),
+            900_000,
+            Fee::Rate(rate),
+            Shake128s,
+            None,
+        )
+        .unwrap();
+        let mut inputs = spent(&request);
+        inputs.sort_unstable();
+        assert_eq!(inputs, (1..).take(coins.len()).collect::<Vec<_>>());
+        // The all-zero payee digest sorts first.
+        let mut expected = vec![900_000];
+        expected.extend(change);
+        let outputs = amounts(&request);
+        assert_eq!(outputs, expected, "coins {coins:?}, rate {rate}");
+        assert_eq!(request.change.as_slice().len(), outputs.len() - 1);
+        let held: u64 = coins.iter().sum();
+        assert_eq!(held - outputs.iter().sum::<u64>(), fee);
+        if change.is_some() {
+            assert_eq!(fee, (weight(&request.spend) * rate).div_ceil(1_000));
+        }
+    };
+
+    // docs/mempool.md: 8,970 units plus four extra inputs of 7,930 each = 40,690.
+    for (rate, single, split) in [(1_000, 8_970, 40_690), (2_000, 17_940, 81_380)] {
+        check(&[1_000_000], rate, single, Some(100_000 - single));
+        check(&[200_000; 5], rate, split, Some(100_000 - split));
+    }
+
+    // Two inputs and two outputs weigh 16,900. At rate 1,001 round 16,916.9 up.
+    // One atom below the cutoff, the whole remainder goes to the fee instead.
+    for (rate, fee) in [(1_000, 16_900), (1_001, 16_917), (2_500, 42_250)] {
+        let second = 450_000 + fee + 7_930;
+        check(&[450_000, second - 1], rate, fee + 7_929, None);
+        check(&[450_000, second], rate, fee, Some(7_930));
+        check(&[450_000, second + 1], rate, fee, Some(7_931));
+    }
+}
