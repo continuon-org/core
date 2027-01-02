@@ -332,3 +332,40 @@ fn garbage_gives_no_compact_block() {
     bytes.pop();
     assert!(Recent::new(sha3, id, bytes, 0).is_none());
 }
+
+/// Count only spends found locally. The prefilled coinbase is not a pool hit.
+#[test]
+fn missing_payload_tracks_spend_overlap() {
+    let all = spends(20);
+    let (_, id, bytes) = block(all.clone());
+    let recent = Arc::new(Recent::new(sha3, id, bytes.clone(), 7).unwrap());
+    let mut previous = usize::MAX;
+    for hits in [0, 10, 19, 20] {
+        let pool = TestPool::default();
+        for tx in &all[..hits] {
+            pool.add(tx);
+        }
+        let mut candidate = partial(1, id, 1, recent.compact());
+        candidate.fill(sha3, &pool);
+        let missing = candidate.missing();
+        assert_eq!(missing, (hits as u16 + 1..=20).collect::<Vec<_>>());
+        let mut payload = 0;
+        if !missing.is_empty() {
+            assert!(candidate.block().is_none());
+            let mut source = TxnAnswer::new(recent.clone(), &asks(id, &missing)).unwrap();
+            let mut data = vec![0; source.length() as usize];
+            source.read_at(0, &mut data).unwrap();
+            let Message::BlockTxn(reply) = Message::decode(Kind::BlockTxn, &data, &sha3).unwrap()
+            else {
+                panic!("wrong reply")
+            };
+            assert_eq!(reply.txs, all[hits..]);
+            candidate.answer(&reply.txs);
+            payload = data.len();
+        }
+        println!("local spends {hits}/20; blocktxn payload {payload} bytes");
+        assert!(payload < previous);
+        previous = payload;
+        assert!(candidate.block().as_ref() == Some(&bytes));
+    }
+}
