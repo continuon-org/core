@@ -1,7 +1,7 @@
 {
-  "unsigned_sha256": "ae171169fa160bacde27e979605a3cf81fa66cea1a7154fd57a8a12e63d61eab",
-  "date": "2026-12-28",
-  "reviewer": "Claude (an AI, not a human audit), in a session that wrote none of these changes; it reviewed everything in the app that changed between build 10a6c5f43eeb (39edca4), reviewed on 2026-12-25, and b0ff147; 0 medium and 9 low findings open, not cleared for real funds",
-  "url": "https://github.com/continuon-org/core/issues/217#issuecomment-8150439454",
+  "unsigned_sha256": "e12c51bdd430fe4f88da5a6b77c11fadc163dfd3707aa4b04e8b71be7974fe3d",
+  "date": "2027-01-02",
+  "reviewer": "Claude (an AI, not a human audit), in a session that wrote none of these changes; it reviewed everything in the app that changed between build ae171169fa16 (b0ff147), reviewed on 2026-12-28, and 273ca69; 0 medium and 6 low findings open, not cleared for real funds",
+  "url": "https://github.com/continuon-org/core/issues/217#issuecomment-8303598671",
   "open_serious": 0
 }
