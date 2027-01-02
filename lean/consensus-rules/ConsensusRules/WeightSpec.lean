@@ -246,6 +246,16 @@ def TestnetProfileFor (extra : SchemeId → Nat) : Prop :=
 
 def TestnetProfileStmt : Prop := TestnetProfileFor testnetV0ExtraSigWeight
 
+/-- No scheme is charged so much that its coins are stuck. `2,088,537` is
+`W_MAX - 8,615`: a block needs 8,615 to move one coin to one `Spendable` output,
+beside an empty coinbase. A higher charge for a scheme would let no block move
+its coins that way, and above `W_MAX` no block could hold one of its signatures.
+Every other locked statement would still hold. Every profile, and so the Mainnet
+one, needs a statement like the next. -/
+def ExtraWeightRoomFor (extra : SchemeId → Nat) : Prop := ∀ s, extra s ≤ 2088537
+
+def TestnetExtraWeightRoomStmt : Prop := ExtraWeightRoomFor testnetV0ExtraSigWeight
+
 /-- `compactSize` takes 1, 3, 5 or 9 bytes, with the steps after 252, 65,535 and
 4,294,967,295. -/
 def CompactSizeFor (len : Nat → Nat) : Prop :=

@@ -55,6 +55,7 @@ def lockedTriples : List (Name × Name × Name) := [
   (`ConsensusRules.fork_choice_step, `ConsensusRules.ForkChoiceStepStmt, `ConsensusRules.ChainSpec),
   (`ConsensusRules.fork_from_ancestor, `ConsensusRules.ForkFromAncestorStmt, `ConsensusRules.ChainSpec),
   (`ConsensusRules.Weight.testnet_profile, `ConsensusRules.Weight.TestnetProfileStmt, `ConsensusRules.WeightSpec),
+  (`ConsensusRules.Weight.testnet_extra_weight_room, `ConsensusRules.Weight.TestnetExtraWeightRoomStmt, `ConsensusRules.WeightSpec),
   (`ConsensusRules.Weight.compact_size, `ConsensusRules.Weight.CompactSizeStmt, `ConsensusRules.WeightSpec),
   (`ConsensusRules.Weight.tx_length, `ConsensusRules.Weight.TxLengthStmt, `ConsensusRules.WeightSpec),
   (`ConsensusRules.Weight.tx_measure, `ConsensusRules.Weight.TxMeasureStmt, `ConsensusRules.WeightSpec),

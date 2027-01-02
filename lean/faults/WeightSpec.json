@@ -465,6 +465,15 @@
      "MAX_BLOCK_TXS : Nat := 4097"
     ]
    ]
+  },
+  {
+   "name": "extra weight room",
+   "edits": [
+    [
+     "∀ s, extra s ≤ 2088537",
+     "∀ s, extra s ≤ 2088538"
+    ]
+   ]
   }
  ]
 }

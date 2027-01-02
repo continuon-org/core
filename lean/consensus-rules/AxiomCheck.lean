@@ -118,6 +118,7 @@ import ConsensusRules
 #print axioms ConsensusRules.ancestor_needs_genesis
 -- WeightSpec (#114, #65)
 #print axioms ConsensusRules.Weight.testnet_profile
+#print axioms ConsensusRules.Weight.testnet_extra_weight_room
 #print axioms ConsensusRules.Weight.compact_size
 #print axioms ConsensusRules.Weight.tx_length
 #print axioms ConsensusRules.Weight.tx_measure
@@ -146,6 +147,9 @@ import ConsensusRules
 #print axioms ConsensusRules.Weight.spendable_overflow_refutes
 #print axioms ConsensusRules.Weight.boundary_blocks_refutes
 #print axioms ConsensusRules.Weight.testnet_profile_refutes
+#print axioms ConsensusRules.Weight.extra_weight_room_refutes
+#print axioms ConsensusRules.Weight.extra_weight_room_iff
+#print axioms ConsensusRules.Weight.extra_weight_room_framed
 #print axioms ConsensusRules.Weight.compact_size_refutes
 #print axioms ConsensusRules.Weight.tx_length_refutes
 #print axioms ConsensusRules.Weight.tx_measure_refutes
@@ -236,3 +240,14 @@ import ConsensusRules
 #print axioms ConsensusRules.ValidBlock.best_chain_nonvacuous
 #print axioms ConsensusRules.ValidBlock.reorg_nonvacuous
 #print axioms ConsensusRules.ValidBlock.Vectors.toyHash_eq
+-- What the rules give a holder (not locked)
+#print axioms ConsensusRules.Promises.no_seizure
+#print axioms ConsensusRules.Promises.moves_needs_key
+#print axioms ConsensusRules.Promises.no_trap_body
+#print axioms ConsensusRules.Promises.no_trap
+#print axioms ConsensusRules.Promises.no_trap_body_reached
+#print axioms ConsensusRules.Promises.room_extraOf
+#print axioms ConsensusRules.Promises.heavy_scheme_traps
+#print axioms ConsensusRules.Promises.chain_ends
+#print axioms ConsensusRules.Promises.block_rule_unique
+#print axioms ConsensusRules.Promises.genesis_rule_unique
