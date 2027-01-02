@@ -26,6 +26,8 @@ impl RpcError {
     pub const INTERNAL: i32 = -32603;
     pub const RESPONSE_TOO_LARGE: i32 = -32001;
     pub const TRANSACTION_REFUSED: i32 = -32002;
+    /// The next block would be further ahead of the clock than any node accepts. That passes.
+    pub const TOO_EARLY: i32 = -32003;
 
     pub fn new(code: i32, message: impl Into<Cow<'static, str>>) -> Self {
         RpcError {

@@ -34,7 +34,7 @@ use super::peers::{InboundPeer, Outbound, PeerId};
 use super::relay;
 use super::served::{Charge, Served, RECENT_BLOCKS};
 use super::session::Received;
-use super::storage::{check_body, BlockAnswer, Body, Storage, Waiting};
+use super::storage::{check_body, missing_headers, BlockAnswer, Body, Storage, Waiting};
 use super::sync::{HeaderSync, Out};
 use super::Violation;
 use crate::archive::MAX_BLOCK_BYTES;
@@ -380,8 +380,15 @@ impl<R: HeaderRules> Service<R> {
                 joined.keep_recent(id, block.to_vec());
             }
             if matches!(outcome.added, Added::Active | Added::SideBranch) {
+                // After a failure of their disk the headers know none, and change no more.
+                let is_known = |id: &Hash32| {
+                    let headers = &joined.chains().headers;
+                    headers.failure().is_some() || headers.tree().contains(id)
+                };
+                let new = missing_headers(&*storage.blocks, header, is_known);
+                let new = new.map_err(|e| joined.failed(&e)).unwrap_or_default();
                 let chains = &mut *joined.chains();
-                chains.headers.add_own(header);
+                chains.headers.add_own_chain(new);
                 if let Some(blocks) = &mut chains.blocks {
                     blocks.stored(&mut chains.headers, id, outcome, joined.now());
                 }
@@ -605,7 +612,7 @@ impl<R: HeaderRules> Joined<R> {
         };
         match waiting.follow(self.now().unix) {
             Ok(mined) => {
-                self.with_relay(|relay, _, now| relay.new_tip(&mined, now));
+                self.with_relay(|relay, _, now| relay.new_tip(mined.as_deref(), now));
                 self.send_check();
             }
             // It catches up at the next call.
@@ -651,7 +658,7 @@ impl<R: HeaderRules> Joined<R> {
                         Message::GetBlock(GetBlock::Compact(id)) => {
                             blocks.compact_unsent(peer, id, now);
                         }
-                        Message::SetRelay(true) => blocks.relay_unsent(peer),
+                        Message::SetRelay(on) => blocks.relay_unsent(peer, on),
                         _ => {}
                     }
                 }

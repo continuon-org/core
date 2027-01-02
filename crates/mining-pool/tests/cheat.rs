@@ -634,7 +634,7 @@ impl Service for Operator {
                 let lines = state
                     .lines
                     .iter()
-                    .map(|line| json!(line).to_string() + "\n");
+                    .map(|line| serde_json::to_string(line).unwrap() + "\n");
                 let log: String = lines.collect();
                 let from = params["from"].as_u64().unwrap() as usize;
                 let end = log.len().min(from + 2_000_000);

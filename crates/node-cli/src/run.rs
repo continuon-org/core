@@ -38,6 +38,7 @@ use signal_hook::flag;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::net::TcpListener;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -214,7 +215,9 @@ impl Parts {
 
         let mut mempool = Mempool::new(store.tip());
         let path = dir.join("waiting");
-        mempool.keep_in(&path).map_err(at(path.display()))?;
+        mempool
+            .keep_in(&path, &network.config.expected_genesis_id)
+            .map_err(at(path.display()))?;
         // Otherwise they would wait for the next block or call before peers can hear of them.
         mempool
             .follow(&store, now.unix)
@@ -306,18 +309,30 @@ fn open_store(dir: &Path, config: &NetworkConfig) -> Result<Store> {
         let index = RedbIndex::open(&path, INDEX_CACHE_BYTES).map_err(OpenError::Store)?;
         config.open(archive, DEFAULT_SEGMENT_BYTES, index, Spending::REAL)
     };
-    let store = open(false).or_else(|error| {
-        let OpenError::Store(StoreError::IndexCorrupt(why)) = error else {
-            return Err(error);
-        };
+    let store = open_or_heal(open, |why| {
         say(format_args!(
             "{} is damaged: {why}. The node makes it again from the blocks, which takes hours if the \
              chain is long.",
             path.display()
         ));
-        open(true)
     });
     Ok(store.map_err(at(dir.display()))?)
+}
+
+/// Opens with `false`, and once more with `true` if the index is damaged. The database checks its own
+/// pages less than this node checks the rows in them, and it panics on some of the damaged ones.
+fn open_or_heal<T>(
+    mut open: impl FnMut(bool) -> std::result::Result<T, OpenError>,
+    tell: impl FnOnce(&str),
+) -> std::result::Result<T, OpenError> {
+    // After a panic nothing of the first try is used.
+    let why = match catch_unwind(AssertUnwindSafe(|| open(false))) {
+        Ok(Err(OpenError::Store(StoreError::IndexCorrupt(why)))) => why,
+        Ok(done) => return done,
+        Err(_) => "the database cannot read it",
+    };
+    tell(why);
+    open(true)
 }
 
 /// Whom the node connects to: the seeds, and the peers it knows from its last run.
@@ -501,5 +516,48 @@ fn check(chain: &StoreAndPool<Store>) -> std::result::Result<(), String> {
         // Other failures can pass.
         Err(e @ StoreError::NeedsReopen) => Err(e.to_string()),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The index is made again after an error of the index and after a panic of the database, once. Any
+    /// other error stays, because without the index there is nothing left to look at.
+    #[test]
+    fn what_makes_the_index_again() {
+        type Opened = std::result::Result<u8, OpenError>;
+        let corrupt = || OpenError::Store(StoreError::IndexCorrupt("a row is wrong"));
+        let run = |first: fn() -> Opened, second: Opened| {
+            let (mut calls, mut told) = (Vec::new(), None);
+            let mut second = Some(second);
+            let open = |anew| {
+                calls.push(anew);
+                match anew {
+                    false => first(),
+                    true => second.take().unwrap(),
+                }
+            };
+            let done = open_or_heal(open, |why| told = Some(why.to_string()));
+            (done.ok(), calls, told.unwrap_or_default())
+        };
+        let damaged = || Err(OpenError::Store(StoreError::IndexCorrupt("a row is wrong")));
+        let healed = (Some(2), vec![false, true]);
+        let (done, calls, told) = run(damaged, Ok(2));
+        assert_eq!(
+            ((done, calls), &told[..]),
+            (healed.clone(), "a row is wrong")
+        );
+        let (done, calls, told) = run(|| panic!("a page is wrong"), Ok(2));
+        assert_eq!((done, calls), healed);
+        assert_eq!(told, "the database cannot read it");
+        assert_eq!(run(damaged, Err(corrupt())).0, None);
+        for first in
+            [|| Ok(1), || Err(OpenError::Store(StoreError::NeedsReopen))] as [fn() -> Opened; 2]
+        {
+            let (_, calls, told) = run(first, Ok(2));
+            assert_eq!((calls, &told[..]), (vec![false], ""));
+        }
     }
 }

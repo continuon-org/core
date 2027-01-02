@@ -31,11 +31,27 @@ pub const MIN_RATE: u64 = 1_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fee {
     /// So many atoms for each 1,000 units of weight, such as [`MIN_RATE`]. A payment instead of an
-    /// older one pays at least the older one's rate, and its fee and [`MIN_RATE`]
+    /// older one pays at least the rate of all that it replaces, and their fees and [`MIN_RATE`]
     /// (`docs/mempool.md` §4).
     Rate(u64),
     /// So many atoms, and what is too small to be change.
     Atoms(u64),
+}
+
+/// An older payment that a new one replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Old<'a> {
+    pub spend: &'a Spend,
+    /// The waiting payments that depend on it, with their fees. They go with it, and the new one has
+    /// to pay for them too. Their makers can be strangers, such as the one that `spend` pays.
+    pub after: Vec<(&'a Spend, u64)>,
+}
+
+impl<'a> From<&'a Spend> for Old<'a> {
+    fn from(spend: &'a Spend) -> Self {
+        let after = Vec::new();
+        Old { spend, after }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +115,7 @@ impl std::error::Error for PayError {}
 /// The transaction is valid from the next block on and not before, so that a miner cannot replace
 /// the tip to take its fee.
 ///
-/// `instead_of` is an older payment that must not go through as well. The new one spends all of its
+/// `instead_of` has an older payment that must not go through as well. The new one spends all of its
 /// coins, because two transactions that spend the same coin cannot both be in the chain. One of the
 /// coins would be enough for that, but not after the next replacement: it could take the others, and
 /// then this first payment and the last one have no coin in common.
@@ -110,7 +126,7 @@ pub fn pay(
     atoms: u64,
     fee: Fee,
     scheme: SchemeId,
-    instead_of: Option<&Spend>,
+    instead_of: Option<Old<'_>>,
 ) -> Result<SigningRequest, PayError> {
     if to.network != wallet.network {
         return Err(PayError::WrongNetwork);
@@ -123,7 +139,8 @@ pub fn pay(
 
     let mut coins: Vec<&Coin> = found.coins.iter().collect();
     coins.retain(|coin| coin.spendable_at(next_height));
-    let old = instead_of.map_or(&[][..], |old| old.inputs.as_slice());
+    let old = instead_of.as_ref();
+    let old = old.map_or(&[][..], |old| old.spend.inputs.as_slice());
     let is_old = |coin: &Coin| old.iter().any(|input| input.prevout == coin.at);
     let mut chosen = coins.iter().filter(|coin| is_old(coin)).count();
     if chosen < old.len() {
@@ -135,24 +152,9 @@ pub fn pay(
     };
     // Stable, so of equal coins the oldest go first.
     coins.sort_by_key(|coin| (!is_old(coin), Reverse(coin.output.amount.get())));
-    let old_fee = instead_of.map_or(0, |old| {
-        value(&coins[..chosen]).saturating_sub(output_atoms(old))
-    });
-    let weight = |inputs: usize, outputs: u64| {
-        BASE_WEIGHT + INPUT_WEIGHT * inputs as u64 + OUTPUT_WEIGHT * outputs
-    };
-    let old_weight = instead_of.map_or(1, |old| {
-        // This wallet burns nothing, but the old payment can come from another program.
-        let burns = old
-            .outputs
-            .as_slice()
-            .iter()
-            .filter_map(|output| match output {
-                TxOut::Spendable(_) => None,
-                TxOut::BurnData(burn) => Some(BURN_WEIGHT + burn.payload.as_slice().len() as u64),
-            });
-        let spendable = old.outputs.as_slice().len() - burns.clone().count();
-        weight(old.inputs.as_slice().len(), spendable as u64) + burns.sum::<u64>()
+    let (old_fees, best) = instead_of.map_or((0, (0, 1)), |old| {
+        let fee = value(&coins[..chosen]).saturating_sub(output_atoms(old.spend));
+        old.fees_and_best(fee)
     });
     let needed = |inputs: usize, outputs: u64| {
         let fee = match fee {
@@ -160,13 +162,13 @@ pub fn pay(
             Fee::Rate(rate) => {
                 let weight = weight(inputs, outputs);
                 let at = |rate: u64| weight.saturating_mul(rate).div_ceil(1_000);
-                // Not less for its weight than the old one, or it is worse for miners.
-                let old_rate = u128::from(old_fee) * u128::from(weight);
-                let old_rate = old_rate.div_ceil(u128::from(old_weight));
+                // Not less for its weight than the best of the old ones, or it is worse for miners.
+                let old_rate = u128::from(best.0) * u128::from(weight);
+                let old_rate = old_rate.div_ceil(u128::from(best.1));
                 let old_rate = u64::try_from(old_rate).unwrap_or(u64::MAX);
                 at(rate)
                     .max(old_rate)
-                    .max(old_fee.saturating_add(at(MIN_RATE)))
+                    .max(old_fees.saturating_add(at(MIN_RATE)))
             }
         };
         atoms.saturating_add(fee)
@@ -230,6 +232,45 @@ pub fn pay(
         sources: BoundedVec::new(sources.collect()).map_err(bad)?,
         change: BoundedVec::new(change).map_err(bad)?,
     })
+}
+
+impl Old<'_> {
+    /// All fees together, if the older payment has this one, and the fee and the weight of what a
+    /// miner would take first: the payment, with those after it that raise its rate. If one of these
+    /// needs another one that lowers it, the miner gets less than this.
+    fn fees_and_best(&self, fee: u64) -> (u64, (u64, u64)) {
+        let after = self.after.iter();
+        let mut after: Vec<_> = after.map(|(spend, fee)| (*fee, weight_of(spend))).collect();
+        let by_rate = |a: &(u64, u64), b: &(u64, u64)| {
+            (u128::from(a.0) * u128::from(b.1)).cmp(&(u128::from(b.0) * u128::from(a.1)))
+        };
+        after.sort_by(|a, b| by_rate(b, a));
+        let mut all = fee;
+        let mut best = (fee, weight_of(self.spend));
+        for next in &after {
+            all = all.saturating_add(next.0);
+            if by_rate(next, &best).is_gt() {
+                best = (best.0.saturating_add(next.0), best.1 + next.1);
+            }
+        }
+        (all, best)
+    }
+}
+
+/// Weight of a payment with so many inputs and outputs, none of which burns.
+fn weight(inputs: usize, outputs: u64) -> u64 {
+    BASE_WEIGHT + INPUT_WEIGHT * inputs as u64 + OUTPUT_WEIGHT * outputs
+}
+
+/// Weight of any payment. This wallet burns nothing, but others can.
+fn weight_of(spend: &Spend) -> u64 {
+    let outputs = spend.outputs.as_slice().iter();
+    let burns = outputs.filter_map(|output| match output {
+        TxOut::Spendable(_) => None,
+        TxOut::BurnData(burn) => Some(BURN_WEIGHT + burn.payload.as_slice().len() as u64),
+    });
+    let spendable = spend.outputs.as_slice().len() - burns.clone().count();
+    weight(spend.inputs.as_slice().len(), spendable as u64) + burns.sum::<u64>()
 }
 
 /// What the outputs of `spend` hold, burns included.

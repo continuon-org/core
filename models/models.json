@@ -9,7 +9,7 @@
       "sections": {
         "docs/p2p-wire.md ## 7. Headers": "d80cc61c7612d489b4e012f410409aad0a21c37c9118c1ad31ebc5bf398435fb",
         "docs/p2p-wire.md ### 8.3 Choices of our node": "a66060c4e1873b02210c502e364cf07ee05d259b717cd02114dd4eb94d2b298e",
-        "docs/p2p-wire.md ### 7.3 Choices of our node": "dc418cefcfca367d8abae89c65069987b81feaddbd2b331a84cb37b91d293271"
+        "docs/p2p-wire.md ### 7.3 Choices of our node": "80af5c3fb4974fec27a1bae0b7e76fc2fb735fbd7dce9d319287f9bf9092bd09"
       },
       "claims": [
         "all_learn"
@@ -49,7 +49,7 @@
     },
     "SyncRun.lean": {
       "sections": {
-        "docs/p2p-wire.md ## 8. Blocks": "08f56f6c89621411cff5e3ee3862299c526b32fa4a94f741e1e7f87837dcec2d"
+        "docs/p2p-wire.md ## 8. Blocks": "bfe002869e98471b415c9fcb1f7421d2450e56ec735c498f7fba0e4a99ef5de7"
       },
       "claims": [
         "never_stuck"

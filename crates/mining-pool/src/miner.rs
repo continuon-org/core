@@ -143,7 +143,9 @@ impl std::fmt::Display for Problem {
 fn passes(e: &CallError) -> bool {
     match e {
         CallError::Connection(_) => true,
-        CallError::Refused { code, .. } => [NOT_READY, RpcError::INTERNAL].contains(code),
+        CallError::Refused { code, .. } => {
+            [NOT_READY, RpcError::INTERNAL, RpcError::TOO_EARLY].contains(code)
+        }
     }
 }
 
@@ -613,7 +615,7 @@ impl Miner {
         let params = json!({ "locking_digest": Hex(self.payee) });
         let own: Template = self.ask_node(node, "getblocktemplate", params)?;
         let own = Block::decode(&own.block.0).map_err(|_| "your node's block does not decode")?;
-        // The check does not look at the clock, and a block from the future is refused at first.
+        // A node takes blocks up to 15 minutes ahead of its clock, but an honest pool has no reason to be.
         if job.header.timestamp.get() > own.header.timestamp.get().saturating_add(AHEAD) {
             return Err("the time of the pool's job is ahead of your node's".into());
         }
@@ -797,6 +799,18 @@ impl Miner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What passes by itself is no fault of the node: a block whose time has not come, or a full disk.
+    #[test]
+    fn which_refusals_pass() {
+        let is_away = |code| {
+            let message = String::new();
+            let problem = Problem::from(CallError::Refused { code, message });
+            matches!(problem, Problem::Away(_))
+        };
+        assert!(is_away(RpcError::TOO_EARLY) && is_away(RpcError::INTERNAL) && is_away(NOT_READY));
+        assert!(!is_away(RpcError::TRANSACTION_REFUSED) && !is_away(-1));
+    }
 
     /// Nobody listens at port 1. A pool that is away uses up the miner's patience, but not while the
     /// miner is paused.

@@ -351,6 +351,14 @@ pub(crate) fn begin_write(db: &Database) -> Result<redb::WriteTransaction, Store
 pub(crate) fn database(e: impl Into<redb::Error>) -> StoreError {
     match e.into() {
         redb::Error::Corrupted(_) => StoreError::IndexCorrupt("the database file is damaged"),
+        redb::Error::Io(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof
+            ) =>
+        {
+            StoreError::IndexCorrupt("the database file is no database, or cut off")
+        }
         redb::Error::TableTypeMismatch(_) | redb::Error::TypeDefinitionChanged(_) => {
             StoreError::IndexCorrupt("it has another format version")
         }

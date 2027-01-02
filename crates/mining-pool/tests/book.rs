@@ -69,6 +69,36 @@ fn the_advance_of_a_wide_window() {
     assert_eq!(atoms(&claims), [(0, 800, 700)]);
 }
 
+/// A log can claim blocks that pay all coins there can be to miner 3, who did nothing. Each of the others
+/// earns a third of 21,000,000 CTN with each, so the accounts are full after 13,177 blocks. They stay
+/// full, and the next block is still split.
+#[test]
+fn full_accounts_do_not_overflow() {
+    const ALL: u64 = 2_100_000_000_000_000;
+    assert!(13_176 * (ALL / 3) < i64::MAX as u64 && 13_177 * (ALL / 3) > i64::MAX as u64);
+    let rules = Rules {
+        window_blocks: 3,
+        ..small(3, 3)
+    };
+    let mut book = Book::default();
+    // The oldest counts for more, so that the window has a third of each.
+    (0..4).for_each(|n| book.add_share(n % 3, BLOCK_UNITS));
+    for n in 0..13_180 {
+        book.add_found(&rules, ([0; 32], n), 4, vec![(3, ALL)]);
+    }
+    let most = i64::MAX;
+    let accounts = book.accounts(|_| true);
+    let balances: Vec<_> = accounts.values().map(|a| a.balance).collect();
+    assert_eq!(balances, [most, most, most, i64::MIN]);
+    let claims = book.claims(&rules, 4, 90_000, |_| true);
+    let claimed: Vec<_> = claims.iter().map(|c| c.atoms).collect();
+    assert_eq!(claimed, [most, most, most, i64::MIN]);
+    assert_eq!(
+        split(&rules, &claims, 90_000),
+        [(0, 30_000), (1, 30_000), (2, 30_000)]
+    );
+}
+
 /// Miners 0, 1 and 2 did 60%, 30% and 10% of the work. Nothing is paid to 2, whose 10,000 atoms
 /// are less than 20,000. The other two get them as an advance, and 2 is paid by the third block.
 #[test]

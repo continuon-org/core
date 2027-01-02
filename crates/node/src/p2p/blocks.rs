@@ -30,6 +30,9 @@ use std::time::Duration;
 pub const WINDOW: usize = 1_024;
 /// Blocks requested and not yet received, of all peers (G6).
 pub const MAX_ASKED: usize = 160;
+/// How many of these inbound peers may owe before a node that has caught up asks them for one more. Each
+/// can show a branch of its own, so without this they could take all places from the outbound ones.
+pub const MAX_ASKED_INBOUND: usize = MAX_ASKED / 2;
 /// Peers asked at once while the node is behind.
 pub const MAX_AT_ONCE: usize = 10;
 /// How many places must be free before a peer gets another request during the first sync. Each
@@ -801,10 +804,15 @@ impl BlockSync {
         }
     }
 
-    /// A `setrelay` with mode `1` could not be sent. The next useful block selects the peer again.
-    pub fn relay_unsent(&mut self, id: PeerId) {
-        self.told.remove(&id);
-        self.selected.retain(|other| *other != id);
+    /// A `setrelay` could not be sent. After mode `1` the next useful block selects the peer again.
+    /// After mode `0` the peer still pushes, and the next [`BlockSync::go_on`] tells it again.
+    pub fn relay_unsent(&mut self, id: PeerId, on: bool) {
+        if on {
+            self.told.remove(&id);
+            self.selected.retain(|other| *other != id);
+        } else if self.peers.contains_key(&id) {
+            self.told.insert(id);
+        }
     }
 
     /// Who shall push compact blocks.
@@ -1415,12 +1423,14 @@ impl BlockSync {
         now: Now,
     ) {
         for (at, id) in path.missing.ids.iter().enumerate() {
-            if self.asked() >= MAX_ASKED || self.expected_blocks() >= WINDOW {
+            if self.expected_blocks() >= WINDOW {
                 return;
             }
             if self.is_here(id) {
                 continue;
             }
+            let of_inbound = self.peers.values().filter(|p| !p.outbound);
+            let owed_by_inbound = of_inbound.map(|p| p.owes.len()).sum::<usize>();
             let holders = self.holders(id);
             let is_outbound = |id: &PeerId| self.is_outbound(*id);
             let recent = holders.iter().filter(|(_, at)| now.mono < *at + ASK_AGAIN);
@@ -1441,7 +1451,8 @@ impl BlockSync {
                 let is_allowed =
                     recent.len() < MAX_SILENT && (s.outbound || inbound < MAX_SILENT_INBOUND);
                 let is_new = holders.iter().all(|(id, _)| *id != s.id);
-                is_due && is_allowed && is_new && self.has_room(s.id)
+                let has_place = s.outbound || owed_by_inbound < MAX_ASKED_INBOUND;
+                is_due && is_allowed && is_new && has_place && self.has_room(s.id)
             });
             let rank = |s: &&Supplier| {
                 let peer = self.peers.get(&s.id);
@@ -1463,6 +1474,13 @@ impl BlockSync {
                 {
                     peer.is_late = true;
                 }
+            }
+            if self.asked() >= MAX_ASKED {
+                // Inbound peers can still hold all places from when the node was behind.
+                if next.is_some_and(|s| s.outbound) {
+                    self.drop_silent(|p| !p.outbound, now);
+                }
+                return;
             }
             if let Some(next) = next {
                 self.request(next.id, *id, requests, now);

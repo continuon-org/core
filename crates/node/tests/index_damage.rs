@@ -228,3 +228,64 @@ fn a_refused_chain_with_more_work_is_known() {
     let store = open_with(&disk, MemoryIndex::default()).unwrap();
     assert_eq!((store.tip(), store.refused().unwrap()), ([6; 32], None));
 }
+
+/// Dropping signatures reads the index too. A wrong bit there stops the store like any other. If it
+/// went on, it would build the next blocks on an index of which it knows that something is wrong.
+#[test]
+fn a_wrong_bit_while_signatures_go() {
+    let mut found = 0;
+    for n in 0.. {
+        let disk = SimDisk::new(Fault::Never);
+        // One block in each file.
+        let index = open_index(&disk, 0).unwrap();
+        let genesis = block(0, 0);
+        let mut store =
+            ChainStore::open(disk.clone(), 100, index, Rules, [0; 32], &genesis).unwrap();
+        for n in 1..=5 {
+            store.add_block(&block(n, n - 1)).unwrap();
+        }
+        disk.flip_in_read(&[3; 32], 40, n);
+        let dropped = store.drop_signatures(2);
+        if disk.has_flip() {
+            break;
+        }
+        let added = store.add_block(&block(6, 5));
+        if let Err(e) = dropped {
+            found += 1;
+            assert!(matches!(e, StoreError::IndexCorrupt(_)), "{n}: {e:?}");
+            assert!(
+                matches!(added, Err(StoreError::NeedsReopen)),
+                "{n}: {added:?}"
+            );
+        }
+    }
+    assert!(found > 0);
+}
+
+/// A bad block can come long before the node looks at it. All blocks on it are refused at once then,
+/// and the one with the most work decides how long the node says so.
+#[test]
+fn the_refused_chain_with_the_most_work_counts() {
+    let disk = SimDisk::new(Fault::Never);
+    let mut store = open(&disk).unwrap();
+    for n in 1..=5 {
+        store.add_block(&block(n, n - 1)).unwrap();
+    }
+    // Blocks 50 and 60 spend coins that nobody has. The first chain gets 4, 5 and 6 work, and the
+    // second one 5 and 6.
+    for (n, parent, expected) in [
+        (50, 3, Added::SideBranch),
+        (101, 50, Added::SideBranch),
+        (102, 101, Added::Invalid),
+        (60, 4, Added::SideBranch),
+        (103, 60, Added::Invalid),
+    ] {
+        assert_eq!(store.add_block(&block(n, parent)).unwrap(), expected, "{n}");
+    }
+    assert_eq!(
+        (store.height(), store.refused().unwrap()),
+        (5, Some([50; 32]))
+    );
+    assert_eq!(store.add_block(&block(106, 5)).unwrap(), Added::Active);
+    assert_eq!(store.refused().unwrap(), None);
+}

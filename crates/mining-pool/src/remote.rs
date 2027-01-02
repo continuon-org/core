@@ -268,7 +268,7 @@ struct Latest {
 }
 
 /// What one customer can usually get: an IPv4 /24 or an IPv6 /48, as in the node's own limits.
-fn site(from: Payer) -> Payer {
+pub(crate) fn site(from: Payer) -> Payer {
     match from {
         Payer::V4([a, b, c, _]) => Payer::V4([a, b, c, 0]),
         Payer::V6([a, b, c, d, e, f, ..]) => Payer::V6([a, b, c, d, e, f, 0, 0]),
@@ -673,7 +673,7 @@ impl Drop for Seat {
     fn drop(&mut self) {
         let _ = self.stream.shutdown(Shutdown::Both);
         for payee in &self.payees {
-            let _ = self.remote.pool.leave(payee);
+            let _ = self.remote.pool.leave(payee, site(Payer::of(self.ip)));
         }
         let mut places = lock(&self.remote.places);
         places.open.remove(&self.id);

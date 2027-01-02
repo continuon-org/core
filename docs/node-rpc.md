@@ -28,6 +28,7 @@ It is stricter than the standard, so that a mistake shows up at once. Every call
 | `-32603` | A fault of the node, such as a full disk. It never says anything about what the caller sent |
 | `-32001` | The result does not fit into the response any more |
 | `-32002` | The transaction is refused. The message says why |
+| `-32003` | No block can come yet: its time would be more than 900 seconds ahead of this computer's clock. This passes, or the clock is wrong |
 
 **Who can call.** The server listens only on this computer's own addresses (`127.0.0.1` or `::1`), and the code refuses any other. There is no password, so every program and every user of this computer can call it. That is enough for a test network: no method reveals or spends anything, because keys stay in the [wallet](./wallet-format.md). A web page open on the same computer cannot call it: requests need `Content-Type: application/json` and a `Host` that names this computer, and those with an `Origin` are refused. It can still open connections and leave them open, because a browser connects before it decides what the page may do. They take no place from the programs that call the node (section 2).
 
@@ -68,7 +69,7 @@ Gives the next block, ready except for its proof of work, with one coinbase outp
 | `reward_atoms` | The subsidy and the fees. The coinbase pays all of it, or nothing if it is less than the smallest coin (`min_spendable_atoms`) |
 | `fee_atoms` | The fees in it |
 
-A miner tries nonces until the header's `pow_hash` ([Wave 2 §2.2](../rfcs/specs/wave2-tier1-consensus.md#22-identity-and-pow)), read with the highest byte first, is not above `target`. The header is the first 144 bytes of the block. Then it sends the block to `submitblock`. It should ask for a new template every few seconds, because the time, the transactions or the parent may have changed.
+A miner tries nonces until the header's `pow_hash` ([Wave 2 §2.2](../rfcs/specs/wave2-tier1-consensus.md#22-identity-and-pow)), read with the highest byte first, is not above `target`. The header is the first 144 bytes of the block. Then it sends the block to `submitblock`. It should ask for a new template every few seconds, because the time, the transactions or the parent may have changed. As long as no node would take the next block because of its time, there is no template, but error `-32003`. Before a network opens, that lasts until 15 minutes before its first block.
 
 **Every template has passed the full check of a block, except proof of work, before a miner sees it** (item T1). The node takes the waiting transactions that [pay most](./mempool.md#3-the-order). Each was checked with the same rules when it came. If the check of the whole block still refuses, one of the two is wrong. The node then gives out a block without transactions at once, because mining must go on. At the next call it [finds the transaction to blame](./mempool.md#6-checks), drops it and gives out a block with those before it.
 
@@ -76,7 +77,7 @@ A program that pays several miners at once, such as [`continuon-pool`](./mining-
 
 ### `checktemplate {block}`
 
-Gives `valid`: whether the block could follow the tip, by every rule except proof of work. It does not look at the clock, so `submitblock` can still answer `too_early`. It stores nothing. `false` does not say why. A block whose parent is not the tip any more is `false` too.
+Gives `valid`: whether the block could follow the tip, by every rule except proof of work, and whether `submitblock` would not call it `too_early`. It stores nothing. `false` does not say why. A block whose parent is not the tip any more is `false` too.
 
 ### `submitblock {block, prefer}`
 
@@ -102,6 +103,8 @@ The node keeps 256 MiB of transactions, mines those first that pay most, and ref
 ### `getpending {after}`
 
 Gives `transactions`, the ones that wait for a block, parents before children. A wallet can see there which of its coins are already spent. This includes payments that wait until [the one before them](./mempool.md#6-checks) is in a block again.
+
+`fees` holds the fee of each one in atoms, in the same order. It is what a payment that replaces it has to pay for it ([section 4](./mempool.md#4-raising-a-fee)), so it is 0 for one that waits until the one before it is in a block again.
 
 One answer holds about 2 MB. If there are more, `next` is a number, and passing it as `after` gives the rest. Otherwise it is `null`. Without `after` the answer starts at the beginning. Each answer also names the `tip`, a block ID. If it changes from one answer to the next, start again.
 

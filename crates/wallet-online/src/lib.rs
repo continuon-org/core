@@ -22,7 +22,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use wallet::cli::{address_of, print, read_file, read_wallet, sign_reviewed, Args, Result};
 use wallet::file::{from_hex, to_hex, Wallet};
 use wallet::keys::{Branch, KeyPath};
-use wallet::pay::{pay, Fee, MIN_RATE};
+use wallet::pay::{pay, Fee, Old, MIN_RATE};
 use wallet::scan::{fate, resume, Coin, Fate, Found, COINBASE_MATURITY, GAP};
 use wallet::tagged_sha3;
 use wallet::text::{atoms_from_text, coins_text, Address};
@@ -41,13 +41,14 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       coins, so that they cannot both go through. --scheme is for the key of the change. The fee
       is the least that gets the payment into one of the next 3 blocks, or as many as --within
       says, if nothing better comes. With --instead-of it is at least the older payment's fee and
-      the lowest one, and no less for its weight than the older one. --fee names another.
+      the lowest one, and no less for its weight than the older one. It also pays the fees of
+      payments of others that depend on the older one, because these go with it. --fee names another.
   submit <file>
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
 
 Every command takes --port <n>, the node's port (19332 if absent). The first three take --gap <n>,
-the number of unused addresses to search after the last used one (20 if absent, and never fewer).
+the number of unused addresses to search after the last used one (20 if absent, at most 100000).
 The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
 fast. It holds no secret key, but shows the wallet's coins. Without it they read the chain again.
 Amounts are in CTN, such as 0.05. The other wallet commands, such as new and backup, are in
@@ -55,6 +56,8 @@ continuon-wallet.
 ";
 
 const DEFAULT_PORT: u16 = 19332;
+/// The largest `--gap`. Each step costs four keys, and a number without a limit all the memory.
+const MAX_GAP: u32 = 100_000;
 
 /// Blocks within which a payment should be mined.
 const BLOCKS: u32 = 3;
@@ -62,6 +65,11 @@ const BLOCKS: u32 = 3;
 /// The highest rate that is taken from the node without asking. A faulty or lying node must not
 /// make the wallet pay whatever it likes, above all with `--yes`.
 const MAX_RATE: u64 = 100 * MIN_RATE;
+
+/// The highest fees of others that a payment instead of an older one pays without asking. This is 100
+/// times the lowest fee of a payment with one input and two outputs. The payee of the older one can
+/// attach payments to it that cost more.
+const MAX_OTHER_FEES: u64 = 100 * 8_970;
 
 /// A transaction as large as a block, as text with a line end.
 const MAX_TRANSACTION_TEXT: u64 = 2 * W_MAX + 2;
@@ -114,6 +122,7 @@ fn blocks(node: SocketAddr) -> Result<impl FnMut(u64) -> Result<Option<Vec<u8>>>
 struct Pending {
     tip: Hex<Hash32>,
     transactions: Vec<Hex<Vec<u8>>>,
+    fees: Vec<u64>,
     next: Option<u64>,
 }
 
@@ -123,8 +132,11 @@ const MAX_CHANGES: u32 = 10;
 /// 2 MB (`docs/node-rpc.md`), and our node keeps at most 272 MiB of them, so it needs up to 143.
 const MAX_PAGES: u32 = 200;
 
+/// A transaction that waits for a block, and its fee.
+type Waiting = (Transaction, u64);
+
 /// The transactions that wait for a block, parents before their children.
-fn waiting(node: SocketAddr) -> Result<Vec<Transaction>> {
+fn waiting(node: SocketAddr) -> Result<Vec<Waiting>> {
     let mut found = Vec::new();
     let mut after = None;
     let mut tip = None;
@@ -138,9 +150,17 @@ fn waiting(node: SocketAddr) -> Result<Vec<Transaction>> {
             changes += 1;
             continue;
         }
-        let page_of = |tx: &Hex<Vec<u8>>| Transaction::decode(&tx.0);
-        let txs: std::result::Result<Vec<_>, _> = page.transactions.iter().map(page_of).collect();
-        found.extend(txs.map_err(|_| "a waiting transaction from the node is damaged")?);
+        if page.fees.len() != page.transactions.len() {
+            return Err("the node does not give the fee of each waiting transaction".into());
+        }
+        for (tx, fee) in page.transactions.iter().zip(page.fees) {
+            let tx = Transaction::decode(&tx.0);
+            let tx = tx.map_err(|_| "a waiting transaction from the node is damaged")?;
+            if !matches!(tx.base(), BaseTx::Spend(_)) {
+                return Err("the node lists a miner's reward as a waiting transaction".into());
+            }
+            found.push((tx, fee));
+        }
         pages += 1;
         match page.next {
             None => return Ok(found),
@@ -165,12 +185,12 @@ fn share_a_coin(a: &Spend, b: &Spend) -> bool {
 /// The waiting payments that the node could drop for `new`, because they spend a coin of it. Only
 /// their sender can do that, so they are payments of the same wallet. `old` is left out, because
 /// `new` is meant to replace it.
-fn rivals(waiting: &[Transaction], new: &Spend, old: Option<&Spend>) -> Vec<String> {
+fn rivals(waiting: &[Waiting], new: &Spend, old: Option<&Spend>) -> Vec<String> {
     let rival = |tx: &&Transaction| match tx.base() {
         BaseTx::Spend(spend) => spend != new && Some(spend) != old && share_a_coin(spend, new),
         _ => false,
     };
-    ids(waiting.iter().filter(rival))
+    ids(waiting.iter().map(|(tx, _)| tx).filter(rival))
 }
 
 fn ids<'a>(txs: impl Iterator<Item = &'a Transaction>) -> Vec<String> {
@@ -180,10 +200,10 @@ fn ids<'a>(txs: impl Iterator<Item = &'a Transaction>) -> Vec<String> {
 
 /// Takes out what a new payment instead of `old` replaces: all that spends a coin of `old`, such as
 /// `old` itself, and what depends on that. Returns these transactions, but not `old`.
-fn take_replaced(waiting: &mut Vec<Transaction>, old: &Spend) -> Vec<Transaction> {
+fn take_replaced(waiting: &mut Vec<Waiting>, old: &Spend) -> Vec<Waiting> {
     let mut gone = HashSet::new();
     let mut others = Vec::new();
-    waiting.retain(|tx| {
+    waiting.retain(|(tx, fee)| {
         let BaseTx::Spend(spend) = tx.base() else {
             return true;
         };
@@ -193,7 +213,7 @@ fn take_replaced(waiting: &mut Vec<Transaction>, old: &Spend) -> Vec<Transaction
         if replaced {
             gone.insert(txid(&tagged_sha3, tx.base()));
             if spend != old {
-                others.push(tx.clone());
+                others.push((tx.clone(), *fee));
             }
         }
         !replaced
@@ -202,7 +222,7 @@ fn take_replaced(waiting: &mut Vec<Transaction>, old: &Spend) -> Vec<Transaction
 }
 
 /// The payments among `txs` that spend a coin with one of these locking digests.
-fn paid_by(txs: &[Transaction], digests: &HashSet<Hash32>) -> Vec<String> {
+fn paid_by(txs: &[Waiting], digests: &HashSet<Hash32>) -> Vec<String> {
     let spends = |tx: &&Transaction| {
         let mut witnesses = tx.witness().as_slice().iter();
         witnesses.any(|witness| {
@@ -210,22 +230,24 @@ fn paid_by(txs: &[Transaction], digests: &HashSet<Hash32>) -> Vec<String> {
             digests.contains(&digest)
         })
     };
-    ids(txs.iter().filter(spends))
+    ids(txs.iter().map(|(tx, _)| tx).filter(spends))
 }
 
 /// Searches the chain and the payments that wait for a block, as they are without the ones that a
 /// payment instead of `old` replaces. Goes on from the scan that was saved next to the wallet file
 /// at `path`, and saves this one. Refuses if another payment of this wallet is among the replaced
-/// ones, because its payee would lose it without a word.
+/// ones, because its payee would lose it without a word. Returns the replaced ones besides `old`.
 fn find(
     node: SocketAddr,
     gap: u32,
     path: &str,
     wallet: &Wallet,
     old: Option<&Spend>,
-) -> Result<Found> {
+) -> Result<(Found, Vec<Waiting>)> {
     let mut waiting = waiting(node)?;
     let replaced = old.map(|old| take_replaced(&mut waiting, old));
+    let replaced = replaced.unwrap_or_default();
+    let waiting: Vec<_> = waiting.into_iter().map(|(tx, _)| tx).collect();
     let digest = |path: &KeyPath| wallet.key(path).locking_digest();
     let file = SavedScan::of(path);
     let saved = file.read(wallet);
@@ -245,7 +267,7 @@ fn find(
         }
     }
     let digests = history.digests().copied().collect();
-    let ours = paid_by(&replaced.unwrap_or_default(), &digests);
+    let ours = paid_by(&replaced, &digests);
     if !ours.is_empty() {
         return Err(format!(
             "This would also cancel another payment of this wallet that waits for a block: {}\n\
@@ -255,13 +277,13 @@ fn find(
             ours.join(", ")
         ));
     }
-    Ok(found)
+    Ok((found, replaced))
 }
 
 fn gap(args: &mut Args) -> Result<u32> {
     let gap = args.number("--gap", GAP)?;
-    if gap < GAP {
-        return Err(format!("--gap needs a number from {GAP}"));
+    if !(GAP..=MAX_GAP).contains(&gap) {
+        return Err(format!("--gap needs a number from {GAP} to {MAX_GAP}"));
     }
     Ok(gap)
 }
@@ -269,7 +291,7 @@ fn gap(args: &mut Args) -> Result<u32> {
 fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
     let gap = gap(args)?;
     let [path] = args.files(["the wallet file"])?;
-    let found = find(node, gap, &path, &read_wallet(&path)?, None)?;
+    let (found, _) = find(node, gap, &path, &read_wallet(&path)?, None)?;
     let next = found.height.saturating_add(1);
     let total = |wanted: &dyn Fn(&Coin) -> bool| {
         let coins = found.coins.iter().filter(|coin| wanted(coin));
@@ -292,9 +314,8 @@ fn receive(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<
     let (scheme, gap) = (args.scheme()?, gap(args)?);
     let [path] = args.files(["the wallet file"])?;
     let wallet = read_wallet(&path)?;
-    let path = find(node, gap, &path, &wallet, None)?
-        .unused
-        .next(scheme, Branch::Receive);
+    let (found, _) = find(node, gap, &path, &wallet, None)?;
+    let path = found.unused.next(scheme, Branch::Receive);
     print(output, &format!("{}\n", address_of(&wallet, &path)))
 }
 
@@ -322,13 +343,43 @@ fn send(
     let to = Address::parse_for(wallet.network, &to).map_err(|e| format!("{to}: {e}"))?;
 
     let old = old.as_ref().map(|old| &old.spend);
-    let found = find(node, gap, &path, &wallet, old)?;
+    let (found, replaced) = find(node, gap, &path, &wallet, old)?;
+    let others = replaced
+        .iter()
+        .fold(0, |all: u64, (_, fee)| all.saturating_add(*fee));
     let fee = match fee {
         Some(fee) => Fee::Atoms(fee),
+        None if others > MAX_OTHER_FEES => {
+            return Err(format!(
+                "Others have attached {} payment(s) to the old one. The new one cancels them, and \
+                 has to pay their fees of {} too. If you want that, name the whole fee with --fee. \
+                 Or wait, because with these fees the old one is likely to be in a block soon.",
+                replaced.len(),
+                coins_text(others)
+            ));
+        }
         None => Fee::Rate(fee_rate(node, within)?),
     };
-    let request = pay(&wallet, &found, &to, amount, fee, scheme, old).map_err(|e| e.to_string())?;
+    let after = replaced.iter().filter_map(|(tx, fee)| match tx.base() {
+        BaseTx::Spend(spend) => Some((spend, *fee)),
+        _ => None,
+    });
+    let instead_of = old.map(|spend| Old {
+        spend,
+        after: after.collect(),
+    });
+    let request = pay(&wallet, &found, &to, amount, fee, scheme, instead_of);
+    let request = request.map_err(|e| e.to_string())?;
     let reviewed = request.review(&wallet).map_err(|e| e.to_string())?;
+    if !replaced.is_empty() {
+        let text = format!(
+            "This also cancels {} payment(s) of others that depend on the old one. The new one has \
+             to pay their fees too: {}\n",
+            replaced.len(),
+            coins_text(others)
+        );
+        print(output, &text)?;
+    }
     sign_reviewed(&wallet, reviewed, &out, yes, input, output)?;
     submit_file(node, &out, old, output)
 }
@@ -515,6 +566,7 @@ mod tests {
         let change = payment(output(&old, 1), OURS, 6_000);
         let same_coin = payment(coin(7), OURS, 5_000);
         let other = payment(coin(8), OURS, 4_000);
+        let waits_for = |fee| move |tx| (tx, fee);
         let digests = HashSet::from([digest(&OURS)]);
         for (waits, ours) in [
             // What the payee does with the old payment does not count.
@@ -522,10 +574,11 @@ mod tests {
             (vec![&old, &received, &change], vec![&change]),
             (vec![&same_coin], vec![&same_coin]),
         ] {
-            let mut waiting: Vec<_> = waits.into_iter().cloned().collect();
-            waiting.push(other.clone());
+            let mut waiting: Vec<_> = waits.into_iter().cloned().map(waits_for(5)).collect();
+            waiting.push((other.clone(), 6));
             let replaced = take_replaced(&mut waiting, old_spend);
-            assert_eq!(waiting, std::slice::from_ref(&other));
+            assert_eq!(waiting, [(other.clone(), 6)]);
+            assert!(replaced.iter().all(|(_, fee)| *fee == 5));
             let ours: Vec<_> = ours.into_iter().map(|tx| to_hex(&id(tx))).collect();
             assert_eq!(paid_by(&replaced, &digests), ours);
         }
@@ -534,7 +587,7 @@ mod tests {
         let BaseTx::Spend(new) = same_coin.base() else {
             panic!()
         };
-        let waiting = [old.clone(), change, other];
+        let waiting = [old.clone(), change, other].map(waits_for(5));
         assert_eq!(rivals(&waiting, old_spend, None), [""; 0]);
         assert_eq!(rivals(&waiting, new, Some(old_spend)), [""; 0]);
         assert_eq!(rivals(&waiting, new, None), [to_hex(&id(&old))]);
@@ -546,10 +599,11 @@ mod tests {
     impl Service for Moves {
         fn call(&self, _: &str, _: Params<'_>) -> std::result::Result<Box<RawValue>, RpcError> {
             let [before, after] = &self.1;
+            let page = |tip, tx, fee, next: Option<u64>| json!({ "tip": to_hex(&[tip; 32]), "transactions": [tx], "fees": [fee], "next": next });
             result(&match self.0.fetch_add(1, Ordering::Relaxed) {
-                0 => json!({ "tip": to_hex(&[1; 32]), "transactions": [before], "next": 5 }),
-                1 => json!({ "tip": to_hex(&[2; 32]), "transactions": [before], "next": null }),
-                _ => json!({ "tip": to_hex(&[2; 32]), "transactions": [after], "next": null }),
+                0 => page(1, before, 7, Some(5)),
+                1 => page(2, before, 7, None),
+                _ => page(2, after, 8, None),
             })
         }
     }
@@ -566,7 +620,45 @@ mod tests {
         let node = server.address().unwrap();
         let service = Arc::new(Moves(AtomicU8::new(0), texts));
         std::thread::spawn(move || server.serve(service));
-        assert_eq!(waiting(node).unwrap(), [after]);
+        assert_eq!(waiting(node).unwrap(), [(after, 8)]);
+    }
+
+    /// A list with this transaction.
+    struct One(String);
+
+    impl Service for One {
+        fn call(&self, _: &str, _: Params<'_>) -> std::result::Result<Box<RawValue>, RpcError> {
+            let tip = to_hex(&[1; 32]);
+            result(&json!({ "tip": tip, "transactions": [self.0], "fees": [0], "next": null }))
+        }
+    }
+
+    #[test]
+    fn a_reward_does_not_wait() {
+        let nothing = BoundedVec::new(vec![]).unwrap();
+        let tag = BoundedVec::new(vec![]).unwrap();
+        let reward =
+            core_types::codec::Coinbase::new(1, tag, BoundedVec::new(vec![]).unwrap()).unwrap();
+        let reward = Transaction::new(BaseTx::Coinbase(reward), nothing).unwrap();
+        let server = Server::bind((Ipv4Addr::LOCALHOST, 0).into()).unwrap();
+        let node = server.address().unwrap();
+        let service = Arc::new(One(to_hex(&reward.encode())));
+        std::thread::spawn(move || server.serve(service));
+        let error = waiting(node).unwrap_err();
+        assert_eq!(
+            error,
+            "the node lists a miner's reward as a waiting transaction"
+        );
+    }
+
+    #[test]
+    fn the_gap_has_limits() {
+        let of = |n: &str| gap(&mut Args::new(&["--gap", n].map(String::from)));
+        assert_eq!((of("20"), of("100000")), (Ok(20), Ok(100_000)));
+        for n in ["0", "19", "100001", "4294967295"] {
+            let error = "--gap needs a number from 20 to 100000";
+            assert_eq!(of(n), Err(error.to_string()));
+        }
     }
 
     /// A list with this many pages: each but the last names the next one.
@@ -576,7 +668,8 @@ mod tests {
         fn call(&self, _: &str, _: Params<'_>) -> std::result::Result<Box<RawValue>, RpcError> {
             let page = 1 + self.0.fetch_add(1, Ordering::Relaxed);
             let next = (page < self.1).then_some(page);
-            result(&json!({ "tip": to_hex(&[1; 32]), "transactions": [], "next": next }))
+            let tip = to_hex(&[1; 32]);
+            result(&json!({ "tip": tip, "transactions": [], "fees": [], "next": next }))
         }
     }
 

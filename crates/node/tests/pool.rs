@@ -484,7 +484,22 @@ fn parents_come_out_before_their_children() {
     put(&mut pool, light(9, &[coin(9)], 9_000, 9_000));
     put(&mut pool, light(3, &[out(9, 0)], 9_000, 9_000));
     put(&mut pool, light(6, &[out(3, 0)], 9_000, 9_000));
-    assert_eq!(arrivals(pool), [id(9), id(3), id(6)]);
+    let numbers = |pool: &Pool| {
+        pool.arrivals(None)
+            .iter()
+            .map(|(n, _)| *n)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(&pool), [0, 1, 2]);
+    // The numbers go on after a reorganization. Whoever has gone through half of them would take the
+    // same ones for those that it knows.
+    let (mut again, old) = pool.restart();
+    let txids: Vec<_> = old.iter().map(|(p, _)| p.txid).collect();
+    assert_eq!(txids, [id(9), id(3), id(6)]);
+    for (payment, _) in old {
+        put(&mut again, payment);
+    }
+    assert_eq!(numbers(&again), [3, 4, 5]);
 }
 
 /// `needed` is the least fee that is not too low, whatever the transaction pays now.
