@@ -3,7 +3,7 @@
   "date": "2026-12-09",
   "origin": "REVIEW.md §4B & ARCHITECTURE.md A5",
   "mistake": "Calling .unwrap(), .expect(), or panic!/todo!/unimplemented! in consensus production code turns malformed peer input into a node crash DoS.",
-  "rule": "Consensus production code must return Result or Option errors rather than panicking.",
+  "rule": "Consensus production code must return Result or Option errors rather than panicking or ending the program, and core-types uses core instead of std.",
   "checks": [
     "L002",
     "scripts/test_repo_lint.py"

@@ -62,6 +62,9 @@ L002_RE = re.compile(
     r"|\b(?:panic_any|resume_unwind)\b"
     r"|\b(?:panic|todo|unimplemented|unreachable)\s*!"
 )
+L002_EXIT_RE = re.compile(r"\b_?(?:exit|abort)\b")
+# core-types computes and has no use for files, output or processes, so it may not name the library that has them.
+L002_STD_RE = re.compile(r"\bstd\b")
 L003_RE = re.compile(
     r"\b(?:f32|f64)\b"
     r"|(?<![\w.])\d[\d_]*(?:"
@@ -1360,6 +1363,26 @@ def run_rule_on_text(rule_id: str, virtual_path: str, text: str) -> list[LintFin
                         "Panicking call (.unwrap()/.expect()/panic!/todo!/unimplemented!) forbidden in consensus production code; return Result<_, ProtocolError>.",
                     )
                 )
+            if Path(virtual_path).name != "main.rs":  # a program may choose its own exit code
+                for m in L002_EXIT_RE.finditer(prod):
+                    findings.append(
+                        LintFinding(
+                            "L002",
+                            virtual_path,
+                            _line_number_at(prod, m.start()),
+                            "Library code may not end the program (exit/abort); return Result<_, ProtocolError>.",
+                        )
+                    )
+            if virtual_path.startswith("crates/core-types/"):
+                for m in L002_STD_RE.finditer(prod):
+                    findings.append(
+                        LintFinding(
+                            "L002",
+                            virtual_path,
+                            _line_number_at(prod, m.start()),
+                            "core-types may not name 'std'; use 'core', which has no files, output or processes.",
+                        )
+                    )
         elif rule_id == "L003":
             for m in L003_RE.finditer(prod):
                 findings.append(
@@ -2465,7 +2488,7 @@ def check_cargo_tests(files_root: Path) -> list[LintFinding]:
                 off.append(f"profile.{name}: inherits")
             for table in (profile, _toml_table(profile.get("build-override")),
                           *map(_toml_table, _toml_table(profile.get("package")).values())):
-                off += [f"profile.{name}: {key}" for key in ("overflow-checks", "debug-assertions") if table.get(key) is False]
+                off += [f"profile.{name}: {key}" for key in ("overflow-checks", "debug-assertions") if key in table]
         rel = path.relative_to(root).as_posix()
         findings.extend(LintFinding("L013", rel, 0, f"'{key}' switches tests or a check off.") for key in off)
     return findings

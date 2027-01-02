@@ -3,7 +3,7 @@
   "date": "2026-12-27",
   "origin": "Review of every step that decides whether something passes, 2026-12-26",
   "mistake": "One line in a Cargo.toml could switch off the tests of a crate, or the overflow checks that they rely on, and the Rust tests still passed.",
-  "rule": "No Cargo.toml switches off the search for tests, a target's tests or harness, overflow checks or debug assertions, and no test target names features or a path. No crate or target is on edition 2015, no library is called test, no crate of ours has a build script or a procedural macro, and every test program that starts must report its result.",
+  "rule": "No Cargo.toml switches off the search for tests or a target's tests or harness, or sets overflow checks or debug assertions in a profile, and no test target names features or a path. No crate or target is on edition 2015, no library is called test, no crate of ours has a build script or a procedural macro, and every test program that starts must report its result.",
   "checks": [
     "scripts/test_ci_settings.py",
     "scripts/repo_lint.py",
