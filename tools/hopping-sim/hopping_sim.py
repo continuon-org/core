@@ -33,6 +33,7 @@ from typing import Any, Sequence
 
 TARGET_SPACING_SECS = 120  # [spec: wave2 section 3.3.1] T = 120 s
 SPEC_HALF_LIFE_SECS = 172_800  # [spec: wave2 section 3.3.1] H = 172,800 s (2 days)
+SPEC_LAG_BLOCKS = 30  # [spec: wave2 section 3.3] the reference block is 30 before the parent
 MIN_TARGET = 1  # [spec: wave2 section 3.3]
 MAX_TARGET = 1 << 252  # [spec: wave2 section 3.3]
 MIN_NBITS = 0x0101_0000  # [spec: wave2 section 3.3]
@@ -89,7 +90,7 @@ def asert_next_target_u256(
     *,
     half_life_secs: int = SPEC_HALF_LIFE_SECS,
 ) -> int:
-    """Compute exact integer parent-anchored ASERT target per wave2 section 3.3.1.
+    """Compute exact integer ASERT target per wave2 section 3.3.1.
 
     Steps follow rfcs/specs/wave2-tier1-consensus.md section 3.3.1 verbatim:
       1. drift = time_delta - 120 * height_delta
@@ -209,13 +210,22 @@ def valid_timestamp(ancestor_timestamps: Sequence[int], candidate: int) -> bool:
 
 
 def header_target(
-    genesis_target: int, height: int, parent_ts: int, *, half_life_secs: int = SPEC_HALF_LIFE_SECS
+    genesis_target: int,
+    height: int,
+    reference_ts: int,
+    *,
+    half_life_secs: int = SPEC_HALF_LIFE_SECS,
+    lag_blocks: int = SPEC_LAG_BLOCKS,
 ) -> int:
-    """Target of the header at `height` >= 1 (wave2 section 3.3): it depends on the parent alone.
-    `parent_ts` counts seconds since the genesis timestamp."""
+    """Target of the header at `height` >= 1 (wave2 section 3.3). It depends on its reference block
+    alone, `lag_blocks` before its parent, or genesis if there are fewer. `reference_ts` counts
+    seconds from the genesis timestamp to the one of the reference block."""
+    reference_height = max(0, height - 1 - lag_blocks)
     return expand_nbits(
         compress_target(
-            asert_next_target_u256(genesis_target, height - 1, parent_ts, half_life_secs=half_life_secs)
+            asert_next_target_u256(
+                genesis_target, reference_height, reference_ts, half_life_secs=half_life_secs
+            )
         )
     )
 
@@ -256,7 +266,7 @@ def analytical_asert_step_difficulty(
 ) -> float:
     """Continuous-expectation ASERT trajectory D(t) = M - (M - D_0) * 2^(-t / H).
 
-    Proof: Under parent-anchored ASERT, D(t) = D_0 * 2^(-(t - T * h(t)) / H), so
+    Proof: Under ASERT (without the lag), D(t) = D_0 * 2^(-(t - T * h(t)) / H), so
     (1 / D) dD/dt = -(ln 2 / H) * (1 - T * dh/dt). With expected block arrival rate
     dh/dt = M / (T * D), multiplying by D cancels D in the denominator and yields the
     exact linear first-order ODE dD/dt = (ln 2 / H) * (M - D).
@@ -327,6 +337,7 @@ class ScenarioSpec:
     visitor_start_secs: int | None = None
     visitor_end_secs: int | None = None
     checkpoints_secs: tuple[int, ...] = ()
+    lag_blocks: int = SPEC_LAG_BLOCKS
 
 
 @dataclass(frozen=True)
@@ -422,6 +433,9 @@ def simulate_single_run(spec: ScenarioSpec, seed: int) -> SingleRunMetrics:
 
     genesis_target = _genesis_target_for_difficulty(steady_target, spec.initial_difficulty_mult)
     half_life_secs = spec.half_life_secs
+    lag_blocks = spec.lag_blocks
+    # The median rule reads 11 timestamps, the difficulty rule the one `lag_blocks` before the parent.
+    kept_timestamps = max(11, lag_blocks + 1)
 
     steady_mult_float = float(spec.steady_hashrate_mult)
     switch_mult_float = float(spec.switching_size_mult)
@@ -508,8 +522,13 @@ def simulate_single_run(spec: ScenarioSpec, seed: int) -> SingleRunMetrics:
     while t < horizon_secs:
         cand_height = height + 1
         parent_ts = recent_ts[-1]
+        reference_ts = recent_ts[max(0, len(recent_ts) - 1 - lag_blocks)]
         cand_target = header_target(
-            genesis_target, cand_height, parent_ts, half_life_secs=half_life_secs
+            genesis_target,
+            cand_height,
+            reference_ts,
+            half_life_secs=half_life_secs,
+            lag_blocks=lag_blocks,
         )
         cand_diff = steady_denom_float / float(cand_target + 1)
         if cand_diff < min_difficulty:
@@ -610,7 +629,7 @@ def simulate_single_run(spec: ScenarioSpec, seed: int) -> SingleRunMetrics:
                 blk_ts = wall_ts if wall_ts >= parent_ts else parent_ts
                 if med_ts + 1 > blk_ts:
                     blk_ts = med_ts + 1
-                if n_anc >= 11:
+                if n_anc >= kept_timestamps:
                     recent_ts = recent_ts[1:] + [blk_ts]
                 else:
                     recent_ts.append(blk_ts)
@@ -1304,7 +1323,7 @@ def render_full_markdown_report(
         "",
         "## Inputs and Labelled Assumptions",
         "",
-        f"- **Consensus rules `[spec]`:** `T = {TARGET_SPACING_SECS} s`, `H = {SPEC_HALF_LIFE_SECS:,} s` (`{_half_life_label(SPEC_HALF_LIFE_SECS)}`), parent-anchored 256-bit `asert_next_target_u256` + canonical 23-bit `n_bits` (`[1, 2^252]`), `MTP-11` honest timestamp floor (`wave2` sections 3.2–3.3.1), and Expanding Frontier `subsidyAtHeight(h)` (`C = {MAX_SUPPLY_CAP_ATOMS // ATOMS_PER_COIN:,} CTN`, `K = {FRONTIER_PERIOD_BLOCKS:,}` blocks, `wave2` section 5).",
+        f"- **Consensus rules `[spec]`:** `T = {TARGET_SPACING_SECS} s`, `H = {SPEC_HALF_LIFE_SECS:,} s` (`{_half_life_label(SPEC_HALF_LIFE_SECS)}`), 256-bit `asert_next_target_u256` + canonical 23-bit `n_bits` (`[1, 2^252]`), `MTP-11` honest timestamp floor (`wave2` sections 3.2–3.3.1), and Expanding Frontier `subsidyAtHeight(h)` (`C = {MAX_SUPPLY_CAP_ATOMS // ATOMS_PER_COIN:,} CTN`, `K = {FRONTIER_PERIOD_BLOCKS:,}` blocks, `wave2` section 5).",
         f"- **Horizon & schedule `[assumption]`:** `{horizon_days} days` (`{horizon_days * 86_400:,} s`), `{planned_blocks:,}` planned blocks, `{planned_ctn:,.2f} CTN` (`{planned_atoms:,}` atoms) scheduled emission from height `1..={planned_blocks}`.",
         f"- **Deterministic Monte Carlo runs `[assumption]`:** `{num_runs}` independent Poisson runs per row (seeds `{seeds[0]}..{seeds[-1]}`). Every cell reports **`mean (min..max)`** across all `{num_runs}` runs.",
         f"- **Steady miners & anchor `[assumption]`:** Steady hash rate `= 1.0` unit calibrated to `T_steady = {anchor_hex}` (`n_bits = {anchor_nbits_hex}`); zero transaction fees and zero propagation delay.",

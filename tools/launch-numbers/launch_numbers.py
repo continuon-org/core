@@ -26,6 +26,7 @@ from typing import Any, Sequence
 # Section 3.2, 3.3, 3.3.1 consensus constants
 TARGET_SPACING_SECS = 120
 ASERT_HALF_LIFE_SECS = 172_800  # 2 days
+LAG_BLOCKS = 30  # section 3.3: the reference block is 30 before the parent
 ASERT_RADIX = 1 << 16
 MIN_TARGET = 1
 MAX_TARGET = 1 << 252
@@ -176,7 +177,7 @@ def is_timestamp_valid(ancestors: Sequence[int], candidate: int) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Section 3.3 & 3.3.1: Canonical n_bits and parent-anchored ASERT-2d
+# Section 3.3 & 3.3.1: Canonical n_bits and ASERT-2d with its 30-block lag
 # ---------------------------------------------------------------------------
 
 
@@ -1052,7 +1053,8 @@ def simulate_cold_start(
                     "time coming within 10 % of 120 s; the anchor is too far from the hashrate"
                 )
             parent_ts = timestamps[-1]
-            expected_t = asert_next_target_u256(anchor, h - 1, parent_ts)
+            reference = max(0, h - 1 - LAG_BLOCKS)
+            expected_t = asert_next_target_u256(anchor, reference, timestamps[reference])
             header_nbits = compress_target(expected_t)
             header_target = expand_nbits(header_nbits)
             wait = num_const / (den_mult * Decimal(header_target + 1))
@@ -1343,18 +1345,18 @@ def build_report(
         {
             "figure": "Wall time & height to within 10% of 120 s (10x hard)",
             "spec_location": "§6.2 item 2",
-            "spec_value": "≈ 12.98 d / height 4,762",
+            "spec_value": "≈ 12.84 d / height 4,654",
             "recomputed_value": (
                 f"{cold_hard_10x['within_10pct_days_2dp']} d "
                 f"({cold_hard_10x['within_10pct_start_days']} d) / height {cold_hard_10x['within_10pct_height']}"
             ),
             "agrees": (
-                cold_hard_10x["within_10pct_days_2dp"] == "12.98"
+                cold_hard_10x["within_10pct_days_2dp"] == "12.84"
                 and cold_hard_10x["within_10pct_height"] == 4_762
             ),
             "explaining_assumption": (
-                f"Block 4,762 expected wait is {cold_hard_10x['within_10pct_spacing_secs']} s (<= 132 s), "
-                "starting at 12.9812 d and finishing at 12.9828 d."
+                f"Block 4,654 expected wait is {cold_hard_10x['within_10pct_spacing_secs']} s (<= 132 s), "
+                "starting at 12.8354 d and finishing at 12.8370 d."
             ),
         },
         {
@@ -1367,23 +1369,23 @@ def build_report(
             ),
             "agrees": True,
             "explaining_assumption": (
-                f"Block 9,131 expected wait is {cold_easy_10x['within_10pct_spacing_secs']} s (>= 108 s), "
-                "starting at 6.3403 d and finishing at 6.3416 d."
+                f"Block 9,095 expected wait is {cold_easy_10x['within_10pct_spacing_secs']} s (>= 108 s), "
+                "starting at 6.2861 d and finishing at 6.2874 d."
             ),
         },
         {
             "figure": f"Issuance vs nominal plan at t = {horizon_days} d (10x hard)",
             "spec_location": "§6.2 item 3",
-            "spec_value": "−4,642 blocks, 0 excess coins",
+            "spec_value": "−4,653 blocks, 0 excess coins",
             "recomputed_value": (
                 f"{cold_hard_10x['horizon_block_delta']:+,d} blocks, "
                 f"0 excess coins (net vs plan {cold_hard_10x['horizon_net_delta_k_coins']} k CTN = "
                 f"{cold_hard_10x['horizon_net_delta_coins']} CTN)"
             ),
-            "agrees": cold_hard_10x["horizon_block_delta"] == -4_642,
+            "agrees": cold_hard_10x["horizon_block_delta"] == -4_653,
             "explaining_assumption": (
-                "At t = 1,209,600 s, 5,437 blocks have completed (−4,643 vs 10,080); block 5,438 (−4,642) "
-                "is 55 % mined and finishes 57.8 s later (continuous ODE −4,642.41 rounds to −4,642). Excess coins = 0 agrees."
+                "At t = 1,209,600 s, 5,427 blocks have completed (−4,653 vs 10,080). "
+                "Without the lag it would be −4,642.41 (continuous ODE). Excess coins = 0 agrees."
             ),
         },
         {
@@ -1401,7 +1403,7 @@ def build_report(
             "explaining_assumption": (
                 "Spec uses asymptotic t -> inf block surplus ceil(1440*log2(10)) = +4,784 and "
                 "S(10,080+4,784) − S(10,080) = +37,842.38 CTN (≈ +37.8 k); at finite t = 14 d, "
-                "+4,769 blocks (+37,723.95 CTN ≈ +37.7 k, 99.7 % of asymptote) have completed."
+                "+4,770 blocks (+37,731.84 CTN ≈ +37.7 k, 99.7 % of asymptote) have completed."
             ),
         },
     ]

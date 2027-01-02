@@ -102,7 +102,7 @@ class TestAsertAndConsensusRules(unittest.TestCase):
             target = hs.header_target(
                 hs.expand_nbits(row["genesis_n_bits"]),
                 row["height"],
-                row["parent_timestamp"] - row["genesis_timestamp"],
+                row["reference_timestamp"] - row["genesis_timestamp"],
             )
             self.assertEqual(hs.compress_target(target) == row["n_bits"], row["valid"], f"header_nbits[{idx}]")
 
