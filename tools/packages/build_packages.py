@@ -68,7 +68,12 @@ def files_read() -> list[str]:
 
 
 def copy(paths: list[str], target: Path, source: Path = ROOT) -> None:
+    """Copies files that Git knows, so that nothing private in or beside the clone gets into a package."""
+    known = set(git("ls-files", "-z").split("\0"))
     for path in paths:
+        name = (source / path).relative_to(ROOT).as_posix()
+        if name not in known or (source / path).is_symlink():
+            raise ValueError(f"{name} is not a file of the repository")
         (target / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / path, target / path)
 

@@ -68,13 +68,26 @@ class TextCharacters(unittest.TestCase):
                 self.assertEqual(self.lint({"a": f"one\ntwo {chr(code)}\n".encode()}, git=False), [("a", 2)])
 
     def test_ordinary_text_passes(self) -> None:
-        text = "\ttab, space, é, ∀ x ≤ 2⁶⁴, “quotes”, –, …, 漢字, ✅, ⚠️, ↔️, ℹ️, 1️⃣\n"
+        text = "\ttab, space, é, ∀ x ≤ 2⁶⁴, “quotes”, –, …, \u6f22\u5b57, ✅, ⚠️, ↔️, \u2139\ufe0f, 1️⃣\n"
         self.assertEqual(self.lint({"a.md": text.encode(), "empty": b""}), [])
 
     def test_an_emoji_sign_only_where_it_makes_an_emoji(self) -> None:
         for text in ("a\ufe0f", "\u00e9\ufe0f", "1\ufe0f", "+\ufe0f", "\u2264\ufe0f", "\u2200\ufe0f", "\u20ac\ufe0f", "\u26a0\ufe0f\ufe0f", "\u26a0\ufe0e", "\u2800\ufe0f", "\ufe0f"):
             with self.subTest(ascii(text)):
                 self.assertEqual(self.lint({"a.md": text.encode()}, git=False), [("a.md", 1)])
+
+    def test_look_alike_letters_in_code(self) -> None:
+        # Cyrillic ie and es, Greek omicron and capital alpha, dotless i, Armenian, Cherokee, wide and bold a,
+        # small capital o and c, Roman i and c, script e and o, Planck's h, a Gurmukhi zero, a wide underscore, a dot above.
+        for letter in "\u1d0f\u1d04\u2170\u217d\u212f\u2134\u210e\u0a66\uff3f\u0307\u0435\u0441\u03bf\u0391\u0131\u0585\u13aa\uff41\U0001d41a":
+            with self.subTest(ascii(letter)):
+                text = f"one\nfn rul{letter}s_ok() {{}}\n".encode()
+                for name in ("a.rs", "a.py", "A.lean", "a.sh", "a.yml"):
+                    self.assertEqual(self.lint({name: text}, git=False), [(name, 2)])
+                self.assertEqual(self.lint({"run": b"#!/bin/sh\n" + text}, git=False), [("run", 3)])
+                self.assertEqual(self.lint({"a.md": text}, git=False), [])
+                self.assertEqual(len(self.lint({f"{letter}.rs": b""}, git=False)), 1)
+        self.assertEqual(self.lint({"A.lean": "α β γ σ π ρ λ Σ Δ ℓ 2ⁿ xₘ é".encode()}, git=False), [])
 
     def test_file_names(self) -> None:
         for name in ("a\u3164", "a\u202e/b", "a\nb", "a\tb", "a\u00a0b"):

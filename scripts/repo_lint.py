@@ -55,13 +55,16 @@ RULE_LESSONS = {
     "L013": "L-261227-2dvv",
 }
 
-L001_RE = re.compile(r"\bdebug_assert(?:_eq|_ne)?\s*!")
+L001_RE = re.compile(r"\bdebug_assert(?:_eq|_ne)?\b")
 L002_RE = re.compile(
     r"\.\s*(?:unwrap|expect|unwrap_err|expect_err)\s*\("
     r"|::\s*(?:unwrap|expect|unwrap_err|expect_err)\b"
     r"|\b(?:panic_any|resume_unwind)\b"
     r"|\b(?:panic|todo|unimplemented|unreachable)\s*!"
 )
+L002_EXIT_RE = re.compile(r"\b_?(?:exit|abort)\b")
+# core-types computes and has no use for files, output or processes, so it may not name the library that has them.
+L002_STD_RE = re.compile(r"\bstd\b")
 L003_RE = re.compile(
     r"\b(?:f32|f64)\b"
     r"|(?<![\w.])\d[\d_]*(?:"
@@ -1322,15 +1325,8 @@ def parse_skill_frontmatter(text: str) -> tuple[dict[str, object] | None, str | 
 
 
 def _find_prod_debug_assertions_lines(prod: str) -> list[int]:
-    """Return line numbers of cfg/cfg_attr/cfg! constructs referencing debug_assertions in prod code."""
-    lines: list[int] = []
-    for m in re.finditer(r"\b(?:cfg_attr|cfg)\s*(?:!\s*)?\(", prod):
-        open_idx = m.end() - 1
-        end_idx = _scan_delimited_span(prod, open_idx)
-        inner = prod[open_idx + 1 : (end_idx - 1 if end_idx != -1 else len(prod))]
-        if re.search(r"\bdebug_assertions\b", inner):
-            lines.append(_line_number_at(prod, m.start()))
-    return lines
+    """Return line numbers of debug_assertions in prod code. Any use counts: a macro can pass the word on to cfg!."""
+    return [_line_number_at(prod, m.start()) for m in re.finditer(r"\bdebug_assertions\b", prod)]
 
 
 def run_rule_on_text(rule_id: str, virtual_path: str, text: str) -> list[LintFinding]:
@@ -1345,7 +1341,7 @@ def run_rule_on_text(rule_id: str, virtual_path: str, text: str) -> list[LintFin
                         "L001",
                         virtual_path,
                         _line_number_at(prod, m.start()),
-                        "debug_assert! is forbidden in consensus production code; use runtime checks returning Result or explicit error.",
+                        "debug_assert! is forbidden in consensus production code, also under another name; use runtime checks returning Result or explicit error.",
                     )
                 )
             for ln in _find_prod_debug_assertions_lines(prod):
@@ -1367,6 +1363,26 @@ def run_rule_on_text(rule_id: str, virtual_path: str, text: str) -> list[LintFin
                         "Panicking call (.unwrap()/.expect()/panic!/todo!/unimplemented!) forbidden in consensus production code; return Result<_, ProtocolError>.",
                     )
                 )
+            if Path(virtual_path).name != "main.rs":  # a program may choose its own exit code
+                for m in L002_EXIT_RE.finditer(prod):
+                    findings.append(
+                        LintFinding(
+                            "L002",
+                            virtual_path,
+                            _line_number_at(prod, m.start()),
+                            "Library code may not end the program (exit/abort); return Result<_, ProtocolError>.",
+                        )
+                    )
+            if virtual_path.startswith("crates/core-types/"):
+                for m in L002_STD_RE.finditer(prod):
+                    findings.append(
+                        LintFinding(
+                            "L002",
+                            virtual_path,
+                            _line_number_at(prod, m.start()),
+                            "core-types may not name 'std'; use 'core', which has no files, output or processes.",
+                        )
+                    )
         elif rule_id == "L003":
             for m in L003_RE.finditer(prod):
                 findings.append(
@@ -2472,7 +2488,7 @@ def check_cargo_tests(files_root: Path) -> list[LintFinding]:
                 off.append(f"profile.{name}: inherits")
             for table in (profile, _toml_table(profile.get("build-override")),
                           *map(_toml_table, _toml_table(profile.get("package")).values())):
-                off += [f"profile.{name}: {key}" for key in ("overflow-checks", "debug-assertions") if table.get(key) is False]
+                off += [f"profile.{name}: {key}" for key in ("overflow-checks", "debug-assertions") if key in table]
         rel = path.relative_to(root).as_posix()
         findings.extend(LintFinding("L013", rel, 0, f"'{key}' switches tests or a check off.") for key in off)
     return findings
@@ -2837,6 +2853,18 @@ INVISIBLE_RE = re.compile(
 EMOJI_OUTSIDE_SO = "\u203c\u2049\u2139\u2194\u2934\u2935\u25fb\u25fc\u25fd\u25fe\u3030\u303d"
 EMOJI_RE = re.compile("([^\x00-\x7f\u2800])\ufe0f|[0-9#*]\ufe0f\u20e3")
 PYTHON_SUFFIXES = (".py", ".pyi", ".pyw")
+CODE_SUFFIXES = (
+    *PYTHON_SUFFIXES, ".c", ".cl", ".gradle", ".h", ".java", ".js", ".json", ".kt", ".kts", ".lean", ".rs", ".sh",
+    ".sv", ".toml", ".ts", ".v", ".yaml", ".yml",
+)
+# The characters beside ASCII that may stand in a name and that code may hold: accented Latin ones, and those that the proofs and
+# formulas use. Any other one, such as a Cyrillic ie or a dot above an i, can make two names look the same.
+CODE_LETTERS = frozenset(map(chr, range(0xC0, 0x100))) | frozenset("\u00b5\u00b7\u0394\u03a3\u03b1\u03b2\u03b3\u03bb\u03c0\u03c1\u03c3\u207f\u2098\u2113")
+# These compare such letters or test with them.
+LOOK_ALIKE_FILES = frozenset({
+    "crates/aegis-check/src/payee.rs", "crates/aegis-check/tests/payee.rs", "crates/aegis-jni/tests/app_flow.rs",
+    "crates/wallet/tests/formats.rs", "tools/claim-check/test_claim_check.py", "tools/trick-the-judge/test_judge.py",
+})
 # Python reads such a file in another encoding than every check does (PEP 263).
 PYTHON_CODING_RE = re.compile(r"(?:[ \t]*(?:#[^\n]*)?\n)?[ \t]*#[^\n]*coding[:=][ \t]*[-\w.]")
 
@@ -2868,6 +2896,13 @@ def _hidden_characters(text: str) -> dict[str, int]:
     return {c: text.index(c) for c in sorted(hidden) if c != " "}
 
 
+def _foreign_letters(text: str) -> list[str]:
+    """The characters in text that may stand in a name and are neither ASCII nor in CODE_LETTERS."""
+    return sorted(c for c in set(text) - CODE_LETTERS
+                  if not c.isascii() and not INVISIBLE_RE.match(c) and (
+                      f"a{c}".isidentifier() or unicodedata.category(c) in ("Lu", "Ll", "Lt", "Lm", "Lo", "Nl", "Nd")))
+
+
 def _is_python(rel: str, text: str) -> bool:
     return rel.endswith(PYTHON_SUFFIXES) or (text.startswith("#!") and "python" in text.split("\n", 1)[0])
 
@@ -2880,6 +2915,8 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
     in a text file is a tab, a line feed or a plain space. Characters that show nothing or change
     the direction of the text are refused too, and in file names a tab and a line feed as well.
     CRLF_FILES may have CRLF line ends.
+
+    Code must not hold a letter that looks like a Latin one: two names could then look the same.
     """
     root = files_root.resolve()
     try:
@@ -2889,8 +2926,10 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
     findings: list[LintFinding] = []
     for path in paths:
         rel = path.relative_to(root).as_posix()
-        if _hidden_characters(rel):
-            findings.append(LintFinding("TEXT", ascii(rel), 0, "The file's name contains a hidden character."))
+        if _hidden_characters(rel) or _foreign_letters(rel):
+            findings.append(
+                LintFinding("TEXT", ascii(rel), 0, "The file's name contains a hidden character or a look-alike letter.")
+            )
         if path.is_symlink():
             # The file behind it is judged by its own name, so an encoding declaration could hide there.
             if rel.endswith(PYTHON_SUFFIXES):
@@ -2913,6 +2952,8 @@ def check_text_characters(files_root: Path) -> list[LintFinding]:
             line = coding.group().count("\n") + 1
             findings.append(LintFinding("TEXT", rel, line, "Remove the encoding declaration. Python reads UTF-8 without it."))
         bad = {c: place for c, place in _hidden_characters(text).items() if c not in "\t\n"}
+        if rel not in LOOK_ALIKE_FILES and (rel.endswith(CODE_SUFFIXES) or text.startswith("#!")):
+            bad |= {c: text.index(c) for c in _foreign_letters(text)}
         if bad:
             first = min(bad.values())
             names = ", ".join(f"U+{ord(c):04X}" for c in bad)

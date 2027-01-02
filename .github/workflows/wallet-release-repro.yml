@@ -16,6 +16,7 @@ on:
       - 'crates/core-types/**'
       - 'Cargo.lock'
       - 'Cargo.toml'
+      - '.cargo'
       - '.cargo/**'
       - 'scripts/repro_build.sh'
       - 'scripts/release-toolchain.env'

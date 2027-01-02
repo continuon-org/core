@@ -92,7 +92,7 @@ AEGIS_GATE_GLOBS = [
 ]
 
 # Paths that put a PR in the §1.7 multi-pass category, besides every G1-locked path except the ledger.
-# Consensus-rule changes in crates/ cannot be detected from paths; maintainers add the
+# Other consensus-rule changes in crates/ cannot be detected from paths; maintainers add the
 # `multi-pass-review` label.
 CATEGORY_GLOBS = [
     *AEGIS_GATE_GLOBS,
@@ -103,6 +103,10 @@ CATEGORY_GLOBS = [
     "scripts/review_package.py", "scripts/openrouter_review.py", "scripts/public_api.py",
     "scripts/aegis_inputs.py",
     "scripts/check_gradle_licences.py", "aegis/android/gradle-licences.json", "rfcs/*",
+    # The rules in Rust, the node code that asks them, and the files that say which code those names mean.
+    "crates/core-types/src/*", "crates/core-types/Cargo.toml", "crates/node/Cargo.toml", "crates/node/src/lib.rs",
+    "crates/node/src/rules.rs", "crates/node/src/spending.rs",
+    "crates/node/src/header_rules.rs", "crates/node/src/signatures.rs",
     "*Spec.lean", "lean/*/Axiom*.lean",
     *(glob for glob in G1_GLOBS if glob != "LEDGER.json"),
 ]
@@ -539,6 +543,8 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
     files = [path for f in changes
              for path in (f["filename"], f.get("previous_filename")) if path]
     commits = gh.pages(f"/repos/{repo}/pulls/{number}/commits")
+    # GitHub lists at most 3,000 files and 250 commits, and a file or a disclosure after that is not seen.
+    cut_short = len(changes) < pr.get("changed_files", 0) or len(commits) < pr.get("commits", 0)
 
     in_category = CATEGORY_LABEL in labels or any(matches(f, CATEGORY_GLOBS) for f in files)
     touches_g1 = any(matches(f, G1_GLOBS) for f in files)
@@ -598,9 +604,16 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                 perm_cache[login] = False
         return perm_cache[login]
 
+    def family_helped(p: Pass) -> str:
+        return f"{p.family} models helped write this change (Assisted-by / Co-Authored-By)"
+
     for p in passes:
         if p.sha != head:
             p.problems.append("Commit Reviewed is not the current head" if p.sha else "no Commit Reviewed SHA")
+    # The checks below read text that the author can edit after the review, so they decide only whether a pass
+    # counts or lifts an earlier objection. An objection blocks without them.
+    on_head = [p for p in passes if not p.problems]
+    for p in passes:
         if p.kind == "human" and (p.handle.lower() in authors or any(
                 re.search(rf"(?<![\w-]){re.escape(p.handle.lower())}(?![\w-])", ln.lower()) for ln in co_author_lines)):
             p.problems.append("a PR author cannot give a human pass on their own change")
@@ -612,7 +625,7 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
                 p.problems.append(f"Assisted-by names no model family ({ambiguous_disclosures[0][:60]!r}); "
                                   "name the model so AI passes can be checked")
             if p.family and p.family in authoring_families:
-                p.problems.append(f"{p.family} models helped write this change (Assisted-by / Co-Authored-By)")
+                p.problems.append(family_helped(p))
             if p.session and p.session.lower() in authoring_text.lower():
                 p.problems.append("session id appears in the PR body or commits, so it is an authoring session")
             if p.poster.lower() in authors and not is_maintainer(p.poster):
@@ -620,27 +633,39 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
 
     # A poster's later pass supersedes only that poster's earlier pass for the same
     # family (or their own human pass); nobody can overwrite someone else's verdict.
+    def may_lift(p: Pass) -> bool:
+        """Whether p withdraws an earlier objection of its account. It must be one that could count, except that
+        a person may always withdraw their own, and that its family may have helped to write the change."""
+        return not p.dismissed and (p.kind == "human" or not p.problems or p.problems == [family_helped(p)])
+
     latest: dict[str, Pass] = {}
-    for p in sorted((p for p in passes if not p.problems), key=lambda p: p.at):
+    objections: dict[str, Pass] = {}
+    for p in sorted(on_head, key=lambda p: p.at):
         key = f"ai:{p.family}:{p.poster.lower()}" if p.kind == "ai" else f"human:{p.handle.lower()}"
-        latest[key] = p
+        if not p.problems:
+            latest[key] = p
+        if p.verdict not in ("APPROVE", "COMMENT"):
+            objections[key] = p
+        elif may_lift(p):
+            objections.pop(key, None)
     standing = sorted(latest.values(), key=lambda p: p.at)
 
     # Every standing blocking verdict holds, whichever family or account gave it.
     # A dismissed GitHub review still blocks; it never counts as a positive pass.
     # A pass whose verdict cannot be read blocks too: it may be an objection.
-    blocking = [p for p in standing if p.verdict in ("REQUEST CHANGES", "")]
-    unreadable = [p for p in standing if not p.verdict]
+    blocking = sorted(objections.values(), key=lambda p: p.at)
+    unreadable = [p for p in blocking if not p.verdict]
     for p in unreadable:
         p.problems.append("no readable Verdict line, so it blocks until its account corrects it or posts a new pass")
-    if (head in codex_security_blocks and "openai" not in authoring_families
+    if (head in codex_security_blocks
             and not any(p.poster == CODEX_BOT for p in blocking)):
         blocking.append(Pass("", CODEX_BOT, "", "ai", CODEX_BOT, model="Codex security review",
                              family="openai", sha=head, verdict="REQUEST CHANGES"))
     for p in standing:
         if p.dismissed and p.verdict in ("APPROVE", "COMMENT"):
             p.problems.append("GitHub review was dismissed")
-    standing = [p for p in standing if p.verdict and not p.dismissed]
+    # Whatever blocks is decided above, an objection is never one of the passes that count.
+    standing = [p for p in standing if p.verdict in ("APPROVE", "COMMENT") and not p.dismissed]
 
     def names_required_model(p: Pass) -> bool:
         # The name found must be of the family that the authoring check used (GPT review of #684).
@@ -705,6 +730,9 @@ def evaluate(gh: GitHub, repo: str, number: int) -> dict:
             desc = f"No counted Codex or Gemini pass on head {head[:7]}"
     else:
         state, desc = "success", f"{len(counted)} independent passes on head {head[:7]}"
+
+    if cut_short:
+        state, desc = "failure", "GitHub does not list all files or commits of this PR, so nobody can count its passes"
 
     problem = learning_error(pr.get("body") or "", changes)
     if problem:

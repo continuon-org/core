@@ -314,7 +314,7 @@ class RepoLintTests(unittest.TestCase):
                 encoding="utf-8",
             )
             findings = repo_lint.run_lints(root, skip_leaderboard=True, code_root=root)
-            l002 = [f for f in findings if f.rule == "L002"]
+            l002 = [f for f in findings if f.rule == "L002" and f.message.startswith("Panicking")]
             self.assertEqual(
                 [f.line for f in l002],
                 [19, 23, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44],
@@ -430,6 +430,20 @@ class RepoLintTests(unittest.TestCase):
                     hits = repo_lint.run_rule_on_text(rule, "crates/core-types/src/lib.rs", src)
                     self.assertTrue(hits, f"Expected {rule} finding on {label}, got none")
 
+        core, other = "crates/core-types/src/lib.rs", "crates/slh-verify/src/lib.rs"
+        for src, path, count in (
+            ("pub fn f() { std::process::exit(0) }", core, 2),
+            ("pub fn f() { std::process::exit(0) }", other, 1),
+            ("use std::process as p;\npub fn f() { p::abort() }", other, 1),
+            ("extern crate std as s;\npub fn f() { s::io::stdout(); }", core, 1),
+            ("use ::r#std::io;", core, 1),
+            ("use std::io;", other, 0),
+            ("// std exits here\npub fn exits() -> &'static str { \"std exit\" }", core, 0),
+            ("fn main() { std::process::exit(2) }", "crates/aegis-cli/src/main.rs", 0),
+        ):
+            with self.subTest(src, path=path):
+                self.assertEqual(len(repo_lint.run_rule_on_text("L002", path, src)), count)
+
         with self.subTest("cfg_test_generic_where_fn_stays_exempt"):
             exempt_src = (
                 "#[cfg(test)]\n"
@@ -452,6 +466,17 @@ class RepoLintTests(unittest.TestCase):
                 "}\n"
             )
             self.assertEqual(repo_lint.run_rule_on_text("L002", "crates/core-types/src/lib.rs", exempt_match_src), [])
+
+    def test_l001_finds_the_words_outside_their_usual_forms(self) -> None:
+        # rustc gives each of these another answer in a debug build than in a release build.
+        for code in ("macro_rules! on { ($x:ident) => { cfg!($x) }; }\nfn valid() -> bool { on!(debug_assertions) }\n",
+                     "\nuse std::debug_assert as check;\n", "\nuse std::{debug_assert_eq as same};\n",
+                     "\nfn valid(n: u64) -> bool { r#debug_assert!(n > 0); true }\n"):
+            with self.subTest(code):
+                found = repo_lint.run_rule_on_text("L001", "crates/node/src/x.rs", code)
+                self.assertEqual([(f.rule, f.line) for f in found], [("L001", 2)])
+        for code in ("// debug_assertions\nfn f() {}\n", "fn my_debug_assert_count() {}\n"):
+            self.assertEqual(repo_lint.run_rule_on_text("L001", "crates/node/src/x.rs", code), [])
 
     def test_out_of_line_rust_test_modules_and_dual_ref_bypass_blocking(self) -> None:
         with self.subTest("cfg_test_out_of_line_and_nested_submodules_exempt"), tempfile.TemporaryDirectory() as tmp:
@@ -2197,6 +2222,8 @@ class CargoTests(unittest.TestCase):
             ("[[test]]\nname = 'a'\n[[test]]\nrequired-features = ['b']", "test.required-features"),
             ("[[test]]\npath = 'empty.rs'", "test.path"),
             ("[profile.dev]\noverflow-checks = false", "profile.dev: overflow-checks"),
+            ("[profile.release]\noverflow-checks = true", "profile.release: overflow-checks"),
+            ("[profile.release.package.a]\ndebug-assertions = true", "profile.release: debug-assertions"),
             ("[profile.test.package.\"*\"]\ndebug-assertions = false", "profile.test: debug-assertions"),
         ):
             with self.subTest(text):

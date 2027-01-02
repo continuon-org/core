@@ -202,6 +202,43 @@ class DependencyZoneFixtureCase(unittest.TestCase):
         return err
 
 
+class OneCopyOfTheRules(DependencyZoneFixtureCase):
+    """A second copy of crates/core-types would escape the proofs and most tests of the rules."""
+
+    LINE = 'core-types = { path = "../core-types" }'
+
+    def use(self, line: str) -> None:
+        self.assertIn(self.LINE, self.files["crates/crypto-diff/Cargo.toml"])
+        self.files["crates/crypto-diff/Cargo.toml"] = self.files["crates/crypto-diff/Cargo.toml"].replace(self.LINE, line)
+
+    def add_copy(self, manifest: str, name: str, listed: bool = True) -> None:
+        self.files["crates/rules2/Cargo.toml"] = manifest
+        self.files["Cargo.lock"] += f'\n[[package]]\nname = "{name}"\nversion = "0.1.0"\n'
+        if listed:
+            self.files["Cargo.toml"] = self.files["Cargo.toml"].replace("members = [", 'members = ["crates/rules2", ', 1)
+
+    def test_another_source_of_the_crate(self) -> None:
+        for line in ('core-types = { path = "../another" }', 'core-types = "0.1.0"', 'core-types = { version = "0.1.0" }',
+                     'core-types = { path = "../core-types", package = "rules2" }',
+                     'core-types = { path = "../rules2", package = "rules2" }',
+                     'core_types = { path = "../core-types", package = "core-types" }'):
+            with self.subTest(line):
+                self.files = base_files()
+                self.use(line)
+                if "rules2\"" in line:
+                    self.files["Cargo.lock"] = self.files["Cargo.lock"].replace(' "core-types",\n', ' "rules2",\n')
+                    self.add_copy('[package]\nname = "rules2"\nversion = "0.1.0"\n', "rules2")
+                self.assert_fails("must be the crate in crates/core-types")
+
+    def test_a_copy_whose_library_has_the_name(self) -> None:
+        self.add_copy('[package]\nname = "rules2"\nversion = "0.1.0"\n[lib]\nname = "core_types"\n', "rules2")
+        self.assert_fails("is a second crate with the name")
+
+    def test_a_crate_that_the_list_leaves_out(self) -> None:
+        self.add_copy('[package]\nname = "rules2"\nversion = "0.1.0"\n', "rules2", listed=False)
+        self.assert_fails("does not list the crate \"rules2\"")
+
+
 class Zone1FirewallTests(DependencyZoneFixtureCase):
     def test_clean_fixture_passes_and_prints_exact_hand_counted_closure(self) -> None:
         out = self.assert_passes()
