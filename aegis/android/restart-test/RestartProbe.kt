@@ -6,7 +6,10 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Process
+import android.text.Layout
 import android.util.Log
+import android.view.View
+import android.widget.TextView
 import org.json.JSONObject
 import java.io.File
 import java.security.Signature
@@ -22,6 +25,49 @@ class RestartProbe : Activity() {
         "utxos":[],"unconfirmed":[],"confirmations":[],"txs":[],"spends":[]}"""
     private val script = "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262"
     private val instruction get() = """{"payee":"Bob","sats":50000,"script":"$script"}"""
+
+    /** Render the checked PSBT, not the owner's instruction. This is a layout
+     * and focus-text check, not a test of a particular speech engine. */
+    private fun checkRecipient(t: Long) {
+        val summary = Aegis.ledger { h, _ -> Native.appCheck(h, fixture("psbt"), chain(t), t, instruction) }
+        check(summary.getString("decision") == "WAIT")
+        val ui = Ui(this)
+        ui.paid(summary)
+        // Bob's fixture in app_flow.rs, grouped as on the signer.
+        val address = "bc1q rp33 g0q5 c5tx sp9a rysr x4k6 zdkf s4nc e4xj 0gdc ccef vpys xf3q ccfm v3"
+        val rows = (0 until ui.root.childCount).map { ui.root.getChildAt(it) as TextView }
+        val row = rows.single { it.text.toString() == address }
+        val label = "Pay Bob: 50,000 sats (0.00050000 BTC)"
+        check(rows[rows.indexOf(row) - 1].text.toString() == "$label\nEnrolled address at time of check:")
+        val description = row.contentDescription.toString()
+        check(description.startsWith("$label. Enrolled address at time of check. "))
+        check(description.substringAfter("check. ").replace(", ", " ").replace(" ", "") == address.replace(" ", ""))
+        // Constrain the screen to 320dp and double the summary text size.
+        rows.forEach { it.textSize = 32f }
+        val width = ui.dp(320)
+        ui.root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        ui.root.layout(0, 0, width, ui.root.measuredHeight)
+        Log.i("AegisRestart", "Recipient layout widthPx=${row.width} lines=${row.lineCount} " +
+            "resolvedDirection=${row.textDirection}")
+        check(row.width in 1..width) { "Invalid address width at 320dp" }
+        check(row.lineCount > 1) { "Address did not wrap at 320dp" }
+        // Without supportsRtl Android resolves View.textDirection to FIRST_STRONG.
+        // Check what was laid out, including every run inside each wrapped line.
+        for (line in 0 until row.lineCount) {
+            val direction = row.layout.getParagraphDirection(line)
+            Log.i("AegisRestart", "Recipient line=$line direction=$direction")
+            check(direction == Layout.DIR_LEFT_TO_RIGHT) {
+                "Address line $line is not left to right"
+            }
+            for (offset in row.layout.getLineStart(line) until row.layout.getLineEnd(line)) {
+                check(!row.layout.isRtlCharAt(offset)) { "Reversed address at $offset" }
+            }
+            check(row.layout.getEllipsisCount(line) == 0)
+            check(row.layout.getLineMax(line) <= row.width + 1f)
+        }
+        check(row.layout.getLineEnd(row.lineCount - 1) == address.length)
+    }
 
     private fun verify(status: String): JSONObject {
         val ledger = JSONObject(String(checkNotNull(Vault(this).load().ledger)))
@@ -112,6 +158,7 @@ class RestartProbe : Activity() {
                 val writer = vault.Writer(signer)
                 check(writer.write(config.toString().toByteArray(), true, fixture("ledger"))) { writer.error.toString() }
                 check(Aegis.init(this)) { Aegis.openError.toString() }
+                checkRecipient(t)
                 val hold = Aegis.ledger { h, s -> Native.appConfirm(h, s, fixture("psbt"), chain(t), t, instruction, "WAIT") }
                 check(hold.getString("result") == "held") { hold.toString() }
                 age()

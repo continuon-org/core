@@ -46,7 +46,11 @@ internal fun MainActivity.pay(): Unit = page {
             any = true
             text(x.getString("address"), mono = true, size = 13f)
             val to = Pay(e.getString("name"), e.getString("shown"), x.getString("script"), x.getString("address"), null)
-            button("Pay ${to.shown}") { go { amount(to) } }
+            // One name can have several addresses. Focusing the button
+            // alone must still identify which one it selects.
+            val label = "Pay ${to.shown}"
+            button(label) { go { amount(to) } }.contentDescription =
+                addressDescription("$label. Enrolled address", to.address)
         }
     }
     if (!any) text("Your payee book has no address to pay. Add a payee first, in the payee book.")
@@ -59,7 +63,7 @@ private fun MainActivity.refusedRequest(why: String): Unit = page {
 
 private fun MainActivity.amount(to: Pay): Unit = page {
     title("Pay ${to.shown}")
-    text(to.address, mono = true, bold = true)
+    text(to.address, mono = true, bold = true, addressLabel = "Pay ${to.shown}. Enrolled address")
     if (to.sats != null) text("The request asks for ${Ui.sats(to.sats)}. Check that this is what you mean to pay.", color = Ui.AMBER)
     val sats = edit("Amount in sats", to.amount, number = true)
     val rate = edit("Fee rate in sat/vB", to.rate)

@@ -7,8 +7,11 @@ import org.json.JSONObject
 class Ui {
     val said = mutableListOf<String>()
 
-    fun text(s: CharSequence, size: Float = 16f, bold: Boolean = false, color: Int = 0, mono: Boolean = false) {
+    val descriptions = mutableListOf<String>()
+
+    fun text(s: CharSequence, size: Float = 16f, bold: Boolean = false, color: Int = 0, mono: Boolean = false, addressLabel: String? = null) {
         said += s.toString()
+        if (addressLabel != null) descriptions += addressDescription(addressLabel, s.toString())
     }
 
     companion object {
