@@ -515,7 +515,11 @@ impl Pool {
             state.compared.extend(compared);
             // Nothing is new since the last job, not even the second.
             let lines = state.ledger.heads().len();
-            if state.latest.as_ref() == Some(&(lines, template.block.0.clone())) {
+            if state
+                .latest
+                .as_ref()
+                .is_some_and(|(count, bytes)| *count == lines && bytes == &template.block.0)
+            {
                 return Ok(Tried::Done);
             }
             state.plan(&template, &active)?
