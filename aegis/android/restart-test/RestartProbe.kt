@@ -6,6 +6,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Process
+import android.text.Layout
 import android.util.Log
 import android.view.View
 import android.widget.TextView
@@ -47,8 +48,16 @@ class RestartProbe : Activity() {
         ui.root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         ui.root.layout(0, 0, width, ui.root.measuredHeight)
-        check(row.lineCount > 1 && row.textDirection == View.TEXT_DIRECTION_LTR)
+        check(row.lineCount > 1) { "Address did not wrap at 320dp" }
+        // Without supportsRtl Android resolves View.textDirection to FIRST_STRONG.
+        // Check what was laid out, including every run inside each wrapped line.
         for (line in 0 until row.lineCount) {
+            check(row.layout.getParagraphDirection(line) == Layout.DIR_LEFT_TO_RIGHT) {
+                "Address line $line is not left to right"
+            }
+            for (offset in row.layout.getLineStart(line) until row.layout.getLineEnd(line)) {
+                check(!row.layout.isRtlCharAt(offset)) { "Reversed address at $offset" }
+            }
             check(row.layout.getEllipsisCount(line) == 0)
             check(row.layout.getLineMax(line) <= row.width + 1f)
         }
