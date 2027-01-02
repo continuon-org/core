@@ -452,6 +452,14 @@ fn wrong_arguments_are_refused() {
         ),
         (&["balance"], "exactly: the wallet file"),
         (&["balance", &wallet, "--gap", "19"], "--gap needs"),
+        (
+            &["balance", &wallet, "--gap", "21", "--search-farther"],
+            "not both",
+        ),
+        (
+            &["receive", &wallet, "--search-farther", "--search-farther"],
+            "there twice",
+        ),
         (&["send", &wallet, regtest, "1"], "--out is missing"),
         (
             &["send", &wallet, regtest, "1", "--out", "x", "--within", "0"],
@@ -753,4 +761,149 @@ fn a_saved_scan_changes_only_the_speed() {
         "{empty}"
     );
     assert_eq!(read, 8);
+}
+
+/// A backup made before address issuance is enough, but the default search horizon isn't.
+/// Check the spend against the actual block, not another wallet's scan of the same history.
+#[test]
+fn fresh_restore_spends_the_payment_after_twenty_unused_addresses() {
+    use core_types::codec::{BaseTx, OutPoint, TxOut};
+
+    let name = format!("pqr-gap-{}", std::process::id());
+    let dir = Dir(std::env::temp_dir().join(name));
+    std::fs::create_dir(&dir.0).unwrap();
+    let node = serve(Arc::new(new_node(&dir.0.join("node"))));
+    let port = node.port().to_string();
+    let genesis = to_hex(&GENESIS_ID);
+    let offline = |args: &[&str], input: &str| run(wallet::cli::run, args, input).unwrap();
+    let online = |args: &[&str]| {
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args(args)
+            .args(["--port", &port])
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{diagnostic}");
+        (String::from_utf8(result.stdout).unwrap(), diagnostic)
+    };
+    let new = |path: &str| {
+        offline(
+            &["new", path, "--network", "regtest", "--genesis", &genesis],
+            "",
+        );
+    };
+
+    // The owner's original directory (including any sidecars) disappears before funding.
+    let old = dir.0.join("original");
+    std::fs::create_dir(&old).unwrap();
+    let original = dir.file("original/wallet");
+    new(&original);
+    let backup = offline(&["backup", &original], "");
+    let addresses = offline(&["address", &original, "--count", "32"], "");
+    let labels: Vec<_> = addresses
+        .lines()
+        .map(|a| a.parse::<Address>().unwrap().locking_digest)
+        .collect();
+    assert_eq!(labels.len(), 32);
+    let destination = addresses.lines().nth(20).unwrap();
+    std::fs::remove_dir_all(old).unwrap();
+
+    // A separate payer mines one reward, waits for maturity and pays 3 CTN to index 20.
+    let payer = dir.file("payer");
+    new(&payer);
+    let recipient = offline(&["address", &payer], "");
+    let return_to = recipient.trim().parse::<Address>().unwrap().locking_digest;
+    assert!(!labels.contains(&return_to) && !labels.contains(&STRANGER));
+    mine(node, return_to);
+    for _ in 1..720 {
+        mine(node, STRANGER);
+    }
+    let send = |from: &str, to: &str, amount: &str, file: &str, options: &[&str]| {
+        online(
+            &[
+                &[
+                    "send", from, to, amount, "--fee", "0.0002", "--out", file, "--yes",
+                ][..],
+                options,
+            ]
+            .concat(),
+        );
+    };
+    let confirm = |height: u64| {
+        mine(node, STRANGER);
+        let result: Value = call(node, "getblock", json!({ "height": height })).unwrap();
+        let bytes: Hex<Vec<u8>> = serde_json::from_value(result["block"].clone()).unwrap();
+        let block = Block::decode(&bytes.0).unwrap();
+        let [_, payment] = block.txs.as_slice() else {
+            panic!("expected exactly one payment at height {height}");
+        };
+        let BaseTx::Spend(spend) = payment.base() else {
+            panic!("expected a spend");
+        };
+        (txid(&tagged_sha3, payment.base()), spend.clone())
+    };
+    send(&payer, destination, "3", &dir.file("fund"), &[]);
+    let (id, funding) = confirm(721);
+    // Exhaust all 32 issued labels against the mined outputs, without the wallet scanner.
+    let mut hits = Vec::new();
+    for (vout, output) in funding.outputs.as_slice().iter().enumerate() {
+        if let TxOut::Spendable(coin) = output {
+            for (index, digest) in labels.iter().enumerate() {
+                if digest == &coin.locking_digest {
+                    hits.push((index, coin.amount.get(), vout));
+                }
+            }
+        }
+    }
+    let [(20, 300_000_000, vout)] = hits.as_slice() else {
+        panic!("expected only the planted payment, got {hits:?}");
+    };
+    let expected = OutPoint {
+        txid: id,
+        vout: (*vout).try_into().unwrap(),
+    };
+
+    // Restore independently so the wider search cannot inherit the control's scan.
+    let restore = |name: &str, options: &[&str], atoms: u64, count: u32| {
+        std::fs::create_dir(dir.0.join(name)).unwrap();
+        let wallet = dir.file(&format!("{name}/wallet"));
+        offline(&["restore", &wallet, "--genesis", &genesis], &backup);
+        let (balance, diagnostic) = online(&[&["balance", &wallet][..], options].concat());
+        let ready = format!("Ready    {} in {count} coin(s)", coins_text(atoms));
+        assert_eq!(balance.lines().nth(1), Some(ready.as_str()));
+        assert_eq!(balance.lines().count(), 4, "{balance}");
+        (wallet, diagnostic)
+    };
+    let (_, standard) = restore("default", &[], 0, 0);
+    assert!(standard.contains("No funds found in the standard search."));
+    assert!(standard.contains("20 consecutive unused addresses"));
+    assert!(standard.contains("Later addresses may still hold funds."));
+    assert!(standard.contains("--search-farther"));
+    let (_, explicit) = restore("explicit", &["--gap", "21"], 300_000_000, 1);
+    assert!(explicit.contains("21 consecutive unused addresses"));
+    let (recovered, wide) = restore("wide", &["--search-farther"], 300_000_000, 1);
+    assert!(wide.contains("100 consecutive unused addresses"));
+    assert!(wide.contains("Repeat --search-farther on later balance, receive and send"));
+    assert!(!wide.contains("No funds found"));
+    // The policy deliberately does not persist in the cache. A narrow repeat warns again.
+    let (narrow, warning) = online(&["balance", &recovered]);
+    assert!(narrow.contains("Ready    0.00000000 CTN in 0 coin(s)"));
+    assert!(warning.contains("No funds found in the standard search."));
+    let (address, warning) = online(&["receive", &recovered, "--search-farther"]);
+    assert_eq!(address.trim(), addresses.lines().next().unwrap());
+    assert!(warning.contains("100 consecutive unused addresses"));
+    send(
+        &recovered,
+        recipient.trim(),
+        "2",
+        &dir.file("return"),
+        &["--search-farther"],
+    );
+    let (_, payment) = confirm(722);
+    assert_eq!(payment.inputs.as_slice().len(), 1);
+    assert_eq!(payment.inputs.as_slice()[0].prevout, expected);
+    assert!(payment.outputs.as_slice().iter().any(|output| {
+        matches!(output, TxOut::Spendable(coin)
+            if coin.locking_digest == return_to && coin.amount.get() == 200_000_000)
+    }));
 }
