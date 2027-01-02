@@ -1077,6 +1077,34 @@ fn the_node_leaves_room_for_the_coinbase() {
     assert!(!valid(&good));
 }
 
+/// The first work request after a same-height switch must follow the new parent.
+/// Even the clock stands still, and no share or periodic refresh intervenes.
+#[test]
+fn work_follows_same_height_tip_changes() {
+    let net = network_with("same-height-switch", || NOW);
+    let a = mine_alone(net.node);
+    let (_, b) = job_on(net.node, 0, [6; 32]);
+    assert_eq!(send_to(net.node, &a), "active");
+    let miner = net.miner([1; 32], 3);
+    let mut work = miner.work().unwrap();
+    for parent in [&b, &a] {
+        let params = json!({ "block": Hex(parent.encode()), "prefer": true });
+        let _: Value = call(net.node, "submitblock", params).unwrap();
+        assert!(!net.pool.up_to_date().unwrap());
+        let next = miner.work().unwrap();
+        assert_eq!(next.height, work.height);
+        assert_eq!(next.job, work.job + 1);
+        assert_eq!(
+            json!(Hex(next.check().unwrap().header.prev_hash)),
+            tip_of(net.node)
+        );
+        net.pool.refresh().unwrap();
+        assert_eq!(miner.work().unwrap(), next);
+        work = next;
+    }
+    assert!(net.audit().faults.is_empty());
+}
+
 /// Two jobs of the same second with nothing new between them have the same header, so they are one
 /// job. Otherwise one proof of work would count for both.
 #[test]
