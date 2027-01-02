@@ -44,14 +44,31 @@ def production(text: str) -> str:
     return text.split("\n#[cfg(test)]\nmod tests {", 1)[0]
 
 
-def rust_functions(text: str) -> list[tuple[str, str]]:
-    """Type and name of each function that has a body. The type can be a trait.
+def without_comments(text: str) -> str:
+    return re.sub(r"//.*", "", text)
+
+
+def all_functions(text: str) -> list[tuple[str, str, str]]:
+    """Type and name of each function, and `{` if it has a body. The type can be a trait.
     It is empty for a function outside of an `impl` or a trait."""
     parts = re.split(r"^(?:impl|(?:pub(?:\([^)]*\))? )?trait)(?:<.*?>)? (?:.+ for )?(\w+).*\{\n", text, flags=re.M)
-    return [(kind if indent else "", name) for kind, part in zip(["", *parts[1::2]], parts[::2])
+    return [(kind if indent else "", name, end) for kind, part in zip(["", *parts[1::2]], parts[::2])
             for indent, name, end in re.findall(
-                r"^( *)(?:pub(?:\([^)]*\))? )?(?:(?:const|async|unsafe) )*fn (\w+)(?s:.*?)(;$|\{)", part, re.M)
-            if end == "{"]
+                r"^( *)(?:pub(?:\([^)]*\))? )?(?:(?:const|async|unsafe) )*fn (\w+)(?s:.*?)(;$|\{)", part, re.M)]
+
+
+def rust_functions(text: str) -> list[tuple[str, str]]:
+    return [(kind, name) for kind, name, end in all_functions(text) if end == "{"]
+
+
+def unread(text: str) -> list[str]:
+    """What `all_functions` cannot read in a whole file."""
+    code = without_comments(production(text))
+    missed = Counter(re.findall(r"\bfn\s+(\w+)", code)) - Counter(name for _, name, _ in all_functions(production(text)))
+    out = [f"the function {name}, because it is written in an unusual way" for name in sorted(missed)]
+    if production(text) != text and not text.split("\n#[cfg(test)]\nmod tests {", 1)[1].split("\n}", 1)[1] in ("", "\n"):
+        out.append("the code after the tests")
+    return out
 
 
 def own_names(text: str) -> tuple[set[str], list[str]]:
@@ -201,21 +218,31 @@ def problems(files: dict[str, str]) -> list[str]:
         placed |= set(names(row[1]))
         unproved(row)
     # A function of another type than the store is named with its type, so no name stands for two functions.
-    store = {f"{kind}::{name}" if kind not in ("", "ChainStore") else name
-             for kind, name in rust_functions(production(files[NODE + "chain.rs"]))}
+    found = Counter(f"{kind}::{name}" if kind not in ("", "ChainStore") else name
+                    for kind, name in rust_functions(production(files[NODE + "chain.rs"])))
+    out += [f"{NODE}chain.rs has {name} more than once, so the page cannot tell them apart" for name in found if found[name] > 1]
+    store = set(found)
     out += [f"{name} is not a function of the store" for name in sorted(placed - store)]
     out += [f"{NODE}chain.rs has {name}, which the page does not name" for name in sorted(store - placed)]
     if ("BlockEntry", "link") not in rust_functions(files[NODE + "index.rs"]) or "`BlockEntry::link` in `index.rs`" not in section:
         out.append(f"the page and {NODE}index.rs should both have BlockEntry::link")
     code = {file: production(files[NODE + file]) for file in named}
+    out += [f"{NODE}{file}: this test cannot read {what}"
+            for file in (*named, "chain.rs", "index.rs") for what in unread(files[NODE + file])]
     for file, text in code.items():
-        text = re.sub(r"//.*", "", text)
+        text = without_comments(text)
         if ("\nuse core_types::chain_rules;\n" in text) != bool(CALLS[file]) or (
                 calls := set(re.findall(r"\bchain_rules::(\w+)\(", text))) != CALLS[file]:
             out.append(f"{NODE}{file} should call these functions of chain_rules: {sorted(CALLS[file])}")
+        # Only the import, the calls and one type may use the name. Otherwise a function could be called by another name.
+        rest = re.sub(r"\bchain_rules::\w+\(", "(", text.replace("\nuse core_types::chain_rules;\n", "\n", 1))
+        if file == "rules.rs":
+            rest = re.sub(r"\bchain_rules::Ancestors\b", "", rest)
+        if re.search(r"\bchain_rules\b", rest):
+            out.append(f"{NODE}{file} uses chain_rules in another way than to call its functions")
     # No other file of the node may use chain_rules. The store only passes on the name of a type.
     for path in sorted(path for path in files if path.startswith(NODE) and path.removeprefix(NODE) not in named):
-        text = re.sub(r"//.*", "", production(files[path]))
+        text = without_comments(files[path])
         if path == NODE + "chain.rs":
             text = text.replace("\npub use core_types::chain_rules::BlockLink;\n", "\n")
         if re.search(r"\bchain_rules\b", text):
@@ -346,6 +373,31 @@ class RustRuleCoverageTests(unittest.TestCase):
                 self.assertIn(message, self.edited(NODE + file, old, new))
         self.assertIn("header_rules.rs has RealHeaders::threshold", self.edited(DOC, "`RealHeaders::threshold`, ", ""))
         self.assertIn("unknown file", self.edited(DOC, "- `genesis.rs`: ", "- `genesys.rs`: "))
+
+    def test_a_name_stands_for_one_function_of_the_store(self):
+        for new in ("pub fn best() {}\n", "impl<F, I, R> Other for ChainStore<F, I, R> {\n    fn best() {}\n}\n",
+                    "impl Other for Coins<'_> {\n    fn get() {}\n}\n"):
+            with self.subTest(new=new):
+                self.assertIn("more than once", self.edited(NODE + "chain.rs", "\nimpl Coins<'_> {\n", f"\n{new}\nimpl Coins<'_> {{\n"))
+
+    def test_the_rules_are_called_by_their_own_name(self):
+        for file, old, new in (
+                ("signatures.rs", "use core_types::Hash32;", "use core_types::Hash32;\nuse core_types::chain_rules::outworks;"),
+                ("rules.rs", "use core_types::chain_rules;\n", "use core_types::chain_rules;\nuse core_types::chain_rules as r;\n"),
+                ("genesis.rs", "\nimpl NetworkConfig {\n", "\nuse core_types::{chain_rules::link, Hash32 as H};\n\nimpl NetworkConfig {\n"),
+                ("header_rules.rs", "chain_rules::outworks(a, b)", "chain_rules::outworks(a, b) && ask(chain_rules::link)")):
+            with self.subTest(file=file, new=new):
+                self.assertIn("in another way than to call", self.edited(NODE + file, old, new))
+
+    def test_what_it_cannot_read_is_an_error(self):
+        for new in ("#[inline] fn extra() {}", 'extern "C" fn extra() {}', "impl X { fn extra() {} }", "impl X {\n\tfn extra() {}\n}"):
+            with self.subTest(new=new):
+                self.assertIn("cannot read the function extra", self.edited(NODE + "rules.rs", "\nfn chain<", f"\n{new}\n\nfn chain<"))
+        for file in ("chain.rs", "signatures.rs", "header_rules.rs"):
+            with self.subTest(file=file):
+                path = NODE + file
+                self.assertEqual(problems({**self.files, path: self.files[path] + "\nfn extra() {}\n"}),
+                                 [f"{path}: this test cannot read the code after the tests"])
 
     def test_the_functions_of_a_file(self):
         text = ("pub trait T {\n    fn a(x: [u8; 2]) -> u8;\n    fn b(\n        x: u8,\n    ) -> u8;\n    fn c() {\n    }\n}\n"
