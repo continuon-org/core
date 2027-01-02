@@ -123,8 +123,8 @@ class G3bKaniSkipStep(unittest.TestCase):
         self.assertIn("          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n", g3b_job())
 
     def test_core_types_has_no_source_outside_the_crate(self) -> None:
-        # The step would miss a change to such a file. `include_str!` is allowed: only the unit
-        # tests use it, and Kani does not compile them.
+        # The step would miss a change to such a file. `include_str!` is allowed in the
+        # unit tests only, because Kani does not compile them.
         crate = REPO_ROOT / "crates" / "core-types"
         self.assertEqual([p for p in (crate, crate / "src", crate / "Cargo.toml") if p.is_symlink()], [])
         # No libraries, no build script and no source file that the manifest names elsewhere.
@@ -139,7 +139,9 @@ class G3bKaniSkipStep(unittest.TestCase):
                 self.assertFalse(path.is_symlink())
                 if path.suffix == ".rs":
                     text = path.read_text(encoding="utf-8")
-                    self.assertIsNone(re.search(r"\bpath\s*=|\binclude!\s*\(", text))
+                    self.assertIsNone(re.search(r"\bpath\s*=|\binclude(?:_bytes)?!", text))
+                    compiled = re.sub(r"(?ms)^#\[cfg\(test\)\]\nmod \w+ \{\n.*?^\}$", "", text)
+                    self.assertNotIn("include_str!", compiled)
 
 
 if __name__ == "__main__":

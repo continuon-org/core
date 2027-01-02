@@ -70,7 +70,9 @@ checksum = "cc"
 
 def path_filters(workflow: str) -> list[str]:
     text = (WORKFLOWS / f"{workflow}.yml").read_text(encoding="utf-8")
-    return re.findall(r"(?m)^      - '([^']+)'(?:  #.*)?$", text.split("\njobs:", 1)[0])
+    # Only the list that starts the workflow: not `paths-ignore:` or the one of `push:`.
+    block = re.search(r"(?m)^on:\n(?:  .*\n)*?  pull_request:\n(?:    .*\n)*?    paths:\n((?:      .*\n)+)", text)
+    return re.findall(r"(?m)^      - '([^']+)'(?:  #.*)?$", block[1] if block else "")
 
 
 def step(workflow: str, marker: str) -> str:
@@ -219,8 +221,8 @@ class AegisInputs(Repo):
     def test_each_workflow_keeps_its_own_path_filters(self) -> None:
         # Without this, removing one of them passed every test (Gemini on #718).
         app = {"aegis/android/**", "crates/aegis-*/**", "scripts/check_gradle_licences.py", "deny.toml"}
-        release = {"Cargo.toml", "Cargo.lock", ".cargo/**", "**/.gitattributes", "scripts/repro_build.sh",
-                   "scripts/release-toolchain.env"}
+        release = {"Cargo.toml", "Cargo.lock", ".cargo", ".cargo/**", "**/.gitattributes",
+                   "scripts/repro_build.sh", "scripts/release-toolchain.env"}
         own = {
             "release-programs": release | {
                 "crates/*/Cargo.toml", "crates/node-cli/testnet.json", "scripts/release_build.sh",
