@@ -627,6 +627,56 @@ fn summary_of_a_payment() {
     assert_eq!(s.release_time, None);
 }
 
+/// §5.2: fee-bump candidates keep both inputs and the payee fixed, taking
+/// the extra fee from change. Check each proposal on its own, before signing.
+/// Nominal sizes: BIP84 154 + ceil((2 + 2*107)/4) = 208 vB;
+/// BIP86 166 + ceil((2 + 2*66)/4) = 200 vB.
+#[test]
+fn fee_from_change_agrees_across_summary_approval_and_relay() {
+    for (kind, vsize) in [(ScriptKind::P2wpkh, 208u64), (ScriptKind::P2tr, 200)] {
+        let mut f = fixture(kind);
+        // First the absolute cap binds, then the rate cap (20 sat/vB).
+        for (absolute, cap) in [(3_000, 3_000), (10_000, 20 * vsize)] {
+            f.ctx.rules.fee_cap = absolute;
+            for fee in [0, cap - 1, cap, cap + 1] {
+                let change = IN_A + IN_B - PAY - fee;
+                f.unsigned.outputs[1].value = change;
+                let bytes = wallet_psbt(&f, true);
+                let p = decoded(&bytes);
+                let s = summarize(&f.ctx, &p, Network::Mainnet);
+                assert_eq!(s.txid, f.unsigned.txid());
+                assert_eq!(s.vsize, vsize);
+                assert_eq!(s.outputs[0].sats, PAY);
+                assert_eq!(s.outputs[1].role, Role::Change(0));
+                assert_eq!(s.outputs[1].sats, change);
+                assert_eq!(s.fee, Some(fee));
+                assert_eq!(s.debit, Some(PAY + fee));
+
+                let approval = aegis_check::Approved::new(&f.ctx, &p);
+                let relay = rebuild_bytes(&f.ctx, &bytes, &[]);
+                if fee <= cap {
+                    assert_eq!(s.decision, Decision::Matched);
+                    let record = approval.unwrap();
+                    assert_eq!(record.fee_cap(), u128::from(cap));
+                    assert_eq!(record.tx(), &f.unsigned);
+                    assert_eq!(unsigned_tx(&decoded(&relay.unwrap())), f.unsigned);
+                } else {
+                    assert_eq!(s.decision, Decision::Reject);
+                    assert_eq!(
+                        s.findings,
+                        [Finding::FeeOverCap {
+                            fee: u128::from(fee),
+                            cap: u128::from(cap),
+                        }]
+                    );
+                    assert_eq!(approval.unwrap_err(), Decision::Reject);
+                    assert_eq!(relay, Err(RebuildError::NotMatched(Decision::Reject)));
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn summary_of_a_waiting_payment() {
     let mut f = fixture(ScriptKind::P2tr);
