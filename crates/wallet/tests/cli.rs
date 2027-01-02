@@ -3,8 +3,10 @@
 mod support;
 
 use core_types::codec::{
-    Amount, BoundedVec, OutPoint, SchemeId, Spend, Spendable, Transaction, TxIn, TxOut, Wire,
+    Amount, BaseTx, BoundedVec, OutPoint, SchemeId, SighashPreimage, Spend, SpendDigests,
+    Spendable, Transaction, TxIn, TxOut, Wire,
 };
+use crypto_diff::slh_dsa::{sha2_128s, shake_128s};
 use std::path::PathBuf;
 use support::{hex, vectors};
 use wallet::file::{from_hex, to_hex, Wallet};
@@ -154,14 +156,121 @@ Leaves   30.01000001 CTN in total, with 1 payment(s)
     let printed = run(&sign, "yes\n").unwrap();
     assert!(printed.starts_with(&expected), "{printed}");
     let signed = from_hex(std::fs::read_to_string(&out).unwrap().trim()).unwrap();
-    assert_eq!(
-        Transaction::decode(&signed)
-            .unwrap()
-            .witness()
-            .as_slice()
-            .len(),
-        2
-    );
+    let tx = Transaction::decode(&signed).unwrap();
+    let original = SigningRequest::decode(&from_hex(vectors("request")[0][0]).unwrap()).unwrap();
+    check_whole_bill(&tx, &original);
+}
+
+/// The signature on *each* input must cover the entire displayed bill, including the
+/// other input. Use the second verifier, not the signer's own self-check, on the saved file.
+/// The mutations below are message comparisons, not alternative valid chain histories.
+fn check_whole_bill(tx: &Transaction, original: &SigningRequest) {
+    assert_eq!(tx.base(), &BaseTx::Spend(original.spend.clone()));
+    let witnesses = tx.witness().as_slice();
+    assert_eq!(witnesses.len(), 2);
+    assert_eq!(witnesses[0].scheme, SchemeId::Shake128s);
+    assert_eq!(witnesses[1].scheme, SchemeId::Sha2_128s);
+
+    let spent: Vec<_> = original
+        .sources
+        .as_slice()
+        .iter()
+        .map(|s| s.spent)
+        .collect();
+    let digests = |spend: &Spend, sources: &[Spendable]| {
+        SpendDigests::compute(&wallet::tagged_sha3, spend, sources).unwrap()
+    };
+    let body = &original.spend;
+    for (index, witness) in witnesses.iter().enumerate() {
+        let bill = SighashPreimage {
+            genesis_id: hex(GENESIS),
+            min_spend_height: 1000,
+            digests: digests(body, &spent),
+            total_input_atoms: 5_250_000_001,
+            fee_atoms: 1_000_000,
+            input_index: index as u32,
+            scheme: witness.scheme,
+        };
+        let verify = match witness.scheme {
+            SchemeId::Sha2_128s => sha2_128s::verify_fips,
+            SchemeId::Shake128s => shake_128s::verify_fips,
+        };
+        let accepts = |candidate: SighashPreimage| {
+            verify(
+                &witness.pubkey,
+                &candidate.message(&wallet::tagged_sha3),
+                &[],
+                witness.signature.as_slice(),
+            )
+        };
+        assert!(accepts(bill));
+        let reject = |name: &str, changed| {
+            assert!(
+                !accepts(changed),
+                "{:?} accepted a changed {name}",
+                witness.scheme
+            );
+        };
+        let mut changed = bill;
+        changed.genesis_id[0] ^= 1;
+        reject("network", changed);
+        let mut changed = bill;
+        changed.fee_atoms += 1;
+        reject("fee", changed);
+        let mut changed = bill;
+        changed.total_input_atoms += 1;
+        reject("total", changed);
+        let mut changed = bill;
+        changed.min_spend_height += 1;
+        reject("height", changed);
+
+        let reject_body = |name, spend, sources: &[Spendable]| {
+            let mut changed = bill;
+            changed.digests = digests(&spend, sources);
+            reject(name, changed);
+        };
+        let other = 1 - index;
+        let mut inputs = body.inputs.as_slice().to_vec();
+        inputs[other].prevout.vout += 1;
+        let mut updated = body.clone();
+        updated.inputs = BoundedVec::new(inputs).unwrap();
+        reject_body("other input", updated, &spent);
+
+        let mut inputs = body.inputs.as_slice().to_vec();
+        inputs[other].min_input_age_blocks += 1;
+        let mut updated = body.clone();
+        updated.inputs = BoundedVec::new(inputs).unwrap();
+        reject_body("other input age", updated, &spent);
+
+        let mut sources = spent.clone();
+        sources[other].locking_digest[0] ^= 1;
+        reject_body("other input lock", body.clone(), &sources);
+        // Preserve the fee and both totals while changing the individual amounts.
+        let mut sources = spent.clone();
+        sources[0].amount = Amount::new(spent[0].amount.get() - 1).unwrap();
+        sources[1].amount = Amount::new(spent[1].amount.get() + 1).unwrap();
+        reject_body("input split", body.clone(), &sources);
+        let mut outputs = body.outputs.as_slice().to_vec();
+        let [TxOut::Spendable(pay), TxOut::Spendable(change), _] = outputs.as_mut_slice() else {
+            panic!("payment, change, burn");
+        };
+        pay.amount = Amount::new(pay.amount.get() + 1).unwrap();
+        change.amount = Amount::new(change.amount.get() - 1).unwrap();
+        let mut updated = body.clone();
+        updated.outputs = BoundedVec::new(outputs).unwrap();
+        reject_body("output split", updated, &spent);
+
+        for (i, name) in ["payee", "change", "burn data"].into_iter().enumerate() {
+            let mut outputs = body.outputs.as_slice().to_vec();
+            match &mut outputs[i] {
+                TxOut::Spendable(coin) => coin.locking_digest[0] ^= 1,
+                TxOut::BurnData(burn) => burn.payload = BoundedVec::new(b"ho".to_vec()).unwrap(),
+            }
+            let mut updated = body.clone();
+            updated.outputs = BoundedVec::new(outputs).unwrap();
+            reject_body(name, updated, &spent);
+        }
+    }
 }
 
 /// A payment of 3,000 atoms on the other network, with change to a high SHA2 key and to a SHAKE key,
