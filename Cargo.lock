@@ -49,6 +49,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aegis-fuzz"
+version = "0.1.0"
+dependencies = [
+ "aegis-check",
+ "aegis-qr",
+ "afl",
+]
+
+[[package]]
 name = "aegis-jni"
 version = "0.1.0"
 dependencies = [

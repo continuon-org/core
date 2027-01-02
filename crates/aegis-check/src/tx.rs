@@ -268,3 +268,102 @@ pub fn sha256d(b: &[u8]) -> [u8; 32] {
     let once = Sha256::digest(b);
     Sha256::digest(once).into()
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    /// `write_compact` followed by `Reader::compact` is an exact round-trip for every `u64`
+    /// and consumes the entire minimal encoding (1, 3, 5, or 9 bytes).
+    #[kani::proof]
+    fn compact_write_read_round_trip() {
+        let val: u64 = kani::any();
+        let mut encoded = Vec::with_capacity(9);
+        write_compact(&mut encoded, val);
+        let expected_len = if val < 0xfd {
+            1
+        } else if val <= 0xffff {
+            3
+        } else if val <= 0xffff_ffff {
+            5
+        } else {
+            9
+        };
+        assert_eq!(encoded.len(), expected_len);
+
+        let mut r = Reader::new(&encoded);
+        assert_eq!(r.compact(), Ok(val));
+        assert!(r.is_empty());
+    }
+
+    /// Over arbitrary `[u8; 10]` prefix slices, `Reader::compact` accepts iff the consumed
+    /// prefix equals `write_compact(val)`, rejecting truncated and non-minimal encodings
+    /// without panicking.
+    #[kani::proof]
+    fn compact_read_accepts_iff_canonical_prefix() {
+        let bytes: [u8; 10] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= bytes.len());
+        let Some(slice) = bytes.get(..len) else {
+            return;
+        };
+
+        let mut r = Reader::new(slice);
+        match r.compact() {
+            Ok(val) => {
+                let consumed = slice.len() - r.remaining();
+                let mut canonical = Vec::with_capacity(9);
+                write_compact(&mut canonical, val);
+                assert_eq!(slice.get(..consumed), Some(canonical.as_slice()));
+            }
+            Err(err) => {
+                assert!(matches!(
+                    err,
+                    ParseError::Truncated | ParseError::NonMinimalCompactSize
+                ));
+                let candidate: u64 = kani::any();
+                let mut canonical = Vec::with_capacity(9);
+                write_compact(&mut canonical, candidate);
+                if let Some(prefix) = slice.get(..canonical.len()) {
+                    assert_ne!(prefix, canonical.as_slice());
+                }
+            }
+        }
+    }
+
+    /// `Reader::count(min_item)` never panics (even for `min_item == 0`) and never returns
+    /// `Ok(n)` exceeding `remaining / min_item.max(1)`.
+    #[kani::proof]
+    fn count_never_exceeds_remaining_items() {
+        let mut buf = [0u8; 520];
+        let prefix: [u8; 10] = kani::any();
+        if let Some(head) = buf.get_mut(..10) {
+            head.copy_from_slice(&prefix);
+        }
+        let len: usize = kani::any();
+        kani::assume(len <= buf.len());
+        let min_item: usize = kani::any();
+        let Some(slice) = buf.get(..len) else {
+            return;
+        };
+
+        let mut r = Reader::new(slice);
+        let initial_remaining = r.remaining();
+        match r.count(min_item) {
+            Ok(n) => {
+                let step = min_item.max(1);
+                assert!(n <= r.remaining() / step);
+                assert!(n <= initial_remaining / step);
+                assert!(n
+                    .checked_mul(step)
+                    .is_some_and(|needed| needed <= r.remaining()));
+            }
+            Err(err) => {
+                assert!(matches!(
+                    err,
+                    ParseError::Truncated | ParseError::NonMinimalCompactSize
+                ));
+            }
+        }
+    }
+}
