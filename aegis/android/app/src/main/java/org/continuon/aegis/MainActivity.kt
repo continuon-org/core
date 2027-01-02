@@ -838,7 +838,7 @@ class MainActivity : Activity() {
     internal fun cancel(txid: String) {
         val r = Reminders.cancelInApp(this, txid)
         if (r.optString("result") == "ok") {
-            toast("Payment cancelled.")
+            toast("Hold cancelled here. This cannot undo a signature made elsewhere.")
             reset { approvals() }
         } else {
             toast(r.optString("error", r.toString()))
@@ -926,7 +926,7 @@ class MainActivity : Activity() {
             return@page
         }
         val a = view.getJSONArray("approvals")
-        if (a.length() == 0) text("No approved payments in the last 30 days.")
+        if (a.length() == 0) text("No payments or holds to show. This list is not a Bitcoin transaction history.")
         if ((0 until a.length()).any { a.getJSONObject(it).getString("status") == "held" }) remindersOff(this)
         for (i in 0 until a.length()) {
             val p = a.getJSONObject(i)
@@ -935,7 +935,7 @@ class MainActivity : Activity() {
             brief(p.optJSONArray("brief"))
             // A transfer to yourself records no debit, though its fee leaves the wallet.
             val debit = p.getString("debit").takeIf { it != "0" }?.let { "Debit ${Ui.sats(it)} · " } ?: ""
-            text("${debit}confirmed ${Ui.time(p.getLong("confirmed_at"))}", size = 13f)
+            text("${debit}Approved on this phone: ${Ui.time(p.getLong("confirmed_at"))}", size = 13f)
             if (p.getString("status") == "held") {
                 text("On hold until at least ${Ui.time(p.getLong("release_at"))}", color = Ui.AMBER)
                 button("Cancel payment") { cancel(txid) }
@@ -944,11 +944,7 @@ class MainActivity : Activity() {
                 button(if (p.getBoolean("due")) "Review and release" else "Show the full summary", !blocked) { review(txid) }
                 if (!p.isNull("seen")) text(p.getString("seen"), size = 13f, color = Ui.AMBER)
             } else {
-                text(when (p.getString("status")) {
-                    "voided" -> "Released, then replaced on chain"
-                    "mined", "on_chain" -> if (p.optBoolean("exposed")) "Released, then confirmed on chain" else "On chain, but Aegis never showed its signing QR: it was signed another way. It counts in your limits."
-                    else -> "Released to the signer"
-                }, size = 13f)
+                text(approvalText(p), size = 13f)
                 // What the last sync shows of it, until it is settled.
                 if (!p.isNull("seen")) text(p.getString("seen"), size = 13f)
                 button("Show signing QR again", p.getBoolean("signable")) { reshow(txid) }

@@ -317,13 +317,13 @@ private fun Ui.failed(a: MainActivity, end: JSONObject, txid: String?) {
     }
     if (txid != null) {
         // Never "not signed" once the Trezor has heard of the payment (§3.4).
-        if (signed) text("The Trezor may already have signed this payment. Treat it as sent: its amounts stay reserved.", color = Ui.AMBER)
+        if (signed) text("The Trezor may already have signed this payment. Treat it as sent: its amounts stay reserved. Do not create a second payment.", color = Ui.AMBER)
         // It knows only this attempt. An earlier one may have been signed.
         else text("This time nothing was sent to the Trezor to sign. The payment stays approved. If you tried before, it may already be signed: do not pay it another way.")
     }
     val again = TrezorDesk.again
     if (again != null && end.getString("reason") !in listOf("bad_transaction", "address_differs", "unsupported")) {
-        button("Try again") { TrezorDesk.close(); a.onBackPressedCompat(); if (txid != null) a.trezorSign(txid) else a.again() }
+        button(if (txid == null) "Try again" else "Retry signing this same payment") { TrezorDesk.close(); a.onBackPressedCompat(); if (txid != null) a.trezorSign(txid) else a.again() }
     }
     button("Home") { TrezorDesk.close(); a.resetHome() }
 }

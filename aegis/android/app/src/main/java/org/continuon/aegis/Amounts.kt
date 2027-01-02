@@ -45,3 +45,20 @@ fun plainDigits(typed: String): String = typed.map {
 /** An input amount that only the wallet's own data states. A refused payment
  * that an earlier version saved does not say, and it still has to open. */
 fun claimed(input: JSONObject) = !input.isNull("sats") && !input.optBoolean("verified", true)
+
+/** The time above this line is the owner's approval, not a Bitcoin confirmation.
+ * A release survives an interrupted signing session. A block seen earlier may
+ * have been reorganised out, so report the observation in the past tense (§5.2). */
+internal fun approvalText(p: JSONObject): String = when (p.getString("status")) {
+    "released" -> if (p.isNull("seen")) {
+        "Released for signing. It may already be signed or sent. Check before paying again: a new payment could pay twice."
+    } else "Released for signing."
+    "voided" -> "Aegis saw another transaction spend one of these coins with at least 6 confirmations."
+    "mined", "on_chain" -> {
+        val observation = if (p.getString("status") == "mined") {
+            "Aegis saw this payment with at least 6 confirmations."
+        } else "Aegis saw this payment in a block."
+        if (p.optBoolean("exposed")) observation else "$observation It was signed another way. Payments to others still count towards your limits."
+    }
+    else -> "Payment status unavailable. Check before paying again."
+}
