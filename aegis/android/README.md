@@ -166,6 +166,27 @@ It shows where the file was built, not that the source is right, and it trusts G
 
 A match shows that the APK comes from this source. It does not show that the source is right, or that the pinned compilers and build tools are honest: both builds use the same ones.
 
+### Compare an installed test candidate offline
+
+On a test device, check that the installed **single APK** is the exact file in a
+trusted safety report. Get `report.json` from the original safety gate run on
+`main`, check its commit and review against the source you chose, and rebuild
+the unsigned release at that commit. Do not take the report from the phone.
+Use a trusted test setup to copy the installed package: `adb shell pm path org.continuon.aegis`
+must show exactly one package path. Copy that file with `adb pull PATH installed.apk`
+(omit the `package:` prefix). Stop on an error or multiple paths. Do not enable
+debugging on a wallet phone for this.
+
+```bash
+python3 scripts/compare_aegis_install.py report.json aegis/android/app/build/outputs/apk/release/app-release-unsigned.apk installed.apk
+```
+
+The comparison requires a passing, ready main report with a covering review,
+checks both digests and compares the installed APK to the unsigned build
+using the same rules as above. Test candidates use a throwaway key. A match
+does not authenticate the report, device, or signer, prove what is running,
+or replace the published release checks. It is not clearance for real funds.
+
 ### Signing a release (maintainer)
 
 No release has been signed yet, and no key exists. The key never goes on a build machine or into this repository. The maintainer:
