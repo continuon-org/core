@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,6 +37,30 @@ OLD_BLOCKS = ("signatures", "link_unsigned", "connect_unsigned")
 
 def names(cell: str) -> list[str]:
     return re.findall(r"`([^`]+)`", cell)
+
+
+def production(text: str) -> str:
+    """The code without the tests at the end of the file."""
+    return text.split("\n#[cfg(test)]\nmod tests {", 1)[0]
+
+
+def rust_functions(text: str) -> list[tuple[str, str]]:
+    """Type and name of each function that has a body. The type can be a trait.
+    It is empty for a function outside of an `impl` or a trait."""
+    parts = re.split(r"^(?:impl|(?:pub(?:\([^)]*\))? )?trait)(?:<.*?>)? (?:.+ for )?(\w+).*\{\n", text, flags=re.M)
+    return [(kind if indent else "", name) for kind, part in zip(["", *parts[1::2]], parts[::2])
+            for indent, name, end in re.findall(
+                r"^( *)(?:pub(?:\([^)]*\))? )?(?:(?:const|async|unsafe) )*fn (\w+)(?s:.*?)(;$|\{)", part, re.M)
+            if end == "{"]
+
+
+def own_names(text: str) -> tuple[set[str], list[str]]:
+    """How the page names the functions of a file: a method with its type if the file has the name more than once.
+    Also the names that still stand for more than one function."""
+    found = rust_functions(text)
+    bare = Counter(name for _, name in found)
+    full = Counter(f"{kind}::{name}" if kind and bare[name] > 1 else name for kind, name in found)
+    return set(full), sorted(name for name, count in full.items() if count > 1)
 
 
 def assumptions(cell: str) -> set[int]:
@@ -142,8 +167,8 @@ def problems(files: dict[str, str]) -> list[str]:
 
     # The code in the node.
     section = doc.split("\n## Between the node and the rule code\n", 1)[1].split("\n## ", 1)[0]
-    others = names(re.findall(r"^The other functions .*$", section, re.M)[0])
     named: dict[str, list[str]] = {file: [] for file in CALLS}
+    others = re.findall(r"^- `(\w+\.rs)`: (.+)$", section.split("\nThe other functions ", 1)[1], re.M)
 
     def unproved(row: list[str]) -> None:
         """The third cell is a dash, because Axioms.lean has no statement for the node yet. The fourth names tests."""
@@ -164,37 +189,45 @@ def problems(files: dict[str, str]) -> list[str]:
             continue
         named[file] += names(row[1])
         unproved(row)
+    for file, cell in others:
+        if file not in named:
+            out.append(f"unknown file {file} under the other functions")
+            continue
+        named[file] += names(cell)
     # What the store decides. Each function has a row or is one of the others.
     section = doc.split("\n## The store's decisions\n", 1)[1].split("\n## ", 1)[0]
     placed = set(names(re.findall(r"^The other functions .*$", section, re.M)[0]))
     for row in rows(table(doc, "The store's decisions"), 4):
         placed |= set(names(row[1]))
         unproved(row)
-    start, store = files[NODE + "chain.rs"].split("\n#[cfg(test)]\nmod tests {", 1)[0].split("\npub trait ChainRules {\n", 1)
-    store = start + store.split("\n}\n", 1)[1]
     # A function of another type than the store is named with its type, so no name stands for two functions.
-    parts = re.split(r"^impl(?:<.*?>)? (?:.+ for )?(\w+).*\{\n", store, flags=re.M)
-    found = [(kind if kind != "ChainStore" else "", name) for kind, part in zip(["", *parts[1::2]], parts[::2])
-             for name in re.findall(r"^ *(?:pub(?:\([^)]*\))? )?(?:const )?fn (\w+)", part, re.M)]
-    store = {f"{kind}::{name}" if kind else name for kind, name in found}
+    store = {f"{kind}::{name}" if kind not in ("", "ChainStore") else name
+             for kind, name in rust_functions(production(files[NODE + "chain.rs"]))}
     out += [f"{name} is not a function of the store" for name in sorted(placed - store)]
     out += [f"{NODE}chain.rs has {name}, which the page does not name" for name in sorted(store - placed)]
-    code = {file: files[NODE + file].split("\n#[cfg(test)]\nmod tests {", 1)[0] for file in named}
+    if ("BlockEntry", "link") not in rust_functions(files[NODE + "index.rs"]) or "`BlockEntry::link` in `index.rs`" not in section:
+        out.append(f"the page and {NODE}index.rs should both have BlockEntry::link")
+    code = {file: production(files[NODE + file]) for file in named}
     for file, text in code.items():
         text = re.sub(r"//.*", "", text)
         if ("\nuse core_types::chain_rules;\n" in text) != bool(CALLS[file]) or (
                 calls := set(re.findall(r"\bchain_rules::(\w+)\(", text))) != CALLS[file]:
             out.append(f"{NODE}{file} should call these functions of chain_rules: {sorted(CALLS[file])}")
+    # No other file of the node may use chain_rules. The store only passes on the name of a type.
+    for path in sorted(path for path in files if path.startswith(NODE) and path.removeprefix(NODE) not in named):
+        text = re.sub(r"//.*", "", production(files[path]))
+        if path == NODE + "chain.rs":
+            text = text.replace("\npub use core_types::chain_rules::BlockLink;\n", "\n")
+        if re.search(r"\bchain_rules\b", text):
+            out.append(f"{path} uses chain_rules, but the page has no place for it")
     trait = files[NODE + "chain.rs"].split("\npub trait ChainRules {\n", 1)[1].split("\n}\n", 1)[0]
     if sorted(re.findall(r"^    fn (\w+)", trait, re.M)) != sorted((*METHODS, *OLD_BLOCKS)):
         out.append(f"the methods of ChainRules are not {(*METHODS, *OLD_BLOCKS)}")
-    defined = {file: set(re.findall(r"^ *(?:pub(?:\([^)]*\))? )?(?:const )?fn (\w+)", code[file], re.M))
-               for file in named}
-    for file, functions in named.items():
-        out += [f"{name} is not in {NODE}{file}" for name in functions if name not in defined[file]]
-        out += [f"{NODE}{file} has {name}, which the page does not name"
-                for name in sorted(defined[file] - set(functions) - set(others))]
-    out += [f"{name} is not in the files of the node" for name in others if name not in set().union(*defined.values())]
+    for file, listed_names in named.items():
+        defined, twice = own_names(code[file])
+        out += [f"{NODE}{file} has {name} more than once, so the page cannot tell them apart" for name in twice]
+        out += [f"{name} is not in {NODE}{file}" for name in listed_names if name not in defined]
+        out += [f"{NODE}{file} has {name}, which the page does not name" for name in sorted(defined - set(listed_names))]
     return out
 
 
@@ -207,8 +240,9 @@ def without_reason(before: str, after: str) -> list[str]:
 
 class RustRuleCoverageTests(unittest.TestCase):
     def setUp(self):
-        paths = [DOC, RULES, LIST, AXIOMS, WORKFLOWS, *(NODE + file for file in (*CALLS, "chain.rs")), *FILES.values(),
-                 *(str(p.relative_to(ROOT)) for p in (ROOT / "crates/node/tests").glob("*.rs"))]
+        paths = [DOC, RULES, LIST, AXIOMS, WORKFLOWS, *FILES.values(),
+                 *(str(p.relative_to(ROOT)) for p in (ROOT / "crates/node/tests").glob("*.rs")),
+                 *(str(p.relative_to(ROOT)) for p in (ROOT / NODE).rglob("*.rs"))]
         self.files = {path: (ROOT / path).read_text(encoding="utf-8") for path in paths}
 
     def edited(self, path, old, new):
@@ -267,9 +301,9 @@ class RustRuleCoverageTests(unittest.TestCase):
                 self.assertIn(message, self.edited(DOC, row, ""))
         self.assertIn("empty or missing cell", self.edited(DOC, "| `block::measure` | — |", "| `block::measure` | |"))
         self.assertIn("no row for the rule", self.edited(RULES, "| 5 | Subsidy and", "| 5 | A new rule | `x` | y |\n| 5 | Subsidy and"))
-        row = "`signatures`, `link_unsigned`, `connect_unsigned`, `signature_places`"
-        self.assertIn("has connect_unsigned, which the page does not name",
-                      self.edited(DOC, row, row.replace(" `connect_unsigned`,", "")))
+        row = "`signatures`, `link_unsigned`, `Rules::connect_unsigned`, `signature_places`"
+        self.assertIn("has Rules::connect_unsigned, which the page does not name",
+                      self.edited(DOC, row, row.replace(" `Rules::connect_unsigned`,", "")))
         self.assertIn("fn_new", self.edited(NODE + "rules.rs", "\nfn chain<", "\nfn fn_new() {}\nfn chain<"))
         [proved] = re.findall(r"\*\* (\d+) of the", self.files[DOC])
         self.assertIn(f"the page should say that {proved} of the",
@@ -299,6 +333,32 @@ class RustRuleCoverageTests(unittest.TestCase):
                 self.assertIn("should call these functions", self.edited(NODE + file, old, new))
         self.assertIn("the methods of ChainRules", self.edited(NODE + "chain.rs", "    fn outworks(&self, a: &ChainWork, b: &ChainWork) -> bool;\n",
                                                                "    fn outworks(&self, a: &ChainWork, b: &ChainWork) -> bool;\n    fn undo(&self);\n"))
+
+    def test_a_name_stands_for_one_function_of_one_file(self):
+        # Each name has a place on the page already, but for another function.
+        for file, old, new, message in (
+                ("rules.rs", "\nfn chain<", "\nfn verdict() {}\nfn chain<", "rules.rs has verdict"),
+                ("signatures.rs", "\nimpl Check {\n", "\nimpl Check {\n    pub fn new() -> Self {}\n", "signatures.rs has new"),
+                ("rules.rs", "\nfn chain<", "\nimpl Other {\n    async fn verify() {}\n}\n\nfn chain<", "rules.rs has Other::verify"),
+                ("genesis.rs", "\nimpl fmt::Display for OpenError {\n",
+                 "\nimpl Error for OpenError {\n    fn fmt() {}\n}\n\nimpl fmt::Display for OpenError {\n", "OpenError::fmt more than once")):
+            with self.subTest(file=file, new=new):
+                self.assertIn(message, self.edited(NODE + file, old, new))
+        self.assertIn("header_rules.rs has RealHeaders::threshold", self.edited(DOC, "`RealHeaders::threshold`, ", ""))
+        self.assertIn("unknown file", self.edited(DOC, "- `genesis.rs`: ", "- `genesys.rs`: "))
+
+    def test_the_functions_of_a_file(self):
+        text = ("pub trait T {\n    fn a(x: [u8; 2]) -> u8;\n    fn b(\n        x: u8,\n    ) -> u8;\n    fn c() {\n    }\n}\n"
+                "impl<'a> T for X<'a> {\n    fn a(x: [u8; 2]) -> u8 {\n    }\n}\nfn d(x: [u8; 2]) {}\npub(crate) const unsafe fn e() {\n}\n")
+        self.assertEqual(rust_functions(text), [("T", "c"), ("X", "a"), ("", "d"), ("", "e")])
+
+    def test_no_other_file_of_the_node_asks_the_rules(self):
+        use = "use core_types::chain_rules;\n"
+        for path in ("index.rs", "chain.rs", "p2p/headers.rs"):
+            with self.subTest(path=path):
+                found = problems({**self.files, NODE + path: use + self.files[NODE + path]})
+                self.assertEqual(found, [f"{NODE}{path} uses chain_rules, but the page has no place for it"])
+        self.assertIn("BlockEntry::link", self.edited(NODE + "index.rs", "pub fn link(&self)", "pub fn block_link(&self)"))
 
     def test_the_list_may_only_get_shorter(self):
         after = "unproved  link  core_types::a::f\nunproved  link  core_types::a::g  # split out of f\n"
