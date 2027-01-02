@@ -203,6 +203,15 @@ import ConsensusRules
 #print axioms ConsensusRules.Spend.one_burn_nonvacuous
 #print axioms ConsensusRules.Spend.burn_bytes_nonvacuous
 #print axioms ConsensusRules.Spend.maturity_nonvacuous
+-- Payments after a rewrite (not locked)
+#print axioms ConsensusRules.Rewrite.short_is_old
+#print axioms ConsensusRules.Rewrite.spend_moves
+#print axioms ConsensusRules.Rewrite.restore
+#print axioms ConsensusRules.Rewrite.restored_has
+#print axioms ConsensusRules.Rewrite.restore_short
+#print axioms ConsensusRules.Rewrite.restore_all
+#print axioms ConsensusRules.Rewrite.restore_reached
+#print axioms ConsensusRules.Rewrite.rival_takes_both
 -- ValidBlockSpec
 #print axioms ConsensusRules.ValidBlock.block_exact
 #print axioms ConsensusRules.ValidBlock.genesis_exact

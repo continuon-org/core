@@ -978,6 +978,7 @@ packages:
       - lean/consensus-rules/ConsensusRules/SpendVectors.lean
       - lean/consensus-rules/ConsensusRules/SpendNonvacuity.lean
       - lean/consensus-rules/ConsensusRules/SpendUnique.lean
+      - lean/consensus-rules/ConsensusRules/Rewrite.lean
       - lean/consensus-rules/ConsensusRules/ValidBlockProofs.lean
       - lean/consensus-rules/ConsensusRules/ValidBlockVectors.lean
       - lean/consensus-rules/ConsensusRules/ValidBlockFaults.lean
@@ -998,6 +999,7 @@ packages:
       spend_auth: "Section 4.4 SingleSig authorization against a supplied verifier. No claim that SLH-DSA signatures cannot be forged."
       spend_nonvacuity: "Refutations of permissive and reject-all rules, the hand-written verdicts of the test blocks, and a valid 721-block chain, under a toy hash and signature (L-261216-qzii)."
       spend_unique: "Whatever satisfies the exact SpendSpec statements accepts the same transactions, blocks and chains with the same fees and unspent outputs, from sets without duplicate OutPoints. Relative to the codec, the hash, the verifier and the emission schedule."
+      rewrite: "Consequences of the locked spending rules for payments on a lost branch, for SingleSig coins and any SHA3-256 and SLH-DSA.Verify functions. Not locked. A txid collision among the transactions at hand is the stated alternative. Headers, proof of work, block weight and the last block time 2^40 are not covered, and no claim that a miner includes a payment. The conditions are met on a 720-block chain under toy functions."
       valid_block: "Wave 2 sections 2, 3.1 to 3.3, 4 and 5 for the bytes of one block on a chain state, for any SHA3-256, BLAKE3 and SLH-DSA.Verify functions and any extra_sig_weight. core_types::chain_rules joins the parts for the node, and tests/valid_block_vectors.rs compares it on fixed rows only. No node claim."
       valid_chain: "The same over every chain from the pinned genesis: whole-chain header rules, supply bound and fork choice among valid chains. Heights are unbounded Nat. No local clock rule."
       reorganization: "A model store with one undo record per block holds the same coins as a replay of its branch from genesis, after any connects and disconnects. No claim about crates/node storage."
@@ -2291,6 +2293,62 @@ packages:
         source: lean/consensus-rules/ConsensusRules/SpendNonvacuity.lean
         spec_locked: false
         scope: spend_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: rewrite_short_is_old
+        symbol: ConsensusRules.Rewrite.short_is_old
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
+        vector_samples: []
+        status: verified
+      - id: rewrite_spend_moves
+        symbol: ConsensusRules.Rewrite.spend_moves
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
+        vector_samples: []
+        status: verified
+      - id: rewrite_restore
+        symbol: ConsensusRules.Rewrite.restore
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
+        vector_samples: []
+        status: verified
+      - id: rewrite_restored_has
+        symbol: ConsensusRules.Rewrite.restored_has
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
+        vector_samples: []
+        status: verified
+      - id: rewrite_restore_short
+        symbol: ConsensusRules.Rewrite.restore_short
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
+        vector_samples: []
+        status: verified
+      - id: rewrite_restore_all
+        symbol: ConsensusRules.Rewrite.restore_all
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
+        vector_samples: []
+        status: verified
+      - id: rewrite_restore_reached
+        symbol: ConsensusRules.Rewrite.restore_reached
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
+        vector_samples: []
+        status: verified
+      - id: rewrite_rival_takes_both
+        symbol: ConsensusRules.Rewrite.rival_takes_both
+        source: lean/consensus-rules/ConsensusRules/Rewrite.lean
+        spec_locked: false
+        scope: rewrite
         vector_samples: []
         status: verified
       - id: valid_block_exact
