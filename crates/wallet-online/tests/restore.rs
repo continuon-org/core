@@ -1,7 +1,9 @@
 //! The commands against a node of the local test network, through its real server: a restore on a
 //! clean machine finds every coin (item T6 of the testnet work list), and a payment arrives.
 
-use core_types::codec::{txid, Block, Transaction, Wire};
+use core_types::codec::{
+    txid, Amount, BaseTx, Block, BoundedVec, Spendable, Transaction, TxOut, Wire,
+};
 use core_types::u256::U256;
 use core_types::Hash32;
 use devnet::genesis::{genesis_block, GENESIS_ID};
@@ -272,6 +274,13 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     let payment = ["send", &restored, &to, "10", "--out", &early, "--yes"];
     let sent = online(&payment);
     assert!(sent.contains("Fee      0.00016900 CTN"), "{sent}");
+    assert!(!sent.contains("REPLACEMENT"), "{sent}");
+    let early_id = sent
+        .lines()
+        .last()
+        .unwrap()
+        .strip_prefix("Waiting for a block: ")
+        .unwrap();
     let payment = ["send", &restored, &to, "10.5", "--out", &first];
     let sent = at(
         node,
@@ -279,6 +288,14 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         "yes\n",
     );
     let sent = sent.unwrap();
+    let (review, _) = sent.split_once("Type yes to sign: ").unwrap();
+    for part in [
+        &format!("REPLACEMENT for transaction in file: {early_id}"),
+        "AMOUNT CHANGED at this address: 10.00000000 CTN to 10.50000000 CTN.",
+        "Fee change from file: 0.00016900 CTN more",
+    ] {
+        assert!(review.contains(part), "{review}");
+    }
     let info: Value = call(node, "getchaininfo", json!({})).unwrap();
     assert_eq!(info["pending_transactions"], 1);
     // It spends the two largest coins, which are the oldest ones.
@@ -533,6 +550,54 @@ fn paying_anew_leaves_other_payments_alone() {
 
     // The payment to Alice does not arrive. The one to Bob waits, with the same coin.
     pay(refusing, &alice, &first, &["--fee", "0.0001794"]).unwrap_err();
+    let port = node.port().to_string();
+    // The binary warns about a different recipient before approval. EOF still refuses.
+    let preview = |prior: &str| {
+        let attempt = std::process::Command::new(env!("CARGO_BIN_EXE_continuon-wallet-online"))
+            .args([
+                "send",
+                &me,
+                &alice,
+                "3",
+                "--out",
+                &third,
+                "--instead-of",
+                prior,
+                "--port",
+                &port,
+            ])
+            .output()
+            .unwrap();
+        assert!(!attempt.status.success() && !Path::new(&third).exists());
+        assert!(
+            attempt.stderr.ends_with(b"nothing was signed\n"),
+            "{attempt:?}"
+        );
+        let text = String::from_utf8(attempt.stdout).unwrap();
+        text.split_once("Type yes to sign: ").unwrap().0.to_owned()
+    };
+    // A file can decode but have inconsistent amounts. Do not report a zero prior fee
+    // or pick just the first of two outputs to the same address.
+    let bytes = wallet::file::from_hex(std::fs::read_to_string(&first).unwrap().trim()).unwrap();
+    let prior = Transaction::decode(&bytes).unwrap();
+    let BaseTx::Spend(mut spend) = prior.base().clone() else {
+        panic!()
+    };
+    let coin = TxOut::Spendable(Spendable {
+        locking_digest: alice.parse::<Address>().unwrap().locking_digest,
+        amount: Amount::new(1_000_000_000).unwrap(),
+    });
+    spend.outputs = BoundedVec::new(vec![coin.clone(), coin]).unwrap();
+    let inconsistent = Transaction::new(BaseTx::Spend(spend), prior.witness().clone()).unwrap();
+    let file = dir.file("inconsistent");
+    std::fs::write(&file, to_hex(&inconsistent.encode())).unwrap();
+    let review = preview(&file);
+    assert!(
+        review.contains("Amount comparison unavailable."),
+        "{review}"
+    );
+    assert!(review.contains("Fee change from file: unknown"), "{review}");
+    assert!(waiting().is_empty());
     pay(node, &bob, &second, &[]).unwrap();
     let to_bob = waiting();
     assert_eq!(to_bob.len(), 1);
@@ -540,7 +605,6 @@ fn paying_anew_leaves_other_payments_alone() {
     let paid = Transaction::decode(&bytes.0).unwrap();
     let id = to_hex(&txid(&tagged_sha3, paid.base()));
     // Submitting Alice's again must not cancel Bob's.
-    let port = node.port().to_string();
     let error = run(wallet_online::run, &["submit", &first, "--port", &port], "").unwrap_err();
     assert!(waiting() == to_bob, "{error}");
     assert!(error.starts_with("Not submitted: "), "{error}");
@@ -559,8 +623,27 @@ fn paying_anew_leaves_other_payments_alone() {
         "{error}"
     );
     assert!(error.contains(&format!("for a block: {id}\n")), "{error}");
-    // Bob's payment itself can be replaced.
-    pay(node, &bob, &third, &["--instead-of", &second]).unwrap();
+    let review = preview(&second);
+    assert!(
+        review.contains(&format!("REPLACEMENT for transaction in file: {id}")),
+        "{review}"
+    );
+    assert!(
+        review.contains("NEW address: no output to this address in the file."),
+        "{review}"
+    );
+    assert!(
+        review.contains(&format!("Pays     3.00000000 CTN to {alice}")),
+        "{review}"
+    );
+    assert!(waiting() == to_bob);
+    // Bob's payment itself can be replaced. Matching an output is not a claim about the rest.
+    let sent = pay(node, &bob, &third, &["--instead-of", &second]).unwrap();
+    assert!(
+        sent.contains("One output in the file matches this address and amount."),
+        "{sent}"
+    );
+    assert!(sent.contains("Other outputs may change."), "{sent}");
     assert_eq!(waiting().len(), 1);
     assert!(waiting() != to_bob);
 }
