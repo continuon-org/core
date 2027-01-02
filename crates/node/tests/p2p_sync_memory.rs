@@ -113,7 +113,7 @@ fn memory_at_the_limits() {
     let path = std::env::temp_dir().join(format!("pqr-headers-memory-{}", std::process::id()));
     let side = Chain::new(quick).grow(MAX_SIDE_HEADERS, EASY, 1);
     let best = Chain::new(quick).grow(200, HARD, 2);
-    let one = Chain::new(quick).grow(1, EASY, 3);
+    let one = best.clone().cut(199).grow(1, HARD, 3);
     let own = held_by_all();
     let store = HeaderStore::open(&path, CACHE).unwrap();
     let tree = HeaderTree::open(store, genesis(), quick).unwrap();
@@ -130,14 +130,14 @@ fn memory_at_the_limits() {
     assert!(held < most, "{held}");
     // One more: a walk over all of them.
     let before = held_by_all();
-    assert!(sync.add_own(one.headers[1].clone()));
-    assert_eq!(sync.tree().count(), 1 + 200 + 90_000 + 1);
+    assert!(sync.add_own(one.headers[200].clone()));
+    assert_eq!(sync.tree().count(), 1 + 200 + 90_000);
     let peak = most_held_by_all() - before;
     println!("trim: {peak} bytes more");
     // The list of these headers takes 24 bytes each, and twice that while it grows.
     let list = 3 * 24 * MAX_SIDE_HEADERS as i64;
     assert!(peak < list, "{peak}");
-    // An invalid block with 90,000 headers behind it. A list of their IDs alone would take 2.9 MB.
+    // An invalid block with 89,998 headers behind it. A list of their IDs alone would take 2.9 MB.
     let before = held_by_all();
     let gone = sync.mark_invalid(side.ids[1], []);
     assert_eq!((gone.len(), sync.tree().count()), (1, 1 + 200 + 1));

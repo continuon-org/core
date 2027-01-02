@@ -213,7 +213,10 @@ fn a_larger_gap_finds_more() {
         chain.add(&[(1_000, owner(path))], &[]);
     }
     let search = |gap| scan(chain.genesis_id(), gap, owner, chain.source(), &[]).unwrap();
-    assert_eq!(summary(&search(GAP).coins), [(1, 1_000, paths[0])]);
+    // A smaller one counts as the usual one, or a wallet would miss what it has.
+    for gap in [0, 1, GAP] {
+        assert_eq!(summary(&search(gap).coins), [(1, 1_000, paths[0])]);
+    }
     let far = search(GAP + 1);
     assert_eq!(
         summary(&far.coins),
@@ -471,6 +474,9 @@ fn a_payment_is_paid_replaced_or_open() {
         chain.add(&[(1_000, STRANGER)], &[]);
         chain.add(&[], &[others[0].clone(), other, others[1].clone()]);
         chain.add(&[], &others);
+        assert_eq!(fate_in(&chain), Fate::Replaced { height: 4, by });
+        // The payment's other coin goes later. The payment was over at height 4 all the same.
+        chain.add(&[], &[spend(&[(mined, 0)], &[(1_000, STRANGER)])]);
         assert_eq!(fate_in(&chain), Fate::Replaced { height: 4, by });
     }
 }
@@ -908,6 +914,29 @@ fn a_saved_scan_does_not_hide_another_chain_or_a_changing_one() {
         resume(chain.genesis_id(), GAP, saved, owner, source, &[]).map(|(found, _)| found)
     };
     assert_eq!(go(&mut |h| Ok(other.at(h))), Err(ScanError::OtherChain));
+    // The node changes to the other chain while the wallet reads, for example because another node has
+    // taken its port. The wallet must not say that it owns nothing.
+    let all = model(&chain, GAP, &[]);
+    (0..6).for_each(|_| {
+        other.add(&[], &[]);
+    });
+    let mut noticed = 0;
+    for before in 0..20 {
+        let mut calls = 0;
+        let source = |height| {
+            calls += 1;
+            Ok::<_, ()>(if calls <= before { &chain } else { &other }.at(height))
+        };
+        let read = scan(chain.genesis_id(), GAP, owner, source, &[]);
+        match read {
+            Ok(found) => assert_eq!(found, all, "after {before} calls"),
+            Err(error) => {
+                assert_eq!(error, ScanError::OtherChain, "after {before} calls");
+                noticed += 1;
+            }
+        }
+    }
+    assert!(noticed > 1);
     assert_eq!(go(&mut |_| Err("no")), Err(ScanError::Source("no")));
     assert_eq!(go(&mut |_| Ok(Some(vec![0]))), Err(ScanError::BadBlock(5)));
 

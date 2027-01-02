@@ -25,6 +25,12 @@ fn damaged(line: usize, reason: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+/// The lines of a log, each without its end. A line of ours ends with `\n` alone. `str::lines` would
+/// also hide a `\r` before it, which belongs to the digest.
+pub fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split_terminator('\n')
+}
+
 /// Reads one line of a log.
 pub fn parse(line: &str) -> Result<Entry, serde_json::Error> {
     serde_json::from_str(line)

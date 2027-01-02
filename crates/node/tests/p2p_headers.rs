@@ -9,6 +9,7 @@ use block_chain::{Blocks, Disk};
 use common::{open_headers, Cut, Fault, SimDisk, CUTS};
 use core_types::Hash32;
 use header_chain::*;
+use node::chain::Added;
 use node::error::StoreError;
 use node::p2p::finder::Now;
 use node::p2p::header_store::HeaderStore;
@@ -106,7 +107,7 @@ fn a_restart_keeps_everything() {
     assert_eq!((tree.count(), tree.best()), (1, tree.genesis().id));
     tree.store(new(&main, 1), &[], false, &RULES);
     tree.store(new(&side, 21), &[], false, &RULES);
-    tree.activate(side.ids[45]).unwrap();
+    tree.activate(side.ids[45], &RULES).unwrap();
     let before = facts(&tree, &[&main, &side]).unwrap();
     assert_eq!((before.count, before.best.len()), (91, 61));
     drop(tree);
@@ -118,6 +119,34 @@ fn a_restart_keeps_everything() {
     assert_eq!((tree.best(), tree.count()), (later.tip(), 96));
     assert!(tree.is_older(&main.tip(), tree.inserted() - 5));
     assert!(!tree.is_older(&later.tip(), tree.inserted() - 5));
+}
+
+/// The validated chain is the best one if none has more work, whichever headers came first.
+#[test]
+fn the_validated_chain_wins_a_tie() {
+    let file = File::new("tie");
+    let open = || HeaderTree::open(HeaderStore::open(&file.0, CACHE)?, genesis(), quick);
+    let first = Chain::new(quick).grow(30, HARD, 1);
+    let second = first.clone().cut(20).grow(10, HARD, 2);
+    let mut tree = open().unwrap();
+    tree.store(new(&first, 1), &[], false, &RULES);
+    tree.store(new(&second, 21), &[], false, &RULES);
+    tree.activate(second.ids[29], &RULES).unwrap();
+    assert_eq!(tree.best(), first.tip());
+    tree.activate(second.tip(), &RULES).unwrap();
+    let is_second = |tree: &HeaderTree| {
+        let facts = facts(tree, &[&first, &second]).unwrap();
+        assert_eq!((facts.count, &facts.best), (41, &second.ids));
+        assert_eq!(facts.active, second.ids);
+    };
+    is_second(&tree);
+    drop(tree);
+    let mut tree = open().unwrap();
+    is_second(&tree);
+    // It goes on from there, and the other one can still win.
+    let longer = first.clone().grow(1, HARD, 3);
+    tree.store(new(&longer, 31), &[], false, &RULES);
+    assert_eq!((tree.best(), tree.active()), (longer.tip(), second.tip()));
 }
 
 /// The headers of another network, or in another format, are refused. They stay as they are.
@@ -227,12 +256,12 @@ fn power_cuts() {
             &|tree| tree.store(new(&main.clone().cut(12), 1), &[], false, &RULES),
             &|tree| {
                 tree.store(new(&main, 13), &[], false, &RULES);
-                tree.activate(main.ids[15]);
+                tree.activate(main.ids[15], &RULES);
             },
             // The best chain changes, and then the active one.
             &|tree| {
                 tree.store(new(&side, 6), &[], false, &RULES);
-                tree.activate(side.ids[21]);
+                tree.activate(side.ids[21], &RULES);
             },
             &|tree| assert!(tree.remove_branch(&main.ids[17], &RULES) <= 4),
         ];
@@ -519,6 +548,47 @@ fn headers_from_the_block_store() {
     assert!(matches!(result, Err(StoreError::NeedsReopen)));
 }
 
+/// A crash can bring back the headers of a block that this node has found invalid. They would be the
+/// best chain, and no peer would have blocks for it. This works however long that chain is.
+#[test]
+fn headers_of_an_invalid_block() {
+    let main = Blocks::new().grow(2, b"a");
+    let bad = main.clone().grow_invalid().grow(800, b"a");
+    let other = main.clone().cut(1).grow(2, b"b");
+    let blocks = Disk::new();
+    let store = blocks.open();
+    let mut store = store.lock().unwrap();
+    for height in [1, 2] {
+        assert_eq!(store.add_block(&main.bytes(height)).unwrap(), Added::Active);
+    }
+    assert!(store.invalid().unwrap().is_empty());
+    for height in [3, 4] {
+        assert_eq!(store.add_block(&bad.bytes(height)).unwrap(), Added::Invalid);
+    }
+    // Only the first of the two.
+    assert_eq!(store.invalid().unwrap(), [bad.ids[3]]);
+
+    let part = |chain: &Blocks, from: usize| -> Vec<_> {
+        let blocks = chain.blocks[from..].iter();
+        blocks.map(|block| block.header.clone()).collect()
+    };
+    for kept in [3, 803] {
+        let mut headers = headers_on(&SimDisk::new(Fault::Never));
+        assert!(headers.add_own_chain(part(&main, 1)));
+        headers.activate(main.tip()).unwrap();
+        assert!(headers.add_own_chain(part(&bad.clone().cut(kept), 3)));
+        assert_eq!(headers.tree().best_height(), kept as u64);
+        load_headers(&mut headers, &store).unwrap();
+        let tree = headers.tree();
+        assert_eq!((tree.active(), tree.best()), (main.tip(), main.tip()));
+        assert_eq!(tree.count(), 3);
+        assert!(headers.is_invalid(&bad.ids[3]));
+        // The next best chain takes its place.
+        assert!(headers.add_own_chain(part(&other, 2)));
+        assert_eq!(headers.tree().best(), other.tip());
+    }
+}
+
 /// Headers beside the chains, up to G21, do not keep the node from loading its own.
 #[test]
 fn a_full_database() {
@@ -552,7 +622,7 @@ fn long_branches() {
     tree.store(new(&main, 1), &[], false, &RULES);
     tree.store(new(&side, 2_001), &[], false, &RULES);
     tree.store(new(&twig, 5_001), &[], false, &RULES);
-    tree.activate(main.ids[2_500]).unwrap();
+    tree.activate(main.ids[2_500], &RULES).unwrap();
     let missing = |chain: &Chain, from: usize, max: usize| Missing {
         from: from as u64,
         ids: chain.ids[from..].iter().take(max).copied().collect(),
@@ -581,11 +651,11 @@ fn long_branches() {
 
     // The blocks move on and back.
     for height in [2_501, 2_600, 4_000, 8_999, 2_300, 2_501] {
-        tree.activate_first(main.ids[height]).unwrap();
+        tree.activate_first(main.ids[height], &RULES).unwrap();
         let expected = missing(&main, height + 1, 1_024);
         assert_eq!(tree.missing(&main.tip(), 1_024), Some(expected));
     }
-    tree.activate(main.tip()).unwrap();
+    tree.activate(main.tip(), &RULES).unwrap();
     assert_eq!(tree.missing(&main.tip(), 1_024), None);
 
     // Blocks beside the active chain arrive, and the last ten turn out to be lost.
@@ -613,7 +683,7 @@ fn headers_beyond_the_active_chain() {
     let mut tree = tree(quick);
     tree.store(new(&main, 1), &[], false, &RULES);
     tree.store(new(&side, 9), &[], false, &RULES);
-    tree.activate(main.tip()).unwrap();
+    tree.activate(main.tip(), &RULES).unwrap();
     let ids = [
         side.ids[13],
         side.ids[9],

@@ -6,7 +6,7 @@ mod header_chain;
 
 use core_types::codec::block_id;
 use core_types::Hash32;
-use header_chain::{genesis, quick, tree, Chain, TestRules, EASY, START};
+use header_chain::{genesis, quick, tree, Chain, TestRules, EASY, HARD, START};
 use node::chain::Added;
 use node::p2p::blocks::*;
 use node::p2p::finder::Now;
@@ -1214,6 +1214,78 @@ fn silent_inbound_peers_do_not_keep_outbound_ones_waiting() {
     );
 }
 
+/// The same once the node has caught up. Each of ten inbound peers shows a branch of its own with one
+/// block more than the node has, and gives none of its 16 blocks. An outbound peer with a better chain
+/// is asked at once, because inbound ones get only 80 places.
+#[test]
+fn inbound_peers_with_branches_of_their_own_leave_places_for_new_blocks() {
+    let main = chain(40);
+    let branch = |salt| main.clone().cut(25).grow(16, EASY, salt);
+    let mut chains = vec![main.clone().grow(3, EASY, 2)];
+    chains.extend((3..13).map(branch));
+    let mut node = Node::new(chains.clone());
+    node.connect(1, Some(Outbound::Full), 0, 40);
+    while node.height() < 40 {
+        for (id, ids) in node.asked() {
+            ids.iter().for_each(|b| node.deliver(PeerId(id), *b));
+        }
+    }
+    for n in 1..=10 {
+        node.connect(10 + n, None, n as usize, 41);
+        node.announce_again(10 + n);
+    }
+    let asked = node.asked();
+    let mut counts: Vec<_> = asked.iter().map(|(id, ids)| (*id, ids.len())).collect();
+    counts.sort_unstable();
+    assert_eq!(counts, (11..=15).map(|id| (id, 16)).collect::<Vec<_>>());
+    node.announce(1);
+    assert_eq!(node.asked(), [(1, vec![chains[0].ids[41]])]);
+}
+
+/// Inbound peers may hold more places from when the node was behind. Here its own miner ends that with a
+/// better block. The silent peers go after 104 s if an outbound one could give the next block.
+#[test]
+fn silent_inbound_peers_do_not_hold_up_a_better_chain() {
+    let main = chain(10);
+    // One hard block weighs as much as 1,092 easy ones.
+    let better = main.clone().grow(2, HARD, 2);
+    let mut node = Node::new(vec![main.clone().grow(400, EASY, 1), better.clone()]);
+    node.connect(1, Some(Outbound::Full), 1, 10);
+    while node.height() < 10 {
+        for (id, ids) in node.asked() {
+            ids.iter().for_each(|b| node.deliver(PeerId(id), *b));
+        }
+    }
+    for id in 11..=20 {
+        node.connect(id, None, 0, 409);
+        node.announce(id);
+    }
+    assert_eq!((node.blocks.asked(), node.blocks.is_synced()), (160, false));
+    let own = better.ids[11];
+    assert!(node.headers.add_own(better.headers[11].clone()));
+    let outcome = node.add(own);
+    assert_eq!((outcome.added, outcome.tip), (Added::Active, own));
+    let now = node.now();
+    node.blocks.stored(&mut node.headers, own, outcome, now);
+    node.go_on();
+    assert_eq!((node.blocks.asked(), node.blocks.is_synced()), (160, true));
+
+    node.asked();
+    node.acts.clear();
+    node.peers.insert(PeerId(1), (1, 11));
+    node.announce(1);
+    node.pass_busy(103);
+    assert_eq!((node.asked(), node.acts.len()), (vec![], 0));
+    node.pass_busy(1);
+    let gone = node.acts.drain(..).map(|act| match act {
+        Action::Disconnect(PeerId(id)) => id,
+        other => panic!("{other:?}"),
+    });
+    assert_eq!(gone.collect::<Vec<_>>(), (11..=20).collect::<Vec<_>>());
+    (11..=20).for_each(|id| node.close(PeerId(id)));
+    assert_eq!(node.asked(), [(1, vec![better.ids[12]])]);
+}
+
 /// They keep their places while no outbound peer waits for one.
 #[test]
 fn silent_inbound_peers_stay_if_no_outbound_one_waits() {
@@ -1677,6 +1749,10 @@ fn who_pushes_blocks() {
     give(&mut node, 2, 25);
     assert_eq!(node.selected(), [2, 5, 4]);
     assert_eq!(node.relay(), [(1, false), (2, true)]);
+    // Peer 1 has not got it, for example because its queue was full. It would be a fourth one.
+    node.blocks.relay_unsent(PeerId(1), false);
+    node.go_on();
+    assert_eq!(node.relay(), [(1, false)]);
     give(&mut node, 5, 26);
     assert_eq!(node.selected(), [5, 2, 4]);
     assert_eq!(node.relay(), []);
@@ -1687,6 +1763,10 @@ fn who_pushes_blocks() {
     node.close(PeerId(1));
     assert_eq!(node.selected(), []);
     assert_eq!(node.relay(), [(4, false), (5, false)]);
+    // Nothing goes to a peer that has left.
+    node.blocks.relay_unsent(PeerId(1), false);
+    node.go_on();
+    assert_eq!(node.relay(), []);
 }
 
 /// While the node is behind, pushes are of no use.

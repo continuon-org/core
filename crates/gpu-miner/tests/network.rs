@@ -471,6 +471,30 @@ fn a_node_that_refuses_its_own_block_is_a_fault() {
     assert_eq!(code(&events), Some("block_refused"), "{events:?}");
 }
 
+/// The clock of the node went back after it had made the block.
+#[test]
+fn a_solved_block_waits_for_the_clock_of_the_node() {
+    let real = node("early");
+    let sent = AtomicU64::new(0);
+    let change = move |method: &str| {
+        let early = method == "submitblock" && sent.fetch_add(1, Ordering::SeqCst) < 2;
+        early.then(|| Ok(json!({ "status": "too_early" })))
+    };
+    let node = serve(Arc::new(Between { pool: real, change }));
+    let source = work(source::solo(node, &address()));
+    let settings = Settings {
+        count: Some(1),
+        ..settings(node)
+    };
+    let (clean, events) = Running::start(source, Cpu::new(), settings).end();
+    assert!(clean, "{events:?}");
+    let status = |event: &Event| match event {
+        Event::Block { height: 1, status } => Some(status.clone()),
+        _ => None,
+    };
+    assert_eq!(events.iter().find_map(status).unwrap(), "active");
+}
+
 /// Two miners with one address would otherwise do the same work.
 #[test]
 fn two_miners_search_in_different_places() {

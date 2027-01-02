@@ -7,6 +7,7 @@
 
 use crate::book::{Book, Miner, Rules};
 use crate::job::pays;
+use crate::journal::parse;
 use crate::share::{level, nonce, share_target, units, Tail, TAG_LOG};
 use core_types::asert::expand;
 use core_types::block::pow_hash;
@@ -84,6 +85,8 @@ pub enum Fault {
     Payments,
     /// It has no form as a line. No entry is like this today.
     Unwritable,
+    /// The line has another spelling than the pool's, such as more spaces. Its digest is another one too.
+    Spelling,
 }
 
 impl fmt::Display for Fault {
@@ -100,6 +103,7 @@ impl fmt::Display for Fault {
             Fault::TooWeak => "the hash is not good enough for its level",
             Fault::Payments => "the payments make no sense",
             Fault::Unwritable => "it cannot be written as a line",
+            Fault::Spelling => "the pool does not write a line like this",
         })
     }
 }
@@ -147,15 +151,9 @@ pub struct Ledger {
     heads: Vec<Hash32>,
 }
 
-/// The digest after the line with `entry`, which covers all lines so far. `last` is the one before,
-/// or zeros. A line is hashed as the pool writes it, without the end of the line.
-pub(crate) fn next_head(last: &Hash32, entry: &Entry) -> Result<Hash32, Fault> {
-    let line = serde_json::to_vec(entry).map_err(|_| Fault::Unwritable)?;
-    Ok(line_head(last, &line))
-}
-
-/// The same for the bytes of a line, without its end. An entry can be spelled in many ways, for example
-/// with more spaces, and only the pool's own spelling has the digest that its jobs commit to.
+/// The digest after `line`, which covers all lines so far. `last` is the one before, or zeros. A line
+/// counts without its end. An entry can be spelled in many ways, for example with more spaces, and only
+/// the pool's own spelling has the digest that its jobs commit to.
 pub(crate) fn line_head(last: &Hash32, line: &[u8]) -> Hash32 {
     sha3(TAG_LOG, &[&last[..], line].concat())
 }
@@ -307,7 +305,24 @@ impl Ledger {
 
     /// Checks the next entry and adds it. After an error, the ledger is as before.
     pub fn apply(&mut self, entry: &Entry) -> Result<(), Fault> {
-        let head = next_head(self.heads.last().unwrap_or(&[0; 32]), entry)?;
+        let line = serde_json::to_vec(entry).map_err(|_| Fault::Unwritable)?;
+        self.apply_as(entry, &line)
+    }
+
+    /// Reads a line of a log that somebody else has kept or passed on, and adds what it says. `line` has
+    /// no end. Only the pool's own spelling is accepted, so that the digests are those of the bytes.
+    pub fn read(&mut self, line: &str) -> Result<Entry, String> {
+        let entry = parse(line).map_err(|e| e.to_string())?;
+        let own = serde_json::to_vec(&entry).map_err(|_| Fault::Unwritable.to_string())?;
+        if own != line.as_bytes() {
+            return Err(Fault::Spelling.to_string());
+        }
+        self.apply_as(&entry, &own).map_err(|e| e.to_string())?;
+        Ok(entry)
+    }
+
+    fn apply_as(&mut self, entry: &Entry, line: &[u8]) -> Result<(), Fault> {
+        let head = line_head(self.heads.last().unwrap_or(&[0; 32]), line);
         self.add(entry)?;
         self.heads.push(head);
         Ok(())

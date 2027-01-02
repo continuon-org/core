@@ -73,7 +73,8 @@ const FIRST_LOG_CHECK: Duration = Duration::from_secs(60);
 /// Between two tries to check it if the node or the pool is away.
 const LOG_RETRY: Duration = Duration::from_secs(5);
 
-/// How often a solved block is sent to a node that does not answer, a second apart.
+/// How often a solved block is sent to a node that does not answer, or whose clock is behind, a second
+/// apart.
 const BLOCK_TRIES: u32 = 30;
 const BLOCK_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 1 } else { 1_000 });
 
@@ -641,16 +642,18 @@ fn send_block(
     let sent = loop {
         let sent: Result<Submitted, _> = call(settings.node, "submitblock", &params);
         match sent.map_err(Problem::from) {
-            Err(Problem::Away(_)) if tries < BLOCK_TRIES => {
+            Ok(Submitted { status }) if status != "too_early" => break Ok(status),
+            Err(problem) if !matches!(problem, Problem::Away(_)) => break Err(problem),
+            other if tries == BLOCK_TRIES => break other.map(|sent| sent.status),
+            _ => {
                 tries += 1;
                 sleep(BLOCK_PAUSE);
             }
-            other => break other,
         }
     };
     let height = work.height;
     match sent {
-        Ok(Submitted { status }) => {
+        Ok(status) => {
             let refused = status == "invalid";
             let active = status == "active";
             shared.change(|state| {

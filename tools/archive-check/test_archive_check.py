@@ -358,6 +358,17 @@ class FormatRulesAndEdgeCasesTests(unittest.TestCase):
             (root / "blk00000.dat").write_bytes(FIXED_BLK00000)
             self.assertEqual(archive_check.check_archive(root)["segment_count"], 2)
 
+        # What `continuon-node` keeps beside its blocks (list of 2026-12-29 from a running node, and
+        # the names under which it writes a file anew).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "blk00000.dat").write_bytes(FIXED_BLK00000)
+            (root / "bodies").mkdir()
+            for name in ("LOCK", "headers.redb", "index.redb", "peers.dat", "synced", "waiting",
+                         "headers.redb.new", "index.redb.new", "peers.new", "waiting.new"):
+                (root / name).write_bytes(b"not a segment")
+            self.assertEqual(archive_check.check_archive(root)["segment_count"], 1)
+
         # Malformed or unexpected filenames in directory.
         for bad_name in ("blk0001.dat", "blk000000.dat", "blk00001.dat.tmp", "stray.txt",
                          "blk00001.dat\n", "blk0000\uff11.dat", "blk4294967296.dat"):

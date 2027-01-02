@@ -177,7 +177,12 @@ impl Node {
 
     fn tip(&mut self, mined: &[Transaction]) {
         let ids: Vec<_> = mined.iter().map(id).collect();
-        self.relay.new_tip(&ids, at(self.now));
+        self.relay.new_tip(Some(&ids), at(self.now));
+    }
+
+    /// Other blocks have left.
+    fn reorganization(&mut self) {
+        self.relay.new_tip(None, at(self.now));
     }
 
     /// The mempool has this from now on.
@@ -508,7 +513,11 @@ fn nothing_is_requested_twice_or_without_need() {
     node.pass(36_000 - 700);
     node.announce(b, &both);
     assert_eq!(node.requests(), [(2, vec![id(&refused)])]);
+    // A block without any payment changes nothing.
     node.tip(&[]);
+    node.announce(b, &both);
+    assert_eq!(node.requests(), []);
+    node.reorganization();
     node.announce(b, &both);
     assert_eq!(node.requests(), [(2, vec![id(&mined)])]);
 }

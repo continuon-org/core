@@ -417,9 +417,12 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     /// loses nothing, and the call may be tried again. The mempool needs the signatures of the last
     /// [`MAX_LOST_BLOCKS`](crate::mempool::MAX_LOST_BLOCKS) blocks, so a node keeps more than that.
     pub fn drop_signatures(&mut self, keep: u64) -> Result<bool, StoreError> {
-        if self.needs_reopen {
-            return Err(StoreError::NeedsReopen);
-        }
+        let dropped = self.try_drop_signatures(keep);
+        self.note_damage(dropped)
+    }
+
+    fn try_drop_signatures(&mut self, keep: u64) -> Result<bool, StoreError> {
+        self.parts()?;
         let deepest = self.height().checked_sub(keep);
         let Some(last) = deepest.map(|h| self.active_block(h)).transpose()?.flatten() else {
             return Ok(false);
@@ -478,6 +481,18 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
         self.first_invalid_before(self.number(id)?)
     }
 
+    /// The blocks known to be invalid whose parents are not.
+    pub fn invalid(&self) -> Result<Vec<Hash32>, StoreError> {
+        let mut first = Vec::new();
+        for &number in &self.invalid {
+            let entry = self.entry(number)?;
+            if !self.invalid.contains(&entry.parent_number) {
+                first.push(entry.id);
+            }
+        }
+        Ok(first)
+    }
+
     /// The invalid block that keeps this node from following a chain with more work than the active
     /// one, if it knows such a chain.
     ///
@@ -520,9 +535,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     }
 
     fn try_add(&mut self, block: &[u8]) -> Result<Added, StoreError> {
-        if self.needs_reopen {
-            return Err(StoreError::NeedsReopen);
-        }
+        self.parts()?;
         let Some(link) = self.rules.link(block) else {
             return Ok(Added::Invalid);
         };
@@ -591,9 +604,7 @@ impl<F: ArchiveFs, I: UtxoIndex, R: ChainRules> ChainStore<F, I, R> {
     }
 
     fn try_activate_best(&mut self) -> Result<(), StoreError> {
-        if self.needs_reopen {
-            return Err(StoreError::NeedsReopen);
-        }
+        self.parts()?;
         loop {
             // The active tip is a candidate, and a new store has its genesis block.
             let best = self

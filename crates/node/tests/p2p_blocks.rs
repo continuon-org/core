@@ -7,7 +7,7 @@ mod common;
 mod header_chain;
 
 use block_chain::{spend, Blocks, Disk, Store, TestPool};
-use common::{open_headers, Fault};
+use common::{open_headers, Fault, SimDisk};
 use core_types::codec::{Block, BlockHeader, Transaction};
 use core_types::Hash32;
 use header_chain::{TestRules, START};
@@ -600,6 +600,47 @@ fn a_restart_in_the_middle() {
         raw.send(&Message::Block(chain.find(&id).unwrap()));
     }
     until(&time, &[&node], || node.tip() == chain.tip());
+}
+
+/// Two branches with the same work. The node starts with a new header tree, which lacks the one that
+/// its own miner goes on with. All blocks that the miner makes there still reach the other nodes.
+#[test]
+fn own_blocks_on_a_branch_that_a_start_left_out() {
+    let time = Time::new();
+    let trunk = Blocks::new().grow(3, b"t");
+    let theirs = trunk.clone().grow(4, b"a");
+    let own = trunk.clone().grow(6, b"b");
+    let node = Node::with(&time, &theirs);
+    for height in 4..=6 {
+        let outcome = node.service.add_block(&own.bytes(height)).unwrap();
+        assert_eq!(outcome.unwrap().added, Added::SideBranch);
+    }
+    drop(node.service);
+    let disk = Disk {
+        headers: SimDisk::new(Fault::Never),
+        ..node.disk
+    };
+    let node = Node::start(&time, &[], disk);
+    node.service.first_sync_done();
+    let knows = |id| node.service.with_headers(|h| h.tree().contains(id));
+    assert!(node.tip() == theirs.tip() && !knows(&own.ids[4]));
+    let other = Node::new(&time, &[node.address]);
+    let both = [&node, &other];
+    until(&time, &both, || other.is_ready());
+    assert_eq!(other.tip(), theirs.tip());
+
+    let outcome = node.service.prefer_block(&own.bytes(7)).unwrap().unwrap();
+    assert_eq!((outcome.added, outcome.tip), (Added::Active, own.ids[7]));
+    let ends = || {
+        let ends = |h: &HeaderSync<TestRules>| (h.tree().active(), h.tree().best());
+        node.service.with_headers(|h| ends(h))
+    };
+    assert_eq!(ends(), (own.ids[7], own.ids[7]));
+    for height in 8..=9 {
+        node.make(&own, height);
+        assert_eq!(ends(), (own.ids[height], own.ids[height]));
+        until(&time, &both, || other.tip() == own.ids[height]);
+    }
 }
 
 /// Dropping a node waits for the block that the store is checking, and for nothing else.

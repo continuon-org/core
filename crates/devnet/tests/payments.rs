@@ -522,7 +522,7 @@ fn what_a_peer_says_reaches_the_relay() {
     let (block, _) = miner.mine(&owner());
     node.service.add_block(&block).unwrap();
     let mempool = node.waiting.mempool.lock().unwrap();
-    assert_eq!(mempool.mined(), ids(&[&next]));
+    assert_eq!(mempool.mined(), Some(&ids(&[&next])[..]));
 }
 
 /// A peer has 64 signatures at once and 8 more in a second, and only those that the node has
@@ -817,7 +817,7 @@ fn a_lost_file_costs_no_payment() {
         mempool.save_failure().map(str::to_string)
     };
     let mut mempool = node.waiting.mempool.lock().unwrap();
-    mempool.keep_in(place.join("waiting")).unwrap();
+    mempool.keep_in(place.join("waiting"), &GENESIS_ID).unwrap();
     drop(mempool);
     let tx = spend(&[coins(&blocks)[0]], FEE, 1, SOUND);
     assert_eq!(node.pay(&tx), Ok(()));
@@ -842,7 +842,7 @@ fn a_lost_file_costs_no_payment() {
     let next = rival.grow(&[9; 32], 1);
     node.service.add_block(&next[0]).unwrap();
     assert_eq!(failure(), None);
-    let (_, saved) = Saved::open(&file).unwrap();
+    let (_, saved) = Saved::open(&file, &GENESIS_ID).unwrap();
     let saved: Vec<_> = saved.into_iter().map(|(tx, _)| tx).collect();
     assert_eq!(saved, [tx, more]);
 }

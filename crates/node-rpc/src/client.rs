@@ -23,13 +23,22 @@ pub enum CallError {
 impl fmt::Display for CallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CallError::Connection(reason) => write!(f, "the node cannot be used: {reason}"),
-            CallError::Refused { code, message } => write!(f, "{message} (code {code})"),
+            CallError::Connection(reason) => {
+                write!(f, "the node cannot be used: {}", shown(reason))
+            }
+            CallError::Refused { code, message } => write!(f, "{} (code {code})", shown(message)),
         }
     }
 }
 
 impl std::error::Error for CallError {}
+
+/// What a person gets to see of a text that can come from another program. Control characters could be
+/// commands for the terminal.
+fn shown(text: &str) -> String {
+    let safe = text.chars().filter(|c| !c.is_control());
+    safe.take(1_000).collect()
+}
 
 #[derive(Serialize)]
 struct Call<'a, P> {
@@ -161,5 +170,30 @@ fn exchange(node: SocketAddr, body: &[u8], limit: Duration) -> std::io::Result<V
         let status = head.lines().next().unwrap_or_default();
         let reason = String::from_utf8_lossy(&body);
         Err(failed(format!("{status}: {reason}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A text from another program must not reach the terminal as commands: here one that clears the
+    /// screen, in both spellings, and one that sets the window's title.
+    #[test]
+    fn errors_show_no_commands() {
+        let message = "no\u{1b}[2J such\u{9b}2J \u{1b}]0;x\u{7}bl\r\nock ü".to_string();
+        let text = CallError::Refused {
+            code: -5,
+            message: message.clone(),
+        }
+        .to_string();
+        assert_eq!(text, "no[2J such2J ]0;xblock ü (code -5)");
+        let text = CallError::Connection(message).to_string();
+        assert_eq!(text, "the node cannot be used: no[2J such2J ]0;xblock ü");
+        let long = CallError::Refused {
+            code: 1,
+            message: "a".repeat(5_000),
+        };
+        assert_eq!(long.to_string().len(), 1_000 + " (code 1)".len());
     }
 }

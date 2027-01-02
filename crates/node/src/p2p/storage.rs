@@ -180,8 +180,9 @@ pub trait Waiting: Send + Sync + 'static {
     /// is in seconds since 1970.
     fn add(&self, tx: &Transaction, now: u64) -> Result<Result<(), Refused>, StoreError>;
 
-    /// Catches up with the active chain. Returns the `wtxid` of what the last blocks contain.
-    fn follow(&self, now: u64) -> Result<Vec<Hash32>, StoreError>;
+    /// Catches up with the active chain. Returns the `wtxid` of what the last blocks contain, or `None`
+    /// if other blocks have left.
+    fn follow(&self, now: u64) -> Result<Option<Vec<Hash32>>, StoreError>;
 
     /// Shows what waits. The caller must not call anything else here meanwhile.
     fn read(&self, look: &mut dyn FnMut(&crate::pool::Pool));
@@ -207,11 +208,11 @@ where
         Ok(added.map(drop))
     }
 
-    fn follow(&self, now: u64) -> Result<Vec<Hash32>, StoreError> {
+    fn follow(&self, now: u64) -> Result<Option<Vec<Hash32>>, StoreError> {
         let store = lock(&self.store);
         let mut mempool = lock(&self.mempool);
         mempool.follow(&store, now)?;
-        Ok(mempool.mined().to_vec())
+        Ok(mempool.mined().map(<[_]>::to_vec))
     }
 
     fn read(&self, look: &mut dyn FnMut(&crate::pool::Pool)) {
@@ -238,8 +239,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Brings the headers in line with the block store, once at every start. Only what the headers lack is
 /// read from there, which is everything if their database is new.
 ///
+/// Headers of blocks that the store knows as invalid go. They can still be there after a crash, and
+/// nobody would ever send blocks for them.
+///
 /// Side branches in the store are left out. If the node needs one of their blocks, it requests it
-/// again.
+/// again. If its own miner goes on with one, [`missing_headers`] finds the rest of it.
 pub fn load_headers<H, F, I, R>(
     headers: &mut HeaderSync<H>,
     store: &ChainStore<F, I, R>,
@@ -263,10 +267,7 @@ where
         for height in (next..=store.height()).take(MAX_HEADERS) {
             let id =
                 id_at(height)?.ok_or(StoreError::IndexCorrupt("an active block is missing"))?;
-            let mut header = [0; HEADER_BYTES];
-            store.read_part(&id, 0, &mut header)?;
-            let header = BlockHeader::decode(&header);
-            part.push(header.map_err(|_| StoreError::IndexCorrupt("a block does not parse"))?);
+            part.push(read_header(|bytes| store.read_part(&id, 0, bytes))?);
         }
         next += part.len() as u64;
         // The ID of the last header commits to all before it.
@@ -275,15 +276,45 @@ where
             break;
         }
     }
-    if headers.start_at(store.tip()) {
-        Ok(())
-    } else if headers.failure().is_some() {
+    let fits = headers.start_at(store.tip());
+    for id in store.invalid()? {
+        headers.mark_invalid(id, []);
+    }
+    if headers.failure().is_some() {
         Err(StoreError::NeedsReopen)
+    } else if fits {
+        Ok(())
     } else {
         Err(StoreError::IndexCorrupt(
             "the headers do not fit the blocks",
         ))
     }
+}
+
+/// The header of a stored block and those before it that are not known, oldest first.
+pub(super) fn missing_headers(
+    blocks: &dyn Blocks,
+    header: BlockHeader,
+    is_known: impl Fn(&Hash32) -> bool,
+) -> Result<Vec<BlockHeader>, StoreError> {
+    let mut parent = header.prev_hash;
+    let mut headers = vec![header];
+    while !is_known(&parent) {
+        let header = read_header(|bytes| blocks.read_part(&parent, 0, bytes))?;
+        parent = header.prev_hash;
+        headers.push(header);
+    }
+    headers.reverse();
+    Ok(headers)
+}
+
+/// `read` gets the first bytes of a stored block.
+fn read_header(
+    read: impl FnOnce(&mut [u8]) -> Result<(), StoreError>,
+) -> Result<BlockHeader, StoreError> {
+    let mut bytes = [0; HEADER_BYTES];
+    read(&mut bytes)?;
+    BlockHeader::decode(&bytes).map_err(|_| StoreError::IndexCorrupt("a block does not parse"))
 }
 
 /// The payload of a `block`.

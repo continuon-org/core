@@ -76,17 +76,20 @@ impl Unsent {
         self.blocks.push(block);
     }
 
-    pub fn first(&self) -> Option<&Vec<u8>> {
-        self.blocks.first()
+    pub fn blocks(&self) -> &[Vec<u8>] {
+        &self.blocks
     }
 
-    /// This run does not send the block again. If `judged`, a later one does not either.
-    pub fn answered(&mut self, block: &[u8], judged: bool) {
+    /// This run does not send the block again, but the next one does.
+    pub fn put_off(&mut self, block: &[u8]) {
         self.blocks.retain(|unsent| unsent != block);
-        if judged {
-            // If the file stays, the next start sends the block again. The node knows it by then.
-            let _ = std::fs::remove_file(self.path(block));
-        }
+    }
+
+    /// Nobody sends the block again.
+    pub fn done(&mut self, block: &[u8]) {
+        self.put_off(block);
+        // If the file stays, the next start sends the block again. The node knows it by then.
+        let _ = std::fs::remove_file(self.path(block));
     }
 }
 
@@ -100,12 +103,12 @@ mod tests {
         let place = std::env::temp_dir().join(name);
         std::fs::create_dir(&place).unwrap();
         let mut unsent = Unsent::open(&place).unwrap();
-        for block in [b"judged", b"early.", b"never.", b"halved"] {
+        for block in [b"judged", b"orphan", b"never.", b"halved"] {
             unsent.save(block).unwrap();
             unsent.push(block.to_vec());
         }
-        unsent.answered(b"judged", true);
-        unsent.answered(b"early.", false);
+        unsent.done(b"judged");
+        unsent.put_off(b"orphan");
         assert_eq!(unsent.blocks, [b"never.", b"halved"]);
         let halved = unsent.path(b"halved");
         std::fs::write(&halved, b"hal").unwrap();
@@ -117,7 +120,7 @@ mod tests {
         for _ in 0..2 {
             let mut unsent = Unsent::open(&place).unwrap();
             unsent.blocks.sort();
-            assert_eq!(unsent.blocks, [b"early.", b"never."]);
+            assert_eq!(unsent.blocks, [b"never.", b"orphan"]);
         }
         assert!(!halved.exists() && place.join(UNSENT_NAME).join("notes").exists());
         std::fs::remove_dir_all(&place).unwrap();

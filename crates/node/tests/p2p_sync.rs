@@ -55,7 +55,11 @@ impl Node {
 
     /// A node that has this chain and has finished its first sync.
     fn with(chain: &Chain) -> Self {
-        let mut node = Node::new(0);
+        Node::with_threshold(chain, 0)
+    }
+
+    fn with_threshold(chain: &Chain, min_work: u64) -> Self {
+        let mut node = Node::new(min_work);
         node.own(chain);
         node.sync.first_sync_done();
         // A first peer that has nothing new ends the first header sync.
@@ -1208,6 +1212,144 @@ fn headers_from_the_future() {
     assert!(node.sync.is_ready());
 }
 
+/// Each peer announces a block once. So the node remembers all who sent the header while it was too
+/// early, and asks its outbound peers if they have all left.
+#[test]
+fn who_has_the_block_of_a_deferred_header() {
+    let main = chain().grow(10, EASY, 1);
+    let mut next = main.clone();
+    next.add(START + YEAR + 1_000, EASY, 1);
+    let new = &next.headers[11..];
+    let ready = || {
+        let mut node = Node::with(&main);
+        for (id, outbound) in [(1, false), (2, true), (3, true), (4, true)] {
+            node.connect(id, outbound, ip(id));
+            if outbound {
+                node.answer(id, &[]);
+            }
+        }
+        node.announced.clear();
+        node
+    };
+    let have_it = |node: &Node| -> Vec<u64> {
+        let suppliers = node.sync.suppliers().into_iter();
+        let have_it = suppliers.filter(|s| s.has == next.tip());
+        have_it.map(|s| s.id.0).collect()
+    };
+
+    let mut node = ready();
+    for id in [1, 2, 3, 2] {
+        assert!(is_keep(node.receive(id, 0, new)));
+    }
+    assert_eq!(node.sync.deferred(), 1);
+    node.close(1);
+    node.until(100);
+    assert_eq!((node.best(), node.sync.deferred()), (next.tip(), 0));
+    assert_eq!(have_it(&node), [2, 3]);
+    assert!(node.asked.is_empty());
+    // They know it, so only the fourth peer hears of it.
+    let (_, out) = node.sync.activate(next.tip()).unwrap();
+    node.out(out);
+    let told: Vec<_> = node.announced.iter().map(|(id, _)| id.0).collect();
+    assert_eq!(told, [4]);
+
+    let mut node = ready();
+    node.receive(1, 0, new);
+    node.close(1);
+    node.connect_as(5, Some(Outbound::Temporary), ip(5));
+    node.answer(5, &[]);
+    node.until(99);
+    assert!(node.asked.is_empty());
+    node.until(100);
+    assert_eq!(node.best(), next.tip());
+    let asked: Vec<_> = node.asked.keys().map(|id| id.0).collect();
+    assert_eq!(asked, [2, 3, 4]);
+    // The answer starts after the last header that the peer knows.
+    node.answer(2, &[]);
+    node.answer(3, new);
+    assert_eq!(have_it(&node), [2, 3]);
+}
+
+/// The work of headers from the future counts for the threshold, and they are not lost when a sync asks
+/// for the chain a second time. One hard header has as much work as 1,092 easy ones.
+#[test]
+fn headers_from_the_future_count_for_the_threshold() {
+    let main = chain().grow(4, HARD, 1);
+    let min_work = 5 * HARD_WORK;
+    let early = |mut chain: Chain| {
+        for n in 0..5 {
+            chain.add(START + YEAR + 1_000 + n, HARD, 2);
+        }
+        chain
+    };
+    // With and without enough work before them. The first chain does not fit into one answer.
+    let long = chain().grow(2_000, EASY, 2);
+    let chains = [
+        early(long.clone().grow(4, HARD, 2)),
+        early(long.grow(4, EASY, 2)),
+        early(chain().grow(4, EASY, 2)),
+    ];
+    assert!(2_000 * EASY_WORK + 4 * HARD_WORK >= min_work && 2_004 * EASY_WORK < min_work);
+    for chain in chains {
+        let mut node = Node::with_threshold(&main, min_work);
+        node.connect(1, true, ip(1));
+        node.serve_all(1, &chain);
+        let last = chain.height() - 5;
+        assert!(node.sync.tree().contains(&chain.ids[last]));
+        assert_eq!(node.sync.deferred(), 5);
+        node.until(104);
+        assert_eq!(node.best(), chain.tip());
+        let suppliers = node.sync.suppliers();
+        assert_eq!((suppliers.len(), suppliers[0].has), (1, chain.tip()));
+    }
+    // The same in an announcement.
+    let mut node = Node::with_threshold(&main, min_work);
+    let short = early(chain());
+    node.connect(1, false, ip(1));
+    assert!(is_keep(node.receive(1, 0, &short.headers[1..5])));
+    assert_eq!(node.sync.deferred(), 0);
+    assert!(is_keep(node.receive(1, 0, &short.headers[1..])));
+    assert_eq!(node.sync.deferred(), 5);
+}
+
+/// A peer whose only news is from the future has done nothing wrong. The second time it says nothing new.
+#[test]
+fn an_answer_from_the_future_costs_nothing() {
+    let main = chain().grow(10, EASY, 1);
+    let mut next = main.clone();
+    next.add(START + YEAR + 1_000, EASY, 1);
+    let unknown = main.clone().cut(5).grow(2, EASY, 3);
+    let mut node = Node::with(&main);
+    for id in [1, 2] {
+        node.connect(id, true, ip(id));
+        assert!(is_keep(node.answer(id, &next.headers[11..])));
+        assert_eq!(node.sync.deferred(), 1);
+    }
+    // It announces a header with an unknown parent, so the node asks it again.
+    assert!(is_keep(node.receive(1, 0, &unknown.headers[7..])));
+    assert!(is_charge(node.answer(1, &next.headers[11..])));
+
+    // The node keeps 32 from each peer, the earliest ones. Another later one is news that it drops, so
+    // sending it costs something too, and not only the second time.
+    let after = |time: u64| [header(main.tip(), START + YEAR + time, EASY, 4)];
+    let mut node = Node::with(&main);
+    node.connect(1, true, ip(1));
+    node.answer(1, &[]);
+    for time in 2_000..2_032 {
+        assert!(is_keep(node.receive(1, 0, &after(time))));
+    }
+    for (time, is_kept) in [
+        (2_032, false),
+        (2_032, false),
+        (1_999, true),
+        (2_031, false),
+    ] {
+        assert!(is_keep(node.receive(1, 0, &unknown.headers[7..])));
+        assert_eq!(is_keep(node.answer(1, &after(time))), is_kept, "{time}");
+        assert_eq!(node.sync.deferred(), 32);
+    }
+}
+
 /// The threshold counts when the time of the header comes, since the best chain has grown.
 #[test]
 fn a_deferred_header_needs_enough_work() {
@@ -1270,6 +1412,24 @@ fn deferred_headers_have_limits() {
     assert_eq!(node.sync.deferred(), 30);
     node.until(6_400);
     assert_eq!(node.sync.deferred(), 0);
+
+    // The same headers from two peers count for each of them. The second one has one that is earlier, so
+    // it does not count as a sender of the latest one any more, and the first one still does.
+    let mut node = Node::with(&main);
+    let send = |node: &mut Node, id: u64, time: u64| {
+        assert!(is_keep(node.receive(id, 0, &[next(time, 1)])));
+    };
+    node.connect(1, false, ip(1));
+    node.connect(2, false, ip(2));
+    for id in [1, 2] {
+        (3_000..3_032).for_each(|time| send(&mut node, id, time));
+        assert_eq!(node.sync.deferred(), 32);
+    }
+    send(&mut node, 2, 2_999);
+    assert_eq!(node.sync.deferred(), 33);
+    // Of the first peer, only the latest one goes.
+    send(&mut node, 1, 2_998);
+    assert_eq!(node.sync.deferred(), 33);
 }
 
 // ---------------------------------------------------------------- serving and announcing
@@ -1588,15 +1748,114 @@ fn headers_beside_the_best_chain() {
 
     let one = main.clone().cut(999).grow(1, EASY, 4);
     add(&mut node, &one);
-    assert_eq!(node.sync.tree().count(), 1_301 + 90_000 + 1);
-    // The 19 small ones up to 518.2, and the last 5,250 headers of the large one.
-    assert_eq!(SIDE_HEADERS_KEPT, 100_000 - 19 * 250 - 5_250);
+    assert_eq!(node.sync.tree().count(), 1_301 + 90_000);
+    // The 19 small ones up to 518.2, and the last 5,251 headers of the large one.
+    assert_eq!(SIDE_HEADERS_KEPT, 100_001 - 19 * 250 - 5_251);
     assert!((0..19).all(|n| !has(&node, &small[n].ids[501 + n])));
     assert!((19..101).all(|n| has(&node, &small[n].tip())));
-    let left = 450 + 69_500;
+    let left = 450 + 69_499;
     assert!(has(&node, &large.ids[left]) && !has(&node, &large.ids[left + 1]));
     assert!(large.ids[..left].iter().all(|id| has(&node, id)));
     assert!(has(&node, &one.tip()) && has(&node, &best.tip()));
+}
+
+/// A stranger fills the list of side headers, and then a peer shows a short chain with more work than
+/// all others. Its first headers have the least work of all, but its last one makes it the best chain.
+#[test]
+fn full_side_branches_do_not_keep_out_a_better_chain() {
+    // Five hard blocks weigh as much as 5,461 easy ones.
+    let better = chain().grow(5, HARD, 1);
+    assert!(5 * HARD_WORK > 5_400 * EASY_WORK);
+    for room in [0, 1, 3] {
+        let main = chain().grow(4_000, EASY, 2);
+        let mut node = Node::with(&main);
+        let count = MAX_SIDE_HEADERS - room;
+        for n in 0..count.div_ceil(3_900) {
+            let length = (count - n * 3_900).min(3_900);
+            let side = main.clone().cut(50).grow(length, EASY, 3 + n as u8);
+            assert!(node.sync.add_own_chain(side.headers));
+        }
+        assert_eq!(node.sync.tree().count(), 4_001 + count);
+        node.connect(1, true, ip(1));
+        assert_eq!(node.serve(1, &better), 5);
+        assert_eq!(node.best(), better.tip(), "with room for {room}");
+    }
+}
+
+/// The same if the last headers of the better chain are from the near future. Until their time comes,
+/// the stored ones before them have the least work of all, and they must stay.
+#[test]
+fn full_side_branches_do_not_keep_out_a_better_chain_from_the_future() {
+    // The three stored ones weigh less than the branches beside the best chain, and all five more than it.
+    assert!(4 * HARD_WORK < 4_950 * EASY_WORK && 5 * HARD_WORK > 5_000 * EASY_WORK);
+    let early = |mut chain: Chain, count: u64| {
+        for n in 0..count {
+            chain.add(START + YEAR + 1_000 + n, HARD, 1);
+        }
+        chain
+    };
+    let better = early(chain().grow(3, HARD, 1), 2);
+    // Four hard ones are not enough, so G21 takes the three stored ones of this chain.
+    let weak = early(chain().grow(3, HARD, 9), 1);
+    for (next, room, wins) in [(&better, 0, true), (&better, 1, true), (&better, 2, true)]
+        .into_iter()
+        .chain([(&better, 3, true), (&weak, 0, false), (&weak, 3, false)])
+    {
+        let main = chain().grow(5_000, EASY, 2);
+        let mut node = Node::with(&main);
+        let count = MAX_SIDE_HEADERS - room;
+        for n in 0..count.div_ceil(3_900) {
+            let length = (count - n * 3_900).min(3_900);
+            let side = main.clone().cut(1_050).grow(length, EASY, 3 + n as u8);
+            assert!(node.sync.add_own_chain(side.headers));
+        }
+        node.connect(1, true, ip(1));
+        node.serve(1, next);
+        // Another branch comes while they wait, with more work than those.
+        let other = main.clone().cut(4_990).grow(1, EASY, 99);
+        assert!(node.sync.add_own_chain(other.headers));
+        assert_eq!(node.sync.tree().contains(&next.ids[3]), wins, "{room}");
+        node.until(200);
+        let best = if wins { next } else { &main };
+        assert_eq!(node.best(), best.tip(), "with room for {room}");
+    }
+}
+
+/// Many chains can wait at once for headers from the near future that would make each of them the best
+/// one. G21 leaves only one of them alone, and that only as long as it waits.
+#[test]
+fn chains_that_wait_for_the_future_have_a_limit_too() {
+    let main = chain().grow(20_000, EASY, 1);
+    for is_overtaken in [true, false] {
+        let mut node = Node::with(&main);
+        for n in 10..22 {
+            let mut other = chain().grow(19_999, EASY, n as u8);
+            other.add(START + YEAR + 7_000, EASY, 1);
+            other.add(START + YEAR + 7_001, EASY, 1);
+            node.connect(n, false, ip(n));
+            node.receive(n, 0, &other.headers[20_000..20_001]);
+            node.serve_all(n, &other);
+            node.close(n);
+            // The best chain, what G21 allows beside it, the chain that waits and the last one.
+            let most = 20_001 + MAX_SIDE_HEADERS + 2 * 19_999;
+            assert!(node.sync.tree().count() <= most);
+        }
+        if !is_overtaken {
+            // A header counts from 15 minutes before its time.
+            node.until(6_101);
+            assert_eq!(node.sync.tree().best_height(), 20_001);
+        }
+        // Neither the chain that has lost nor the one that has won keeps the limit high.
+        let most = 20_004 + MAX_SIDE_HEADERS;
+        assert!(node.sync.tree().count() > most || !is_overtaken);
+        let more = main.clone().grow(3, EASY, 1);
+        assert!(node
+            .sync
+            .add_own_chain(more.headers[20_001..20_003].to_vec()));
+        assert_eq!(node.best(), more.ids[20_002]);
+        assert!(node.sync.add_own(more.headers[20_003].clone()));
+        assert!(node.sync.tree().count() <= most);
+    }
 }
 
 /// Headers that leave the best or the active chain count, and those that join one do not any more.
@@ -1645,8 +1904,8 @@ fn headers_that_change_sides() {
         add(&mut node, &side.grow(40_000, EASY, 8 + n as u8));
     }
     assert!(old.ids.iter().all(|id| node.sync.tree().contains(id)));
-    // At 100,000, 10,000 go, and 20,000 more come. That happens twice.
-    assert_eq!(node.sync.tree().count(), 11 + 1_000 + 50_002 + 100_000);
+    // At 120,000, 30,000 go.
+    assert_eq!(node.sync.tree().count(), 11 + 1_000 + 50_002 + 90_000);
 }
 
 /// When the headers of a sync become the best chain, they make no more room for others.
@@ -1668,10 +1927,10 @@ fn a_sync_that_becomes_the_best_chain() {
     (0..3).for_each(|_| assert_eq!(node.serve(1, &better), 2_000));
     assert_eq!(node.best(), better.ids[46_000]);
     assert_eq!(node.sync.tree().count(), 1 + 40 + 46_000 + 60_000);
-    // 60,000 are on neither that chain nor the active one now. One past 100,000, 10,000 go.
+    // 60,000 are on neither that chain nor the active one now. At 100,001, 10,001 go.
     add(&mut node, 40_001, 5);
     assert_eq!(node.sync.syncs(), 1);
-    assert_eq!(node.sync.tree().count(), 1 + 40 + 46_000 + 90_001);
+    assert_eq!(node.sync.tree().count(), 1 + 40 + 46_000 + 90_000);
 }
 
 /// A branch that grows by announcements counts too, so it cannot pass the limit.
@@ -1708,9 +1967,9 @@ fn a_trim_during_two_syncs() {
             .sync
             .add_own_chain(side.grow(35_000, EASY, 3 + n as u8).headers));
     }
-    // The locator has the block at 481, so the sync has stored 3,981 headers after 500. With 96,019
-    // others, 6,019 had to go, and 8,981 more came after that.
-    assert_eq!(node.sync.tree().count(), 1_001 + 3_981 + 98_981);
+    // The locator has the block at 481, so the sync has stored 3,981 headers after 500. Of the 105,000
+    // others, 15,000 had to go.
+    assert_eq!(node.sync.tree().count(), 1_001 + 3_981 + 90_000);
     assert!(node.sync.tree().contains(&weak.ids[4_481]));
     node.serve_all(1, &weak);
     assert!(node.sync.tree().contains(&weak.tip()));
@@ -1744,6 +2003,7 @@ fn a_sync_that_leaves_an_old_branch() {
     assert_eq!(node.sync.tree().count(), 1_001 + 100_001);
     // The peer has only `main`. Now all of them count.
     node.answer(2, &main.headers[1..]);
+    assert_eq!(node.sync.tree().count(), 1_001 + 90_000);
     add(&mut node, 1, 6);
     assert_eq!(node.sync.tree().count(), 1_001 + 90_001);
 }
@@ -2102,6 +2362,7 @@ fn which_blocks_are_missing() {
         let mut plain = Plain::default();
         plain.known.insert(start, ([0; 32], 0, true));
         let mut order = vec![start];
+        let mut best = start;
         for step in 0..60u8 {
             let recent = |next: &mut dyn FnMut(usize) -> usize, order: &[Hash32]| {
                 order[order.len() - 1 - next(order.len().min(6))]
@@ -2116,6 +2377,9 @@ fn which_blocks_are_missing() {
                     assert!(tree.insert((new_id, work(height * EASY_WORK), new), &rules));
                     plain.known.insert(new_id, (id, height, false));
                     order.push(new_id);
+                    if height > plain.known[&best].1 {
+                        best = new_id;
+                    }
                 }
                 // A block is stored only after its parent.
                 5 if plain.known[&plain.path(&id)[plain.path(&id).len().max(2) - 2]].2 => {
@@ -2124,7 +2388,7 @@ fn which_blocks_are_missing() {
                 }
                 6 => {
                     let before = tree.active();
-                    tree.activate(id).unwrap();
+                    tree.activate(id, &rules).unwrap();
                     let path = plain.path(&id);
                     path.iter()
                         .for_each(|id| plain.known.get_mut(id).unwrap().2 = true);
@@ -2144,6 +2408,9 @@ fn which_blocks_are_missing() {
                     }
                     let last = path.len().saturating_sub(3);
                     assert_eq!(tree.last_active(3), &path[last..]);
+                    if plain.known[&id].1 >= plain.known[&best].1 {
+                        best = id;
+                    }
                 }
                 7 if !tree.is_active(&id) => {
                     let ends_in = |other: &Hash32| plain.path(other).contains(&id);
@@ -2154,14 +2421,17 @@ fn which_blocks_are_missing() {
                     plain.known.retain(|id, _| !gone.contains(id));
                     order.retain(|id| !gone.contains(id));
                     removed += gone.len();
-                    // The first of those with the most work.
-                    let most = order.iter().map(|id| plain.known[id].1).max().unwrap();
-                    let best = order.iter().find(|id| plain.known[*id].1 == most);
-                    assert_eq!(Some(&tree.best()), best);
+                    if gone.contains(&best) {
+                        // The validated one of those with the most work, or else the first.
+                        let most = order.iter().map(|id| plain.known[id].1).max().unwrap();
+                        let active = tree.active();
+                        let of_most = |id: &&Hash32| plain.known[*id].1 == most;
+                        best = *[active].iter().chain(&order).find(of_most).unwrap();
+                    }
                 }
                 _ => {}
             }
-            assert_eq!(tree.count(), order.len());
+            assert_eq!((tree.count(), tree.best()), (order.len(), best));
             let (tip, other) = (recent(&mut next, &order), recent(&mut next, &order));
             let path = plain.path(&tip);
             let ids: Vec<_> = path.iter().filter(|id| !plain.known[*id].2).collect();

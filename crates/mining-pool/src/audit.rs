@@ -2,7 +2,7 @@
 
 use crate::book::{split, Rules};
 use crate::job::{least_reward, read_coinbase};
-use crate::journal::parse;
+use crate::journal;
 use crate::ledger::{Entry as LogEntry, Job, Ledger};
 use crate::miner::Problem;
 use crate::pool::LogPage;
@@ -330,27 +330,23 @@ pub fn audit(
     let mut ledger = Ledger::new(&genesis.id, rules);
     let mut shares_of: BTreeMap<u32, usize> = BTreeMap::new();
     let mut work = Vec::new();
-    for (number, line) in (1..).zip(lines.lines()) {
-        let fault = match parse(line) {
-            Ok(entry) => {
-                let blocks = ledger.book().found().len();
-                let fault = ledger.apply(&entry).err();
-                if let (None, LogEntry::Share(job, _, tail)) = (fault, &entry) {
-                    *shares_of.entry(*job).or_default() += 1;
-                    work.push(Past {
-                        units: units(level(&tail.0)),
-                        target: ledger.jobs()[*job as usize].target,
-                        block: Some(blocks).filter(|at| ledger.book().found().len() > *at),
-                    });
-                }
-                fault.map(|e| e.to_string())
+    for (number, line) in (1..).zip(journal::lines(lines)) {
+        let blocks = ledger.book().found().len();
+        match ledger.read(line) {
+            Ok(LogEntry::Share(job, _, tail)) => {
+                *shares_of.entry(job).or_default() += 1;
+                work.push(Past {
+                    units: units(level(&tail.0)),
+                    target: ledger.jobs()[job as usize].target,
+                    block: Some(blocks).filter(|at| ledger.book().found().len() > *at),
+                });
             }
-            Err(e) => Some(e.to_string()),
-        };
-        if let Some(fault) = fault {
-            // Nothing after this line can be judged.
-            report.faults.push(format!("line {number}: {fault}"));
-            return Ok(report);
+            Ok(_) => {}
+            Err(fault) => {
+                // Nothing after this line can be judged.
+                report.faults.push(format!("line {number}: {fault}"));
+                return Ok(report);
+            }
         }
     }
     if ledger.id().is_none() {

@@ -4,17 +4,21 @@
 //! stops, and a crash loses nothing that the operating system has got. What has left the mempool
 //! stays in the file until there is too much of it, and then the file is written anew.
 //!
-//! The file starts with [`MAGIC`]. A record is `length: u32 ‖ since: u64 ‖ checksum: u32 ‖
+//! The file starts with [`MAGIC`] and the ID of the genesis block, because the payments of another
+//! chain must not come in: nobody checks their signatures again. A record is `length: u32 ‖ since: u64 ‖ checksum: u32 ‖
 //! transaction`, with little-endian numbers and the CRC-32C of all the rest. The first record that
 //! is damaged or cut off ends the file. That can only lose waiting transactions, and never blocks.
 
 use crate::crc32c::crc32c;
 use core_types::codec::{Transaction, Wire};
+use core_types::Hash32;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-pub const MAGIC: [u8; 8] = *b"PQRWAIT1";
+pub const MAGIC: [u8; 8] = *b"PQRWAIT2";
+/// Length of the magic number with the ID of the genesis block.
+pub const START: usize = 40;
 const HEAD: usize = 16;
 /// Longest transaction in the file. No block has room for a longer one.
 const MAX_BYTES: usize = 2 << 20;
@@ -26,6 +30,7 @@ pub const SPARE: u64 = 16 << 20;
 pub struct Saved {
     path: PathBuf,
     file: File,
+    start: [u8; START],
     length: u64,
 }
 
@@ -70,8 +75,12 @@ fn record(file: &mut impl Read) -> io::Result<Option<(Transaction, u64, u64)>> {
 
 impl Saved {
     /// Opens the file, or creates it. Returns the transactions in it with the times at which they
-    /// came, parents first. Some may have left the mempool since.
-    pub fn open(path: impl Into<PathBuf>) -> io::Result<(Saved, Vec<(Transaction, u64)>)> {
+    /// came, parents first. Some may have left the mempool since. A file of a chain with another
+    /// genesis block counts as empty.
+    pub fn open(
+        path: impl Into<PathBuf>,
+        genesis_id: &Hash32,
+    ) -> io::Result<(Saved, Vec<(Transaction, u64)>)> {
         let path = path.into();
         let mut file = OpenOptions::new()
             .create(true)
@@ -80,10 +89,13 @@ impl Saved {
             .write(true)
             .open(&path)?;
         let mut txs = Vec::new();
-        let mut length = MAGIC.len() as u64;
+        let mut start = [0; START];
+        start[..MAGIC.len()].copy_from_slice(&MAGIC);
+        start[MAGIC.len()..].copy_from_slice(genesis_id);
+        let mut length = START as u64;
         let mut reader = BufReader::new(&mut file);
-        let mut magic = [0; MAGIC.len()];
-        let is_ours = fill(&mut reader, &mut magic)? && magic == MAGIC;
+        let mut found = [0; START];
+        let is_ours = fill(&mut reader, &mut found)? && found == start;
         if is_ours {
             while let Some((tx, since, size)) = record(&mut reader)? {
                 txs.push((tx, since));
@@ -94,12 +106,17 @@ impl Saved {
         if !is_ours {
             file.set_len(0)?;
             file.seek(SeekFrom::Start(0))?;
-            file.write_all(&MAGIC)?;
+            file.write_all(&start)?;
         }
         // The next record goes where the last good one ends.
         file.set_len(length)?;
         file.seek(SeekFrom::Start(length))?;
-        let saved = Saved { path, file, length };
+        let saved = Saved {
+            path,
+            file,
+            start,
+            length,
+        };
         Ok((saved, txs))
     }
 
@@ -132,7 +149,7 @@ impl Saved {
         let mut name = self.path.clone().into_os_string();
         name.push(".new");
         let new = PathBuf::from(name);
-        let written = write_new(&new, txs);
+        let written = write_new(&new, &self.start, txs);
         let written = written.and_then(|written| fs::rename(&new, &self.path).map(|()| written));
         if written.is_err() {
             // It may have filled the disk.
@@ -146,11 +163,12 @@ impl Saved {
 /// Writes a file with these transactions. Returns it with its length.
 fn write_new<'a>(
     path: &Path,
+    start: &[u8; START],
     txs: impl Iterator<Item = (&'a [u8], u64)>,
 ) -> io::Result<(File, u64)> {
     let mut file = BufWriter::new(File::create(path)?);
-    file.write_all(&MAGIC)?;
-    let mut length = MAGIC.len() as u64;
+    file.write_all(start)?;
+    let mut length = START as u64;
     for (bytes, since) in txs {
         file.write_all(&head(bytes, since))?;
         file.write_all(bytes)?;
