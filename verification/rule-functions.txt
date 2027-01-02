@@ -29,7 +29,9 @@ unproved  chain_work                      core_types::block::expected_n_bits
 unproved  connect                         core_types::block::genesis_body_valid
 unproved  chain_work                      core_types::block::genesis_header_valid
 unproved  connect                         core_types::block::measure
+unproved  chain_work                      core_types::block::next_n_bits  # new rule (wave 2 v5.11): picks the reference block; proof still needed
 unproved  chain_work                      core_types::block::pow_valid
+unproved  chain_work                      core_types::block::reference_height  # new rule (wave 2 v5.11): its height; proof still needed
 unproved  chain_work                      core_types::chain_rules::chain_work
 unproved  connect                         core_types::chain_rules::connect
 unproved  chain_work                      core_types::chain_rules::header_context

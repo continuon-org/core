@@ -421,7 +421,7 @@ struct View {
     recent: Vec<BlockLink>,
 }
 
-/// [`ToyRules`], and a header must be later than the median time of the recent ancestors. Notes
+/// [`ToyRules`], and a header must be later than the median time of the last 11 ancestors. Notes
 /// what each block was shown.
 #[derive(Default)]
 struct TimeRules {
@@ -441,7 +441,8 @@ impl ChainRules for &TimeRules {
                 genesis: chain.genesis(),
                 recent: chain.recent(),
             };
-            let mut times: Vec<_> = view.recent.iter().map(|link| link.timestamp).collect();
+            let last = &view.recent[view.recent.len().saturating_sub(11)..];
+            let mut times: Vec<_> = last.iter().map(|link| link.timestamp).collect();
             times.sort_unstable();
             self.views.borrow_mut().insert(link.id, view);
             if link.timestamp <= times[times.len() / 2] {
@@ -505,9 +506,11 @@ fn rules_see_the_ancestors_on_every_branch_and_after_a_restart() {
             // A block is about 10 later than its parent, give or take 40.
             block.timestamp = chain.last().unwrap().timestamp + next(&mut random, 81) as u64 - 30;
 
-            // The definition, over the whole chain: at most 11 blocks, oldest first.
-            let recent = &chain[chain.len().saturating_sub(11)..];
-            let mut times: Vec<_> = recent.iter().map(|block| block.timestamp).collect();
+            // The definition, over the whole chain: at most 31 blocks, oldest first. The median is
+            // that of the last 11.
+            let recent = &chain[chain.len().saturating_sub(31)..];
+            let median = &chain[chain.len().saturating_sub(11)..];
+            let mut times: Vec<_> = median.iter().map(|block| block.timestamp).collect();
             times.sort_unstable();
             let valid = block.timestamp > times[times.len() / 2];
             let view = View {

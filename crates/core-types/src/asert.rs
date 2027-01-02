@@ -1,4 +1,4 @@
-//! Parent-anchored ASERT-2d difficulty adjustment and canonical compact `n_bits` conversion
+//! ASERT-2d difficulty adjustment and canonical compact `n_bits` conversion
 //! (#86 section 3, `rfcs/specs/wave2-tier1-consensus.md` §§3.3, 3.3.1).
 //!
 //! All arithmetic is total, integer-only and identical in debug and release builds.

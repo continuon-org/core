@@ -47,6 +47,11 @@ theorem powHash_eq (net : Network) (h : BlockHeader) :
   rw [powContext_bytes]
   rfl
 
+theorem referenceTimestamp_map {chain : List BlockHeader} {r : BlockHeader}
+    (h : chain[chain.length - 31]? = some r) :
+    referenceTimestamp (chain.map timestampOf) = timestampOf r := by
+  simp [referenceTimestamp, referenceHeight_eq, List.getD, h]
+
 theorem headerValid_iff (net : Network) (chain : List BlockHeader) (h : BlockHeader) :
     headerValid net chain h = true ↔ 1 ≤ chain.length ∧ HeaderRules net chain chain.length h := by
   cases hc : chain with
@@ -57,19 +62,22 @@ theorem headerValid_iff (net : Network) (chain : List BlockHeader) (h : BlockHea
     have hg : chain[0]? = some g := by rw [hc]; rfl
     obtain ⟨p, hp⟩ : ∃ p, chain[chain.length - 1]? = some p :=
       ⟨chain[chain.length - 1]'(by omega), by simp⟩
+    obtain ⟨r, hr⟩ : ∃ r, chain[chain.length - 31]? = some r :=
+      ⟨chain[chain.length - 31]'(by omega), by simp⟩
     have hne : (chain.map timestampOf).isEmpty = false := by rw [hc]; rfl
     simp only [headerValid, List.head?_eq_getElem?, getLast?_eq, hg, hp, Bool.and_eq_true,
       decide_eq_true_eq, timestampValid, hne, Bool.not_false, true_and, parentTimestamp_map hp,
-      nBitsValid, expectedTarget, powHash_eq, powValid_iff]
+      nBitsValid, expectedTarget, referenceTimestamp_map hr, referenceHeight_eq, powHash_eq,
+      powValid_iff]
     constructor
     · rintro ⟨⟨⟨h1, ⟨h2, h3⟩, h4⟩, _, h5⟩, _, h6⟩
       refine ⟨hl, ⟨?_, ?_, h3, h4, ?_, h6⟩⟩
       · intro q hq; rw [hp] at hq; cases hq; exact h1
       · intro q hq; rw [hp] at hq; cases hq; exact h2
-      · intro g' q hg' hq; rw [hg] at hg'; rw [hp] at hq; cases hg'; cases hq; exact of_decide_eq_true h5
-    · rintro ⟨_, r⟩
-      exact ⟨⟨⟨r.parent_link p hp, ⟨r.not_before_parent p hp, r.after_median⟩, r.ceiling⟩, hl,
-        decide_eq_true (r.difficulty g p hg hp)⟩, (powDigest net h).2, r.proof_of_work⟩
+      · intro g' q hg' hq; rw [hg] at hg'; rw [hr] at hq; cases hg'; cases hq; exact h5
+    · rintro ⟨_, ru⟩
+      exact ⟨⟨⟨ru.parent_link p hp, ⟨ru.not_before_parent p hp, ru.after_median⟩, ru.ceiling⟩, hl,
+        ru.difficulty g r hg hr⟩, (powDigest net h).2, ru.proof_of_work⟩
 
 theorem weight_encoded (extra : Weight.SchemeId → Nat) (b : Block) :
     Weight.blockWeight extra (b.txs.1.map txMeasure) = encodedWeight extra b := by
@@ -304,6 +312,71 @@ theorem chain_parts : ChainPartsStmt := by
         simp only [List.getElem?_cons_zero, Option.some.injEq] at hq
         subst hq
         exact hr.parent_link p.header (by rw [hlen, hh, List.getElem?_map, hp]; rfl)
+
+/-- `n_bits` of the block at height `i`, from genesis and the reference block. -/
+theorem chain_difficulty {net : Network} : ∀ blocks st, validChain net blocks = some st →
+    ∀ i g r h, 1 ≤ i → st.headers[0]? = some g → st.headers[i - 31]? = some r →
+      st.headers[i]? = some h →
+      nBitsOf h = compress (asertNextTarget (expand (nBitsOf g)) (i - 31)
+        ((timestampOf r : Int) - (timestampOf g : Int))) := by
+  refine chain_induction ?_ ?_
+  · intro g st h i _ _ q hi _ _ hq
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ := (genesis_exact net g st).mp h
+    have := (List.getElem?_eq_some_iff.mp hq).1
+    simp only [List.length_cons, List.length_nil] at this
+    omega
+  · intro blocks st bytes st' _ _ ih hb i g r h hi hg hr hh
+    obtain ⟨b, u, rfl, hl, hr', _, _, _, rfl⟩ := (block_exact net st bytes st').mp hb
+    have hlt := (List.getElem?_eq_some_iff.mp hh).1
+    simp only [List.length_append, List.length_cons, List.length_nil] at hlt
+    rw [List.getElem?_append_left (by omega)] at hg hr
+    by_cases hi' : i < st.headers.length
+    · rw [List.getElem?_append_left hi'] at hh
+      exact ih i g r h hi hg hr hh
+    · obtain rfl : i = st.headers.length := by omega
+      rw [List.getElem?_concat_length, Option.some.injEq] at hh
+      subst hh
+      exact hr'.difficulty g r hg hr
+
+theorem fork_tie : ForkTieStmt := by
+  intro net base a b sa sb hne hl h31 ha hb
+  have hn : 0 < base.length := List.length_pos_iff.mpr hne
+  obtain ⟨xs, hx, hxh, _⟩ := chain_parts net _ sa ha
+  obtain ⟨ys, hy, hyh, _⟩ := chain_parts net _ sb hb
+  have hxl : xs.length = base.length + a.length := by
+    simpa using (congrArg List.length hx).symm
+  have hyl : ys.length = base.length + a.length := by
+    simpa [hl] using (congrArg List.length hy).symm
+  -- The headers of the common part are the same.
+  have common : ∀ i, i < base.length → sa.headers[i]? = sb.headers[i]? := by
+    intro i hi
+    have h1 := congrArg (fun l : List Bytes => l[i]?) hx
+    have h2 := congrArg (fun l : List Bytes => l[i]?) hy
+    simp only [List.getElem?_append_left hi, List.getElem?_map] at h1 h2
+    have hxi : xs[i]? = some (xs[i]'(by omega)) := by simp
+    have hyi : ys[i]? = some (ys[i]'(by omega)) := by simp
+    rw [hxi, Option.map_some] at h1
+    rw [hyi, Option.map_some] at h2
+    have he := encode_inj (Option.some.inj (h1.symm.trans h2))
+    rw [hxh, hyh, List.getElem?_map, List.getElem?_map, hxi, hyi, he]
+  refine congrArg tipWork (List.ext_getElem? fun i => ?_)
+  have hsa : sa.headers.length = base.length + a.length := by rw [hxh, List.length_map, hxl]
+  have hsb : sb.headers.length = base.length + a.length := by rw [hyh, List.length_map, hyl]
+  simp only [List.getElem?_map]
+  by_cases hi : i < base.length
+  · rw [common i hi]
+  · by_cases hi' : i < base.length + a.length
+    · obtain ⟨p, hp⟩ : ∃ p, sa.headers[i]? = some p := ⟨sa.headers[i]'(by omega), by simp⟩
+      obtain ⟨q, hq⟩ : ∃ q, sb.headers[i]? = some q := ⟨sb.headers[i]'(by omega), by simp⟩
+      obtain ⟨g, hg⟩ : ∃ g, sa.headers[0]? = some g := ⟨sa.headers[0]'(by omega), by simp⟩
+      obtain ⟨r, hr⟩ : ∃ r, sa.headers[i - 31]? = some r :=
+        ⟨sa.headers[i - 31]'(by omega), by simp⟩
+      have h1 := chain_difficulty _ sa ha i g r p (by omega) hg hr hp
+      have h2 := chain_difficulty _ sb hb i g r q (by omega)
+        (by rw [← common 0 hn]; exact hg) (by rw [← common (i - 31) (by omega)]; exact hr) hq
+      rw [hp, hq]
+      exact congrArg some (h1.trans h2.symm)
+    · rw [List.getElem?_eq_none (by omega), List.getElem?_eq_none (by omega)]
 
 theorem chain_supply : ChainSupplyStmt := by
   intro net bs st h

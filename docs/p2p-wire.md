@@ -162,7 +162,7 @@ The IDs are the locator. They run from the newest block on the sender's chain ba
 
 ### 7.1 Cheap false chains
 
-Checking proof of work is not enough to make stored headers expensive. Difficulty follows the parent's timestamp, so a false chain can start at genesis, jump forward in time in its first block and then mine at the easiest target. With a genesis target of 2²⁰⁰ and a chain one year old, 188,100 further headers stay at the 2²⁵² cap, about 16 hashes each, or 27 MB of headers `[computed]`. The first false header costs a real proof of work at the genesis target, about 2⁵⁶ hashes in this example. It is paid once and can then be used against every node.
+Checking proof of work is not enough to make stored headers expensive. Difficulty follows the timestamp of an earlier block, 30 before the parent (wave 2 §3.3). So a false chain can start at genesis, jump forward in time in its first block and mine at the easiest target from its 32nd block on. With a genesis target of 2²⁰⁰ and a chain one year old, 188,100 further headers stay at the 2²⁵² cap, about 16 hashes each, or 27 MB of headers `[computed]`. The first 31 false headers each cost a real proof of work at the genesis target, about 2⁵⁶ hashes in this example. That is paid once and can then be used against every node.
 
 So a node MUST NOT store headers from a peer, beyond the fixed state below, until the chain they form has at least this much cumulative work:
 
@@ -172,10 +172,10 @@ So a node MUST NOT store headers from a peer, beyond the fixed state below, unti
 
 A node can meet the rule with two passes over the same messages. The method is its own choice, since the wire is the same:
 
-1. **First pass.** Request headers from the fork point and check every header rule, but store none. The rules need only the genesis header, the parent, the last eleven timestamps, the height and the running work. Keep the `block_id` of the last header of each answer. If the peer runs out of headers below the threshold, the sync has failed: forget everything and count it in C22.
+1. **First pass.** Request headers from the fork point and check every header rule, but store none. The rules need only the genesis header, the parent, the last 31 timestamps, the height and the running work. Keep the `block_id` of the last header of each answer. If the peer runs out of headers below the threshold, the sync has failed: forget everything and count it in C22.
 2. **Second pass.** Once the threshold is reached, request the same ranges again, each with its kept ID as `stop_id`, and store them. The last header of each answer must have the kept ID. Because each header commits to its parent, a match covers the whole answer. If it does not match, the sync has failed, but the headers whose kept IDs did match stay: the first pass showed that they belong to a chain with enough work. The node forgets the other kept IDs and starts the next sync with another peer, with a locator that begins at the last stored header. While that sync builds on them, the stored headers belong to it and do not count in G21. An honest peer can cause a mismatch by reorganizing between the passes, so it is not disconnected.
 
-The kept IDs have a hard bound. A header at a height above `1 + ⌊(t − genesis time) / 120⌋ + 362,880`, where `t` is its parent's timestamp, needs a target of 1, which nobody can mine (362,880 = 252 halvings of 1,440 blocks each) `[computed]`. A node disconnects a peer that offers a height above that bound with `t = now + 900`. After 50 years it allows 6,756 answers, or 216 KB of IDs per sync `[computed]`.
+The kept IDs have a hard bound. A header at a height above `31 + ⌊(t − genesis time) / 120⌋ + 362,880`, where `t` is its parent's timestamp, needs a target of 1, which nobody can mine (362,880 = 252 halvings of 1,440 blocks each) `[computed]`. A node disconnects a peer that offers a height above that bound with `t = now + 900`. After 50 years it allows 6,756 answers, or 216 KB of IDs per sync `[computed]`.
 
 A hostile peer can also be slow on purpose. After 10 minutes with one sync, the node starts a second one with another peer and lets both run. The leader is the sync whose first pass has checked the chain with more total work so far, and on a tie the earlier leader. Every 10 minutes:
 
@@ -450,11 +450,11 @@ Each time, the attacker loses a place to an honest peer. So one who hides blocks
 
 ### 10.2 Warnings about a hidden chain
 
-An attacker who controls all of a node's connections can show it the real chain up to some block, let the timestamps jump forward, and then mine easy blocks. If the false chain leaves the real one at a release 30 days old and ends today, it costs this much, in real blocks at the difficulty of the release day `[computed]`:
+An attacker who controls all of a node's connections can show it the real chain up to some block, let the timestamps jump forward, and mine easy blocks from the 32nd false one on. If the false chain leaves the real one at a release 30 days old and ends today, it costs this much, in real blocks at the difficulty of the release day `[computed: tools/lag-sim]`:
 
 | Days of blocks missing | 30 (all) | 20 | 10 | 6 | 0 |
 | --- | --- | --- | --- | --- | --- |
-| Cost in blocks | 1.0 | 3.0 | 66 | 261 | 2,081 |
+| Cost in blocks | 1.0 | 33 | 95 | 287 | 2,078 |
 
 If the network has grown since the release, the attack is cheaper by the same factor. An attacker can also show the real chain up to a few days ago and jump from there. Hiding only the newest blocks costs nothing.
 
@@ -462,14 +462,14 @@ So once its first sync has ended, a node warns its operator while any of these i
 
 | Warning | True when |
 | --- | --- |
-| Difficulty | The target that a block on top of the newest block would need (wave 2 §3.3) is more than 8 times the lowest target since the release's reference block, that block included |
+| Difficulty | The target that the newest block sets for the block 31 heights after it (wave 2 §3.3) is more than 8 times the lowest target since the release's reference block, that block included |
 | Age | The timestamp of the newest block is more than 3,600 s behind the local clock |
 | Gap | Among the last 10,080 blocks, two consecutive ones have timestamps more than 7,200 s apart, and both are at height 10,080 or above |
 | No seed | The first sync ended at least 6 h ago, and the node has had no connection to a seed for the last 6 h |
 | Seeds | Seeds of fewer than three different operators completed the handshake and answered a `getheaders` during the first sync |
 | Old list | The date of the seed list is more than 12 months ago |
 
-"Newest block" means the tip of the best chain. The release carries the height and `n_bits` of its reference block, a recent block on the real chain. The difficulty warning looks at the next block because a block's target depends on its parent's timestamp: the block that jumps forward in time still has a normal target, and only the one after it is easy. The lowest target is taken over that `n_bits` and all later heights on the node's best chain. If the operator replaced the list, the last two warnings use the operators and the date in the new one. If it names none, the node says so once and drops both warnings.
+"Newest block" means the tip of the best chain. The release carries the height and `n_bits` of its reference block, a recent block on the real chain. The difficulty warning looks 31 heights ahead because a target depends on the timestamp of the block 31 heights before: a block that jumps forward in time and the 30 after it still have normal targets, and only then does it get easy. The lowest target is taken over that `n_bits` and all later heights on the node's best chain. If the operator replaced the list, the last two warnings use the operators and the date in the new one. If it names none, the node says so once and drops both warnings.
 
 **Launch.** The genesis target is too hard on purpose ([wave 2 §6.2](../rfcs/specs/wave2-tier1-consensus.md)), so an honest chain would soon set off the difficulty warning if genesis were the reference. A release from before height 10,080 therefore names that height as its reference, with the `n_bits` expected once the difficulty has settled: `compress(min(2²⁵², F_safety × expand(GENESIS_NBITS)))`. At constant hashrate and a start 10 times too hard, block spacing is within 1% of 120 s by then `[computed]`. This has three effects:
 
@@ -479,7 +479,7 @@ So once its first sync has ended, a node warns its operator while any of these i
 
 A warning never rejects or delays a block, never disconnects a peer and never changes which chain is best. A node exposes the active warnings as one status value, so that wallets and exchanges can pause payments. It always shows the height, ID, timestamp and total work of its newest block, so that people can compare them over another route. On a test network, nothing pauses by default.
 
-**What they buy.** The cheapest false chain that sets off neither the difficulty nor the age nor the gap warning, searched over every point where it can leave the real chain, in real blocks at constant real difficulty `[computed]`:
+**What they buy.** The cheapest false chain that sets off neither the difficulty nor the age nor the gap warning, searched over every point where it can leave the real chain, in real blocks at constant real difficulty `[computed]`. This search was made when difficulty still followed the parent. The first 31 false blocks now cost about one real block each, so the true costs are higher, by up to 30 blocks, and the search has to be repeated:
 
 | False blocks shown | 1 | 6 | 30 | 100 | 720 | Any number |
 | --- | --- | --- | --- | --- | --- | --- |

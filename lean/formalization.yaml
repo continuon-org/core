@@ -999,9 +999,9 @@ packages:
       spend_nonvacuity: "Refutations of permissive and reject-all rules, the hand-written verdicts of the test blocks, and a valid 721-block chain, under a toy hash and signature (L-261216-qzii)."
       spend_unique: "Whatever satisfies the exact SpendSpec statements accepts the same transactions, blocks and chains with the same fees and unspent outputs, from sets without duplicate OutPoints. Relative to the codec, the hash, the verifier and the emission schedule."
       valid_block: "Wave 2 sections 2, 3.1 to 3.3, 4 and 5 for the bytes of one block on a chain state, for any SHA3-256, BLAKE3 and SLH-DSA.Verify functions and any extra_sig_weight. core_types::chain_rules joins the parts for the node, and tests/valid_block_vectors.rs compares it on fixed rows only. No node claim."
-      valid_chain: "The same over every chain from the pinned genesis: whole-chain header rules, supply bound and fork choice among valid chains. Heights are unbounded Nat. No local clock rule."
+      valid_chain: "The same over every chain from the pinned genesis: whole-chain header rules, supply bound, fork choice among valid chains and equal work of equal-length forks of up to 31 blocks. Heights are unbounded Nat. No local clock rule."
       reorganization: "A model store with one undo record per block holds the same coins as a replay of its branch from genesis, after any connects and disconnects. No claim about crates/node storage."
-      valid_block_nonvacuity: "Each of 23 block faults and 10 genesis faults gives a wrong verdict on a test block and fails the locked statement; the other statements reject a wrong rule each. Toy hashes and signature (L-261216-qzii)."
+      valid_block_nonvacuity: "Each of 25 block faults and 10 genesis faults gives a wrong verdict on a test block and fails the locked statement; the other statements reject a wrong rule each. Toy hashes and signature (L-261216-qzii)."
     theorems:
       - id: asert_expand_canonical_range
         symbol: ConsensusRules.expand_canonical_range
@@ -1038,6 +1038,18 @@ packages:
         statement_def: ConsensusRules.NBitsValidStmt
         scope: asert
         vector_samples: [header_nbits]
+        status: verified
+      - id: asert_reference_timestamp
+        symbol: ConsensusRules.reference_timestamp
+        statement_def: ConsensusRules.ReferenceTimestampStmt
+        scope: asert
+        vector_samples: []
+        status: verified
+      - id: asert_reference_ignores_recent
+        symbol: ConsensusRules.reference_ignores_recent
+        statement_def: ConsensusRules.ReferenceIgnoresRecentStmt
+        scope: asert
+        vector_samples: []
         status: verified
       - id: asert_range
         symbol: ConsensusRules.asert_range
@@ -1262,6 +1274,34 @@ packages:
         status: verified
       - id: any_canonical_fails_nbits_valid
         symbol: ConsensusRules.any_canonical_fails_nbits_valid
+        source: lean/consensus-rules/ConsensusRules/AsertProofs.lean
+        spec_locked: false
+        scope: nonvacuity
+        vector_samples: []
+        status: verified
+      - id: parent_fails_reference_timestamp
+        symbol: ConsensusRules.parent_fails_reference_timestamp
+        source: lean/consensus-rules/ConsensusRules/AsertProofs.lean
+        spec_locked: false
+        scope: nonvacuity
+        vector_samples: []
+        status: verified
+      - id: parent_fails_ignores_recent
+        symbol: ConsensusRules.parent_fails_ignores_recent
+        source: lean/consensus-rules/ConsensusRules/AsertProofs.lean
+        spec_locked: false
+        scope: nonvacuity
+        vector_samples: []
+        status: verified
+      - id: ignores_recent_needs_30
+        symbol: ConsensusRules.ignores_recent_needs_30
+        source: lean/consensus-rules/ConsensusRules/AsertProofs.lean
+        spec_locked: false
+        scope: nonvacuity
+        vector_samples: []
+        status: verified
+      - id: ignores_recent_needs_base
+        symbol: ConsensusRules.ignores_recent_needs_base
         source: lean/consensus-rules/ConsensusRules/AsertProofs.lean
         spec_locked: false
         scope: nonvacuity
@@ -2335,6 +2375,12 @@ packages:
         scope: valid_chain
         vector_samples: []
         status: verified
+      - id: valid_fork_tie
+        symbol: ConsensusRules.ValidBlock.fork_tie
+        statement_def: ConsensusRules.ValidBlock.ForkTieStmt
+        scope: valid_chain
+        vector_samples: []
+        status: verified
       - id: valid_reorg
         symbol: ConsensusRules.ValidBlock.reorg
         statement_def: ConsensusRules.ValidBlock.ReorgStmt
@@ -2483,6 +2529,13 @@ packages:
         status: verified
       - id: valid_best_chain_nonvacuous
         symbol: ConsensusRules.ValidBlock.best_chain_nonvacuous
+        source: lean/consensus-rules/ConsensusRules/ValidBlockNonvacuity.lean
+        spec_locked: false
+        scope: valid_block_nonvacuity
+        vector_samples: []
+        status: verified
+      - id: valid_fork_tie_nonvacuous
+        symbol: ConsensusRules.ValidBlock.fork_tie_nonvacuous
         source: lean/consensus-rules/ConsensusRules/ValidBlockNonvacuity.lean
         spec_locked: false
         scope: valid_block_nonvacuity

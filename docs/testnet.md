@@ -69,8 +69,8 @@ After that the difficulty follows the real speed. A delay of two days makes it h
 
 | Real speed against `--hashrate` | First block | 100 blocks | 720 blocks: the first coin can be spent | About two minutes a block (within 10%) |
 | --- | --- | --- | --- | --- |
-| Only our machines (1×) | 20 min | 28 h | 4.7 days | after 13 days |
-| 2.5× | 8 min | 12.5 h | 2.8 days | after 10 days |
+| Only our machines (1×) | 20 min | 30 h | 4.9 days | after 13 days |
+| 2.5× | 8 min | 13 h | 2.9 days | after 10 days |
 | 10× | 2 min | 3.3 h | 1 day | at once |
 | 100× | 12 s | 20 min | 2.8 h | after 6 days, too fast until then |
 

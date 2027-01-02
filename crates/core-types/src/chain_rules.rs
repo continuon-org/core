@@ -48,7 +48,7 @@ pub struct Ancestors<'a> {
     /// Work of the chain that ends in the parent.
     pub parent_work: ChainWork,
     pub genesis: BlockLink,
-    /// The last `min(height, 11)` blocks or more, oldest first, so the parent is the last one.
+    /// The last `min(height, 31)` blocks or more, oldest first, so the parent is the last one.
     pub recent: &'a [BlockLink],
 }
 

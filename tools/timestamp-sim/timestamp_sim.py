@@ -10,6 +10,7 @@ no network access, no PoW hashing).
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from dataclasses import dataclass
 import json
 import math
@@ -23,6 +24,7 @@ from typing import Any, Sequence
 # Consensus constants from rfcs/specs/wave2-tier1-consensus.md §§3.2-3.4, §5.
 TARGET_SPACING_SECS = 120
 HALF_LIFE_SECS = 172_800  # 2 days (1,440 nominal blocks)
+LAG_BLOCKS = 30  # §3.3: the reference block is 30 before the parent
 MAX_FUTURE_DRIFT_SECS = 900  # 15 minutes (§3.4 item 2 honest-node deferral)
 MAX_CONSENSUS_TIMESTAMP = 1 << 40  # 1,099,511,627,776 (§3.2 item 3)
 MIN_TARGET = 1
@@ -183,14 +185,21 @@ def asert_next_target_u256(anchor: int, height_delta: int, time_delta: int) -> i
     return shifted
 
 
+def reference_window(genesis_timestamp: int) -> deque[int]:
+    """The last `LAG_BLOCKS + 1` timestamps, starting with genesis. Once a block is appended, the
+    first entry is the timestamp of the next block's reference (§3.3)."""
+    return deque([genesis_timestamp], maxlen=LAG_BLOCKS + 1)
+
+
 def header_expanded_target(
-    anchor: int, height: int, parent_timestamp: int, genesis_timestamp: int = 0
+    anchor: int, height: int, reference_timestamp: int, genesis_timestamp: int = 0
 ) -> int:
-    """Return expand(compress(asert_next_target_u256(...))) for block height >= 1 (§3.3)."""
+    """Return expand(compress(asert_next_target_u256(...))) for block height >= 1 (§3.3). The
+    reference block is `LAG_BLOCKS` before the parent, or genesis if there are fewer."""
     raw_target = asert_next_target_u256(
         anchor=anchor,
-        height_delta=height - 1,
-        time_delta=parent_timestamp - genesis_timestamp,
+        height_delta=max(0, height - 1 - LAG_BLOCKS),
+        time_delta=reference_timestamp - genesis_timestamp,
     )
     return expand_nbits(compress_target(raw_target))
 
@@ -341,12 +350,13 @@ def simulate_deterministic_constant_offset(
 
     t_wall = 0.0
     ts_ring = [genesis_timestamp]
+    refs = reference_window(genesis_timestamp)
     h = 0
     max_target_ratio = 1.0
     min_target_ratio = 1.0
 
     while True:
-        target = header_expanded_target(anchor, h + 1, ts_ring[-1], genesis_timestamp)
+        target = header_expanded_target(anchor, h + 1, refs[0], genesis_timestamp)
         ratio = (target + 1) / anchor_p1
         if ratio > max_target_ratio:
             max_target_ratio = ratio
@@ -362,6 +372,7 @@ def simulate_deterministic_constant_offset(
         desired = genesis_timestamp + int(t_wall) + offset_secs
         ts_val = desired if desired >= min_ts else min_ts
         ts_ring.append(ts_val)
+        refs.append(ts_val)
         if len(ts_ring) > 11:
             ts_ring.pop(0)
 
@@ -373,7 +384,7 @@ def simulate_deterministic_constant_offset(
         "extra_blocks": h - (horizon // TARGET_SPACING_SECS),
         "max_target_pct": (max_target_ratio - 1.0) * 100.0,
         "min_target_pct": (min_target_ratio - 1.0) * 100.0,
-        "final_target_pct": ((header_expanded_target(anchor, h + 1, ts_ring[-1], genesis_timestamp) + 1) / anchor_p1 - 1.0) * 100.0,
+        "final_target_pct": ((header_expanded_target(anchor, h + 1, refs[0], genesis_timestamp) + 1) / anchor_p1 - 1.0) * 100.0,
     }
 
 
@@ -438,6 +449,7 @@ def run_minority_suite(config: SimConfig) -> dict[str, Any]:
 
         t_hon = 0.0
         ts_ring = [g_ts]
+        refs = reference_window(g_ts)
         h = 0
         hon_blocks = 0
         hon_end_t = 0.0
@@ -450,7 +462,7 @@ def run_minority_suite(config: SimConfig) -> dict[str, Any]:
             e_draws.append(ed)
             u_draws.append(ud)
 
-            th = header_expanded_target(anchor, h, ts_ring[-1], g_ts)
+            th = header_expanded_target(anchor, h, refs[0], g_ts)
             targ_hon.append(th)
             dt = TARGET_SPACING_SECS * ed * (anchor_p1 / (th + 1))
             t_hon += dt
@@ -466,6 +478,7 @@ def run_minority_suite(config: SimConfig) -> dict[str, Any]:
             if ts_h > MAX_CONSENSUS_TIMESTAMP:
                 raise SimInputError("timestamp exceeded MAX_CONSENSUS_TIMESTAMP")
             ts_ring.append(ts_h)
+            refs.append(ts_h)
             if len(ts_ring) > 11:
                 ts_ring.pop(0)
 
@@ -529,6 +542,7 @@ def run_minority_suite(config: SimConfig) -> dict[str, Any]:
 
                 t_m = 0.0
                 ts_ring = [g_ts]
+                refs = reference_window(g_ts)
                 h = 0
                 m_blocks = 0
                 m_end_t = 0.0
@@ -547,7 +561,7 @@ def run_minority_suite(config: SimConfig) -> dict[str, Any]:
 
                     ed = e_draws[h]
                     ud = u_draws[h]
-                    tm = header_expanded_target(anchor, h + 1, ts_ring[-1], g_ts)
+                    tm = header_expanded_target(anchor, h + 1, refs[0], g_ts)
 
                     if h < hon_blocks:
                         th = targ_hon[h]
@@ -598,6 +612,7 @@ def run_minority_suite(config: SimConfig) -> dict[str, Any]:
                         raise SimInputError("timestamp exceeded MAX_CONSENSUS_TIMESTAMP")
 
                     ts_ring.append(ts_val)
+                    refs.append(ts_val)
                     if len(ts_ring) > 11:
                         ts_ring.pop(0)
 
@@ -703,10 +718,11 @@ def run_majority_suite(config: SimConfig) -> dict[str, Any]:
         # --- Case A: Backward timestamp freeze ---
         t_wall = 0.0
         ts_ring = [g_ts]
+        refs = reference_window(g_ts)
         h = 0
         max_diff_mult = 1.0
         while True:
-            tm = header_expanded_target(anchor, h + 1, ts_ring[-1], g_ts)
+            tm = header_expanded_target(anchor, h + 1, refs[0], g_ts)
             diff_mult = anchor_p1 / (tm + 1)
             if diff_mult > max_diff_mult:
                 max_diff_mult = diff_mult
@@ -719,6 +735,7 @@ def run_majority_suite(config: SimConfig) -> dict[str, Any]:
             mtp = ts_ring[len(ts_ring) // 2]
             ts_val = ts_ring[-1] if ts_ring[-1] >= mtp + 1 else mtp + 1
             ts_ring.append(ts_val)
+            refs.append(ts_val)
             if len(ts_ring) > 11:
                 ts_ring.pop(0)
 
@@ -736,11 +753,12 @@ def run_majority_suite(config: SimConfig) -> dict[str, Any]:
         rng_b = random.Random(config.base_seed + 200_000 + run_idx)
         t_wall_b = 0.0
         ts_ring_b = [g_ts]
+        refs_b = reference_window(g_ts)
         h_b = 0
         min_diff_mult_b = 1.0
         end_diff_mult_b = 1.0
         while True:
-            tm_b = header_expanded_target(anchor, h_b + 1, ts_ring_b[-1], g_ts)
+            tm_b = header_expanded_target(anchor, h_b + 1, refs_b[0], g_ts)
             diff_mult_b = anchor_p1 / (tm_b + 1)
             if diff_mult_b < min_diff_mult_b:
                 min_diff_mult_b = diff_mult_b
@@ -759,6 +777,7 @@ def run_majority_suite(config: SimConfig) -> dict[str, Any]:
             else:
                 ts_val_b = min_ts_b
             ts_ring_b.append(ts_val_b)
+            refs_b.append(ts_val_b)
             if len(ts_ring_b) > 11:
                 ts_ring_b.pop(0)
 
@@ -772,9 +791,9 @@ def run_majority_suite(config: SimConfig) -> dict[str, Any]:
         )
 
     # Case C: Exact stateless §3.2 / §3.3 consensus boundary (never seeking honest clock parity).
-    # At block height = 2, height_delta = 1, so drift = time_delta - 120 * 1.
+    # The first block that refers to block 1 has height_delta = 1, so drift = time_delta - 120 * 1.
     # Adding +120 s on top of ceil(log2(MAX_TARGET / anchor)) * H achieves drift >= k * H,
-    # clamping block 2's target directly to MAX_TARGET = 2^252.
+    # clamping that block's target directly to MAX_TARGET = 2^252.
     half_lives_to_max_target = max(
         0, math.ceil(math.log2(MAX_TARGET / anchor))
     )
@@ -782,7 +801,7 @@ def run_majority_suite(config: SimConfig) -> dict[str, Any]:
         half_lives_to_max_target * HALF_LIFE_SECS + TARGET_SPACING_SECS
     )
     target_after_clamp_jump = header_expanded_target(
-        anchor, 2, g_ts + secs_to_max_target, g_ts
+        anchor, LAG_BLOCKS + 2, g_ts + secs_to_max_target, g_ts
     )
     min_possible_diff_mult = anchor_p1 / (target_after_clamp_jump + 1)
 

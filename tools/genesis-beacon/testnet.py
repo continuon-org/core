@@ -31,7 +31,7 @@ NAME = re.compile(r"testnet-[a-z0-9-]{1,24}")
 OPERATOR = re.compile(r"[a-z0-9-]{1,32}")
 MAX_SAFETY = 1_000_000
 # The block rules that the network runs, the same number as in `crates/node-cli/src/testnet.rs`.
-RULES = 1
+RULES = 2
 
 
 def compress(target: int) -> int:

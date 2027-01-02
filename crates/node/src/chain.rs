@@ -48,9 +48,9 @@ const BLOCKS_PER_READ: usize = 1_000;
 /// be the largest part of the index, and a better chain can also be connected from genesis on.
 pub const KEEP_UNDO: u64 = 10_800;
 
-/// How many of the blocks before a new one the rules can see, besides genesis: the median time
-/// rule needs 11 (`rfcs/specs/wave2-tier1-consensus.md` §3.2).
-pub const RECENT_ANCESTORS: usize = 11;
+/// How many of the blocks before a new one the rules can see, besides genesis: difficulty needs 31
+/// and the median time rule 11 (`rfcs/specs/wave2-tier1-consensus.md` §§3.2, 3.3).
+pub const RECENT_ANCESTORS: usize = core_types::block::HEADER_ANCESTORS;
 
 /// The consensus rules that storage depends on.
 ///

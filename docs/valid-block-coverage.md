@@ -29,7 +29,7 @@ A new or changed rule in wave 2 needs a row here. [`test_valid_block_coverage.py
 | 3.2 | Not before the parent, after the median of the last 11 | `timestampValid`, `mtp11` | AsertSpec |
 | 3.2 | At most `2^40` | `Timestamp`, `timestampCodec` | CodecSpec |
 | 3.3 | `n_bits` is canonical and its target at most `2^252` | `canonicalNBits`, `nBitsCodec` | CodecSpec |
-| 3.3 | `n_bits` is the difficulty that the parent sets | `nBitsValid`, `asertNextTarget`, `compress` | AsertSpec |
+| 3.3 | `n_bits` is the difficulty that the block 30 before the parent sets | `nBitsValid`, `referenceTimestamp`, `asertNextTarget`, `compress` | AsertSpec |
 | 3.3.1 | Every step of the difficulty formula, and its clamp to 1 and `2^252` | `asertNextTarget`, `asertPoly`, `shiftBy`, `clampTarget` | AsertSpec |
 | 3.3 | `pow_hash` is at most the target | `powValid` | ChainSpec |
 | 4.1 | Output formats and amounts, no coin below 1,000 atoms | `txOutCodec`, `amountCodec`, `burnAmountCodec` | CodecSpec |

@@ -1052,20 +1052,92 @@
    ]
   },
   {
-   "name": "expected h",
+   "name": "lag 0",
    "edits": [
     [
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))",
-     "asertNextTarget (expand genesisNBits) h ((parentTs : Int) - (genesisTs : Int))"
+     "def ASERT_LAG_BLOCKS : Nat := 30\n",
+     "def ASERT_LAG_BLOCKS : Nat := 0\n"
     ]
    ]
   },
   {
-   "name": "expected h-2",
+   "name": "lag 29",
    "edits": [
     [
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))",
-     "asertNextTarget (expand genesisNBits) (h - 2) ((parentTs : Int) - (genesisTs : Int))"
+     "def ASERT_LAG_BLOCKS : Nat := 30\n",
+     "def ASERT_LAG_BLOCKS : Nat := 29\n"
+    ]
+   ]
+  },
+  {
+   "name": "lag 31",
+   "edits": [
+    [
+     "def ASERT_LAG_BLOCKS : Nat := 30\n",
+     "def ASERT_LAG_BLOCKS : Nat := 31\n"
+    ]
+   ]
+  },
+  {
+   "name": "reference height without the parent",
+   "edits": [
+    [
+     "def referenceHeight (h : Nat) : Nat := h - 1 - ASERT_LAG_BLOCKS\n",
+     "def referenceHeight (h : Nat) : Nat := h - ASERT_LAG_BLOCKS\n"
+    ]
+   ]
+  },
+  {
+   "name": "reference height at genesis",
+   "edits": [
+    [
+     "def referenceHeight (h : Nat) : Nat := h - 1 - ASERT_LAG_BLOCKS\n",
+     "def referenceHeight (h : Nat) : Nat := 0 * (h - 1 - ASERT_LAG_BLOCKS)\n"
+    ]
+   ]
+  },
+  {
+   "name": "reference time of the parent",
+   "edits": [
+    [
+     "ts.getD (referenceHeight ts.length) 0\n",
+     "ts.getD (ts.length - 1) 0\n"
+    ]
+   ]
+  },
+  {
+   "name": "reference time of genesis",
+   "edits": [
+    [
+     "ts.getD (referenceHeight ts.length) 0\n",
+     "ts.getD (0 * referenceHeight ts.length) 0\n"
+    ]
+   ]
+  },
+  {
+   "name": "reference time one later",
+   "edits": [
+    [
+     "ts.getD (referenceHeight ts.length) 0\n",
+     "ts.getD (referenceHeight ts.length + 1) 0\n"
+    ]
+   ]
+  },
+  {
+   "name": "expected h",
+   "edits": [
+    [
+     "asertNextTarget (expand genesisNBits) (referenceHeight h)\n    ((referenceTs : Int) - (genesisTs : Int))",
+     "asertNextTarget (expand genesisNBits) h ((referenceTs : Int) - (genesisTs : Int))"
+    ]
+   ]
+  },
+  {
+   "name": "expected h-1",
+   "edits": [
+    [
+     "asertNextTarget (expand genesisNBits) (referenceHeight h)\n    ((referenceTs : Int) - (genesisTs : Int))",
+     "asertNextTarget (expand genesisNBits) (h - 1) ((referenceTs : Int) - (genesisTs : Int))"
     ]
    ]
   },
@@ -1073,8 +1145,8 @@
    "name": "expected ts swapped",
    "edits": [
     [
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))",
-     "asertNextTarget (expand genesisNBits) (h - 1) ((genesisTs : Int) - (parentTs : Int))"
+     "asertNextTarget (expand genesisNBits) (referenceHeight h)\n    ((referenceTs : Int) - (genesisTs : Int))",
+     "asertNextTarget (expand genesisNBits) (referenceHeight h) ((genesisTs : Int) - (referenceTs : Int))"
     ]
    ]
   },
@@ -1082,8 +1154,8 @@
    "name": "expected ignores genesisTs",
    "edits": [
     [
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))",
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - 0 * (genesisTs : Int))"
+     "asertNextTarget (expand genesisNBits) (referenceHeight h)\n    ((referenceTs : Int) - (genesisTs : Int))",
+     "asertNextTarget (expand genesisNBits) (referenceHeight h) ((referenceTs : Int) - 0 * (genesisTs : Int))"
     ]
    ]
   },
@@ -1091,8 +1163,8 @@
    "name": "expected raw nbits",
    "edits": [
     [
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))",
-     "asertNextTarget genesisNBits (h - 1) ((parentTs : Int) - (genesisTs : Int))"
+     "asertNextTarget (expand genesisNBits) (referenceHeight h)\n    ((referenceTs : Int) - (genesisTs : Int))",
+     "asertNextTarget genesisNBits (referenceHeight h) ((referenceTs : Int) - (genesisTs : Int))"
     ]
    ]
   },
@@ -1100,8 +1172,8 @@
    "name": "expected Nat subtraction",
    "edits": [
     [
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))",
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs - genesisTs : Nat) : Int)"
+     "asertNextTarget (expand genesisNBits) (referenceHeight h)\n    ((referenceTs : Int) - (genesisTs : Int))",
+     "asertNextTarget (expand genesisNBits) (referenceHeight h) ((referenceTs - genesisTs : Nat) : Int)"
     ]
    ]
   },
@@ -1109,8 +1181,8 @@
    "name": "expected frozen",
    "edits": [
     [
-     "asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))",
-     "asertNextTarget (expand genesisNBits) (0 * h) (0 * parentTs * genesisTs : Nat)"
+     "asertNextTarget (expand genesisNBits) (referenceHeight h)\n    ((referenceTs : Int) - (genesisTs : Int))",
+     "asertNextTarget (expand genesisNBits) (0 * h) (0 * referenceTs * genesisTs : Nat)"
     ]
    ]
   },
@@ -1118,8 +1190,8 @@
    "name": "nBitsValid height 0",
    "edits": [
     [
-     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))",
-     "decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))"
+     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))",
+     "decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))"
     ]
    ]
   },
@@ -1127,8 +1199,8 @@
    "name": "nBitsValid h>=2",
    "edits": [
     [
-     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))",
-     "decide (2 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))"
+     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))",
+     "decide (2 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))"
     ]
    ]
   },
@@ -1136,8 +1208,8 @@
    "name": "nBitsValid always",
    "edits": [
     [
-     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))",
-     "decide (0 * genesisNBits * genesisTs * parentTs * h * nBits = 0)"
+     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))",
+     "decide (0 * genesisNBits * genesisTs * referenceTs * h * nBits = 0)"
     ]
    ]
   },
@@ -1145,8 +1217,8 @@
    "name": "nBitsValid <=",
    "edits": [
     [
-     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))",
-     "decide (1 ≤ h) && decide (nBits ≤ compress (expectedTarget genesisNBits genesisTs parentTs h))"
+     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))",
+     "decide (1 ≤ h) && decide (nBits ≤ compress (expectedTarget genesisNBits genesisTs referenceTs h))"
     ]
    ]
   },
@@ -1154,8 +1226,8 @@
    "name": "nBitsValid by expand",
    "edits": [
     [
-     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))",
-     "decide (1 ≤ h) && decide (expand nBits ≤ expectedTarget genesisNBits genesisTs parentTs h)"
+     "decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))",
+     "decide (1 ≤ h) && decide (expand nBits ≤ expectedTarget genesisNBits genesisTs referenceTs h)"
     ]
    ]
   }

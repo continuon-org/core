@@ -48,7 +48,7 @@
    "name": "header no n_bits rule",
    "edits": [
     [
-     "nBitsValid (nBitsOf genesis) (timestampOf genesis) (timestampOf parent) chain.length\n        (nBitsOf h) &&",
+     "nBitsValid (nBitsOf genesis) (timestampOf genesis)\n        (referenceTimestamp (chain.map timestampOf)) chain.length (nBitsOf h) &&",
      "true &&"
     ]
    ]
@@ -66,8 +66,8 @@
    "name": "header anchor time is the parent",
    "edits": [
     [
-     "(timestampOf genesis) (timestampOf parent) chain.length",
-     "(timestampOf parent) (timestampOf parent) chain.length"
+     "(nBitsOf genesis) (timestampOf genesis)\n",
+     "(nBitsOf genesis) (timestampOf parent)\n"
     ]
    ]
   },
@@ -75,8 +75,17 @@
    "name": "header own time for n_bits",
    "edits": [
     [
-     "(timestampOf genesis) (timestampOf parent) chain.length",
-     "(timestampOf genesis) (timestampOf h) chain.length"
+     "(referenceTimestamp (chain.map timestampOf)) chain.length",
+     "(timestampOf h) chain.length"
+    ]
+   ]
+  },
+  {
+   "name": "header parent's time for n_bits",
+   "edits": [
+    [
+     "(referenceTimestamp (chain.map timestampOf)) chain.length",
+     "(timestampOf parent) chain.length"
     ]
    ]
   },
@@ -84,8 +93,8 @@
    "name": "header height one more",
    "edits": [
     [
-     "(timestampOf parent) chain.length",
-     "(timestampOf parent) (chain.length + 1)"
+     "(referenceTimestamp (chain.map timestampOf)) chain.length",
+     "(referenceTimestamp (chain.map timestampOf)) (chain.length + 1)"
     ]
    ]
   },

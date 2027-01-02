@@ -716,7 +716,7 @@ inductive codec.CodecError where
 | SpentCountMismatch : codec.CodecError
 
 /-- [core_types::block::BodyError]
-    Source: 'crates/core-types/src/block.rs', lines 81:0-89:1
+    Source: 'crates/core-types/src/block.rs', lines 88:0-96:1
     Visibility: public -/
 @[discriminant isize]
 inductive block.BodyError where
@@ -1222,7 +1222,7 @@ def codec.pow_context
     (codec.tag.POW_CONTEXT, s)
 
 /-- [core_types::block::pow_hash]:
-    Source: 'crates/core-types/src/block.rs', lines 123:0-131:1
+    Source: 'crates/core-types/src/block.rs', lines 165:0-173:1
     Visibility: public -/
 def block.pow_hash
   {H : Type _} {B : Type _}
@@ -2920,7 +2920,7 @@ def codec.Transaction.impl.base
   ok self.base
 
 /-- [core_types::block::read_block]: loop body 0:
-    Source: 'crates/core-types/src/block.rs', lines 245:4-248:5
+    Source: 'crates/core-types/src/block.rs', lines 285:4-288:5
     Visibility: public -/
 @[rust_loop_body]
 def block.read_block_loop.body
@@ -2948,7 +2948,7 @@ def block.read_block_loop.body
     ok (cont (iter1, txids1, wtxids1))
 
 /-- [core_types::block::read_block]: loop 0:
-    Source: 'crates/core-types/src/block.rs', lines 245:4-248:5
+    Source: 'crates/core-types/src/block.rs', lines 285:4-288:5
     Visibility: public -/
 @[rust_loop]
 def block.read_block_loop
@@ -2967,7 +2967,7 @@ def block.read_block_loop
     (iter, txids, wtxids)
 
 /-- [core_types::block::read_block]:
-    Source: 'crates/core-types/src/block.rs', lines 231:0-258:1
+    Source: 'crates/core-types/src/block.rs', lines 271:0-298:1
     Visibility: public -/
 def block.read_block
   {H : Type _} (coreopsfunctionFnHPairU8Shared0SliceU8ArrayU832Inst :

@@ -72,7 +72,7 @@ impl HeaderRules for HeadersOf {
     }
 
     fn height_bound(&self, genesis: &BlockLink, time: u64) -> u64 {
-        1 + time.saturating_sub(genesis.timestamp) / 120 + 362_880
+        31 + time.saturating_sub(genesis.timestamp) / 120 + 362_880
     }
 }
 

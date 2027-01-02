@@ -20,7 +20,7 @@ pub const PUBLIC: Option<&str> = None;
 /// The block rules of this program. It goes up by one with every change of them, here and in
 /// `testnet.py`, so that no program runs a round with other rules. A test below holds the version
 /// of the specification that it belongs to.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 
 /// The fewest first nodes, operators, address groups and network operators of a public network
 /// (`docs/p2p-wire.md` §10).
@@ -311,7 +311,7 @@ mod tests {
         let spec = include_str!("../../../rfcs/specs/wave2-tier1-consensus.md");
         let version = spec.split("- **Version:** `").nth(1).unwrap();
         let version = version.split('`').next().unwrap();
-        assert_eq!((RULES, version), (1, "v5.10"));
+        assert_eq!((RULES, version), (2, "v5.11"));
     }
 
     /// The expected values are those of `date -u`.
@@ -428,13 +428,13 @@ mod tests {
             (changed(|f| f["genesis_n_bits"] = json!(1)), "canonical"),
             (changed(|f| f["genesis_id"] = json!("00")), "wrong length"),
             (
-                changed(|f| f["rules"] = json!(0)),
-                "for block rules 0, and this program has block rules 1",
+                changed(|f| f["rules"] = json!(1)),
+                "for block rules 1, and this program has block rules 2",
             ),
             // The rules come first, whatever else a later file has.
             (
-                changed(|f| (f["rules"], f["extra"]) = (json!(2), json!(1))),
-                "for block rules 2,",
+                changed(|f| (f["rules"], f["extra"]) = (json!(3), json!(1))),
+                "for block rules 3,",
             ),
             (changed(|f| f["rules"] = json!("1")), "invalid type"),
             (

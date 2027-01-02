@@ -675,13 +675,30 @@ theorem expand_canonical_range : ExpandCanonicalRangeStmt := by
   · omega
 
 theorem expected_nbits_canonical : ExpectedNBitsCanonicalStmt := by
-  intro g gt pt h
-  obtain ⟨h1, h2⟩ := asert_range (expand g) (h - 1) ((pt : Int) - (gt : Int))
+  intro g gt rt h
+  obtain ⟨h1, h2⟩ := asert_range (expand g) (referenceHeight h) ((rt : Int) - (gt : Int))
   exact (compress_canonical_base h1 h2).1
 
+theorem referenceHeight_eq (h : Nat) : referenceHeight h = h - 31 := by
+  simp only [referenceHeight, ASERT_LAG_BLOCKS]; omega
+
 theorem nbits_valid : NBitsValidStmt := by
-  intro g gt pt h n
+  intro g gt rt h n
+  rw [← referenceHeight_eq]
   exact (Bool.and_eq_true_iff).trans (and_congr decide_eq_true_iff decide_eq_true_iff)
+
+theorem reference_timestamp : ReferenceTimestampStmt := by
+  intro ts
+  rw [referenceTimestamp, referenceHeight_eq]
+  split
+  · next h => rw [show ts.length - 31 = 0 by omega]
+  · rfl
+
+theorem reference_ignores_recent : ReferenceIgnoresRecentStmt := by
+  intro base a b hb hl h30
+  have hpos : 0 < base.length := List.length_pos_iff.mpr hb
+  simp only [referenceTimestamp, referenceHeight_eq, List.length_append, List.getD, ← hl]
+  rw [List.getElem?_append_left (by omega), List.getElem?_append_left (by omega)]
 
 
 /-! ## Non-vacuity (`L-261216-qzii`)
@@ -856,8 +873,8 @@ theorem low_bytes_fail_compress_monotone :
 
 /-- Without the clamp a long gap needs a target with no canonical encoding. -/
 theorem unclamped_fails_expected_nbits :
-    ¬ ExpectedNBitsCanonicalFor (fun genesisNBits genesisTs parentTs h =>
-      unclampedNext (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))) := by
+    ¬ ExpectedNBitsCanonicalFor (fun genesisNBits genesisTs referenceTs h =>
+      unclampedNext (expand genesisNBits) (h - 31) ((referenceTs : Int) - (genesisTs : Int))) := by
   intro h
   exact absurd (h MAX_NBITS 0 172800 1) (by decide +kernel)
 
@@ -866,6 +883,32 @@ theorem any_canonical_fails_nbits_valid :
     ¬ NBitsValidFor (fun _ _ _ h n => decide (1 ≤ h) && canonicalNBits n) := by
   intro h
   exact absurd ((h MAX_NBITS 0 0 1 MIN_NBITS).1 (by decide +kernel)).2 (by decide +kernel)
+
+/-- The rule without a lag reads the parent. -/
+theorem parent_fails_reference_timestamp : ¬ ReferenceTimestampFor parentTimestamp := by
+  intro h
+  exact absurd (h [0, 1]) (by decide +kernel)
+
+/-- With the parent as the reference block, a branch decides its own difficulty
+from its second block on. -/
+theorem parent_fails_ignores_recent : ¬ ReferenceIgnoresRecentFor parentTimestamp := by
+  intro h
+  exact absurd (h [0] [1] [2] (by simp) rfl (by decide)) (by decide +kernel)
+
+/-- `ReferenceIgnoresRecentStmt` is tight: 31 blocks do reach the reference. -/
+theorem ignores_recent_needs_30 :
+    ¬ ∀ base a b, base ≠ [] → a.length = b.length → a.length ≤ 31 →
+      referenceTimestamp (base ++ a) = referenceTimestamp (base ++ b) := by
+  intro h
+  exact absurd (h [0] (1 :: List.replicate 30 2) (2 :: List.replicate 30 2) (by simp) rfl
+    (by decide)) (by decide +kernel)
+
+/-- `ReferenceIgnoresRecentStmt` needs a common ancestor. -/
+theorem ignores_recent_needs_base :
+    ¬ ∀ base a b, a.length = b.length → a.length ≤ 30 →
+      referenceTimestamp (base ++ a) = referenceTimestamp (base ++ b) := by
+  intro h
+  exact absurd (h [] [1] [2] rfl (by decide)) (by decide +kernel)
 
 theorem unclamped_fails_range : ¬ AsertRangeFor unclampedNext := by
   intro h

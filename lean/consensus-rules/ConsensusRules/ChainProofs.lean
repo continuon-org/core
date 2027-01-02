@@ -578,15 +578,17 @@ def asertChainValid (hs : List (Nat × Nat)) : Bool :=
   let genesis := hs.headD (0, 0)
   hs.all (fun hdr => canonicalNBits hdr.1) && timestampsValid ts &&
     (List.range hs.length).all fun h =>
-      h == 0 || nBitsValid genesis.1 genesis.2 (parentTimestamp (ts.take h)) h (hs.getD h (0, 0)).1
+      h == 0 || nBitsValid genesis.1 genesis.2 (referenceTimestamp (ts.take h)) h (hs.getD h (0, 0)).1
 
 /-- Fork choice is by work, not length. Both chains share genesis at target
-`2²⁵¹`. The long one's blocks come a half-life apart, so its later targets are
-`2²⁵²`: three blocks worth `31 + 15 + 15` lose to two worth `31 + 31`. -/
+`2²⁵¹`. The long one starts a half-life late, so its targets are `2²⁵²` from
+height 32 on: 33 blocks worth `31 × 31 + 15 + 15 = 991` lose to 32 worth
+`32 × 31 = 992`. -/
 theorem heaviest_is_not_longest :
     let g := (0x20080000, 0)
-    let long := [g, (0x20080000, 172920), (MAX_NBITS, 345840), (MAX_NBITS, 345960)]
-    let short := [g, (0x20080000, 120), (0x20080000, 240)]
+    let long := g :: ((List.range 31).map fun i => (0x20080000, 172920 + 120 * i)) ++
+      [(MAX_NBITS, 176640), (MAX_NBITS, 176760)]
+    let short := (List.range 33).map fun i => (0x20080000, 120 * i)
     asertChainValid long = true ∧ asertChainValid short = true ∧
       forkChoiceAllows _ Prod.fst [long, short] short = true ∧
       forkChoiceAllows _ Prod.fst [long, short] long = false := by

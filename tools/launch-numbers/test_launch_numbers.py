@@ -331,50 +331,52 @@ class TestSection62CalibrationAndColdStart(unittest.TestCase):
         self.assertEqual(ex1000["share_of_max_supply_pct_2dp"], "0.54")
 
     def test_cold_start_two_block_hand_trace_and_ode_parity(self) -> None:
-        # Source 1 (hand trace of blocks 1 and 2 at 10x hard, anchor = 2^200, horizon = 2,400 s):
+        # Source 1 (hand trace of blocks 1 to 32 at 10x hard, anchor = 2^200, horizon = 38,400 s):
         #   Block 1: drift = 0 => target = 2^200 => wait_1 = 1,200 s (ts_1 = 1,200).
-        #   Block 2: drift = 1,200 - 120 = 1,080; frac = (1080 * 65536) // 172800 = 409;
+        #   Blocks 2 to 31: the reference block is still genesis, so they wait 1,200 s too.
+        #   Block 32, whose reference is block 1: drift = 1,200 - 120 = 1,080; frac = (1080 * 65536) // 172800 = 409;
         #     linear    = 195,766,423,245,049 * 409 = 80,068,467,107,225,041
         #     quadratic = 971,821,376 * 409^2       =    162,567,251,954,816
         #     cubic     = 5,127 * 409^3             =        350,803,562,643
         #     + 2^47    =                            140,737,488,355,328
         #     sum >> 48 = 80,372,122,651,097,828 // 281,474,976,710,656 = 285
         #     => poly = 65,536 + 285 = 65,821;
-        #     target_2 = 65,821 * 2^184 (already 23-bit canonical: 0x1a01011d);
-        #     wait_2 = 1200 * (2^200 + 1) / (65821 * 2^184 + 1) = 1194.80409... s;
-        #     cum_2 = 2394.80409... s <= 2,400 s, while block 3 finishes at ~3584.4 s > 2,400 s.
-        short_hard = ln.simulate_cold_start(Fraction(10, 1), anchor=1 << 200, horizon_secs=2_400)
+        #     target_32 = 65,821 * 2^184 (already 23-bit canonical: 0x1a01011d);
+        #     wait_32 = 1200 * (2^200 + 1) / (65821 * 2^184 + 1) = 1194.80409... s;
+        #     cum_32 = 31 * 1200 + 1194.80409... = 38394.80409... s <= 38,400 s.
+        short_hard = ln.simulate_cold_start(Fraction(10, 1), anchor=1 << 200, horizon_secs=38_400)
         self.assertEqual(short_hard["first_block_wait_secs"], "1200.00")
-        self.assertEqual(short_hard["horizon_completed_height"], 2)
-        expected_cum2 = Decimal(1200) + (
+        self.assertEqual(short_hard["horizon_completed_height"], 32)
+        expected_cum32 = Decimal(31 * 1200) + (
             Decimal(1200 * ((1 << 200) + 1)) / Decimal((65_821 << 184) + 1)
         )
         self.assertEqual(
             short_hard["horizon_last_block_secs"],
-            f"{expected_cum2:.2f}",
+            f"{expected_cum32:.2f}",
         )
 
-        # Source 2: rfcs/specs/wave2-tier1-consensus.md §6.2 items 1-2 (20.0 min, 12.98 d / height 4,762)
+        # Source 2: rfcs/specs/wave2-tier1-consensus.md §6.2 items 1-2 (20.0 min, 12.84 d / height 4,654; tools/lag-sim gets the same 12.84 d with its own loop)
         # and exact closed-form continuous ASERT differential equation:
         #   10x hard: t(132 s) = 2 * log2(90) = 12.9837 d; delta_h(14 d) = -1440 * log2(1 / (0.1 + 0.9 * 2^-7)) = -4642.41
         #   10x easy: t(108 s) = 2 * log2(9)  = 6.3399 d;  delta_h(14 d) = -1440 * log2(1 / (10 - 9 * 2^-7))   = +4768.92
         hard_14d = ln.simulate_cold_start(Fraction(10, 1), anchor=1 << 200, horizon_secs=14 * 86_400)
         self.assertEqual(hard_14d["first_block_wait_mins"], "20.0")
-        self.assertEqual(hard_14d["within_10pct_height"], 4_762)
-        self.assertEqual(hard_14d["within_10pct_days_2dp"], "12.98")
+        self.assertEqual(hard_14d["within_10pct_height"], 4_654)
+        self.assertEqual(hard_14d["within_10pct_days_2dp"], "12.84")
         self.assertEqual(hard_14d["horizon_excess_atoms"], 0)
         ode_hard_delta = -1_440.0 * math.log2(1.0 / (0.1 + 0.9 * (2.0**-7)))
-        self.assertLess(abs(hard_14d["horizon_block_delta"] - ode_hard_delta), 1.0)
+        # The equation has no lag, which costs some ten blocks at this start.
+        self.assertLess(abs(hard_14d["horizon_block_delta"] - ode_hard_delta), 12.0)
 
         easy_14d = ln.simulate_cold_start(Fraction(1, 10), anchor=1 << 200, horizon_secs=14 * 86_400)
         self.assertEqual(easy_14d["first_block_wait_secs"], "12.00")
         ode_easy_t108 = 2.0 * math.log2(9.0)
-        self.assertLess(abs(float(easy_14d["within_10pct_start_days"]) - ode_easy_t108), 0.01)
+        self.assertLess(abs(float(easy_14d["within_10pct_start_days"]) - ode_easy_t108), 0.06)
         ode_easy_delta = -1_440.0 * math.log2(1.0 / (10.0 - 9.0 * (2.0**-7)))
-        self.assertLess(abs(easy_14d["horizon_block_delta"] - ode_easy_delta), 1.0)
-        # Hand arithmetic for net atoms: S(14,849) - S(10,080)
+        self.assertLess(abs(easy_14d["horizon_block_delta"] - ode_easy_delta), 2.0)
+        # Hand arithmetic for net atoms: S(14,850) - S(10,080)
         expected_net_easy = (
-            (2_100_000_000_000_000 * 14_849) // (14_849 + 2_629_800)
+            (2_100_000_000_000_000 * 14_850) // (14_850 + 2_629_800)
             - (2_100_000_000_000_000 * 10_080) // (10_080 + 2_629_800)
         )
         self.assertEqual(easy_14d["horizon_net_delta_atoms"], expected_net_easy)

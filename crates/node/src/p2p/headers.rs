@@ -55,7 +55,7 @@ pub trait HeaderRules: Send + Sync + 'static {
     fn threshold(&self, best: &ChainEnd) -> ChainWork;
 
     /// The greatest height that a chain from this genesis can have reached at a Unix time, if every
-    /// header needs a target that somebody can mine: `1 + ⌊(time − genesis time) / 120⌋ + 362,880`
+    /// header needs a target that somebody can mine: `31 + ⌊(time − genesis time) / 120⌋ + 362,880`
     /// (§7.1).
     fn height_bound(&self, genesis: &BlockLink, time: u64) -> u64;
 }

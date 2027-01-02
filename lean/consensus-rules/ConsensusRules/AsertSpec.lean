@@ -2,14 +2,14 @@
 AsertSpec.lean
 
 Spec-locked statements for the Wave 2 header difficulty and timestamp rules in
-`rfcs/specs/wave2-tier1-consensus.md` (`v5.4`):
+`rfcs/specs/wave2-tier1-consensus.md` (`v5.11`):
 
 * §3.2 stateless timestamp validity for `h ≥ 1` (non-decreasing, strict
   `mtp11` progress, `MAX_CONSENSUS_TIMESTAMP = 2⁴⁰`);
 * §3.3 the canonical compact `n_bits` bijection (`expand`, `compress`,
   `canonicalNBits` with the `2²⁵²` cap);
-* §3.3 / §3.3.1 the parent-anchored ASERT-2d target
-  `asert_next_target_u256` and the header rule
+* §3.3 / §3.3.1 the ASERT-2d target `asert_next_target_u256` of the reference
+  block, 30 blocks before the parent, and the header rule
   `header.n_bits == compress(expected_target_256)`.
 
 Scope:
@@ -46,6 +46,9 @@ def TARGET_SPACING_SECS : Nat := 120
 
 /-- ASERT half-life `H = 172,800 s` (2 days). -/
 def ASERT_HALF_LIFE_SECS : Nat := 172800
+
+/-- Blocks from the reference block of the difficulty rule to the parent (§3.3). -/
+def ASERT_LAG_BLOCKS : Nat := 30
 
 /-- Fixed-point radix `2¹⁶` of the ASERT polynomial. -/
 def ASERT_RADIX : Nat := 65536
@@ -151,15 +154,23 @@ def asertNextTarget (anchor heightDelta : Nat) (timeDelta : Int) : Nat :=
   let frac := r * ASERT_RADIX / ASERT_HALF_LIFE_SECS
   clampTarget (shiftBy (anchor * asertPoly frac / ASERT_RADIX) q)
 
-/-- `expected_target_256` for a candidate at height `h ≥ 1` with parent
-timestamp `parentTs`, from genesis `n_bits` and timestamp. It does not read the
-candidate's own timestamp. -/
-def expectedTarget (genesisNBits genesisTs parentTs h : Nat) : Nat :=
-  asertNextTarget (expand genesisNBits) (h - 1) ((parentTs : Int) - (genesisTs : Int))
+/-- Height of the reference block of a candidate at height `h ≥ 1`: 30 before the
+parent, or genesis if there are fewer. -/
+def referenceHeight (h : Nat) : Nat := h - 1 - ASERT_LAG_BLOCKS
+
+/-- Timestamp of the reference block of the candidate after the ancestors `ts`. -/
+def referenceTimestamp (ts : List Nat) : Nat := ts.getD (referenceHeight ts.length) 0
+
+/-- `expected_target_256` for a candidate at height `h ≥ 1` whose reference block
+has the timestamp `referenceTs`, from genesis `n_bits` and timestamp. It reads
+neither the candidate's own timestamp nor those of the 30 blocks before it. -/
+def expectedTarget (genesisNBits genesisTs referenceTs h : Nat) : Nat :=
+  asertNextTarget (expand genesisNBits) (referenceHeight h)
+    ((referenceTs : Int) - (genesisTs : Int))
 
 /-- §3.3 header rule for `h ≥ 1`: `header.n_bits == compress(expected_target_256)`. -/
-def nBitsValid (genesisNBits genesisTs parentTs h nBits : Nat) : Bool :=
-  decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs parentTs h))
+def nBitsValid (genesisNBits genesisTs referenceTs h nBits : Nat) : Bool :=
+  decide (1 ≤ h) && decide (nBits = compress (expectedTarget genesisNBits genesisTs referenceTs h))
 
 /-! ## Locked statements
 
@@ -206,28 +217,48 @@ def CompressMonotoneFor (enc : Nat → Nat) : Prop :=
 statements carry over to `expand(header.n_bits)`. -/
 def CompressMonotoneStmt : Prop := CompressMonotoneFor compress
 
-/-- The compressed target `target genesisNBits genesisTs parentTs h` is always
+/-- The compressed target `target genesisNBits genesisTs referenceTs h` is always
 a canonical `n_bits`. -/
 def ExpectedNBitsCanonicalFor (target : Nat → Nat → Nat → Nat → Nat) : Prop :=
-  ∀ genesisNBits genesisTs parentTs h,
-    canonicalNBits (compress (target genesisNBits genesisTs parentTs h)) = true
+  ∀ genesisNBits genesisTs referenceTs h,
+    canonicalNBits (compress (target genesisNBits genesisTs referenceTs h)) = true
 
 /-- The required `n_bits` of every candidate at `h ≥ 1` is canonical, so an
 honest header can always pass wire decode. -/
 def ExpectedNBitsCanonicalStmt : Prop := ExpectedNBitsCanonicalFor expectedTarget
 
-/-- `rule genesisNBits genesisTs parentTs h n` accepts exactly one `n_bits` per
+/-- `rule genesisNBits genesisTs referenceTs h n` accepts exactly one `n_bits` per
 height `h ≥ 1`, the compressed ASERT target, and nothing at height 0. The
 schedule is written out here instead of as `expectedTarget`, so that a change to
-`expectedTarget`, such as a dropped genesis timestamp, breaks the proof. -/
+`expectedTarget`, such as a dropped genesis timestamp or another lag, breaks the
+proof. Up to height 31 the reference block is genesis (`h - 31` is 0 there). -/
 def NBitsValidFor (rule : Nat → Nat → Nat → Nat → Nat → Bool) : Prop :=
-  ∀ genesisNBits genesisTs parentTs h n,
-    rule genesisNBits genesisTs parentTs h n = true ↔
-      1 ≤ h ∧ n = compress (asertNextTarget (expand genesisNBits) (h - 1)
-        ((parentTs : Int) - (genesisTs : Int)))
+  ∀ genesisNBits genesisTs referenceTs h n,
+    rule genesisNBits genesisTs referenceTs h n = true ↔
+      1 ≤ h ∧ n = compress (asertNextTarget (expand genesisNBits) (h - 31)
+        ((referenceTs : Int) - (genesisTs : Int)))
 
 /-- The §3.3 header rule accepts the required `n_bits` and no other. -/
 def NBitsValidStmt : Prop := NBitsValidFor nBitsValid
+
+/-- `reference ts` is the timestamp 31 places before the candidate, or the one of
+genesis if there are at most 31 ancestors. -/
+def ReferenceTimestampFor (reference : List Nat → Nat) : Prop :=
+  ∀ ts, reference ts = if ts.length ≤ 31 then ts.getD 0 0 else ts.getD (ts.length - 31) 0
+
+/-- The difficulty rule reads the block 31 places before the candidate. -/
+def ReferenceTimestampStmt : Prop := ReferenceTimestampFor referenceTimestamp
+
+/-- The last 30 ancestors do not matter to `reference`: two branches of the same
+length, at most 30 blocks, after the same ancestors give the same answer. -/
+def ReferenceIgnoresRecentFor (reference : List Nat → Nat) : Prop :=
+  ∀ base a b, base ≠ [] → a.length = b.length → a.length ≤ 30 →
+    reference (base ++ a) = reference (base ++ b)
+
+/-- No timestamp of a branch of up to 30 blocks changes the next difficulty. So
+the first 31 blocks of two branches need the same work (`ForkTieStmt` in
+`ValidBlockSpec.lean`). -/
+def ReferenceIgnoresRecentStmt : Prop := ReferenceIgnoresRecentFor referenceTimestamp
 
 /-- `next anchor heightDelta timeDelta` always lies in `[1, 2²⁵²]`. -/
 def AsertRangeFor (next : Nat → Nat → Int → Nat) : Prop :=

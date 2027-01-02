@@ -5,7 +5,7 @@
 mod common;
 
 use common::{Fault, SimDisk, TestIndex};
-use core_types::block::{expected_n_bits, pow_hash, pow_valid};
+use core_types::block::{next_n_bits, pow_hash, pow_valid};
 use core_types::codec::{self, *};
 use core_types::Hash32;
 use node::chain::{Added, ChainStore, Coins};
@@ -200,8 +200,9 @@ fn open_on(disk: SimDisk, careless: bool) -> Store {
 /// A block after the tip that still has no proof of work.
 fn template(store: &Store, txs: Vec<Transaction>) -> Block {
     let next = store.tip_ancestors();
-    let parent = next.recent().last().unwrap().timestamp;
-    let n_bits = expected_n_bits(N_BITS, GENESIS_TIME, parent, next.height()).unwrap();
+    let times: Vec<_> = next.recent().iter().map(|link| link.timestamp).collect();
+    let parent = *times.last().unwrap();
+    let n_bits = next_n_bits(N_BITS, GENESIS_TIME, &times, next.height()).unwrap();
     let mut block = block(store.tip(), parent + 120, n_bits, txs);
     while has_work(&block) {
         block.header.nonce[31] += 1;

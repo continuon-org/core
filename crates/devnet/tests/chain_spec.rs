@@ -1,4 +1,4 @@
-//! `getchainspec` against values copied by hand from `rfcs/specs/wave2-tier1-consensus.md` v5.10
+//! `getchainspec` against values copied by hand from `rfcs/specs/wave2-tier1-consensus.md` v5.11
 //! (item T10 of the testnet work list). Changing a constant in the answer fails this test. It can't
 //! notice a new constant that the answer lacks.
 
@@ -21,6 +21,7 @@ fn the_constants_are_the_ones_of_the_specification() {
             // §3.3.1
             "target_spacing_seconds": 120,
             "difficulty_half_life_seconds": 172_800,
+            "difficulty_lag_blocks": 30,
             // §3.3
             "easiest_n_bits": 0x2010_0000,
             // §3.2 and §3.4

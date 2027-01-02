@@ -85,21 +85,56 @@ const SIX: [u64; 6] = [
     GENESIS_TIME + 600,
 ];
 
+/// [`SIX`] and 30 more, 100 seconds apart. The next header is at height 36, so the last of `SIX`
+/// sets its difficulty.
+fn history() -> [u64; 36] {
+    let mut times = [0; 36];
+    times[..6].copy_from_slice(&SIX);
+    for index in 6..36 {
+        times[index] = times[index - 1] + 100;
+    }
+    times
+}
+
 #[test]
-fn difficulty_follows_the_parent_and_the_height() {
-    let next = |parent, height| expected_n_bits(T200, GENESIS_TIME, parent, height);
+fn the_reference_block_is_30_before_the_parent() {
+    // Up to height 31 it is genesis.
+    for (height, reference) in [(0, 0), (1, 0), (30, 0), (31, 0), (32, 1), (36, 5)] {
+        assert_eq!(reference_height(height), reference, "{height}");
+    }
+    assert_eq!(reference_height(u64::MAX), u64::MAX - 31);
+}
+
+#[test]
+fn difficulty_follows_the_reference_block_and_the_height() {
+    let next = |reference, height| expected_n_bits(T200, GENESIS_TIME, reference, height);
     // The hand-check anchors of §3.3.1: height difference 5, on schedule and 3 half-lives off.
     let on_time = GENESIS_TIME + 600;
-    assert_eq!(next(on_time, 6), Some(T200));
+    assert_eq!(next(on_time, 36), Some(T200));
     // 2^203 is 08 00 00 in 26 bytes. 2^197 is 20 00 00 in 25 bytes.
-    assert_eq!(next(on_time + THREE_HALF_LIVES, 6), Some(0x1a08_0000));
-    assert_eq!(next(on_time - THREE_HALF_LIVES, 6), Some(0x1920_0000));
-    // The child of genesis keeps its difficulty.
-    assert_eq!(next(GENESIS_TIME, 1), Some(T200));
+    assert_eq!(next(on_time + THREE_HALF_LIVES, 36), Some(0x1a08_0000));
+    assert_eq!(next(on_time - THREE_HALF_LIVES, 36), Some(0x1920_0000));
+    // The first 31 blocks after genesis keep its difficulty, whatever their times are.
+    for height in 1..=31 {
+        let times = vec![GENESIS_TIME + THREE_HALF_LIVES; height];
+        let next = next_n_bits(T200, GENESIS_TIME, &times, height as u64);
+        assert_eq!(next, Some(T200), "{height}");
+    }
+    // Without all the timestamps that a height needs, there is no answer.
+    for (known, height, complete) in [
+        (29, 30, false),
+        (30, 30, true),
+        (30, 31, false),
+        (31, 99, true),
+    ] {
+        let times = vec![GENESIS_TIME; known];
+        let next = next_n_bits(T200, GENESIS_TIME, &times, height);
+        assert_eq!(next.is_some(), complete, "{known} at {height}");
+    }
     // One block fewer is 120 seconds late: frac = ⌊120 × 65,536 / 172,800⌋ = 45 and
     // poly = 65,536 + ⌊(195,766,423,245,049 × 45 + 971,821,376 × 45² + 5,127 × 45³ + 2^47) / 2^48⌋
     // = 65,536 + 31, so the target is 2^200 × (1 + 31 / 2^16).
-    assert_eq!(next(on_time, 5), Some(T200 + 31));
+    assert_eq!(next(on_time, 35), Some(T200 + 31));
 }
 
 #[test]
@@ -212,25 +247,34 @@ fn a_header_on_schedule_adds_its_work() {
 }
 
 #[test]
-fn difficulty_comes_from_the_parent_and_not_from_genesis_or_the_header() {
-    // The parent is 3 half-lives late, so the target is 2^203 (08 00 00 in 26 bytes), 8 times
-    // the genesis one. The header is 3 half-lives later still, which must change nothing.
-    let mut times = SIX;
-    times[5] += THREE_HALF_LIVES;
+fn difficulty_comes_from_the_reference_block_and_no_later_one() {
+    // The reference block is 3 half-lives late, so the target is 2^203 (08 00 00 in 26 bytes), 8
+    // times the genesis one. The header is 3 half-lives later still, which must change nothing.
+    let mut times = history();
+    for time in &mut times[5..] {
+        *time += THREE_HALF_LIVES;
+    }
     let chain = context(&times);
-    let next = header(times[5] + THREE_HALF_LIVES, 0x1a08_0000);
+    let next = header(times[35] + THREE_HALF_LIVES, 0x1a08_0000);
     // ⌊2^256 / (2^203 + 1)⌋ = 2^53 - 1, and the parent has 1.
     let total = ChainWork([1 << 53, 0, 0, 0, 0, 0]);
     assert_eq!(check(&chain, &next, number(203, 0)), Ok(total));
     let refused = check(&chain, &next, number(203, 1));
     assert_eq!(refused, Err(HeaderError::ProofOfWork));
+
+    // Only the 30 blocks after it are late.
+    times[5] = GENESIS_TIME + 600;
+    let chain = context(&times);
+    assert!(check(&chain, &header(times[35], T200), [0; 32]).is_ok());
 }
 
 #[test]
 fn each_header_rule_refuses() {
     use HeaderError::*;
-    let chain = context(&SIX);
-    let good = header(GENESIS_TIME + 600, T200);
+    let times = history();
+    let chain = context(&times);
+    // 600 seconds and 30 times 100.
+    let good = header(GENESIS_TIME + 3_600, T200);
     let refused = |chain: &HeaderContext<'_>, header: &BlockHeader, digest, rule| {
         assert_eq!(check(chain, header, digest), Err(rule));
     };
@@ -243,23 +287,26 @@ fn each_header_rule_refuses() {
     // One second before the parent.
     refused(
         &chain,
-        &header(GENESIS_TIME + 599, T200),
+        &header(GENESIS_TIME + 3_599, T200),
         [0; 32],
         Timestamp,
     );
     refused(&chain, &good, number(200, 1), ProofOfWork);
 
-    // Harder and easier than the parent asks for, by the smallest step.
+    // Harder and easier than the chain asks for, by the smallest step.
     for n_bits in [0x1a00_ffff, T200 + 1] {
-        let other = header(GENESIS_TIME + 600, n_bits);
+        let other = header(GENESIS_TIME + 3_600, n_bits);
         refused(&chain, &other, [0; 32], NBits);
     }
     // The same header after another history.
-    let mut seven = [GENESIS_TIME; 7];
-    seven[1..].copy_from_slice(&SIX);
+    let mut one_more = [GENESIS_TIME; 37];
+    one_more[1..].copy_from_slice(&times);
     for other in [
-        HeaderContext { height: 5, ..chain },
-        context(&seven),
+        HeaderContext {
+            height: 35,
+            ..chain
+        },
+        context(&one_more),
         HeaderContext {
             genesis_timestamp: GENESIS_TIME - THREE_HALF_LIVES,
             ..chain
@@ -282,7 +329,7 @@ fn each_header_rule_refuses() {
 fn a_chain_with_too_few_timestamps_is_no_verdict_on_the_header() {
     let chain = |height, known| HeaderContext {
         height,
-        ..context(&[GENESIS_TIME; 12][..known])
+        ..context(&[GENESIS_TIME; 32][..known])
     };
     let incomplete = |height, known| {
         // A header that breaks every rule, so that this check comes first.
@@ -296,18 +343,18 @@ fn a_chain_with_too_few_timestamps_is_no_verdict_on_the_header() {
         }
     };
     // Genesis has no parent, whatever the caller passes.
-    assert!(incomplete(0, 0) && incomplete(0, 12));
-    // Up to height 11 every earlier header is needed, and from there on the last 11.
-    for (height, needed) in [(1, 1), (2, 2), (10, 10), (11, 11), (12, 11), (u64::MAX, 11)] {
+    assert!(incomplete(0, 0) && incomplete(0, 32));
+    // Up to height 31 every earlier header is needed, and from there on the last 31.
+    for (height, needed) in [(1, 1), (2, 2), (30, 30), (31, 31), (32, 31), (u64::MAX, 31)] {
         assert!(incomplete(height, needed - 1), "{height}");
         assert!(!incomplete(height, needed), "{height}");
-        assert!(!incomplete(height, 12), "{height}");
+        assert!(!incomplete(height, 32), "{height}");
     }
 }
 
 #[test]
 fn at_most_six_headers_share_a_second() {
-    // The parent, 10 intervals after genesis, is on schedule at 1,200 seconds.
+    // So early in a chain the difficulty is that of genesis.
     let last = GENESIS_TIME + 1_200;
     let mut times: Vec<u64> = (0..11).map(|i| GENESIS_TIME + 100 * i).collect();
     times[6..].fill(last);
@@ -548,23 +595,26 @@ fn links(timestamps: &[u64]) -> Vec<BlockLink> {
 
 #[test]
 fn the_store_gives_the_genesis_block_and_the_last_ones() {
-    // Fourteen blocks. The parent is 3 half-lives late, so the next target is 2^203 as above.
-    let mut times = [0; 14];
+    // 35 blocks. Block 4 is the reference block. It and all later ones are 3 half-lives late, so
+    // the next target is 2^203 as above.
+    let mut times = [0; 35];
     for (height, time) in times.iter_mut().enumerate() {
         *time = GENESIS_TIME + 120 * height as u64;
     }
-    times[13] += THREE_HALF_LIVES;
+    for time in &mut times[4..] {
+        *time += THREE_HALF_LIVES;
+    }
     let all = links(&times);
     let chain = Ancestors {
-        height: 14,
+        height: 35,
         parent_work: ChainWork([1, 0, 0, 0, 0, 0]),
         genesis: BlockLink {
             n_bits: T200,
             ..all[0]
         },
-        recent: &all[3..],
+        recent: &all[4..],
     };
-    let next = header(times[13], 0x1a08_0000);
+    let next = header(times[34], 0x1a08_0000);
     let run = |chain: &Ancestors<'_>, header: &BlockHeader, digest: Hash32| {
         let hash = |_: u8, _: &[u8]| digest;
         // What follows the header is not read here.
@@ -581,18 +631,18 @@ fn the_store_gives_the_genesis_block_and_the_last_ones() {
     let refused = |chain: &Ancestors<'_>, header: &BlockHeader| {
         assert_eq!(run(chain, header, [0; 32]), (None, false));
     };
-    refused(&chain, &header(times[13] - 1, 0x1a08_0000));
-    refused(&chain, &header(times[13], T200));
+    refused(&chain, &header(times[34] - 1, 0x1a08_0000));
+    refused(&chain, &header(times[34], T200));
     // The parent is the last block and not the first.
     refused(
         &chain,
         &BlockHeader {
-            prev_hash: all[3].id,
+            prev_hash: all[4].id,
             ..next.clone()
         },
     );
     // One block too few, and none.
-    for recent in [&all[4..], &[]] {
+    for recent in [&all[5..], &[]] {
         refused(&Ancestors { recent, ..chain }, &next);
     }
     // More blocks than needed change nothing.
@@ -603,7 +653,7 @@ fn the_store_gives_the_genesis_block_and_the_last_ones() {
     let mut later = chain;
     later.genesis.timestamp += THREE_HALF_LIVES;
     refused(&later, &next);
-    assert!(run(&later, &header(times[13], T200), [0; 32]).1);
+    assert!(run(&later, &header(times[34], T200), [0; 32]).1);
 }
 
 #[test]

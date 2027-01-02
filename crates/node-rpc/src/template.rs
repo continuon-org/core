@@ -1,6 +1,6 @@
 //! Builds the next block without its proof of work.
 
-use core_types::block::expected_n_bits;
+use core_types::block::next_n_bits;
 use core_types::codec::{
     tx_merkle_root, txid, witness_commitment_root, wtxid, Amount, BaseTx, Block, BlockHeader,
     BoundedVec, CodecError, Coinbase, NBits, Spendable, Timestamp, Transaction, TxOut,
@@ -47,7 +47,7 @@ pub fn build(
     let genesis = ancestors.genesis();
     let height = ancestors.height();
     let timestamps: Vec<u64> = recent.iter().map(|link| link.timestamp).collect();
-    let n_bits = expected_n_bits(genesis.n_bits, genesis.timestamp, parent.timestamp, height)?;
+    let n_bits = next_n_bits(genesis.n_bits, genesis.timestamp, &timestamps, height)?;
 
     let reward = subsidy_at_height(height).checked_add(fees)?;
     let mut body = vec![coinbase(height, reward, payee).ok()?];

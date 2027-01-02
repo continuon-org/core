@@ -26,6 +26,8 @@ def lockedTriples : List (Name × Name × Name) := [
   (`ConsensusRules.compress_monotone, `ConsensusRules.CompressMonotoneStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.expected_nbits_canonical, `ConsensusRules.ExpectedNBitsCanonicalStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.nbits_valid, `ConsensusRules.NBitsValidStmt, `ConsensusRules.AsertSpec),
+  (`ConsensusRules.reference_timestamp, `ConsensusRules.ReferenceTimestampStmt, `ConsensusRules.AsertSpec),
+  (`ConsensusRules.reference_ignores_recent, `ConsensusRules.ReferenceIgnoresRecentStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.asert_range, `ConsensusRules.AsertRangeStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.asert_schedule_fixed_point, `ConsensusRules.AsertScheduleFixedPointStmt, `ConsensusRules.AsertSpec),
   (`ConsensusRules.asert_half_life, `ConsensusRules.AsertHalfLifeStmt, `ConsensusRules.AsertSpec),
@@ -95,6 +97,7 @@ def lockedTriples : List (Name × Name × Name) := [
   (`ConsensusRules.ValidBlock.chain_supply, `ConsensusRules.ValidBlock.ChainSupplyStmt, `ConsensusRules.ValidBlockSpec),
   (`ConsensusRules.ValidBlock.block_limits, `ConsensusRules.ValidBlock.BlockLimitsStmt, `ConsensusRules.ValidBlockSpec),
   (`ConsensusRules.ValidBlock.best_chain, `ConsensusRules.ValidBlock.BestChainStmt, `ConsensusRules.ValidBlockSpec),
+  (`ConsensusRules.ValidBlock.fork_tie, `ConsensusRules.ValidBlock.ForkTieStmt, `ConsensusRules.ValidBlockSpec),
   (`ConsensusRules.ValidBlock.reorg, `ConsensusRules.ValidBlock.ReorgStmt, `ConsensusRules.ValidBlockSpec)]
 
 /-- Locked statements that are not a locked predicate applied to one locked

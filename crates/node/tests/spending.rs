@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Fault, SimDisk, TestIndex};
-use core_types::block::{expected_n_bits, pow_hash, pow_valid};
+use core_types::block::{next_n_bits, pow_hash, pow_valid};
 use core_types::codec::{self, *};
 use core_types::emission::subsidy_at_height;
 use core_types::Hash32;
@@ -105,8 +105,9 @@ fn open(spending: Spending) -> (Store, Hash32) {
 /// A mined block after the tip.
 fn mine(store: &Store, txs: Vec<Transaction>) -> Vec<u8> {
     let next = store.tip_ancestors();
-    let parent = next.recent().last().unwrap().timestamp;
-    let n_bits = expected_n_bits(N_BITS, 0, parent, next.height()).unwrap();
+    let times: Vec<_> = next.recent().iter().map(|link| link.timestamp).collect();
+    let parent = *times.last().unwrap();
+    let n_bits = next_n_bits(N_BITS, 0, &times, next.height()).unwrap();
     let mut block = block(store.tip(), parent + 120, n_bits, txs);
     let found = (0..u64::MAX).any(|nonce| {
         block.header.nonce[..8].copy_from_slice(&nonce.to_le_bytes());

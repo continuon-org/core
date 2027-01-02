@@ -6,6 +6,8 @@ import ConsensusRules
 #print axioms ConsensusRules.compress_monotone
 #print axioms ConsensusRules.expected_nbits_canonical
 #print axioms ConsensusRules.nbits_valid
+#print axioms ConsensusRules.reference_timestamp
+#print axioms ConsensusRules.reference_ignores_recent
 #print axioms ConsensusRules.asert_range
 #print axioms ConsensusRules.asert_schedule_fixed_point
 #print axioms ConsensusRules.asert_half_life
@@ -26,6 +28,10 @@ import ConsensusRules
 #print axioms ConsensusRules.low_bytes_fail_compress_monotone
 #print axioms ConsensusRules.unclamped_fails_expected_nbits
 #print axioms ConsensusRules.any_canonical_fails_nbits_valid
+#print axioms ConsensusRules.parent_fails_reference_timestamp
+#print axioms ConsensusRules.parent_fails_ignores_recent
+#print axioms ConsensusRules.ignores_recent_needs_30
+#print axioms ConsensusRules.ignores_recent_needs_base
 #print axioms ConsensusRules.unclamped_fails_range
 #print axioms ConsensusRules.no_height_fails_fixed_point
 #print axioms ConsensusRules.unclamped_fails_half_life
@@ -211,6 +217,7 @@ import ConsensusRules
 #print axioms ConsensusRules.ValidBlock.chain_supply
 #print axioms ConsensusRules.ValidBlock.block_limits
 #print axioms ConsensusRules.ValidBlock.best_chain
+#print axioms ConsensusRules.ValidBlock.fork_tie
 #print axioms ConsensusRules.ValidBlock.reorg
 -- ValidBlockSpec non-vacuity (L-261216-qzii)
 #print axioms ConsensusRules.ValidBlock.genesis_without_pow
@@ -234,5 +241,6 @@ import ConsensusRules
 #print axioms ConsensusRules.ValidBlock.chain_supply_nonvacuous
 #print axioms ConsensusRules.ValidBlock.block_limits_nonvacuous
 #print axioms ConsensusRules.ValidBlock.best_chain_nonvacuous
+#print axioms ConsensusRules.ValidBlock.fork_tie_nonvacuous
 #print axioms ConsensusRules.ValidBlock.reorg_nonvacuous
 #print axioms ConsensusRules.ValidBlock.Vectors.toyHash_eq
