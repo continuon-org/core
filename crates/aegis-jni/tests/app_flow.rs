@@ -3421,6 +3421,28 @@ fn a_refused_payment_comes_with_its_report() {
         for k in ["default", "full"] {
             let text = v["report"][k].as_str().unwrap_or_else(|| panic!("{v}"));
             assert_eq!(text.contains("Alice") || text.contains("xpub") || text.contains("73c5da0a"), k == "full", "{text}");
+            // Check each private section independently, even when empty.
+            // Neither form is anonymous: both identify this payment.
+            let report: Value = serde_json::from_str(text).unwrap();
+            let common = [
+                "format", "format_version", "notice", "app_version", "network", "date",
+                "stage", "decision", "findings", "findings_omitted", "txid", "unsigned_tx",
+                "inputs", "inputs_omitted", "outputs", "outputs_omitted", "chain_tip",
+            ];
+            let extra = ["account_descriptor", "rules", "window", "highest_used", "mtp", "payees"];
+            assert_eq!(report.as_object().unwrap().len(), common.len() + if k == "full" { extra.len() } else { 0 });
+            for field in common {
+                assert!(report.get(field).is_some(), "{k}: {field}");
+            }
+            for field in extra {
+                assert_eq!(report.get(field).is_some(), k == "full", "{k}: {field}");
+            }
+            if k == "full" {
+                let descriptor = report["account_descriptor"].as_str().unwrap();
+                assert!(!descriptor.is_empty());
+                let short = v["report"]["default"].as_str().unwrap();
+                assert!(!short.contains(descriptor));
+            }
         }
         ["default", "full"].map(|k| serde_json::from_str(v["report"][k].as_str().unwrap()).unwrap()).into()
     };
