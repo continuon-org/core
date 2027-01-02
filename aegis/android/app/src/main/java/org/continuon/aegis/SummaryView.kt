@@ -7,6 +7,15 @@ import org.json.JSONObject
 // The parts of the payment summary (phone-verifier.md §6) that the owner reads
 // both before Confirm and again before the release of a held payment (§5.6).
 
+/** The address is a separate focus target. Repeat its own label there and
+ * spell the groups, including case for Base58. No automatic announcement. */
+internal fun addressDescription(label: String, address: String): String {
+    val spoken = address.split(' ').joinToString(", ") { group ->
+        group.toList().joinToString(" ") { c -> if (c in 'A'..'Z') "capital $c" else c.toString() }
+    }
+    return "$label. $spoken"
+}
+
 /** The network, every output, the fee and the total. */
 internal fun Ui.paid(s: JSONObject) {
     val net = s.getString("network")
@@ -17,24 +26,31 @@ internal fun Ui.paid(s: JSONObject) {
         val amount = Ui.sats(o.getString("sats"))
         // optString turns a JSON null (an output with no address) into "null".
         val addr = if (o.isNull("address_grouped")) "(no address)" else o.getString("address_grouped")
-        when (o.getString("role")) {
-            "payee" -> {
-                text("Pay ${o.getString("name")}: $amount", bold = true)
-                text(addr, mono = true, bold = true)
+        // Use only the checker's role and display name for this output.
+        // In a saved record this describes enrollment at check time.
+        val role = o.getString("role")
+        val named = role == "payee" && !o.isNull("name") && o.getString("name").isNotBlank()
+        when {
+            named && !o.isNull("address_grouped") && addr.isNotBlank() -> {
+                val label = "Pay ${o.getString("name")}: $amount"
+                text("$label\nEnrolled address at time of check:", bold = true)
+                text(addr, mono = true, bold = true, addressLabel = "$label. Enrolled address at time of check")
             }
-            "change" -> text("Change: $amount, returns to your wallet, internal address ${o.getInt("index")}")
+            role == "change" -> text("Change: $amount, returns to your wallet, internal address ${o.getInt("index")}")
             // Only in records of refused payments that older versions kept.
-            "used_change" -> {
+            role == "used_change" -> {
                 text("Change: $amount, to an address of yours that is already used", color = Ui.AMBER)
                 text(addr, mono = true)
             }
-            "self" -> {
+            role == "self" -> {
                 text("To yourself: $amount, receive address ${o.getInt("index")}")
                 text(addr, mono = true)
             }
             else -> {
-                text("UNKNOWN RECIPIENT: $amount", bold = true, color = Ui.RED)
-                text(addr, mono = true, bold = true, color = Ui.RED)
+                val label = "UNKNOWN RECIPIENT: $amount"
+                text(label, bold = true, color = Ui.RED)
+                text(addr, mono = true, bold = true, color = Ui.RED,
+                    addressLabel = if (o.isNull("address_grouped")) null else label)
             }
         }
     }

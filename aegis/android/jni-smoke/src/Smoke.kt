@@ -73,6 +73,7 @@ fun windowSmoke() {
 }
 
 fun main() {
+    recipientSmoke()
     // The same on every phone: German groups digits with points, Arabic has its own.
     val locale = java.util.Locale.getDefault()
     for (tag in listOf("en-US", "de-DE", "ar-EG")) {

@@ -34,8 +34,13 @@ class Ui(private val ctx: Context) {
         bold: Boolean = false,
         color: Int = Color.BLACK,
         mono: Boolean = false,
+        addressLabel: String? = null,
     ): TextView = TextView(ctx).apply {
         text = s
+        if (addressLabel != null) {
+            textDirection = View.TEXT_DIRECTION_LTR
+            contentDescription = addressDescription(addressLabel, s.toString())
+        }
         textSize = size
         setTextColor(color)
         setTextIsSelectable(true)
