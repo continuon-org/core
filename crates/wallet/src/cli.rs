@@ -281,7 +281,7 @@ fn review(wallet: &Wallet, path: &str) -> Result<Reviewed> {
         .map_err(|e| format!("{path} is refused: {e}"))
 }
 
-fn describe(wallet: &Wallet, reviewed: &Reviewed) -> String {
+pub fn describe(wallet: &Wallet, reviewed: &Reviewed) -> String {
     let mut text = format!(
         "Network  {}, genesis {}\n",
         wallet.network.name(),

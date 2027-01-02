@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod saved;
+mod test_finish;
 
 use core_types::codec::{single_sig_locking_digest, txid, BaseTx, Spend, Transaction, Wire};
 use core_types::weight::W_MAX;
@@ -46,6 +47,12 @@ continuon-wallet-online: test wallet that uses a node on this computer. Pre-laun
       Gives a signed payment to the node again, or for the first time. If it is already in a
       block, or another payment has taken its coins there, says in which one.
 
+  test-start <wallet> <address> <total> <test> <fee-each> <new-session-dir>
+  test-challenge <wallet> <session-dir>
+  test-prove <wallet> <challenge-file> <new-proof-file>
+  test-finish <wallet> <session-dir>
+      REGTEST ONLY; no automatic continuation. Share only challenge and proof.
+
 Every command takes --port <n>, the node's port (19332 if absent). The first three take --gap <n>,
 the number of unused addresses to search after the last used one (20 if absent, and never fewer).
 The first three also keep what they have read of the chain in <wallet>.scan, so that the next one is
@@ -80,6 +87,9 @@ pub fn run(args: &[String], input: &mut dyn BufRead, output: &mut dyn Write) -> 
         "receive" => receive(node, &mut args, output),
         "send" => send(node, &mut args, input, output),
         "submit" => submit(node, &mut args, output),
+        "test-start" | "test-challenge" | "test-prove" | "test-finish" => {
+            test_finish::run(node, command, &mut args, input, output)
+        }
         "help" | "--help" | "-h" => print(output, USAGE),
         _ => Err(format!("there is no command {command}\n\n{USAGE}")),
     }

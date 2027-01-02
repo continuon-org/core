@@ -271,3 +271,25 @@ mod tests {
         assert!(run([1, 2]).is_none());
     }
 }
+
+/// Checks a domain-separated Test & Finish control statement using the existing SLH-DSA library.
+pub fn verify_control(
+    scheme: SchemeId,
+    pubkey: &[u8; 32],
+    message: &Hash32,
+    sig: &[u8; SIGNATURE_BYTES],
+) -> bool {
+    fn verify<P: ParameterSet>(pubkey: &[u8], message: &[u8], sig: &[u8]) -> bool {
+        let Ok(key) = slh_dsa::VerifyingKey::<P>::try_from(pubkey) else {
+            return false;
+        };
+        let Ok(sig) = Signature::<P>::try_from(sig) else {
+            return false;
+        };
+        key.try_verify_with_context(message, b"", &sig).is_ok()
+    }
+    match scheme {
+        SchemeId::Sha2_128s => verify::<Sha2_128s>(pubkey, message, sig),
+        SchemeId::Shake128s => verify::<Shake128s>(pubkey, message, sig),
+    }
+}
