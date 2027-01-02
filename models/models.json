@@ -66,6 +66,10 @@
       "sections": {
         "docs/gpu-miner.md ## 2. What it does": "7254b562fae1e131a32d63b7d5cc2899c8beed953cccd9b4fd2d62d72304d726"
       },
+      "proofs": [
+        "BlameHonest",
+        "BlameHostile"
+      ],
       "claims": [
         "honest_not_blamed",
         "honest_shares_not_blamed",

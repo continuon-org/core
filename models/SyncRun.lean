@@ -204,4 +204,33 @@ safety [never_stuck] waited ≤ bound
 #model_check interpreted { peer := Fin 3 } { honest := 0, total := 2, window := 3, chain := 5, short := 4, stallTime := 2, bound := 8, maxOut := 1, silentTime := 3, noStall := false, silentStay := false, noSecond := false, anySecond := false, onlyFull := false }
 -- Both may be. 5 ticks is the least that holds. `silentStay` cannot show here: two peers never fill three places.
 #model_check interpreted { peer := Fin 3 } { honest := 0, total := 3, window := 3, chain := 5, short := 4, stallTime := 2, bound := 5, maxOut := 2, silentTime := 3, noStall := false, silentStay := false, noSecond := false, anySecond := false, onlyFull := false }
+
+-- Three slots and one more silent peer. Both requests for block 0 can go to silent
+-- peers while the honest peer (0) delivers blocks 1 and 2. Even six ticks is too low.
+private def fourPeersWaitSevenTicks : Bool := Id.run do
+  let th : Theory (Fin 4) := {
+    honest := 0, total := 3, window := 3, chain := 5, short := 4, stallTime := 2,
+    bound := 6, maxOut := 2, silentTime := 3, noStall := false, silentStay := false,
+    noSecond := false, anySecond := false, onlyFull := false }
+  let steps : List (SyncRun.Label (Fin 4)) := [
+    .joins_in 1 false, .ask 1, .joins_in 0 true, .ask 0, .joins_in 2 false, .tick,
+    .joins_in 3 true, .ask 3, .arm 1, .ask_second 2, .honest_delivers, .tick, .tick,
+    .expires, .joins_in 1 false, .leaves 3, .ask 0, .leaves 2, .tick,
+    .joins_in 2 true, .ask 2, .arm 2, .ask_second 1, .honest_delivers, .tick, .tick,
+    .expires, .arm 1, .ask_second 0, .tick]
+  -- Use the same transitions and safety predicate as the searches above.
+  let safe := fun (st : State (FieldConcreteType (Fin 4))) =>
+    decide (SyncRun.never_stuck (peer := Fin 4) (χ := FieldConcreteType (Fin 4)) th st)
+  let sys := enumerableTransitionSystem (Fin 4) th
+  let [start] := sys.initStates | return false
+  let mut st := start
+  for step in steps do
+    if !safe st then return false
+    let some (_, next) := (sys.tr th st).successes.find? (fun (label, _) => label == step)
+      | return false
+    st := next
+  return !safe st && st.waited == 7 && st.first == 0 && !(st.here.contains 0) &&
+    st.here.contains 1 && st.here.contains 2
+
+#guard fourPeersWaitSevenTicks
 end SyncRun
