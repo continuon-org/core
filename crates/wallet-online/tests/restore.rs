@@ -294,6 +294,21 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
     ] {
         assert!(sent.lines().any(|l| l == line), "{line}\n{sent}");
     }
+    // The pending payment consumes two mature inputs. Its change is not ready,
+    // and neither are the two immature rewards. Match against the mined amounts.
+    let breakdown = online(&["balance", &restored, "--json"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&breakdown).unwrap(),
+        json!({
+            "height": "723",
+            "gap": 20,
+            "scope": "finite_search_with_node_pending",
+            "ready_atoms": (coins[2] + coins[3]).to_string(),
+            "immature_reward_atoms": (coins[4] + coins[5]).to_string(),
+            "pending_including_change_atoms": change.to_string(),
+        })
+    );
+
     let text = std::fs::read_to_string(&first).unwrap();
     let transaction = json!({ "transaction": text.trim() });
     let known: Value = call(node, "sendtransaction", transaction).unwrap();
@@ -375,6 +390,12 @@ fn a_restored_wallet_finds_its_coins_and_pays() {
         online(&["balance", &other, "--gap", "21"]),
         balance(724, [&[1_050_000_000, 1_100_000_000], &[far], &[]])
     );
+    let received = online(&["balance", &other, "--gap", "21", "--json"]);
+    let received: Value = serde_json::from_str(&received).unwrap();
+    assert_eq!(received["gap"], 21);
+    assert_eq!(received["ready_atoms"], "2150000000");
+    assert_eq!(received["immature_reward_atoms"], far.to_string());
+    assert_eq!(received["pending_including_change_atoms"], "0");
     // The node refuses a payment that is in a block. For the wallet it is paid.
     for _ in 0..2 {
         let paid = format!("Paid in block 724: {id}\n");

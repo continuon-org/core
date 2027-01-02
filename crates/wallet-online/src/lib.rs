@@ -30,8 +30,10 @@ use wallet::text::{atoms_from_text, coins_text, Address};
 pub const USAGE: &str = "\
 continuon-wallet-online: test wallet that uses a node on this computer. Pre-launch: no coin exists yet.
 
-  balance <wallet>
-      Says what the wallet holds.
+  balance <wallet> [--json]
+      Says what the wallet holds. --json prints separate amounts as decimal strings in atoms.
+      Ready excludes inputs spent by waiting payments known to the node. Pending includes change.
+      A finite search can miss coins; even a zero result applies only to this search.
   receive <wallet> [--scheme shake|sha2]
       Prints the first address that has never been used.
   send <wallet> <address> <amount> --out <file> [--instead-of <file>]
@@ -267,10 +269,14 @@ fn gap(args: &mut Args) -> Result<u32> {
 }
 
 fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
+    let structured = args.flag("--json");
     let gap = gap(args)?;
     let [path] = args.files(["the wallet file"])?;
     let found = find(node, gap, &path, &read_wallet(&path)?, None)?;
     let next = found.height.saturating_add(1);
+    if structured {
+        return print_balance_json(output, &found, gap);
+    }
     let total = |wanted: &dyn Fn(&Coin) -> bool| {
         let coins = found.coins.iter().filter(|coin| wanted(coin));
         let amounts: Vec<_> = coins.map(|coin| coin.output.amount.get()).collect();
@@ -286,6 +292,35 @@ fn balance(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<
         total(&|coin| coin.height == next),
     );
     print(output, &text)
+}
+
+// Only the online scan result, never an offline preview. Classify each coin once.
+fn print_balance_json(output: &mut dyn Write, found: &Found, gap: u32) -> Result<()> {
+    let next = found.height.checked_add(1).ok_or("height overflow")?;
+    let mut ready = 0u64;
+    let mut immature = 0u64;
+    let mut pending = 0u64;
+    for coin in &found.coins {
+        let bucket = if coin.height == next {
+            &mut pending
+        } else if coin.spendable_at(next) {
+            &mut ready
+        } else {
+            &mut immature
+        };
+        *bucket = bucket
+            .checked_add(coin.output.amount.get())
+            .ok_or("balance overflow")?;
+    }
+    let view = json!({
+        "height": found.height.to_string(),
+        "gap": gap,
+        "scope": "finite_search_with_node_pending",
+        "ready_atoms": ready.to_string(),
+        "immature_reward_atoms": immature.to_string(),
+        "pending_including_change_atoms": pending.to_string(),
+    });
+    print(output, &format!("{view}\n"))
 }
 
 fn receive(node: SocketAddr, args: &mut Args, output: &mut dyn Write) -> Result<()> {
