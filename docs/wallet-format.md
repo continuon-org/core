@@ -121,7 +121,7 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 | `receive` | Prints the first receive address that was never used. This keeps the rule of section 5 |
 | `send` | Shows the payment as `continuon-wallet sign` does, asks, signs, writes the transaction to a file and gives it to the node |
 | `send … --instead-of <file>` | The same, but the new payment spends all coins of the one in the file, so that they cannot both go through |
-| `status <file>` | Reads local node history and pending payments without submitting the file; labels inclusion, conflict, pending or unknown. Never authorizes paying anew. |
+| `status <file> [--work]` | Reads local node history and pending payments without submitting the file; labels inclusion, conflict, pending or unknown. Never authorizes paying anew. |
 | `submit` | Gives such a file to the node, or says in which block the payment already is, or that a block spent its coins in another payment. Refuses if another payment that waits spends the same coin, because the node could drop that one |
 
 - **Only what the chain says is stored.** `balance`, `receive` and `send` save what they have read of the chain in a file next to the wallet file, and the next one reads only the new blocks ([section 8](#8-the-saved-scan)). `submit` has no wallet file. If the node refuses the payment, it reads the whole chain.
@@ -132,7 +132,7 @@ A wallet that knows its coins builds a signing request like this ([`pay.rs`](../
 - **Fee.** As in section 6. `--within <blocks>` changes the 3 blocks, and `--fee` names an amount. The wallet does not take more than 100 times the lowest rate from the node, because a lying node could ask for anything. A payment with a [higher rate](./mempool.md#3-the-order) is mined first.
 - **`--gap`** searches further than 20 unused addresses, for the two cases in section 5. Then send the coins to the address that `receive` prints, because every search reaches that one.
 
-The status command reads the full chain and pending list and checks the observed genesis and tip for consistency. It does not establish a global mempool view, finality, or a trusted network identity from the signed file. It reports uncertainty on read failure.
+The status command reads the full chain and pending list and checks the observed genesis and tip for consistency. It does not establish a global mempool view, finality, or a trusted network identity from the signed file. It reports uncertainty on read failure. With `--work`, cumulative tip work is distinct from work starting at the payment’s block. The latter includes that block and uses `getworkabove` on the active chain. Equivalent blocks at current difficulty are rounded down, not a probability. If the node cannot supply that measurement, payment work is unavailable, not zero.
 
 The wallet believes its node about the chain. It checks that the first block is its own genesis block, that each block follows the one before and that the transactions match the header, but not the proof of work or the signatures. `submit` works without a wallet file, so it does not know the genesis block.
 
